@@ -1,0 +1,7 @@
+# Quimky Web is its own repository (BigHead-Himself/Quimky-Web)
+quimky_web/
+
+# Build output and local tooling
+target/
+node_modules/
+*.log
