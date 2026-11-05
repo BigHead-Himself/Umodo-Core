@@ -1,0 +1,7 @@
+# Umodo Web is its own repository (BigHead-Himself/Umodo-Web)
+umodo_web/
+
+# Build output and local tooling
+target/
+node_modules/
+*.log
