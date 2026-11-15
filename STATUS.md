@@ -1,6 +1,6 @@
 # Umodo prototype: status and handoff
 
-Updated 2026-11-15 (second session). Branch `prototype-flexible-ui` (from `rename-umodo`), pushed. Read this first when continuing; it is meant to make the earlier chat transcripts unnecessary.
+Updated 2026-11-15 (third session). Branch `prototype-flexible-ui` (from `rename-umodo`), pushed. Read this first when continuing; it is meant to make the earlier chat transcripts unnecessary.
 
 ## What this is
 
@@ -16,7 +16,7 @@ Gate 1 = stages A to G on Windows. Then Gate 2 (one global hotkey through the ke
 | Shell basics | Done: the shell draws a window from its plan and turns gestures into commands (`shell.rs`). Seen in `target/shots/01-starter.png` |
 | B. Hand-over (app on its own thread gives triangles) | Done and tested: Notes (`host: thread`) draws and takes clicks inside a tile; a panic in the app leaves the shell running |
 | G. Separate process | Done and tested: Tracker (`host: process`) is the program `umodo-mock-app`; killing it leaves its last picture and the shell running; a click starts it again |
-| C. Tabs | Click, close, middle-click, new, pin, badge hue, rows menu, wheel scroll, bar to another edge, "Send to" in the right-click menu work. **Missing: drag and drop** (reorder, to another bar, drop on a zone to split, drag out to a new window) and Ctrl/Shift multi-selection |
+| C. Tabs | Done and tested (`tests/tabs.rs`): click, close, middle-click, new, pin, badge hue, rows menu, wheel scroll, bar to another edge, "Send to"; drag and drop (reorder, to another bar, middle of an area, edge band to split, out of the window, onto a window box), Ctrl and Shift selection, Esc calls a drag off, the bar moves along to show the tab that came to the front. App tabs and internal tabs use the same code (`drag.rs`) |
 | D. Panels | Handles (click, drag), pushy and flying, back tabs, sections collapse, panel menu work. **Missing:** section reorder by dragging the header, panel-tab drag between back and reel or to the opposite panel, reel rows with stepped scroll, "aepn handles push iepn handles away" |
 | E. Windows | `tab.move` to a new or another window works from the tab menu; extra windows are egui viewports. **Missing:** drag outward, drop targets for other windows during a drag, saving window sizes, a test of two windows surviving a restart |
 | F. Keyboard and menus | Keys from `config/keys.yaml` are wired (focus, split, tabs, panels, full screen, undo). **Missing:** menus usable by keyboard (accelerator keys), key-opened area, tab, corner and switcher menus, move a tab by direction, replace the Ctrl+Alt bindings (see below), errors shown on screen |
@@ -26,7 +26,7 @@ Gate 1 = stages A to G on Windows. Then Gate 2 (one global hotkey through the ke
 
 ```
 cargo build --workspace        # also builds umodo-mock-app.exe, which the Tracker test needs
-cargo test --workspace         # 18 tests; pictures land in target/shots/*.png
+cargo test --workspace         # 25 tests; pictures land in target/shots/*.png
 target\debug\umodo.exe         # the real window; --fresh ignores the saved layout
 ```
 
@@ -67,7 +67,7 @@ Rust is at `C:\Users\Anon\.cargo\bin`; in a Bash tool call use `export PATH="/c/
 ## Next steps, in order
 
 1. **Keys**: done in part. Internal tabs now switch with Ctrl+` and Ctrl+Shift+` (Ctrl+Alt+Tab belongs to Windows); undo, redo and new window are Alt+Z, Alt+Shift+Z, Alt+N (Ctrl+Alt+letter is AltGr on international layouts); reset is in the corner menu only. Alt+Shift+E/S/D/F moves the active app tab to the area in that direction, or splits when there is none (test `tests/keyboard.rs`).
-2. **Tab drag and drop** (stage C). Design: `Sense::click_and_drag()` on tabs; drag state in the Shell; drop target found from the plan under the pointer: a bar (insertion index, marker line), the middle of an area (add as a tab), one of four edge zones (`Rect::nearest_edge`, command `TabMove` with `TabTarget::Split`), outside the window (`TabTarget::NewWindow`), or a strip of boxes at the bottom listing the other windows (`TabTarget::Window`). Feedback on a top layer (`ctx.layer_painter` with `Order::Tooltip`). Ctrl-click toggles a selection, Shift-click selects a range; a drag moves the selection. Internal tabs: the same, limited to internal areas of the same app. Test with kittest: `drag_at` on a tab, `hover_at` over a zone, release, then check the workspace.
+2. **Tab drag and drop** (stage C): done. `drag.rs` finds the target under the pointer (a bar: insertion index and marker line; the middle of an area: add as a tab; a band along an edge: split; outside the window: new window; the boxes at the bottom: new window or another window) and rehearses the command on a copy of the workspace, so the model decides what is allowed and gives the reason shown beside the pointer. Gesture state lives in `Gestures` (in `shell.rs`).
 3. **Panels** (stage D): section reorder (`SectionMove`), panel-tab drag to a strip (`TabTarget::Panel`, also where a missing reel or back would be, and the opposite edge), reel rows with stepped scroll and a draggable divider (model needs `reel_rows`, `reel_scroll`, `back_scroll` on `Panel`), handles of app panels pushing internal ones aside (in `plan.rs`).
 4. **Keyboard menus** (stage F): `MenuItem` gets an accelerator key (left-hand keys, assigned automatically); `menu::show` handles the key, Tab and Space to move and choose, Esc to close. Named actions `menu.area` (Alt+A: splits, join and swap by direction, resize steps), `menu.tab` (Alt+T), `menu.corner` (Alt+Q), `switcher.app` (Alt+G), `switcher.internal` (Alt+Shift+G). (`Shell::last_error` is now shown at the bottom left until the next command succeeds.) "Define Max Rows" should become an input box.
 5. **Windows** (stage E): save size (and position where the system gives it) of each window in the workspace file; a test that a two-window layout survives YAML; closing an extra window runs `window.close`.

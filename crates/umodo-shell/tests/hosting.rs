@@ -4,33 +4,8 @@
 
 mod common;
 use common::*;
-use umodo_layout::{Command, InstanceId, Rect, TabId, plan_window};
-use umodo_shell::{Act, Shell};
-
-/// The app tab and the instance of the first open app with this id.
-fn find_app(shell: &Shell, app: &str) -> (TabId, InstanceId) {
-    let ws = &shell.session.ws;
-    ws.areas
-        .values()
-        .flat_map(|a| a.stack.tabs.iter())
-        .find_map(|t| {
-            let frame = t.frame?;
-            (ws.app_of_frame(frame) == Some(app)).then(|| (t.id, ws.instance_of_frame(frame).expect("a frame has an instance")))
-        })
-        .unwrap_or_else(|| panic!("the app {app} is not open"))
-}
-
-/// The rectangle that the first view of this kind fills.
-fn content_of(shell: &Shell, kind: &str) -> Rect {
-    let ws = &shell.session.ws;
-    let plan = plan_window(ws, &ws.windows[0], Rect::new(0.0, 0.0, SIZE[0], SIZE[1]), &shell.theme.metrics);
-    plan.areas
-        .iter()
-        .flat_map(|a| a.frame.iter().flat_map(|f| f.iares.iter()))
-        .find(|i| ws.iares[&i.iare].stack.get(i.tab).is_some_and(|t| t.kind.as_deref() == Some(kind)))
-        .map(|i| i.content)
-        .unwrap_or_else(|| panic!("no view of kind {kind} is shown"))
-}
+use umodo_layout::Command;
+use umodo_shell::Act;
 
 #[test]
 fn an_app_on_a_thread_draws_and_takes_clicks() {

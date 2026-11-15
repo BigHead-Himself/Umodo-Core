@@ -96,11 +96,13 @@ pub struct Hosts {
     apps: HashMap<InstanceId, Hosted>,
     started: Instant,
     restart: Vec<InstanceId>,
+    /// Set while the shell drags something: the pointer then says nothing to the apps.
+    pub quiet: bool,
 }
 
 impl Default for Hosts {
     fn default() -> Self {
-        Hosts { apps: HashMap::new(), started: Instant::now(), restart: Vec::new() }
+        Hosts { apps: HashMap::new(), started: Instant::now(), restart: Vec::new(), quiet: false }
     }
 }
 
@@ -142,7 +144,7 @@ impl Hosts {
         let v = h.views.entry(req.id).or_default();
         let resp = ui.interact(req.rect, egui::Id::unique(("view", req.id)), Sense::click_and_drag());
         let mut out = ViewResp::default();
-        let over = resp.contains_pointer() || resp.is_pointer_button_down_on();
+        let over = !self.quiet && (resp.contains_pointer() || resp.is_pointer_button_down_on());
         let origin = req.rect.min;
 
         if h.stopped.is_none() {

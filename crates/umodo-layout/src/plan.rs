@@ -95,6 +95,8 @@ pub struct BarPlan {
     pub total_rows: usize,
     pub visible_rows: usize,
     pub scroll: usize,
+    /// Tabs in one row: the tab at position `i` is in row `i / per_row`.
+    pub per_row: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -460,7 +462,7 @@ fn plan_hbar(leaf: Leaf, bar: &TabBar, tabs: &[TabId], row: Rect, lead: f32, tra
     let button = |x: f32, y: f32| Rect::new(x, y + (m.tab_h - m.icon) / 2.0, m.icon, m.icon);
     let mover = button(row.right() - trail - m.icon - m.pad, row.bottom() - m.tab_h);
     let plus = button((end.0 + m.pad).min(mover.x - m.icon - m.pad), end.1);
-    BarPlan { leaf, edge: bar.edge, rect: row, tabs: out, plus, mover, total_rows: rows.total, visible_rows: rows.visible, scroll }
+    BarPlan { leaf, edge: bar.edge, rect: row, tabs: out, plus, mover, total_rows: rows.total, visible_rows: rows.visible, scroll, per_row: rows.per_row }
 }
 
 fn plan_vbar(leaf: Leaf, bar: &TabBar, tabs: &[TabId], col: Rect, m: &Metrics) -> BarPlan {
@@ -490,6 +492,7 @@ fn plan_vbar(leaf: Leaf, bar: &TabBar, tabs: &[TabId], col: Rect, m: &Metrics) -
         total_rows: total,
         visible_rows: visible,
         scroll,
+        per_row: 1,
     }
 }
 

@@ -1,5 +1,6 @@
 //! The prototype shell of Umodo.
 
+pub mod drag;
 pub mod host;
 pub mod keys;
 pub mod menu;

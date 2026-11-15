@@ -75,6 +75,31 @@ pub enum VerticalText {
     Down,
 }
 
+/// Sizes used while tabs are dragged.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct DragLook {
+    /// The share of an area's smaller side, along each edge, where a dropped
+    /// tab splits the area; and the least and most that band may measure.
+    pub band: f32,
+    pub band_min: f32,
+    pub band_max: f32,
+    /// The band along an edge that stands for a panel that is closed or not there yet.
+    pub panel_band: f32,
+    /// The boxes that stand for windows, the space between them, and their
+    /// distance from the bottom of the window.
+    pub box_w: f32,
+    pub box_h: f32,
+    pub box_gap: f32,
+    pub box_lift: f32,
+}
+
+impl Default for DragLook {
+    fn default() -> Self {
+        DragLook { band: 0.3, band_min: 36.0, band_max: 160.0, panel_band: 40.0, box_w: 132.0, box_h: 30.0, box_gap: 6.0, box_lift: 14.0 }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Theme {
     pub colors: Colors,
@@ -82,6 +107,8 @@ pub struct Theme {
     pub placeholder: Placeholder,
     pub vertical_text: VerticalText,
     pub font_size: f32,
+    #[serde(default)]
+    pub drag: DragLook,
     pub metrics: Metrics,
 }
 

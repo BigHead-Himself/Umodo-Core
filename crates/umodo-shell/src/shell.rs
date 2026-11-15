@@ -4,6 +4,7 @@
 //! what a change means (that is `umodo_layout::ops`). The shell paints the
 //! rectangles it is given and reports what the user did.
 
+use crate::drag::{TabDrag, window_name};
 use crate::keys::Binding;
 use crate::menu::{self, Menu, MenuItem, MenuResult};
 use crate::theme::Theme;
@@ -34,15 +35,29 @@ pub struct Shell {
     /// The apps that run code, and what they last drew.
     pub hosts: crate::host::Hosts,
     menu: Option<Menu>,
-    /// Zone of the corner drag in progress, kept for hysteresis.
-    zone: Option<Edge>,
-    /// Whether the corner drag in progress acts on the internal level.
-    drag_internal: bool,
+    gest: Gestures,
     rects: HashMap<WindowId, URect>,
     saved: Option<Workspace>,
 }
 
-fn er(r: URect) -> egui::Rect {
+/// What gestures remember from one frame to the next.
+#[derive(Default)]
+pub(crate) struct Gestures {
+    /// The zone of the corner or tab drag in progress, kept so that it does
+    /// not flicker near a diagonal.
+    pub(crate) zone: Option<(Leaf, Edge)>,
+    /// Whether the corner drag in progress acts on the internal level.
+    pub(crate) drag_internal: bool,
+    pub(crate) tab_drag: Option<TabDrag>,
+    /// Tabs picked with Ctrl or Shift, to be dragged together.
+    pub(crate) selected: Vec<TabId>,
+    /// Where a Shift click starts counting from.
+    pub(crate) anchor: Option<TabId>,
+    /// The tab each bar last had in front, to notice when another comes forward.
+    pub(crate) fronts: HashMap<Leaf, TabId>,
+}
+
+pub(crate) fn er(r: URect) -> egui::Rect {
     egui::Rect::from_min_size(pos2(r.x, r.y), vec2(r.w, r.h))
 }
 
@@ -60,11 +75,20 @@ impl Shell {
             last_error: None,
             hosts: Default::default(),
             menu: None,
-            zone: None,
-            drag_internal: false,
+            gest: Gestures::default(),
             rects: HashMap::new(),
             saved: None,
         }
+    }
+
+    /// The tabs picked with Ctrl or Shift.
+    pub fn selected_tabs(&self) -> &[TabId] {
+        &self.gest.selected
+    }
+
+    /// Whether tabs are being dragged.
+    pub fn dragging_tabs(&self) -> bool {
+        self.gest.tab_drag.is_some()
     }
 
     /// Draws every window. `ui` is the first window; the others are opened as
@@ -113,7 +137,15 @@ impl Shell {
         let rect = ur(ui.max_rect());
         self.rects.insert(window, rect);
         let plan = plan_window(&self.session.ws, &win, rect, &self.theme.metrics);
-        let (ctrl, f1) = ui.ctx().input(|i| (i.modifiers.command, i.key_down(egui::Key::F1)));
+        let (ctrl, shift, f1, held) = ui.ctx().input(|i| (i.modifiers.command, i.modifiers.shift, i.key_down(egui::Key::F1), i.pointer.any_down() || i.pointer.any_released()));
+        // A drag whose tab went away would otherwise never end.
+        if !held && self.gest.tab_drag.as_ref().is_some_and(|d| d.window == window) {
+            self.gest.tab_drag = None;
+        }
+        let ws = &self.session.ws;
+        self.gest.selected.retain(|t| ws.locate_tab(*t).is_some());
+        // While the shell drags something, the apps under the pointer are left alone.
+        self.hosts.quiet = self.gest.tab_drag.is_some();
         let mut cx = Cx {
             ui: &mut *ui,
             ws: &self.session.ws,
@@ -122,9 +154,9 @@ impl Shell {
             plan: &plan,
             out: Vec::new(),
             ctrl,
+            shift,
             f1,
-            zone: &mut self.zone,
-            drag_internal: &mut self.drag_internal,
+            gest: &mut self.gest,
             window,
             hosts: &mut self.hosts,
             keys: self.menu.is_none(),
@@ -306,9 +338,9 @@ pub(crate) struct Cx<'a> {
     pub(crate) plan: &'a WindowPlan,
     pub(crate) out: Vec<Act>,
     pub(crate) ctrl: bool,
+    pub(crate) shift: bool,
     pub(crate) f1: bool,
-    pub(crate) zone: &'a mut Option<Edge>,
-    pub(crate) drag_internal: &'a mut bool,
+    pub(crate) gest: &'a mut Gestures,
     pub(crate) window: WindowId,
     pub(crate) hosts: &'a mut crate::host::Hosts,
     /// Whether keys may go to apps (not while a menu is open).
@@ -375,11 +407,25 @@ impl Cx<'_> {
         })
     }
 
-    fn pointer(&self) -> Option<Pos2> {
+    pub(crate) fn pointer(&self) -> Option<Pos2> {
         self.ui.ctx().input(|i| i.pointer.latest_pos())
     }
 
-    fn cmd(&mut self, c: Command) {
+    /// Whether a drag ended because the button was let go. A drag also ends
+    /// when Esc is pressed, and then it must do nothing.
+    pub(crate) fn dropped(&self, resp: &Response) -> bool {
+        resp.drag_stopped() && self.ui.ctx().input(|i| i.pointer.any_released())
+    }
+
+    /// For drags that change the layout as they go: Esc puts back what the
+    /// drag began with.
+    fn undo_if_called_off(&mut self, resp: &Response) {
+        if resp.drag_stopped() && !self.dropped(resp) {
+            self.out.push(Act::Named("layout.undo".into()));
+        }
+    }
+
+    pub(crate) fn cmd(&mut self, c: Command) {
         self.out.push(Act::Cmd(c));
     }
 
@@ -594,6 +640,20 @@ impl Cx<'_> {
                 self.cmd(Command::TabBarSet { leaf: b.leaf, edge: None, show: None, max_rows: None, scroll: Some(next as u16) });
             }
         }
+        // A tab that comes to the front in a crowded bar is brought into view.
+        let (ids, front): (Vec<TabId>, Option<TabId>) = match b.leaf {
+            Leaf::Area(a) => self.ws.areas.get(&a).map(|a| (a.stack.tabs.iter().map(|t| t.id).collect(), a.stack.active_id())),
+            Leaf::Iare(i) => self.ws.iares.get(&i).map(|i| (i.stack.tabs.iter().map(|t| t.id).collect(), i.stack.active_id())),
+        }
+        .unwrap_or_default();
+        if let Some(front) = front {
+            let came_forward = self.gest.fronts.insert(b.leaf, front) != Some(front);
+            if came_forward && !b.tabs.iter().any(|t| t.tab == front) {
+                let row = ids.iter().position(|t| *t == front).unwrap_or(0) / b.per_row.max(1);
+                let scroll = if row < b.scroll { row } else { (row + 1).saturating_sub(b.visible_rows) };
+                self.out.push(Act::Quiet(Command::TabBarSet { leaf: b.leaf, edge: None, show: None, max_rows: None, scroll: Some(scroll as u16) }));
+            }
+        }
         for t in &b.tabs {
             self.tab(b, t);
         }
@@ -621,7 +681,7 @@ impl Cx<'_> {
         if let (true, Some(p), Some(r)) = (resp.dragged() || resp.drag_stopped(), self.pointer(), self.plan.leaf_rect(b.leaf)) {
             let edge = r.nearest_edge(p.x, p.y);
             self.fill(r.strip(edge, th.metrics.tab_h), accent.gamma_multiply(0.35));
-            if resp.drag_stopped() && edge != b.edge {
+            if self.dropped(&resp) && edge != b.edge {
                 self.cmd(Command::TabBarSet { leaf: b.leaf, edge: Some(edge), show: None, max_rows: None, scroll: None });
             }
         }
@@ -643,18 +703,23 @@ impl Cx<'_> {
                 (self.ws.itab_label(self.cat, i, tab), hue, ia.stack.active_id() == Some(t.tab), tab.pinned, tab.badge_hue)
             }
         };
-        let resp = self.hit(t.rect, ("tab", t.tab.0), Sense::click());
+        let resp = self.hit(t.rect, ("tab", t.tab.0), Sense::click_and_drag());
         let body = er(t.rect).shrink2(vec2(1.0, 2.0));
         let mut color = th.tab(hue, active);
         if resp.hovered() && !active {
             color = th.hue(hue, th.tabs.hover_value);
         }
-        self.ui.painter().rect_filled(body, th.tabs.rounding, color);
+        // A tab that is being dragged fades where it was; a selected one is outlined.
+        let lifted = self.gest.tab_drag.as_ref().is_some_and(|d| d.tabs.contains(&t.tab));
+        self.ui.painter().rect_filled(body, th.tabs.rounding, if lifted { color.gamma_multiply(0.35) } else { color });
+        if self.gest.selected.contains(&t.tab) {
+            self.ui.painter().rect_stroke(body, th.tabs.rounding, Stroke::new(1.5, th.accent(b.leaf.is_internal())), StrokeKind::Inside);
+        }
         // The badge: a small square at the left that the user can colour.
         let badge_rect = egui::Rect::from_center_size(pos2(body.left() + 9.0, body.center().y), vec2(6.0, 6.0));
         self.ui.painter().rect_filled(badge_rect, 1.0, badge.map(|h| th.hue(h, 0.95)).unwrap_or(th.colors.faint.0));
         let close = egui::Rect::from_center_size(pos2(body.right() - 10.0, body.center().y), vec2(14.0, 14.0));
-        let label = if pinned { format!("• {title}") } else { title };
+        let label = if pinned { format!("• {title}") } else { title.clone() };
         let text_rect = URect::new(body.left() + 10.0, body.top(), (close.left() - body.left() - 12.0).max(0.0), body.height());
         self.text(text_rect, &label, th.colors.text.0, Align2::LEFT_CENTER);
         if resp.hovered() || active {
@@ -665,7 +730,11 @@ impl Cx<'_> {
         }
         let on_close = resp.interact_pointer_pos().is_some_and(|p| close.contains(p));
         if resp.clicked() {
-            self.cmd(if on_close { Command::TabClose { tab: t.tab } } else { Command::TabActivate { tab: t.tab } });
+            if on_close {
+                self.cmd(Command::TabClose { tab: t.tab });
+            } else {
+                self.tab_click(t.tab);
+            }
         }
         if resp.middle_clicked() {
             self.cmd(Command::TabClose { tab: t.tab });
@@ -673,6 +742,7 @@ impl Cx<'_> {
         if resp.secondary_clicked() {
             self.tab_menu(t.tab, pinned, matches!(b.leaf, Leaf::Area(_)));
         }
+        self.tab_drag(&resp, t.tab, &title, color);
     }
 
     // ----- edge panels -------------------------------------------------------------------
@@ -771,6 +841,7 @@ impl Cx<'_> {
             let open = size >= 40.0;
             self.out.push(Act::Quiet(Command::PanelConfig { owner: p.owner, edge: p.edge, open: Some(open), size: open.then_some(size), mode: None, collapsible: None }));
         }
+        self.undo_if_called_off(&resp);
     }
 
     // ----- borders between areas ---------------------------------------------------------
@@ -797,6 +868,7 @@ impl Cx<'_> {
                 self.out.push(Act::Quiet(Command::TileResize { owner: s.owner, path: s.path.clone(), index: s.index, delta: px / s.extent }));
             }
         }
+        self.undo_if_called_off(&resp);
         if resp.secondary_clicked() {
             self.edge_menu(s, internal);
         }
@@ -811,11 +883,11 @@ impl Cx<'_> {
         for (n, corner) in Corner::ALL.into_iter().enumerate() {
             let resp = self.hit(corner.rect_in(&rect, size), ("corner", leaf, n), Sense::click_and_drag());
             if resp.drag_started() {
-                *self.drag_internal = self.ctrl && leaf.is_internal();
-                *self.zone = None;
+                self.gest.drag_internal = self.ctrl && leaf.is_internal();
+                self.gest.zone = None;
             }
             let busy = resp.dragged() || resp.drag_stopped();
-            let internal = if busy { *self.drag_internal } else { self.ctrl && leaf.is_internal() };
+            let internal = if busy { self.gest.drag_internal } else { self.ctrl && leaf.is_internal() };
             let target = if internal { leaf } else { Leaf::Area(a.area) };
             if resp.hovered() || busy {
                 let c = er(corner.rect_in(&rect, size));
@@ -843,11 +915,11 @@ impl Cx<'_> {
             // decides the direction; it changes only once the pointer is
             // clearly inside another zone.
             let nearest = r.nearest_edge(p.x, p.y);
-            let zone = match *self.zone {
-                Some(z) if z != nearest && r.distance_to(nearest, p.x, p.y) + 12.0 > r.distance_to(z, p.x, p.y) => z,
+            let zone = match self.gest.zone {
+                Some((l, z)) if l == target && z != nearest && r.distance_to(nearest, p.x, p.y) + 12.0 > r.distance_to(z, p.x, p.y) => z,
                 _ => nearest,
             };
-            *self.zone = Some(zone);
+            self.gest.zone = Some((target, zone));
             let d = r.w.min(r.h) / 2.0;
             let (tl, tr, bl, br) = (pos2(r.x, r.y), pos2(r.right(), r.y), pos2(r.x, r.bottom()), pos2(r.right(), r.bottom()));
             let poly = match zone {
@@ -870,7 +942,7 @@ impl Cx<'_> {
             let far_enough = resp.interact_pointer_pos().is_some() && (p - corner_pos(&r, corner)).length() > 24.0;
             if far_enough {
                 painter.line_segment(line, Stroke::new(2.0, accent));
-                if resp.drag_stopped() {
+                if self.dropped(resp) {
                     self.cmd(Command::TileSplit { leaf: target, axis, frac, new_first });
                 }
             }
@@ -885,7 +957,7 @@ impl Cx<'_> {
                 painter.rect_filled(er(or), 0.0, self.th.colors.veil.0);
                 painter.rect_stroke(er(or), 0.0, Stroke::new(2.0, accent), StrokeKind::Inside);
             }
-            if resp.drag_stopped() {
+            if self.dropped(resp) {
                 self.cmd(Command::TileJoin { keep: target, absorb: other });
             }
         }
@@ -950,8 +1022,7 @@ impl Cx<'_> {
         items.push(MenuItem::heading("Send to"));
         items.push(MenuItem::new("New Window", Act::Cmd(Command::TabMove { tabs: vec![tab], to: TabTarget::NewWindow })));
         for (n, w) in self.ws.windows.iter().enumerate().filter(|(_, w)| w.id != self.window) {
-            let name = if n == 0 { "Main Window".to_string() } else { format!("Window {}", n + 1) };
-            items.push(MenuItem::new(name, Act::Cmd(Command::TabMove { tabs: vec![tab], to: TabTarget::Window { window: w.id } })));
+            items.push(MenuItem::new(window_name(n), Act::Cmd(Command::TabMove { tabs: vec![tab], to: TabTarget::Window { window: w.id } })));
         }
         let _ = app_level;
         self.open_menu(items);

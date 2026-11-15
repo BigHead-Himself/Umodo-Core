@@ -41,6 +41,18 @@ vertical_text: up
 
 font_size: 13
 
+# While tabs are dragged. A tab dropped in the middle of an area joins its
+# tabs; dropped in a band along one of its edges it splits the area.
+drag:
+  band: 0.3              # width of the band, as a share of the area's smaller side
+  band_min: 36
+  band_max: 160
+  panel_band: 40         # band along an edge that stands for a panel that is closed or not there yet
+  box_w: 132             # the boxes at the bottom that stand for windows
+  box_h: 30
+  box_gap: 6
+  box_lift: 14           # their distance from the bottom of the window
+
 metrics:
   gap: 5
   igap: 3
