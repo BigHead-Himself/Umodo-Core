@@ -146,6 +146,14 @@ impl Shell {
         for act in out {
             self.perform(act);
         }
+        // A command that was refused says why, until the next one succeeds.
+        if let Some(error) = &self.last_error {
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique(("error", window.0))));
+            let galley = painter.layout_no_wrap(error.clone(), self.theme.font(), Color32::BLACK);
+            let at = pos2(rect.x + 12.0, rect.bottom() - galley.size().y - 18.0);
+            painter.rect_filled(egui::Rect::from_min_size(at, galley.size()).expand2(vec2(8.0, 5.0)), 4.0, self.theme.colors.danger.0);
+            painter.galley(at, galley, Color32::BLACK);
+        }
     }
 
     pub fn perform(&mut self, act: Act) {
