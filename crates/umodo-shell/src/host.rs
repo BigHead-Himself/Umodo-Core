@@ -63,6 +63,11 @@ struct Hosted {
     frames: u64,
     draw_micros: u32,
     latency: Duration,
+    /// Bytes of triangles and texture pixels: in the last drawing, and in all.
+    payload: u64,
+    payload_total: u64,
+    /// How long the shell took to turn the last drawing into egui's triangles.
+    convert_micros: u32,
 }
 
 impl Drop for Hosted {
@@ -89,7 +94,13 @@ pub struct HostStatus {
     pub notes: Vec<String>,
     pub draw_micros: u32,
     pub latency: Duration,
+    /// Bytes received through a process link (none for a thread).
     pub bytes: u64,
+    /// Bytes of triangles and texture pixels in the last drawing, and in all.
+    pub payload: u64,
+    pub payload_total: u64,
+    /// How long the shell took to turn the last drawing into egui's triangles.
+    pub convert_micros: u32,
 }
 
 pub struct Hosts {
@@ -209,8 +220,10 @@ impl Hosts {
             }
         } else {
             if v.drawn.as_ref().is_none_or(|(at, _)| *at != origin) {
+                let started = Instant::now();
                 let meshes = v.meshes.iter().filter_map(|m| to_egui(m, origin, &h.textures)).collect();
                 v.drawn = Some((origin, meshes));
+                h.convert_micros = started.elapsed().as_micros() as u32;
             }
             for (clip, mesh) in v.drawn.iter().flat_map(|(_, m)| m) {
                 painter.with_clip_rect(clip.intersect(req.rect)).add(Shape::mesh(mesh.clone()));
@@ -290,6 +303,9 @@ impl Hosts {
             draw_micros: h.draw_micros,
             latency: h.latency,
             bytes: h.link.as_ref().map(|l| l.bytes.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(0),
+            payload: h.payload,
+            payload_total: h.payload_total,
+            convert_micros: h.convert_micros,
         })
     }
 
@@ -322,6 +338,9 @@ impl Hosted {
             frames: 0,
             draw_micros: 0,
             latency: Duration::ZERO,
+            payload: 0,
+            payload_total: 0,
+            convert_micros: 0,
         };
         let started = match def.host {
             Host::Process => {
@@ -371,6 +390,10 @@ impl Hosted {
             p::FromApp::Frame(out) => {
                 self.frames += 1;
                 self.draw_micros = out.draw_micros;
+                let meshes: usize = out.views.iter().flat_map(|v| v.meshes.iter()).map(|m| m.vertices.len() + m.indices.len()).sum();
+                let pixels: usize = out.textures.iter().map(|t| if let p::TextureChange::Set { rgba, .. } = &t.change { rgba.len() } else { 0 }).sum();
+                self.payload = (meshes + pixels) as u64;
+                self.payload_total += self.payload;
                 if let Some((seq, since)) = self.waiting {
                     if out.seq >= seq {
                         self.latency = since.elapsed();

@@ -27,7 +27,7 @@ Gate 1 = stages A to G on Windows. Then Gate 2 (one global hotkey through the ke
 
 ```
 cargo build --workspace        # also builds umodo-mock-app.exe, which the Tracker test needs
-cargo test --workspace         # 50 tests; pictures land in target/shots/*.png (the daemon's tests flash a menu at 240,200 for a moment)
+cargo test --workspace         # 51 tests; pictures land in target/shots/*.png (the daemon's tests flash a menu at 240,200 for a moment)
 target\debug\umodo.exe         # the real window; --fresh ignores the saved layout; --no-focus opens it without taking the keyboard
 pwsh tools\realwin.ps1 -Out target\shots\real\x -NoFocus -Steps "887,488,move;887,488,down;1122,235,drag;1122,235,up;0,0,shot"
 target\debug\umodo-daemon.exe  # Gate 2: CapsLock & Space or Ctrl+Alt+Space anywhere opens the menu; --hotkey "Win+F2" for others; Q quits
@@ -52,6 +52,17 @@ Rust is at `C:\Users\Anon\.cargo\bin`; in a Bash tool call use `export PATH="/c/
 - So input reaches the picture one shell frame later. Planned improvement (not built): read `ctx.read_response(id)` for each view before drawing, send first, wait up to about 4 ms for the answer of apps that got input, then draw.
 - The shell validates what it receives (texture sizes, index ranges, finite positions): bad data is dropped.
 - Measured in the tests: Notes draws its view in about 0.2 ms; Tracker as a program sent 11 drawings in about 0.9 MB (first one carries the font texture).
+- **Stress measurement** (`tests/stress.rs`, numbers in `target/shots/stress.txt`; mock apps "Stress (thread)" and "Stress (program)" in the launcher, kinds List and Canvas):
+
+  | | On a thread | As a program (pipe) |
+  |---|---|---|
+  | List of 100,000 rows, scrolled: answer | 0.8 ms on average, 1.2 at most | 0.9 ms, 1.7 at most |
+  | List: per picture | about 200 to 300 kB of triangles | 199 kB through the pipe |
+  | Canvas of 1,000 moving boxes: pictures a second | 33 | 35 |
+  | Canvas: per picture | 3.2 MB of triangles | 3.1 MB through the pipe (about 100 MB a second) |
+  | Canvas: the app draws one / the shell takes it over | 4.1 ms / 1.1 ms | 3.6 ms / 1.0 ms |
+
+  So the pipe costs almost nothing next to the drawing itself, and a separate program is as quick as a thread here. The weight is in the triangles: about 3 kB per box with egui's smooth edges, and about 100 bytes per letter. If it ever matters: 16-bit indices where a mesh is small, shared memory instead of the pipe, or sending shapes instead of triangles (this would tie the contract to one toolkit). The canvas reaches 33 to 35 pictures a second, not 60, because the mock app waits 16 ms after each drawing before the next; the pipe is not the limit. (The harness polls, so the answer times can be up to one shell frame late.)
 - Known gaps of the contract: pop-ups cannot leave their view, no IME, no drag and drop between views, no shared GPU textures, key names are egui's, the process link copies bytes through a pipe (shared memory later).
 
 ## Decisions made while building (for the user to review)
@@ -106,7 +117,7 @@ Rust is at `C:\Users\Anon\.cargo\bin`; in a Bash tool call use `export PATH="/c/
    - **Seen, not decided:** in an area with one tab (no tab bar) the corner icons sit over the top corners of the app's content: in window 2 the "N" icon covers Notes' "Count" button. Recommendation: tell each view which corner rectangles are covered (a "safe area", as phones do around the camera), so an app can leave them free; the other choice is a thin strip for the corner icons whenever the tab bar is hidden.
    - **Only a person can try:** Alt+letter keys without a system beep, F1 tooltips, the feel of dragging, the pointer leaving the window during a drag, text input and IME in Notes, a display scaled above 100% (this PC's is at 100%).
 7. **Room for every area**: done. `plan::too_small` compares the plans before and after a change; the shell refuses a change that would make an area smaller than `min_area` (120 points) or an internal area smaller than `min_iare` (60) and says why at the bottom left; menu items that would do it are greyed, and a tab drop that would do it is refused beside the pointer. A border dragged too far stops where there is still room (the step is halved until it fits); a panel handle stops too. Areas that were already that small (a small window) or hidden are let be. Test: `tests/keyboard.rs` (picture 25). **Still to do:** accessibility names for the shell's parts (`Response::widget_info`), then `with_accessibility_check` on in the tests.
-8. The send-first-then-wait improvement of the hand-over; a stress view (100,000-row list, 1,000-box canvas) hosted both ways, to measure the cost of the hand-over.
+8. **Stress view**: done (see "How the hand-over works"). **Still to do:** the send-first-then-wait improvement of the hand-over, so that input reaches the picture in the same shell frame.
 9. **Gate 2 on Windows**: done (see the table). To try by hand: run `target\debug\umodo-daemon.exe`, then in Notepad (or anywhere) press CapsLock & Space or Ctrl+Alt+Space: the menu opens at the pointer and the caret stays in Notepad; S types today's date into Notepad, A shows the window's title in capitals (a doo), D what was read about the window, Esc closes, Q quits. Also try: CapsLock alone still switches capitals; letting go of Alt after Ctrl+Alt+Space does not open Notepad's menu bar. **Known limit:** while a program run as administrator is active, the hook sees no keys and nothing can be typed into it, unless the daemon also runs as administrator (later: "UIAccess", which needs a signed program installed under Program Files). AutoHotkey has the same limit.
 10. **Gate 3** needs the Linux machine (KDE Plasma on Wayland suggested in the analysis note): the hook, the menu window and the active window have to be written again for it (`win.rs` has a Linux twin to come); `hotkey.rs`, `doo.rs` and `draw.rs` carry over.
 

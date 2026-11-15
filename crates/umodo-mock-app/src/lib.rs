@@ -96,6 +96,37 @@ impl Mock {
     }
 }
 
+impl Mock {
+    /// A list of 100,000 rows, of which only those that show are drawn.
+    fn list(&mut self, ui: &mut egui::Ui) {
+        let row_h = ui.text_style_height(&egui::TextStyle::Body);
+        egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, row_h, 100_000, |ui, rows| {
+            for i in rows {
+                ui.horizontal(|ui| {
+                    ui.monospace(format!("{i:>6}"));
+                    ui.label(format!("Row {i}: a line of a long list, drawn only where it shows"));
+                });
+            }
+        });
+    }
+
+    /// A canvas of 1,000 boxes that move all the time, about 60 times a second.
+    fn canvas(&mut self, ui: &mut egui::Ui) {
+        let t = self.started.elapsed().as_secs_f32();
+        let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+        let painter = ui.painter_at(rect);
+        for k in 0..1000 {
+            let f = k as f32;
+            let x = rect.left() + (f * 37.0 + t * (20.0 + f % 13.0)) % rect.width().max(1.0);
+            let y = rect.top() + (f * 53.0 + t * (10.0 + f % 7.0)) % rect.height().max(1.0);
+            let r = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(14.0 + f % 9.0, 10.0 + f % 5.0));
+            let fill = egui::ecolor::Hsva::new(f / 1000.0, 0.6, 0.8, 1.0);
+            painter.rect(r, 2.0, fill, egui::Stroke::new(1.0, egui::Color32::BLACK), egui::StrokeKind::Inside);
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+    }
+}
+
 impl App for Mock {
     fn view(&mut self, ui: &mut egui::Ui, view: &ViewInfo) {
         if view.section {
@@ -108,6 +139,8 @@ impl App for Mock {
             "document" => self.document(ui),
             "outline" => self.outline(ui),
             "timeline" => self.timeline(ui),
+            "list" => self.list(ui),
+            "canvas" => self.canvas(ui),
             other => {
                 ui.label(format!("{}: {other}", self.app));
             }

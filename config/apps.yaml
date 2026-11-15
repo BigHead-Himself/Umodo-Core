@@ -140,6 +140,26 @@ apps:
     iares:
       - { id: timeline, name: Timeline, multiple: true }
 
+  # Two stand-ins that measure the hand-over: a 100,000-row list and a canvas
+  # of 1,000 moving boxes, drawn on a thread and by a separate program.
+  - id: stress
+    name: Stress (thread)
+    hue: 50
+    host: thread
+    iares:
+      - { id: list, name: List, multiple: true }
+      - { id: canvas, name: Canvas, multiple: true }
+
+  - id: stress-program
+    name: Stress (program)
+    hue: 50
+    host: process
+    program: umodo-mock-app
+    args: ["--app", "stress"]
+    iares:
+      - { id: list, name: List, multiple: true }
+      - { id: canvas, name: Canvas, multiple: true }
+
   - id: settings
     name: Settings
     hue: 0
