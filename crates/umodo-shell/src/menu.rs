@@ -178,6 +178,9 @@ pub fn show(ctx: &egui::Context, menu: &mut Menu) -> MenuResult {
                     ui.add_space(3.0);
                 }
                 let (rect, resp) = ui.allocate_exact_size(vec2(width, 21.0), if item.choosable() { Sense::click() } else { Sense::hover() });
+                if !item.heading {
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, item.choosable(), &item.label));
+                }
                 if item.heading {
                     ui.painter().text(pos2(rect.left() + 6.0, rect.center().y), Align2::LEFT_CENTER, &item.label, font.clone(), weak);
                     continue;

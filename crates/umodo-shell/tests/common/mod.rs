@@ -13,13 +13,13 @@ pub fn shell() -> Shell {
 }
 
 pub fn harness<'a>(shell: Shell) -> Harness<'a, Shell> {
-    Harness::builder().with_size(SIZE).with_accessibility_check(false).wgpu().build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell)
+    Harness::builder().with_size(SIZE).with_accessibility_check(true).wgpu().build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell)
 }
 
 /// A harness that draws the first window only. With several windows the
 /// others would be drawn as boxes floating over the first, in the way.
 pub fn harness_first_window<'a>(shell: Shell) -> Harness<'a, Shell> {
-    Harness::builder().with_size(SIZE).with_accessibility_check(false).wgpu().build_ui_state(
+    Harness::builder().with_size(SIZE).with_accessibility_check(true).wgpu().build_ui_state(
         |ui, shell: &mut Shell| {
             let first = shell.session.ws.windows[0].id;
             shell.show_window(ui, first);

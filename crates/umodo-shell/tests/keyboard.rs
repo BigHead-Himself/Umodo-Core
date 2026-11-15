@@ -113,6 +113,12 @@ fn menus_are_worked_with_the_left_hand() {
         assert!(left_hand.contains(key.name()), "\"{}\" got {}, which is not a left-hand key", item.label, key.name());
     }
     h.step();
+    // The items of an open menu have names too.
+    h.check_accessibility();
+    {
+        use egui_kittest::kittest::Queryable;
+        assert!(h.query_by_label("Tab Bar...").is_some(), "a menu item is found by its name");
+    }
     shot(&mut h, "19-area-menu-opened-by-key");
     let key = key_of(&h, "Vertical Split");
     press(&mut h, key);

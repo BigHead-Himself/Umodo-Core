@@ -557,9 +557,17 @@ impl Cx<'_> {
         self.ui.interact(er(rect), Id::unique((self.window.0, id)), sense)
     }
 
-    /// A tooltip that shows while F1 is held.
+    /// A tooltip that shows while F1 is held. The text also names the part
+    /// (a button) for screen readers and for tests that find parts by name.
     fn help(&self, resp: Response, text: &str) -> Response {
+        self.name(&resp, egui::Role::Button, text);
         if self.f1 { resp.on_hover_text(text) } else { resp }
+    }
+
+    /// Gives a part of the shell a role and a name, for screen readers and
+    /// for tests that find parts by name.
+    fn name(&self, resp: &Response, role: egui::Role, label: &str) {
+        resp.widget_info(|| egui::WidgetInfo::labeled(role, true, label));
     }
 
     /// The wheel movement of this frame as it arrived, before egui smooths it:
@@ -900,6 +908,7 @@ impl Cx<'_> {
             }
         };
         let resp = self.hit(t.rect, ("tab", t.tab.0), Sense::click_and_drag());
+        self.name(&resp, egui::Role::Tab, &title);
         let body = er(t.rect).shrink2(vec2(1.0, 2.0));
         let mut color = th.tab(hue, active);
         if resp.hovered() && !active {
@@ -985,6 +994,7 @@ impl Cx<'_> {
             self.ui.painter().line_segment([c - w, c + w], Stroke::new(2.0, strip_color));
         }
         let resp = self.help(resp, "Drag to show more or fewer rows of panel tabs");
+        self.name(&resp, egui::Role::Splitter, "Divider of the panel tabs");
         if resp.drag_started() {
             self.out.push(Act::Checkpoint);
         }
@@ -1024,6 +1034,7 @@ impl Cx<'_> {
                     let Some(tab) = model.stack.get(t.tab) else { continue };
                     let active = model.stack.active_id() == Some(t.tab);
                     let resp = self.hit(t.rect, ("ptab", t.tab.0), Sense::click_and_drag());
+                    self.name(&resp, egui::Role::Tab, &tab.title);
                     let lifted = self.gest.tab_drag.as_ref().is_some_and(|d| d.tabs.contains(&t.tab));
                     if active || resp.hovered() {
                         self.ui.painter().rect_filled(er(t.rect).shrink(1.5), 3.0, accent.gamma_multiply(if active { 0.30 } else { 0.15 }));
@@ -1052,6 +1063,7 @@ impl Cx<'_> {
                 for s in &p.sections {
                     let Some(sec) = tab.sections.iter().find(|x| x.id == s.section) else { continue };
                     let resp = self.hit(s.header, ("section", s.section.0), Sense::click_and_drag());
+                    self.name(&resp, egui::Role::Button, &sec.title);
                     self.fill(s.header, th.colors.section.0.gamma_multiply(if resp.hovered() || resp.dragged() { 1.6 } else { 1.0 }));
                     if s.collapsed && !side {
                         self.text_rotated(s.header, &sec.title, th.colors.text.0);
@@ -1146,6 +1158,7 @@ impl Cx<'_> {
         let hit = if vertical { URect::new(s.rect.x - grow, s.rect.y, s.rect.w + 2.0 * grow, s.rect.h) } else { URect::new(s.rect.x, s.rect.y - grow, s.rect.w, s.rect.h + 2.0 * grow) };
         let cursor = if vertical { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical };
         let resp = self.hit(hit, ("split", s.owner, &s.path, s.index), Sense::click_and_drag()).on_hover_cursor(cursor);
+        self.name(&resp, egui::Role::Splitter, if internal { "Border between internal areas" } else { "Border between areas" });
         if internal {
             self.fill(s.rect, self.th.colors.igap.0);
         }
