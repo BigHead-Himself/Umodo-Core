@@ -361,13 +361,15 @@ fn plan_chrome(rect: Rect, leaf: Leaf, bar: Option<(&TabBar, Vec<TabId>)>, panel
     let corners = panels.map(|(set, _)| set.corners).unwrap_or_default();
     let mut lead = lead;
     let mut trail = trail;
-    let mut place = |edge: Edge, inner: &mut Rect, lead: &mut f32, trail: &mut f32| {
+    let mut place = |edge: Edge, inner: &mut Rect, lead: &mut f32, trail: &mut f32, under_bar: bool| {
         let Some((set, owner)) = panels else { return };
         let Some(p) = set.get(edge) else { return };
         let extent = if edge.is_side() { inner.w } else { inner.h };
         let open = p.is_open();
         let size = if open { p.clamped_size().min(extent * 0.8) } else { 0.0 };
         let r = inner.strip(edge, size);
+        // A top panel that reaches the top of its area leaves the icons' places free.
+        let inset = if edge == Edge::Top && !under_bar && (inner.y - rect.y).abs() < 0.5 { (*lead, *trail) } else { (0.0, 0.0) };
         if open && p.mode == PanelMode::Pushy {
             inner.cut(edge, size);
             // A pushy side panel that reaches the corners pushes the top bar's
@@ -380,31 +382,37 @@ fn plan_chrome(rect: Rect, leaf: Leaf, bar: Option<(&TabBar, Vec<TabId>)>, panel
                 }
             }
         }
-        out.push(plan_panel(p, owner, r, open, m));
+        out.push(plan_panel(p, owner, r, open, inset, m));
     };
-    let mut place_bar = |inner: &mut Rect, lead: f32, trail: f32| {
+    // Returns whether a bar now lies along the top edge.
+    let mut place_bar = |inner: &mut Rect, lead: f32, trail: f32| -> bool {
+        let mut top_bar = false;
         if let Some((b, tabs)) = hbar.take() {
+            // The corner icons are at the top; a bottom bar only keeps clear of the corner caps.
+            let (lead, trail) = if b.edge == Edge::Top { (lead.max(m.corner), trail.max(m.corner)) } else { (m.corner, m.corner) };
             let avail = inner.w - lead - trail - 2.0 * (m.icon + m.pad);
             let rows = bar_rows(b, tabs.len(), avail, m);
             let row = inner.cut(b.edge, rows.visible as f32 * m.tab_h);
-            bar_plan = Some(plan_hbar(leaf, b, &tabs, row, lead, &rows, m));
+            top_bar = b.edge == Edge::Top;
+            bar_plan = Some(plan_hbar(leaf, b, &tabs, row, lead, trail, &rows, m));
         }
+        top_bar
     };
 
     match corners {
         CornerOwner::Sides => {
-            place(Edge::Left, &mut inner, &mut lead, &mut trail);
-            place(Edge::Right, &mut inner, &mut lead, &mut trail);
-            place_bar(&mut inner, lead, trail);
-            place(Edge::Top, &mut inner, &mut lead, &mut trail);
-            place(Edge::Bottom, &mut inner, &mut lead, &mut trail);
+            place(Edge::Left, &mut inner, &mut lead, &mut trail, false);
+            place(Edge::Right, &mut inner, &mut lead, &mut trail, false);
+            let top_bar = place_bar(&mut inner, lead, trail);
+            place(Edge::Top, &mut inner, &mut lead, &mut trail, top_bar);
+            place(Edge::Bottom, &mut inner, &mut lead, &mut trail, top_bar);
         }
         CornerOwner::Ends => {
-            place_bar(&mut inner, lead, trail);
-            place(Edge::Top, &mut inner, &mut lead, &mut trail);
-            place(Edge::Bottom, &mut inner, &mut lead, &mut trail);
-            place(Edge::Left, &mut inner, &mut lead, &mut trail);
-            place(Edge::Right, &mut inner, &mut lead, &mut trail);
+            let top_bar = place_bar(&mut inner, lead, trail);
+            place(Edge::Top, &mut inner, &mut lead, &mut trail, top_bar);
+            place(Edge::Bottom, &mut inner, &mut lead, &mut trail, top_bar);
+            place(Edge::Left, &mut inner, &mut lead, &mut trail, top_bar);
+            place(Edge::Right, &mut inner, &mut lead, &mut trail, top_bar);
         }
     }
     Chrome { bar: bar_plan, panels: out, inner }
@@ -435,7 +443,7 @@ fn bar_rows(bar: &TabBar, n: usize, avail: f32, m: &Metrics) -> Rows {
     Rows { tab_w, per_row, total, visible: total.min(max_rows) }
 }
 
-fn plan_hbar(leaf: Leaf, bar: &TabBar, tabs: &[TabId], row: Rect, lead: f32, rows: &Rows, m: &Metrics) -> BarPlan {
+fn plan_hbar(leaf: Leaf, bar: &TabBar, tabs: &[TabId], row: Rect, lead: f32, trail: f32, rows: &Rows, m: &Metrics) -> BarPlan {
     let scroll = (bar.scroll as usize).min(rows.total - rows.visible);
     let x0 = row.x + lead;
     let mut out = Vec::new();
@@ -450,7 +458,7 @@ fn plan_hbar(leaf: Leaf, bar: &TabBar, tabs: &[TabId], row: Rect, lead: f32, row
         out.push(TabRect { tab: *tab, rect });
     }
     let button = |x: f32, y: f32| Rect::new(x, y + (m.tab_h - m.icon) / 2.0, m.icon, m.icon);
-    let mover = button(row.right() - m.icon - m.pad, row.bottom() - m.tab_h);
+    let mover = button(row.right() - trail - m.icon - m.pad, row.bottom() - m.tab_h);
     let plus = button((end.0 + m.pad).min(mover.x - m.icon - m.pad), end.1);
     BarPlan { leaf, edge: bar.edge, rect: row, tabs: out, plus, mover, total_rows: rows.total, visible_rows: rows.visible, scroll }
 }
@@ -485,7 +493,7 @@ fn plan_vbar(leaf: Leaf, bar: &TabBar, tabs: &[TabId], col: Rect, m: &Metrics) -
     }
 }
 
-fn plan_panel(p: &Panel, owner: PanelOwner, rect: Rect, open: bool, m: &Metrics) -> PanelPlan {
+fn plan_panel(p: &Panel, owner: PanelOwner, rect: Rect, open: bool, inset: (f32, f32), m: &Metrics) -> PanelPlan {
     let edge = p.edge;
     let side = edge.is_side();
     let hw = m.handle_w;
@@ -522,6 +530,9 @@ fn plan_panel(p: &Panel, owner: PanelOwner, rect: Rect, open: bool, m: &Metrics)
     if side {
         // The blank row that leaves room for the corner icons.
         body.cut(Edge::Top, m.tab_h.min(body.h));
+    } else {
+        body.cut(Edge::Left, inset.0.min(body.w * 0.4));
+        body.cut(Edge::Right, inset.1.min(body.w * 0.4));
     }
     let many = p.stack.len() > 1;
     let in_strip = |strip: Strip| p.stack.tabs.iter().filter(|t| t.strip == strip).map(|t| t.id).collect::<Vec<_>>();

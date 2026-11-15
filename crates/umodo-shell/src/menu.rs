@@ -62,7 +62,7 @@ pub enum MenuResult {
 /// Shows the menu and reports what happened to it this frame.
 pub fn show(ctx: &egui::Context, menu: &mut Menu) -> MenuResult {
     let mut picked = None;
-    let area = egui::Area::new(egui::Id::new("umodo-menu")).order(egui::Order::Foreground).fixed_pos(menu.pos).constrain(true).show(ctx, |ui| {
+    let area = egui::Area::new(egui::Id::unique("umodo-menu")).order(egui::Order::Foreground).fixed_pos(menu.pos).constrain(true).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.set_min_width(170.0);
             for (i, item) in menu.items.iter().enumerate() {

@@ -1,0 +1,921 @@
+//! The shell: draws a window from its plan and turns gestures into commands.
+//!
+//! Nothing here decides where things are (that is `umodo_layout::plan`) or
+//! what a change means (that is `umodo_layout::ops`). The shell paints the
+//! rectangles it is given and reports what the user did.
+
+use crate::keys::Binding;
+use crate::menu::{self, Menu, MenuItem, MenuResult};
+use crate::theme::Theme;
+use egui::{Align2, Color32, CursorIcon, Id, Pos2, Response, Sense, Shape, Stroke, StrokeKind, pos2, vec2};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use umodo_layout::plan::{AreaPlan, BarPlan, FramePlan, IarePlan, PanelPlan, SplitterPlan, TabRect, WindowPlan, plan_window};
+use umodo_layout::{AppCatalog, Axis, Command, Corner, CornerOwner, Dir, Edge, Leaf, PanelMode, PanelOwner, Rect as URect, Session, TabId, TabTarget, Visibility, WindowId, Workspace};
+
+/// Something the user asked for.
+#[derive(Clone, Debug)]
+pub enum Act {
+    Cmd(Command),
+    /// A step of a drag; the undo step was taken when the drag began.
+    Quiet(Command),
+    Checkpoint,
+    /// An action by name, as in `keys.yaml`.
+    Named(String),
+    OpenMenu(Menu),
+}
+
+pub struct Shell {
+    pub session: Session,
+    pub theme: Theme,
+    pub keys: Vec<Binding>,
+    pub save_path: Option<PathBuf>,
+    pub last_error: Option<String>,
+    menu: Option<Menu>,
+    /// Zone of the corner drag in progress, kept for hysteresis.
+    zone: Option<Edge>,
+    /// Whether the corner drag in progress acts on the internal level.
+    drag_internal: bool,
+    rects: HashMap<WindowId, URect>,
+    saved: Option<Workspace>,
+}
+
+fn er(r: URect) -> egui::Rect {
+    egui::Rect::from_min_size(pos2(r.x, r.y), vec2(r.w, r.h))
+}
+
+fn ur(r: egui::Rect) -> URect {
+    URect::new(r.min.x, r.min.y, r.width(), r.height())
+}
+
+impl Shell {
+    pub fn new(session: Session) -> Self {
+        Shell {
+            session,
+            theme: Theme::builtin(),
+            keys: crate::keys::builtin(),
+            save_path: None,
+            last_error: None,
+            menu: None,
+            zone: None,
+            drag_internal: false,
+            rects: HashMap::new(),
+            saved: None,
+        }
+    }
+
+    /// Draws every window. `ui` is the first window; the others are opened as
+    /// extra operating-system windows.
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        let ids: Vec<WindowId> = self.session.ws.windows.iter().map(|w| w.id).collect();
+        let Some(first) = ids.first() else { return };
+        self.window_ui(ui, *first);
+        let ctx = ui.ctx().clone();
+        for (n, id) in ids.iter().enumerate().skip(1) {
+            let mut close = false;
+            let builder = egui::ViewportBuilder::default().with_title(format!("Umodo {}", n + 1)).with_inner_size([1000.0, 680.0]);
+            ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(("umodo-window", id.0)), builder, |ui, _class| {
+                self.window_ui(ui, *id);
+                close = ui.ctx().input(|i| i.viewport().close_requested());
+            });
+            if close {
+                self.perform(Act::Cmd(Command::WindowClose { window: *id }));
+            }
+        }
+    }
+
+    fn window_ui(&mut self, ui: &mut egui::Ui, window: WindowId) {
+        let mut fired = Vec::new();
+        ui.ctx().input_mut(|i| {
+            for b in &self.keys {
+                if i.consume_shortcut(&b.shortcut) {
+                    fired.push(b.action.clone());
+                }
+            }
+        });
+        for action in fired {
+            self.named(&action);
+        }
+        let Some(win) = self.session.ws.window(window).cloned() else { return };
+        let rect = ur(ui.max_rect());
+        self.rects.insert(window, rect);
+        let plan = plan_window(&self.session.ws, &win, rect, &self.theme.metrics);
+        let (ctrl, f1) = ui.ctx().input(|i| (i.modifiers.command, i.key_down(egui::Key::F1)));
+        let mut cx = Cx {
+            ui: &mut *ui,
+            ws: &self.session.ws,
+            cat: &self.session.catalog,
+            th: &self.theme,
+            plan: &plan,
+            out: Vec::new(),
+            ctrl,
+            f1,
+            zone: &mut self.zone,
+            drag_internal: &mut self.drag_internal,
+            window,
+        };
+        cx.draw();
+        let mut out = std::mem::take(&mut cx.out);
+        if let Some(m) = &mut self.menu {
+            if m.window == window {
+                match menu::show(ui.ctx(), m) {
+                    MenuResult::Picked(act) => {
+                        self.menu = None;
+                        out.push(act);
+                    }
+                    MenuResult::Closed => self.menu = None,
+                    MenuResult::Open => {}
+                }
+            }
+        }
+        for act in out {
+            self.perform(act);
+        }
+    }
+
+    pub fn perform(&mut self, act: Act) {
+        match act {
+            Act::Cmd(c) => match self.session.run(c) {
+                Ok(()) => self.last_error = None,
+                Err(e) => self.last_error = Some(e.to_string()),
+            },
+            Act::Quiet(c) => {
+                let _ = self.session.run_quiet(c);
+            }
+            Act::Checkpoint => self.session.checkpoint(),
+            Act::Named(name) => self.named(&name),
+            Act::OpenMenu(m) => self.menu = Some(m),
+        }
+    }
+
+    /// Runs an action by name. Actions act on the focused area.
+    pub fn named(&mut self, action: &str) {
+        let ws = &self.session.ws;
+        let Some(focus) = ws.focus else { return };
+        let area = focus.area;
+        let frame = ws.active_frame(area);
+        let atab = ws.areas.get(&area).and_then(|a| a.stack.active_id());
+        let itab = focus.iare.and_then(|i| ws.iares.get(&i)).and_then(|i| i.stack.active_id());
+        let step_tab = |ids: Vec<TabId>, active: Option<TabId>, by: isize| -> Option<Command> {
+            let at = ids.iter().position(|t| Some(*t) == active)? as isize;
+            let n = ids.len() as isize;
+            Some(Command::TabActivate { tab: ids[((at + by).rem_euclid(n)) as usize] })
+        };
+        let atabs = || ws.areas.get(&area).map(|a| a.stack.tabs.iter().map(|t| t.id).collect::<Vec<_>>()).unwrap_or_default();
+        let split = |leaf: Leaf, axis: Axis| Some(Command::TileSplit { leaf, axis, frac: 0.5, new_first: false });
+        let panel = |edge: Edge| frame.map(|f| Command::PanelToggle { owner: PanelOwner::Frame(f), edge });
+        let cmd = match action {
+            "fullscreen.app" => Some(Command::FullscreenToggle { internal: false }),
+            "fullscreen.internal" => Some(Command::FullscreenToggle { internal: true }),
+            "tab.new" => Some(Command::ATabNew { area }),
+            "itab.new" => focus.iare.map(|iare| Command::ITabNew { iare }),
+            "tab.close" => atab.map(|tab| Command::TabClose { tab }),
+            "itab.close" => itab.map(|tab| Command::TabClose { tab }),
+            "tab.next" => step_tab(atabs(), atab, 1),
+            "tab.previous" => step_tab(atabs(), atab, -1),
+            "itab.next" => focus.iare.and_then(|i| ws.iares.get(&i)).and_then(|i| step_tab(i.stack.tabs.iter().map(|t| t.id).collect(), itab, 1)),
+            "split.vertical" => split(Leaf::Area(area), Axis::Vertical),
+            "split.horizontal" => split(Leaf::Area(area), Axis::Horizontal),
+            "isplit.vertical" => focus.iare.and_then(|i| split(Leaf::Iare(i), Axis::Vertical)),
+            "isplit.horizontal" => focus.iare.and_then(|i| split(Leaf::Iare(i), Axis::Horizontal)),
+            "panel.left" => panel(Edge::Left),
+            "panel.right" => panel(Edge::Right),
+            "panel.top" => panel(Edge::Top),
+            "panel.bottom" => panel(Edge::Bottom),
+            "window.new" => Some(Command::WindowNew),
+            "focus.left" | "focus.right" | "focus.up" | "focus.down" => {
+                let dir = match action {
+                    "focus.left" => Dir::Left,
+                    "focus.right" => Dir::Right,
+                    "focus.up" => Dir::Up,
+                    _ => Dir::Down,
+                };
+                self.focus_towards(dir)
+            }
+            "layout.undo" => {
+                self.session.undo();
+                None
+            }
+            "layout.redo" => {
+                self.session.redo();
+                None
+            }
+            "layout.reset" => {
+                self.session.reset();
+                None
+            }
+            _ => {
+                self.last_error = Some(format!("unknown action \"{action}\""));
+                None
+            }
+        };
+        if let Some(cmd) = cmd {
+            self.perform(Act::Cmd(cmd));
+        }
+    }
+
+    /// Focus goes to the next internal area, and crosses into the
+    /// neighbouring app area at the edge of an app.
+    fn focus_towards(&self, dir: Dir) -> Option<Command> {
+        let ws = &self.session.ws;
+        let focus = ws.focus?;
+        let win = ws.window(focus.window)?;
+        let plan = plan_window(ws, win, *self.rects.get(&focus.window)?, &self.theme.metrics);
+        if let Some(Leaf::Iare(next)) = focus.iare.and_then(|i| plan.neighbour(Leaf::Iare(i), dir)) {
+            return Some(Command::FocusSet { area: focus.area, iare: Some(next) });
+        }
+        match plan.neighbour(Leaf::Area(focus.area), dir)? {
+            Leaf::Area(next) => Some(Command::FocusSet { area: next, iare: None }),
+            Leaf::Iare(_) => None,
+        }
+    }
+
+    /// Writes the workspace to its file if it changed.
+    pub fn save(&mut self) {
+        let Some(path) = &self.save_path else { return };
+        if self.saved.as_ref() == Some(&self.session.ws) {
+            return;
+        }
+        if let Ok(yaml) = self.session.ws.to_yaml() {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if std::fs::write(path, yaml).is_ok() {
+                self.saved = Some(self.session.ws.clone());
+            }
+        }
+    }
+}
+
+/// What the drawing code needs while it walks one window.
+pub(crate) struct Cx<'a> {
+    pub(crate) ui: &'a mut egui::Ui,
+    pub(crate) ws: &'a Workspace,
+    pub(crate) cat: &'a AppCatalog,
+    pub(crate) th: &'a Theme,
+    pub(crate) plan: &'a WindowPlan,
+    pub(crate) out: Vec<Act>,
+    pub(crate) ctrl: bool,
+    pub(crate) f1: bool,
+    pub(crate) zone: &'a mut Option<Edge>,
+    pub(crate) drag_internal: &'a mut bool,
+    pub(crate) window: WindowId,
+}
+
+impl Cx<'_> {
+    // ----- small helpers -------------------------------------------------------
+
+    fn fill(&self, rect: URect, color: Color32) {
+        self.ui.painter().rect_filled(er(rect), 0.0, color);
+    }
+
+    fn text(&self, rect: URect, text: &str, color: Color32, align: Align2) {
+        let r = er(rect);
+        let painter = self.ui.painter().with_clip_rect(r);
+        painter.text(align.pos_in_rect(&r.shrink2(vec2(6.0, 0.0))), align, text, self.th.font(), color);
+    }
+
+    /// Text turned a quarter, centred in `rect`: the way vertical panel tabs are written.
+    fn text_rotated(&self, rect: URect, text: &str, color: Color32) {
+        let r = er(rect);
+        let painter = self.ui.painter().with_clip_rect(r);
+        let galley = painter.layout_no_wrap(text.to_string(), self.th.font(), color);
+        let (w, h) = (galley.size().x, galley.size().y);
+        // The text is turned around its top left corner, so that corner is
+        // placed where the turned text ends up centred.
+        let (pos, angle) = match self.th.vertical_text {
+            crate::theme::VerticalText::Down => (pos2(r.center().x + h / 2.0, r.center().y - w / 2.0), std::f32::consts::FRAC_PI_2),
+            crate::theme::VerticalText::Up => (pos2(r.center().x - h / 2.0, r.center().y + w / 2.0), -std::f32::consts::FRAC_PI_2),
+        };
+        painter.add(egui::epaint::TextShape::new(pos, galley, color).with_angle(angle));
+    }
+
+    /// The small triangle at the left of a section header: pointing right
+    /// when the section is collapsed, down when it is open.
+    fn fold_mark(&self, header: URect, collapsed: bool, color: Color32) {
+        let c = pos2(header.x + 10.0, header.y + header.h / 2.0);
+        let r = 3.5;
+        let tri = if collapsed { vec![c + vec2(-r * 0.6, -r), c + vec2(r * 0.8, 0.0), c + vec2(-r * 0.6, r)] } else { vec![c + vec2(-r, -r * 0.6), c + vec2(r, -r * 0.6), c + vec2(0.0, r * 0.8)] };
+        self.ui.painter().add(Shape::convex_polygon(tri, color, Stroke::NONE));
+    }
+
+    fn hit(&self, rect: URect, id: impl std::hash::Hash + std::fmt::Debug, sense: Sense) -> Response {
+        self.ui.interact(er(rect), Id::unique((self.window.0, id)), sense)
+    }
+
+    /// A tooltip that shows while F1 is held.
+    fn help(&self, resp: Response, text: &str) -> Response {
+        if self.f1 { resp.on_hover_text(text) } else { resp }
+    }
+
+    /// The wheel movement of this frame as it arrived, before egui smooths it:
+    /// positive when the wheel is turned away from the user.
+    fn wheel(&self) -> f32 {
+        self.ui.ctx().input(|i| {
+            i.events
+                .iter()
+                .map(|e| match e {
+                    egui::Event::MouseWheel { delta, .. } => delta.y,
+                    _ => 0.0,
+                })
+                .sum()
+        })
+    }
+
+    fn pointer(&self) -> Option<Pos2> {
+        self.ui.ctx().input(|i| i.pointer.latest_pos())
+    }
+
+    fn cmd(&mut self, c: Command) {
+        self.out.push(Act::Cmd(c));
+    }
+
+    fn open_menu(&mut self, items: Vec<MenuItem>) {
+        if let Some(pos) = self.pointer() {
+            self.out.push(Act::OpenMenu(Menu { window: self.window, pos, items, fresh: true }));
+        }
+    }
+
+    // ----- the window -------------------------------------------------------------
+
+    fn draw(&mut self) {
+        let plan = self.plan;
+        self.fill(plan.rect, self.th.colors.window.0);
+        for a in &plan.areas {
+            self.area(a);
+        }
+        for s in &plan.splitters {
+            self.splitter(s, false);
+        }
+        // Corner caps come last so that they win over whatever lies under them.
+        for a in &plan.areas {
+            self.corners(Leaf::Area(a.area), a.rect, a);
+            for i in a.frame.iter().flat_map(|f| &f.iares) {
+                self.corners(Leaf::Iare(i.iare), i.rect, a);
+            }
+        }
+        if let Some(f) = self.ws.focus.filter(|f| f.window == self.window) {
+            let stroke = |c: Color32| Stroke::new(1.5, c);
+            if let Some(r) = plan.leaf_rect(Leaf::Area(f.area)) {
+                self.ui.painter().rect_stroke(er(r), 0.0, stroke(self.th.colors.mint.0), StrokeKind::Inside);
+            }
+            if let Some(r) = f.iare.and_then(|i| plan.leaf_rect(Leaf::Iare(i))) {
+                self.ui.painter().rect_stroke(er(r).shrink(2.0), 0.0, stroke(self.th.colors.purple.0), StrokeKind::Inside);
+            }
+        }
+    }
+
+    fn area(&mut self, a: &AreaPlan) {
+        self.fill(a.rect, self.th.colors.area.0);
+        if self.hit(a.rect, ("area", a.area.0), Sense::click()).clicked() {
+            self.cmd(Command::FocusSet { area: a.area, iare: None });
+        }
+        match (&a.frame, a.launcher) {
+            (Some(f), _) => self.frame(a, f),
+            (None, Some(tab)) => self.launcher(a, tab),
+            _ => {}
+        }
+        if let Some(b) = &a.bar {
+            self.bar(b);
+        }
+        for p in &a.panels {
+            self.panel(p);
+        }
+        // App icons: the switcher at top left, the eye at top right.
+        let initial = self.ws.active_frame(a.area).and_then(|f| self.ws.app_of_frame(f)).and_then(|app| self.cat.app(app)).and_then(|d| d.name.chars().next());
+        let resp = self.icon(a.aswi, ("aswi", a.area.0), false, |cx, r, c| {
+            cx.ui.painter().rect_stroke(er(r).shrink(1.0), 4.0, Stroke::new(1.5, c), StrokeKind::Inside);
+            cx.ui.painter().text(er(r).center(), Align2::CENTER_CENTER, initial.unwrap_or('+'), cx.th.font(), c);
+        });
+        if self.help(resp, "App switcher: the tabs open here, then every app").clicked() {
+            self.aswi_menu(a);
+        }
+        let resp = self.icon(a.aeye, ("aeye", a.area.0), false, Self::eye);
+        if self.help(resp, "Show or hide the app tab bar").clicked() {
+            let show = if a.bar.is_some() { Visibility::Hidden } else { Visibility::Shown };
+            self.cmd(Command::TabBarSet { leaf: Leaf::Area(a.area), edge: None, show: Some(show), max_rows: None, scroll: None });
+        }
+    }
+
+    fn frame(&mut self, a: &AreaPlan, f: &FramePlan) {
+        for i in &f.iares {
+            self.iare(a, i);
+        }
+        for s in &f.splitters {
+            self.splitter(s, true);
+        }
+    }
+
+    fn iare(&mut self, a: &AreaPlan, i: &IarePlan) {
+        let Some(tab) = self.ws.iares.get(&i.iare).and_then(|ia| ia.stack.get(i.tab)) else { return };
+        let def = self.ws.iares.get(&i.iare).and_then(|ia| self.ws.app_of_frame(ia.frame)).and_then(|app| self.cat.app(app));
+        self.fill(i.rect, self.th.colors.content.0);
+        if self.hit(i.rect, ("iare", i.iare.0), Sense::click()).clicked() {
+            self.cmd(Command::FocusSet { area: a.area, iare: Some(i.iare) });
+        }
+        match &tab.kind {
+            // The picker: the kinds of internal area this app offers.
+            None => {
+                let kinds: Vec<(String, String)> = def.map(|d| d.iares.iter().map(|k| (k.id.clone(), k.name.clone())).collect()).unwrap_or_default();
+                let picked = self.list(i.content, ("picker", i.iare.0), "Choose what to show here", &kinds);
+                if let Some(kind) = picked {
+                    self.cmd(Command::ViewOpen { kind, iare: i.iare, tab: Some(i.tab) });
+                }
+            }
+            // A placeholder for the app's own drawing.
+            Some(kind) => {
+                let hue = def.map(|d| d.hue).unwrap_or(0.0);
+                self.fill(i.content, self.th.placeholder(hue));
+                let app = def.map(|d| d.name.as_str()).unwrap_or("?");
+                let view = def.and_then(|d| d.iare(kind)).map(|k| k.name.as_str()).unwrap_or(kind);
+                self.text(i.content, &format!("{app}  ·  {view}"), self.th.colors.dim.0, Align2::CENTER_CENTER);
+            }
+        }
+        if let Some(b) = &i.bar {
+            self.bar(b);
+        }
+        for p in &i.panels {
+            self.panel(p);
+        }
+        if let Some(r) = i.iswi {
+            let resp = self.icon(r, ("iswi", i.iare.0), true, |cx, r, c| {
+                let q = er(r).shrink(3.0);
+                for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                    let cell = egui::Rect::from_min_size(q.min + vec2(dx, dy) * (q.width() / 2.0 + 0.5), vec2(q.width() / 2.0 - 1.0, q.height() / 2.0 - 1.0));
+                    cx.ui.painter().rect_filled(cell, 1.0, c);
+                }
+            });
+            if self.help(resp, "Internal switcher: the tabs open here, then what this app can show").clicked() {
+                self.iswi_menu(i);
+            }
+        }
+        let resp = self.icon(i.ieye, ("ieye", i.iare.0), true, Self::eye);
+        if self.help(resp, "Show or hide the internal tab bar").clicked() {
+            let show = if i.bar.is_some() { Visibility::Hidden } else { Visibility::Shown };
+            self.cmd(Command::TabBarSet { leaf: Leaf::Iare(i.iare), edge: None, show: Some(show), max_rows: None, scroll: None });
+        }
+    }
+
+    fn launcher(&mut self, a: &AreaPlan, tab: TabId) {
+        let apps: Vec<(String, String)> = self.cat.apps.iter().map(|d| (d.id.clone(), d.name.clone())).collect();
+        if let Some(app) = self.list(a.body, ("launcher", a.area.0), "Launcher", &apps) {
+            self.cmd(Command::AppOpen { app, area: a.area, tab: Some(tab) });
+        }
+    }
+
+    /// A titled column of buttons, centred in `rect`. Returns the id of the one clicked.
+    fn list(&mut self, rect: URect, id: impl std::hash::Hash + std::fmt::Debug, title: &str, items: &[(String, String)]) -> Option<String> {
+        let mut picked = None;
+        let dim = self.th.colors.dim.0;
+        let builder = egui::UiBuilder::new().id_salt((self.window.0, id)).max_rect(er(rect).shrink(8.0));
+        self.ui.scope_builder(builder, |ui| {
+            ui.set_clip_rect(er(rect));
+            ui.vertical_centered(|ui| {
+                ui.add_space(((rect.h - 60.0 - items.len() as f32 * 24.0) / 2.0).clamp(0.0, 200.0));
+                ui.label(egui::RichText::new(title).color(dim));
+                ui.add_space(6.0);
+                for (id, name) in items {
+                    if ui.add_sized([150.0_f32.min(rect.w - 20.0), 20.0], egui::Button::new(name)).clicked() {
+                        picked = Some(id.clone());
+                    }
+                }
+            });
+        });
+        picked
+    }
+
+    // ----- icons -----------------------------------------------------------------
+
+    /// An icon that is faint at rest and bright when the pointer is on it.
+    fn icon(&mut self, rect: URect, id: impl std::hash::Hash + std::fmt::Debug, internal: bool, paint: impl Fn(&Self, URect, Color32)) -> Response {
+        let resp = self.hit(rect, id, Sense::click());
+        let color = if resp.hovered() { self.th.accent(internal) } else { self.th.colors.faint.0 };
+        paint(self, rect, color);
+        resp
+    }
+
+    fn eye(&self, r: URect, c: Color32) {
+        let center = er(r).center();
+        self.ui.painter().circle_stroke(center, r.w / 2.0 - 1.5, Stroke::new(1.5, c));
+        self.ui.painter().circle_filled(center, 2.5, c);
+    }
+
+    // ----- tab bars ------------------------------------------------------------------
+
+    fn bar(&mut self, b: &BarPlan) {
+        let internal = b.leaf.is_internal();
+        let th = self.th;
+        self.fill(b.rect, if internal { th.colors.ibar.0 } else { th.colors.bar.0 });
+        let bg = self.hit(b.rect, ("bar", b.leaf), Sense::click());
+        if bg.secondary_clicked() {
+            let rows = (1..=4u8).map(|n| MenuItem::new(format!("{n} row{}", if n == 1 { "" } else { "s" }), Act::Cmd(Command::TabBarSet { leaf: b.leaf, edge: None, show: None, max_rows: Some(n), scroll: None })));
+            self.open_menu(std::iter::once(MenuItem::heading("Define Max Rows")).chain(rows).collect());
+        }
+        // The wheel moves a crowded bar one row at a time.
+        if bg.contains_pointer() && b.total_rows > b.visible_rows {
+            let dy = self.wheel();
+            if dy != 0.0 {
+                let next = if dy < 0.0 { b.scroll + 1 } else { b.scroll.saturating_sub(1) };
+                self.cmd(Command::TabBarSet { leaf: b.leaf, edge: None, show: None, max_rows: None, scroll: Some(next as u16) });
+            }
+        }
+        for t in &b.tabs {
+            self.tab(b, t);
+        }
+        let accent = th.accent(internal);
+        let resp = self.icon(b.plus, ("plus", b.leaf), internal, |cx, r, c| {
+            let (m, h) = (er(r).center(), r.w / 2.0 - 4.0);
+            cx.ui.painter().line_segment([m - vec2(h, 0.0), m + vec2(h, 0.0)], Stroke::new(1.5, c));
+            cx.ui.painter().line_segment([m - vec2(0.0, h), m + vec2(0.0, h)], Stroke::new(1.5, c));
+        });
+        if self.help(resp, "New tab").clicked() {
+            self.cmd(match b.leaf {
+                Leaf::Area(area) => Command::ATabNew { area },
+                Leaf::Iare(iare) => Command::ITabNew { iare },
+            });
+        }
+        // The four-arrow icon: drag it to put the bar on another edge.
+        let resp = self.hit(b.mover, ("mover", b.leaf), Sense::drag());
+        let color = if resp.hovered() || resp.dragged() { accent } else { th.colors.faint.0 };
+        let (m, h) = (er(b.mover).center(), b.mover.w / 2.0 - 2.0);
+        for d in [vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0)] {
+            let n = vec2(d.y, d.x);
+            self.ui.painter().add(Shape::convex_polygon(vec![m + d * h, m + d * (h - 4.0) + n * 3.0, m + d * (h - 4.0) - n * 3.0], color, Stroke::NONE));
+        }
+        let resp = self.help(resp, "Drag to move this tab bar to another edge");
+        if let (true, Some(p), Some(r)) = (resp.dragged() || resp.drag_stopped(), self.pointer(), self.plan.leaf_rect(b.leaf)) {
+            let edge = r.nearest_edge(p.x, p.y);
+            self.fill(r.strip(edge, th.metrics.tab_h), accent.gamma_multiply(0.35));
+            if resp.drag_stopped() && edge != b.edge {
+                self.cmd(Command::TabBarSet { leaf: b.leaf, edge: Some(edge), show: None, max_rows: None, scroll: None });
+            }
+        }
+    }
+
+    fn tab(&mut self, b: &BarPlan, t: &TabRect) {
+        let th = self.th;
+        let (title, hue, active, pinned, badge) = match b.leaf {
+            Leaf::Area(a) => {
+                let Some(area) = self.ws.areas.get(&a) else { return };
+                let Some(tab) = area.stack.get(t.tab) else { return };
+                let (title, hue) = self.ws.atab_label(self.cat, tab);
+                (title, hue.unwrap_or(th.tabs.launcher_hue), area.stack.active_id() == Some(t.tab), tab.pinned, tab.badge_hue)
+            }
+            Leaf::Iare(i) => {
+                let Some(ia) = self.ws.iares.get(&i) else { return };
+                let Some(tab) = ia.stack.get(t.tab) else { return };
+                let hue = self.ws.app_of_frame(ia.frame).and_then(|app| self.cat.app(app)).map(|d| d.hue).unwrap_or(th.tabs.launcher_hue);
+                (self.ws.itab_label(self.cat, i, tab), hue, ia.stack.active_id() == Some(t.tab), tab.pinned, tab.badge_hue)
+            }
+        };
+        let resp = self.hit(t.rect, ("tab", t.tab.0), Sense::click());
+        let body = er(t.rect).shrink2(vec2(1.0, 2.0));
+        let mut color = th.tab(hue, active);
+        if resp.hovered() && !active {
+            color = th.hue(hue, th.tabs.hover_value);
+        }
+        self.ui.painter().rect_filled(body, th.tabs.rounding, color);
+        // The badge: a small square at the left that the user can colour.
+        let badge_rect = egui::Rect::from_center_size(pos2(body.left() + 9.0, body.center().y), vec2(6.0, 6.0));
+        self.ui.painter().rect_filled(badge_rect, 1.0, badge.map(|h| th.hue(h, 0.95)).unwrap_or(th.colors.faint.0));
+        let close = egui::Rect::from_center_size(pos2(body.right() - 10.0, body.center().y), vec2(14.0, 14.0));
+        let label = if pinned { format!("• {title}") } else { title };
+        let text_rect = URect::new(body.left() + 10.0, body.top(), (close.left() - body.left() - 12.0).max(0.0), body.height());
+        self.text(text_rect, &label, th.colors.text.0, Align2::LEFT_CENTER);
+        if resp.hovered() || active {
+            let (c, h) = (close.center(), 3.5);
+            let stroke = Stroke::new(1.3, th.colors.text.0);
+            self.ui.painter().line_segment([c - vec2(h, h), c + vec2(h, h)], stroke);
+            self.ui.painter().line_segment([c - vec2(h, -h), c + vec2(h, -h)], stroke);
+        }
+        let on_close = resp.interact_pointer_pos().is_some_and(|p| close.contains(p));
+        if resp.clicked() {
+            self.cmd(if on_close { Command::TabClose { tab: t.tab } } else { Command::TabActivate { tab: t.tab } });
+        }
+        if resp.middle_clicked() {
+            self.cmd(Command::TabClose { tab: t.tab });
+        }
+        if resp.secondary_clicked() {
+            self.tab_menu(t.tab, pinned, matches!(b.leaf, Leaf::Area(_)));
+        }
+    }
+
+    // ----- edge panels -------------------------------------------------------------------
+
+    fn panel(&mut self, p: &PanelPlan) {
+        let th = self.th;
+        let internal = matches!(p.owner, PanelOwner::View(_));
+        let accent = th.accent(internal);
+        let Some(model) = self.ws.panels(p.owner).and_then(|s| s.get(p.edge)) else { return };
+        let side = p.edge.is_side();
+        if p.open {
+            self.fill(p.rect, if internal { th.colors.ipanel.0 } else { th.colors.panel.0 });
+            if self.hit(p.rect, ("panel", p.owner, p.edge), Sense::click()).secondary_clicked() {
+                self.panel_menu(p, model.mode);
+            }
+            let strip_color = if internal { th.colors.istrip.0 } else { th.colors.strip.0 };
+            // Vertical panel tabs are written rotated: the back of a side panel, the reel of a top or bottom one.
+            for (strip, tabs, rotated) in [(p.back_rect, &p.back, side), (p.reel_rect, &p.reel, !side)] {
+                if tabs.is_empty() {
+                    continue;
+                }
+                self.fill(strip, strip_color);
+                for t in tabs {
+                    let Some(tab) = model.stack.get(t.tab) else { continue };
+                    let active = model.stack.active_id() == Some(t.tab);
+                    let resp = self.hit(t.rect, ("ptab", t.tab.0), Sense::click());
+                    if active || resp.hovered() {
+                        self.ui.painter().rect_filled(er(t.rect).shrink(1.5), 3.0, accent.gamma_multiply(if active { 0.30 } else { 0.15 }));
+                    }
+                    let color = if active { th.colors.text.0 } else { th.colors.dim.0 };
+                    if rotated {
+                        self.text_rotated(t.rect, &tab.title, color);
+                    } else {
+                        self.text(t.rect, &tab.title, color, Align2::CENTER_CENTER);
+                    }
+                    if resp.clicked() {
+                        self.cmd(Command::TabActivate { tab: t.tab });
+                    }
+                }
+            }
+            if let Some(tab) = model.stack.active_tab() {
+                for s in &p.sections {
+                    let Some(sec) = tab.sections.iter().find(|x| x.id == s.section) else { continue };
+                    let resp = self.hit(s.header, ("section", s.section.0), Sense::click());
+                    self.fill(s.header, th.colors.section.0.gamma_multiply(if resp.hovered() { 1.6 } else { 1.0 }));
+                    if s.collapsed && !side {
+                        self.text_rotated(s.header, &sec.title, th.colors.text.0);
+                    } else {
+                        self.fold_mark(s.header, s.collapsed, th.colors.dim.0);
+                        let label = URect::new(s.header.x + 12.0, s.header.y, (s.header.w - 12.0).max(0.0), s.header.h);
+                        self.text(label, &sec.title, th.colors.text.0, Align2::LEFT_CENTER);
+                    }
+                    if resp.clicked() {
+                        self.cmd(Command::SectionCollapse { section: s.section, collapsed: !s.collapsed });
+                    }
+                    // Faint lines stand in for the section's content.
+                    let body = er(s.body).shrink(8.0);
+                    let mut y = body.top() + 4.0;
+                    while y < body.bottom() && body.width() > 20.0 {
+                        self.ui.painter().line_segment([pos2(body.left(), y), pos2(body.left() + body.width() * 0.7, y)], Stroke::new(1.0, th.colors.faint.0));
+                        y += 14.0;
+                    }
+                }
+            }
+        }
+        // The handle: click to open or close, drag to size.
+        let cursor = if side { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical };
+        let resp = self.hit(p.handle_hit, ("handle", p.owner, p.edge), Sense::click_and_drag()).on_hover_cursor(cursor);
+        let lit = resp.hovered() || resp.dragged();
+        self.ui.painter().rect_filled(er(p.handle), 3.0, accent.gamma_multiply(if lit { 1.0 } else { 0.55 }));
+        let resp = self.help(resp, "Panel handle: click to open or close, drag to size");
+        if resp.clicked() {
+            self.cmd(Command::PanelToggle { owner: p.owner, edge: p.edge });
+        }
+        if resp.drag_started() {
+            self.out.push(Act::Checkpoint);
+        }
+        if let (true, Some(pos)) = (resp.dragged(), self.pointer()) {
+            let size = match p.edge {
+                Edge::Left => pos.x - p.rect.x,
+                Edge::Right => p.rect.right() - pos.x,
+                Edge::Top => pos.y - p.rect.y,
+                Edge::Bottom => p.rect.bottom() - pos.y,
+            };
+            let open = size >= 40.0;
+            self.out.push(Act::Quiet(Command::PanelConfig { owner: p.owner, edge: p.edge, open: Some(open), size: open.then_some(size), mode: None, collapsible: None }));
+        }
+    }
+
+    // ----- borders between areas ---------------------------------------------------------
+
+    fn splitter(&mut self, s: &SplitterPlan, internal: bool) {
+        let vertical = s.axis == Axis::Vertical;
+        let grow = 2.0;
+        let hit = if vertical { URect::new(s.rect.x - grow, s.rect.y, s.rect.w + 2.0 * grow, s.rect.h) } else { URect::new(s.rect.x, s.rect.y - grow, s.rect.w, s.rect.h + 2.0 * grow) };
+        let cursor = if vertical { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical };
+        let resp = self.hit(hit, ("split", s.owner, &s.path, s.index), Sense::click_and_drag()).on_hover_cursor(cursor);
+        if internal {
+            self.fill(s.rect, self.th.colors.igap.0);
+        }
+        if resp.hovered() || resp.dragged() {
+            self.fill(s.rect, self.th.accent(internal).gamma_multiply(0.6));
+        }
+        if resp.drag_started() {
+            self.out.push(Act::Checkpoint);
+        }
+        if resp.dragged() && s.extent > 0.0 {
+            let d = resp.drag_delta();
+            let px = if vertical { d.x } else { d.y };
+            if px != 0.0 {
+                self.out.push(Act::Quiet(Command::TileResize { owner: s.owner, path: s.path.clone(), index: s.index, delta: px / s.extent }));
+            }
+        }
+        if resp.secondary_clicked() {
+            self.edge_menu(s, internal);
+        }
+    }
+
+    // ----- corners: split and join -----------------------------------------------------------
+
+    /// The four corner caps of an area. A plain drag acts on the app area,
+    /// a drag with Ctrl on the internal area.
+    fn corners(&mut self, leaf: Leaf, rect: URect, a: &AreaPlan) {
+        let size = self.th.metrics.corner;
+        for (n, corner) in Corner::ALL.into_iter().enumerate() {
+            let resp = self.hit(corner.rect_in(&rect, size), ("corner", leaf, n), Sense::click_and_drag());
+            if resp.drag_started() {
+                *self.drag_internal = self.ctrl && leaf.is_internal();
+                *self.zone = None;
+            }
+            let busy = resp.dragged() || resp.drag_stopped();
+            let internal = if busy { *self.drag_internal } else { self.ctrl && leaf.is_internal() };
+            let target = if internal { leaf } else { Leaf::Area(a.area) };
+            if resp.hovered() || busy {
+                let c = er(corner.rect_in(&rect, size));
+                let (x, y) = (if corner.is_left() { c.left() } else { c.right() }, if corner.is_top() { c.top() } else { c.bottom() });
+                let (dx, dy) = (if corner.is_left() { size } else { -size }, if corner.is_top() { size } else { -size });
+                let tri = vec![pos2(x, y), pos2(x + dx, y), pos2(x, y + dy)];
+                self.ui.painter().add(Shape::convex_polygon(tri, self.th.accent(internal), Stroke::NONE));
+            }
+            if busy {
+                self.corner_drag(&resp, target, corner);
+            }
+            let resp = self.help(resp, "Corner: drag inward to split, outward to join. With Ctrl it acts on the internal area");
+            if resp.secondary_clicked() {
+                self.corner_menu(target);
+            }
+        }
+    }
+
+    fn corner_drag(&mut self, resp: &Response, target: Leaf, corner: Corner) {
+        let (Some(p), Some(r)) = (self.pointer(), self.plan.leaf_rect(target)) else { return };
+        let accent = self.th.accent(target.is_internal());
+        let painter = self.ui.painter().clone();
+        if r.contains(p.x, p.y) {
+            // Inside: a split. The zone under the pointer (the nearest edge)
+            // decides the direction; it changes only once the pointer is
+            // clearly inside another zone.
+            let nearest = r.nearest_edge(p.x, p.y);
+            let zone = match *self.zone {
+                Some(z) if z != nearest && r.distance_to(nearest, p.x, p.y) + 12.0 > r.distance_to(z, p.x, p.y) => z,
+                _ => nearest,
+            };
+            *self.zone = Some(zone);
+            let d = r.w.min(r.h) / 2.0;
+            let (tl, tr, bl, br) = (pos2(r.x, r.y), pos2(r.right(), r.y), pos2(r.x, r.bottom()), pos2(r.right(), r.bottom()));
+            let poly = match zone {
+                Edge::Top => vec![tl, tr, tr + vec2(-d, d), tl + vec2(d, d)],
+                Edge::Bottom => vec![bl, br, br + vec2(-d, -d), bl + vec2(d, -d)],
+                Edge::Left => vec![tl, bl, bl + vec2(d, -d), tl + vec2(d, d)],
+                Edge::Right => vec![tr, br, br + vec2(-d, -d), tr + vec2(-d, d)],
+            };
+            painter.add(Shape::convex_polygon(poly, accent.gamma_multiply(0.12), Stroke::NONE));
+            // Near the top or bottom edge the cut is vertical (left and right);
+            // near the left or right edge it is horizontal (top and bottom).
+            // The new part is the one that holds the corner the drag began in.
+            let (axis, frac, new_first, line) = if zone.is_side() {
+                let f = if corner.is_top() { (p.y - r.y) / r.h } else { (r.bottom() - p.y) / r.h };
+                (Axis::Horizontal, f, corner.is_top(), [pos2(r.x, p.y), pos2(r.right(), p.y)])
+            } else {
+                let f = if corner.is_left() { (p.x - r.x) / r.w } else { (r.right() - p.x) / r.w };
+                (Axis::Vertical, f, corner.is_left(), [pos2(p.x, r.y), pos2(p.x, r.bottom())])
+            };
+            let far_enough = resp.interact_pointer_pos().is_some() && (p - corner_pos(&r, corner)).length() > 24.0;
+            if far_enough {
+                painter.line_segment(line, Stroke::new(2.0, accent));
+                if resp.drag_stopped() {
+                    self.cmd(Command::TileSplit { leaf: target, axis, frac, new_first });
+                }
+            }
+        } else {
+            // Outside: a join. The neighbour under the pointer is absorbed.
+            let other = match target {
+                Leaf::Area(_) => self.plan.area_at(p.x, p.y).map(|a| Leaf::Area(a.area)),
+                Leaf::Iare(_) => self.plan.iare_at(p.x, p.y).map(|i| Leaf::Iare(i.iare)),
+            };
+            let Some(other) = other.filter(|o| self.adjacent(target, *o)) else { return };
+            if let Some(or) = self.plan.leaf_rect(other) {
+                painter.rect_filled(er(or), 0.0, self.th.colors.veil.0);
+                painter.rect_stroke(er(or), 0.0, Stroke::new(2.0, accent), StrokeKind::Inside);
+            }
+            if resp.drag_stopped() {
+                self.cmd(Command::TileJoin { keep: target, absorb: other });
+            }
+        }
+    }
+
+    /// Do two leaves share a whole edge?
+    fn adjacent(&self, a: Leaf, b: Leaf) -> bool {
+        match (a, b) {
+            (Leaf::Area(x), Leaf::Area(y)) => self.ws.window(self.window).is_some_and(|w| w.tiling.adjacent(x.0, y.0)),
+            (Leaf::Iare(x), Leaf::Iare(y)) => self.ws.iares.get(&x).and_then(|i| self.ws.frames.get(&i.frame)).is_some_and(|f| f.tiling.adjacent(x.0, y.0)),
+            _ => false,
+        }
+    }
+
+    // ----- menus ---------------------------------------------------------------------------------
+
+    fn edge_menu(&mut self, s: &SplitterPlan, internal: bool) {
+        let mut items = Vec::new();
+        if let Some(leaf) = s.before.or(s.after) {
+            items.push(MenuItem::new("Vertical Split", Act::Cmd(Command::TileSplit { leaf, axis: Axis::Vertical, frac: 0.5, new_first: false })));
+            items.push(MenuItem::new("Horizontal Split", Act::Cmd(Command::TileSplit { leaf, axis: Axis::Horizontal, frac: 0.5, new_first: false })));
+        }
+        if let (Some(before), Some(after)) = (s.before, s.after) {
+            // "Join Right" lets the left area grow to the right over its neighbour.
+            let (forward, back) = if s.axis == Axis::Vertical { ("Join Right", "Join Left") } else { ("Join Down", "Join Up") };
+            items.push(MenuItem::new(forward, Act::Cmd(Command::TileJoin { keep: before, absorb: after })).separated());
+            items.push(MenuItem::new(back, Act::Cmd(Command::TileJoin { keep: after, absorb: before })));
+            items.push(MenuItem::new("Swap Areas", Act::Cmd(Command::TileSwap { a: before, b: after })));
+        }
+        items.push(MenuItem::heading(if internal { "Internal areas (purple)" } else { "App areas (mint)" }));
+        self.open_menu(items);
+    }
+
+    fn corner_menu(&mut self, target: Leaf) {
+        let split = |axis| Act::Cmd(Command::TileSplit { leaf: target, axis, frac: 0.5, new_first: false });
+        let items = vec![
+            MenuItem::new("Open…", Act::Named("file.open".into())).enabled(false),
+            MenuItem::new("Save As…", Act::Named("file.save_as".into())).enabled(false),
+            MenuItem::new("Vertical Split", split(Axis::Vertical)).separated(),
+            MenuItem::new("Horizontal Split", split(Axis::Horizontal)),
+            MenuItem::new("Full Screen", Act::Named(if target.is_internal() { "fullscreen.internal" } else { "fullscreen.app" }.into())),
+            MenuItem::new("Undo Layout Change", Act::Named("layout.undo".into())).separated(),
+            MenuItem::new("Redo Layout Change", Act::Named("layout.redo".into())),
+            MenuItem::new("Reset Layout", Act::Named("layout.reset".into())),
+            MenuItem::new("New Window", Act::Named("window.new".into())),
+        ];
+        self.open_menu(items);
+    }
+
+    fn tab_menu(&mut self, tab: TabId, pinned: bool, app_level: bool) {
+        let th = self.th;
+        let mut items = vec![
+            MenuItem::new("Close", Act::Cmd(Command::TabClose { tab })),
+            MenuItem::new(if pinned { "Unpin" } else { "Pin" }, Act::Cmd(Command::TabPin { tab, pinned: !pinned })),
+            MenuItem::heading("Badge Hue"),
+        ];
+        for (name, hue) in [("Red", 0.0), ("Gold", 45.0), ("Green", 120.0), ("Sky", 200.0), ("Violet", 280.0)] {
+            items.push(MenuItem::new(name, Act::Cmd(Command::TabBadge { tab, hue: Some(hue) })).swatch(th.hue(hue, 0.95)));
+        }
+        items.push(MenuItem::new("None", Act::Cmd(Command::TabBadge { tab, hue: None })));
+        // "Send to": the way to move a tab to another window without relying on screen positions.
+        items.push(MenuItem::heading("Send to"));
+        items.push(MenuItem::new("New Window", Act::Cmd(Command::TabMove { tabs: vec![tab], to: TabTarget::NewWindow })));
+        for (n, w) in self.ws.windows.iter().enumerate().filter(|(_, w)| w.id != self.window) {
+            let name = if n == 0 { "Main Window".to_string() } else { format!("Window {}", n + 1) };
+            items.push(MenuItem::new(name, Act::Cmd(Command::TabMove { tabs: vec![tab], to: TabTarget::Window { window: w.id } })));
+        }
+        let _ = app_level;
+        self.open_menu(items);
+    }
+
+    /// The app switcher never destroys: it lists the tabs open here, then the apps, which open as a new tab.
+    fn aswi_menu(&mut self, a: &AreaPlan) {
+        let Some(area) = self.ws.areas.get(&a.area) else { return };
+        let mut items = vec![MenuItem::heading("Open here")];
+        for t in &area.stack.tabs {
+            let (title, hue) = self.ws.atab_label(self.cat, t);
+            items.push(MenuItem::new(title, Act::Cmd(Command::TabActivate { tab: t.id })).swatch(self.th.hue(hue.unwrap_or(self.th.tabs.launcher_hue), 0.8)));
+        }
+        items.push(MenuItem::heading("Apps"));
+        for d in &self.cat.apps {
+            items.push(MenuItem::new(&d.name, Act::Cmd(Command::AppOpen { app: d.id.clone(), area: a.area, tab: None })).swatch(self.th.hue(d.hue, 0.8)));
+        }
+        self.open_menu(items);
+    }
+
+    fn iswi_menu(&mut self, i: &IarePlan) {
+        let Some(ia) = self.ws.iares.get(&i.iare) else { return };
+        let mut items = vec![MenuItem::heading("Open here")];
+        for t in &ia.stack.tabs {
+            items.push(MenuItem::new(self.ws.itab_label(self.cat, i.iare, t), Act::Cmd(Command::TabActivate { tab: t.id })));
+        }
+        items.push(MenuItem::heading("This app can show"));
+        if let Some(d) = self.ws.app_of_frame(ia.frame).and_then(|app| self.cat.app(app)) {
+            for k in &d.iares {
+                items.push(MenuItem::new(&k.name, Act::Cmd(Command::ViewOpen { kind: k.id.clone(), iare: i.iare, tab: None })));
+            }
+        }
+        self.open_menu(items);
+    }
+
+    fn panel_menu(&mut self, p: &PanelPlan, mode: PanelMode) {
+        let (owner, edge) = (p.owner, p.edge);
+        let other = if mode == PanelMode::Pushy { PanelMode::Flying } else { PanelMode::Pushy };
+        let corners = self.ws.panels(owner).map(|s| s.corners).unwrap_or_default();
+        let other_corners = if corners == CornerOwner::Sides { CornerOwner::Ends } else { CornerOwner::Sides };
+        let items = vec![
+            MenuItem::new(if other == PanelMode::Flying { "Make Flying (cover content)" } else { "Make Pushy (compress content)" }, Act::Cmd(Command::PanelConfig { owner, edge, open: None, size: None, mode: Some(other), collapsible: None })),
+            MenuItem::new("Move to Opposite Edge", Act::Cmd(Command::PanelSwapSide { owner, edge })),
+            MenuItem::new(if other_corners == CornerOwner::Ends { "Top and Bottom Panels Take the Corners" } else { "Left and Right Panels Take the Corners" }, Act::Cmd(Command::PanelCorners { owner, corners: other_corners })),
+            MenuItem::new("Close Panel", Act::Cmd(Command::PanelToggle { owner, edge })).separated(),
+        ];
+        self.open_menu(items);
+    }
+}
+
+fn corner_pos(r: &URect, corner: Corner) -> Pos2 {
+    pos2(if corner.is_left() { r.x } else { r.right() }, if corner.is_top() { r.y } else { r.bottom() })
+}

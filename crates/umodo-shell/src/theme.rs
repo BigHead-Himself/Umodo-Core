@@ -2,7 +2,7 @@
 //! is written in the code.
 
 use egui::Color32;
-use egui::ecolor::Hsva;
+use egui::ecolor::HsvaGamma;
 use serde::Deserialize;
 use umodo_layout::Metrics;
 
@@ -30,6 +30,7 @@ fn parse_hex(s: &str) -> Option<Color32> {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Colors {
     pub window: Hex,
+    pub igap: Hex,
     pub area: Hex,
     pub content: Hex,
     pub bar: Hex,
@@ -52,15 +53,34 @@ pub struct Colors {
 pub struct TabLook {
     pub saturation: f32,
     pub value: f32,
+    pub hover_value: f32,
     pub active_value: f32,
     pub launcher_hue: f32,
     pub rounding: f32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
+pub struct Placeholder {
+    pub saturation: f32,
+    pub value: f32,
+}
+
+/// Which way rotated tab text reads.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VerticalText {
+    /// Bottom to top, as in Blender.
+    Up,
+    /// Top to bottom.
+    Down,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 pub struct Theme {
     pub colors: Colors,
     pub tabs: TabLook,
+    pub placeholder: Placeholder,
+    pub vertical_text: VerticalText,
     pub font_size: f32,
     pub metrics: Metrics,
 }
@@ -77,12 +97,22 @@ impl Theme {
 
     /// The colour of a tab: hue from the app or the badge, the rest from the theme.
     pub fn tab(&self, hue: f32, active: bool) -> Color32 {
-        let value = if active { self.tabs.active_value } else { self.tabs.value };
-        Hsva::new(hue.rem_euclid(360.0) / 360.0, self.tabs.saturation, value, 1.0).into()
+        self.hue(hue, if active { self.tabs.active_value } else { self.tabs.value })
     }
 
+    /// A colour of the given hue (0 to 360) with the saturation of the tabs.
+    /// `value` is perceptual brightness, 0 to 1.
     pub fn hue(&self, hue: f32, value: f32) -> Color32 {
-        Hsva::new(hue.rem_euclid(360.0) / 360.0, self.tabs.saturation, value, 1.0).into()
+        self.tint(hue, self.tabs.saturation, value)
+    }
+
+    pub fn tint(&self, hue: f32, saturation: f32, value: f32) -> Color32 {
+        HsvaGamma { h: hue.rem_euclid(360.0) / 360.0, s: saturation, v: value, a: 1.0 }.into()
+    }
+
+    /// The stand-in drawn where an app without code would draw.
+    pub fn placeholder(&self, hue: f32) -> Color32 {
+        self.tint(hue, self.placeholder.saturation, self.placeholder.value)
     }
 
     /// Mint for the app level, purple for the internal level.

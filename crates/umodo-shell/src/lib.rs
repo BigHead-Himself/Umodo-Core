@@ -1,4 +1,8 @@
 //! The prototype shell of Umodo.
 
 pub mod keys;
+pub mod menu;
+pub mod shell;
 pub mod theme;
+
+pub use shell::{Act, Shell};

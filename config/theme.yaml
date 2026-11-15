@@ -4,6 +4,7 @@
 # App-level details are mint, internal-level details are purple.
 colors:
   window: "#07090c"      # behind everything; shows as the borders between areas
+  igap: "#1b1230"        # borders between internal areas: tinted purple to tell them apart
   area: "#14171d"        # an area with the launcher or the picker
   content: "#171b22"     # the rectangle an app draws into
   bar: "#0f3a30"         # app tab bar (atbr): dark mint
@@ -24,10 +25,19 @@ colors:
 # Tabs take their hue from the app (or from the user's badge) and the rest from here.
 tabs:
   saturation: 0.55
-  value: 0.30            # a tab at rest
-  active_value: 0.62     # the active tab
+  value: 0.27            # a tab at rest (brightness as the eye sees it, 0 to 1)
+  hover_value: 0.37      # a tab under the pointer
+  active_value: 0.50     # the active tab
   launcher_hue: 220
   rounding: 5
+
+# The stand-in drawn where an app that has no code yet would draw, in the app's hue.
+placeholder:
+  saturation: 0.32
+  value: 0.16
+
+# Rotated tab text: "up" reads bottom to top, as in Blender; "down" reads top to bottom.
+vertical_text: up
 
 font_size: 13
 
