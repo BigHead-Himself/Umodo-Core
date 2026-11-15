@@ -1,6 +1,6 @@
 //! Stage D: sections reordered by their headers, panel tabs dragged between
 //! strips and to the opposite edge, a flying panel opened over the content,
-//! and all of it surviving a restart.
+//! the reel in rows and a crowded back, and all of it surviving a restart.
 
 mod common;
 use common::*;
@@ -94,6 +94,95 @@ fn a_panel_tab_goes_to_the_opposite_edge_and_to_the_reel() {
     assert_eq!((edge, strip), (Edge::Right, Strip::Reel));
     h.step();
     shot(&mut h, "17-panel-with-reel-and-back");
+}
+
+/// The titles of the panel tabs that a strip shows, in order.
+fn shown(shell: &Shell, owner: PanelOwner, tabs: &[umodo_layout::plan::TabRect]) -> Vec<String> {
+    let set = shell.session.ws.panels(owner).expect("the app has panels");
+    tabs.iter().filter_map(|t| set.panels.iter().find_map(|p| p.stack.get(t.tab)).map(|x| x.title.clone())).collect()
+}
+
+#[test]
+fn the_reel_shows_rows_of_tabs_and_a_crowded_back_scrolls() {
+    let mut h = harness(shell());
+    h.step();
+    let owner = app_panels(h.state(), "hotkeys");
+    let at = center(panel_plan(h.state(), owner, Edge::Right).handle);
+    click(&mut h, at.x, at.y);
+    let p = panel_plan(h.state(), owner, Edge::Right);
+    assert!(p.open);
+    // Seven tabs in the reel, two to a row: four rows, of which one shows.
+    assert_eq!((p.reel_per_line, p.reel_total, p.reel_visible, p.reel_scroll), (2, 4, 1, 0));
+    assert_eq!(shown(h.state(), owner, &p.reel), ["Global", "Browser"]);
+
+    // The wheel moves the reel one row at a time, and not past its last row.
+    wheel(&mut h, center(p.reel_rect), -1.0);
+    let p = panel_plan(h.state(), owner, Edge::Right);
+    assert_eq!(shown(h.state(), owner, &p.reel), ["Editor", "Terminal"]);
+    for _ in 0..5 {
+        wheel(&mut h, center(p.reel_rect), -1.0);
+    }
+    let p = panel_plan(h.state(), owner, Edge::Right);
+    assert_eq!((p.reel_scroll, shown(h.state(), owner, &p.reel)), (3, vec!["Office".to_string()]));
+
+    // Scrolling made no undo step: one undo closes the panel again.
+    h.state_mut().perform(umodo_shell::Act::Named("layout.undo".into()));
+    h.step();
+    assert!(!panel_plan(h.state(), owner, Edge::Right).open);
+    h.state_mut().perform(umodo_shell::Act::Named("layout.redo".into()));
+    h.step();
+
+    // Dragging the divider down by two rows shows three rows: the last three.
+    let tab_h = h.state().theme.metrics.tab_h;
+    let p = panel_plan(h.state(), owner, Edge::Right);
+    let from = center(p.reel_divider);
+    drag(&mut h, from, from + egui::vec2(0.0, 2.0 * tab_h));
+    let p = panel_plan(h.state(), owner, Edge::Right);
+    assert_eq!((p.reel_visible, p.reel_scroll), (3, 1));
+    assert_eq!(shown(h.state(), owner, &p.reel), ["Editor", "Terminal", "Games", "Media", "Office"]);
+    assert!(p.sections.first().is_some_and(|s| s.header.y >= p.reel_divider.bottom()), "the sections begin under the reel");
+    h.step();
+    shot(&mut h, "22-reel-in-rows");
+
+    // Esc while the divider is dragged puts the rows back.
+    let from = center(p.reel_divider);
+    drag_to(&mut h, from, from - egui::vec2(0.0, 2.0 * tab_h));
+    assert_eq!(panel_plan(h.state(), owner, Edge::Right).reel_visible, 1);
+    h.key_press(egui::Key::Escape);
+    h.step();
+    release(&mut h, from);
+    assert_eq!(panel_plan(h.state(), owner, Edge::Right).reel_visible, 3);
+
+    // All the tabs in the back: more than fit, so the wheel scrolls it smoothly.
+    let ws = &h.state().session.ws;
+    let all_reel: Vec<TabId> = ws.panels(owner).and_then(|s| s.get(Edge::Right)).map(|x| x.stack.tabs.iter().filter(|t| t.strip == Strip::Reel).map(|t| t.id).collect()).unwrap_or_default();
+    h.state_mut().perform(umodo_shell::Act::Cmd(umodo_layout::Command::TabMove {
+        tabs: all_reel,
+        to: umodo_layout::TabTarget::Panel { owner, edge: Edge::Right, strip: Strip::Back, index: None },
+    }));
+    h.step();
+    let p = panel_plan(h.state(), owner, Edge::Right);
+    assert!(p.reel.is_empty() && p.back_max_scroll > 0.0, "eight tabs do not fit along the back");
+    assert_eq!(p.back[0].rect.y, p.back_rect.y);
+    wheel(&mut h, center(p.back_rect), -1.0);
+    let q = panel_plan(h.state(), owner, Edge::Right);
+    assert!(q.back_scroll > 0.0 && q.back_scroll < h.state().theme.metrics.ptab_len, "the back moves by less than a tab: {}", q.back_scroll);
+    assert_eq!(q.back[0].rect.y, q.back_rect.y - q.back_scroll, "the first tab is cut off at the top");
+    for _ in 0..40 {
+        wheel(&mut h, center(p.back_rect), -1.0);
+    }
+    let q = panel_plan(h.state(), owner, Edge::Right);
+    assert_eq!(q.back_scroll, q.back_max_scroll);
+    let last = q.back.last().expect("a tab shows");
+    assert!((last.rect.bottom() - q.back_rect.bottom()).abs() < 0.01, "scrolled to its end, the back shows its last tab whole");
+    assert_eq!(shown(h.state(), owner, &q.back).last().map(String::as_str), Some("Office"));
+    h.step();
+    shot(&mut h, "23-back-scrolled");
+
+    // The rows, the scroll of the reel and of the back come back from the file.
+    let ws = &h.state().session.ws;
+    let back = Workspace::from_yaml(&ws.to_yaml().expect("the workspace can be written")).expect("and read");
+    assert_eq!(&back, ws);
 }
 
 #[test]

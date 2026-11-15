@@ -319,6 +319,9 @@ impl Workspace {
                 min: 80.0,
                 max: 640.0,
                 collapsible: true,
+                reel_rows: 1,
+                reel_scroll: 0,
+                back_scroll: 0.0,
                 stack: TabStack::new(tabs),
             };
             panel.size = panel.clamped_size();

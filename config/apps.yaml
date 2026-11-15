@@ -72,6 +72,9 @@ apps:
         tabs:
           - { title: Operations, sections: [Queue, Done] }
           - { title: Log, sections: [Messages] }
+          - { title: Copy, strip: reel, sections: [Options] }
+          - { title: Move, strip: reel, sections: [Options] }
+          - { title: Rename, strip: reel, sections: [Pattern] }
 
   - id: notes
     name: Notes
@@ -108,6 +111,13 @@ apps:
         size: 200
         tabs:
           - { title: Contexts, sections: [Search, Tree] }
+          - { title: Global, strip: reel, sections: [Keys] }
+          - { title: Browser, strip: reel, sections: [Keys] }
+          - { title: Editor, strip: reel, sections: [Keys] }
+          - { title: Terminal, strip: reel, sections: [Keys] }
+          - { title: Games, strip: reel, sections: [Keys] }
+          - { title: Media, strip: reel, sections: [Keys] }
+          - { title: Office, strip: reel, sections: [Keys] }
 
   - id: doos
     name: Doos

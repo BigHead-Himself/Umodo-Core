@@ -137,6 +137,20 @@ pub enum Command {
         #[serde(default)]
         collapsible: Option<bool>,
     },
+    /// How the tab strips of a panel show: the rows (in a top or bottom
+    /// panel, columns) of its reel, the first of them that shows, and how far
+    /// its back is scrolled. Scrolling alone makes no undo step.
+    #[serde(rename = "panel.strips")]
+    PanelStrips {
+        owner: PanelOwner,
+        edge: Edge,
+        #[serde(default)]
+        reel_rows: Option<u8>,
+        #[serde(default)]
+        reel_scroll: Option<u16>,
+        #[serde(default)]
+        back_scroll: Option<f32>,
+    },
     #[serde(rename = "panel.toggle")]
     PanelToggle { owner: PanelOwner, edge: Edge },
     /// Moves a panel to the opposite edge, exchanging places with a panel already there.
@@ -178,7 +192,15 @@ fn half() -> f32 {
 impl Command {
     /// Commands that only move the focus or switch tabs are not kept for undo.
     pub fn changes_layout(&self) -> bool {
-        !matches!(self, Command::FocusSet { .. } | Command::TabActivate { .. } | Command::WindowPlace { .. })
+        // Scrolling a tab bar or a strip of a panel is not a change of the layout.
+        !matches!(
+            self,
+            Command::FocusSet { .. }
+                | Command::TabActivate { .. }
+                | Command::WindowPlace { .. }
+                | Command::TabBarSet { edge: None, show: None, max_rows: None, .. }
+                | Command::PanelStrips { reel_rows: None, .. }
+        )
     }
 }
 
@@ -228,6 +250,19 @@ impl Workspace {
                 }
                 if let Some(collapsible) = collapsible {
                     p.collapsible = *collapsible;
+                }
+                Ok(())
+            }
+            Command::PanelStrips { owner, edge, reel_rows, reel_scroll, back_scroll } => {
+                let p = self.panel_mut(*owner, *edge)?;
+                if let Some(rows) = reel_rows {
+                    p.reel_rows = (*rows).clamp(1, 8);
+                }
+                if let Some(scroll) = reel_scroll {
+                    p.reel_scroll = *scroll;
+                }
+                if let Some(scroll) = back_scroll.filter(|s| s.is_finite()) {
+                    p.back_scroll = scroll.max(0.0);
                 }
                 Ok(())
             }

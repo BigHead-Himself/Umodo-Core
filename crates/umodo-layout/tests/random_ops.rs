@@ -105,8 +105,13 @@ fn random_command(ws: &Workspace, catalog: &AppCatalog, rng: &mut fastrand::Rng)
         }
         34 => {
             let (owner, edge) = pick(rng, &panels)?;
-            let mode = if rng.bool() { PanelMode::Pushy } else { PanelMode::Flying };
-            Command::PanelConfig { owner, edge, open: None, size: Some(rng.f32() * 900.0), mode: Some(mode), collapsible: None }
+            if rng.bool() {
+                let mode = if rng.bool() { PanelMode::Pushy } else { PanelMode::Flying };
+                Command::PanelConfig { owner, edge, open: None, size: Some(rng.f32() * 900.0), mode: Some(mode), collapsible: None }
+            } else {
+                let rows = rng.bool().then(|| rng.u8(..12));
+                Command::PanelStrips { owner, edge, reel_rows: rows, reel_scroll: Some(rng.u16(..8)), back_scroll: Some(rng.f32() * 900.0 - 100.0) }
+            }
         }
         35 => {
             let (owner, edge) = pick(rng, &panels)?;

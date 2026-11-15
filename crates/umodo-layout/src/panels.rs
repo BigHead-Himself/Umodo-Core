@@ -90,6 +90,15 @@ pub struct Panel {
     /// A panel that is not collapsible is always open.
     #[serde(default = "yes")]
     pub collapsible: bool,
+    /// Rows of the reel that show (in a top or bottom panel: columns).
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub reel_rows: u8,
+    /// The first row (or column) of the reel that shows.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reel_scroll: u16,
+    /// How far the back is scrolled, in points.
+    #[serde(default, skip_serializing_if = "is_nothing")]
+    pub back_scroll: f32,
     pub stack: TabStack<PanelTab>,
 }
 
@@ -107,6 +116,22 @@ fn default_max() -> f32 {
 
 fn yes() -> bool {
     true
+}
+
+fn one() -> u8 {
+    1
+}
+
+fn is_one(n: &u8) -> bool {
+    *n == 1
+}
+
+fn is_zero(n: &u16) -> bool {
+    *n == 0
+}
+
+fn is_nothing(x: &f32) -> bool {
+    *x == 0.0
 }
 
 pub(crate) fn is_false(b: &bool) -> bool {
@@ -155,6 +180,12 @@ impl PanelSet {
             p.stack.check()?;
             if !(p.size.is_finite() && p.size >= 0.0) {
                 return Err(format!("the {:?} panel has size {}", p.edge, p.size));
+            }
+            if p.reel_rows == 0 {
+                return Err(format!("the reel of the {:?} panel shows no rows", p.edge));
+            }
+            if !(p.back_scroll.is_finite() && p.back_scroll >= 0.0) {
+                return Err(format!("the back of the {:?} panel is scrolled by {}", p.edge, p.back_scroll));
             }
         }
         Ok(())

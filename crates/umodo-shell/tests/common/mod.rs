@@ -72,6 +72,13 @@ pub fn ctrl() -> egui::Modifiers {
     egui::Modifiers::CTRL | egui::Modifiers::COMMAND
 }
 
+/// Turns the mouse wheel over `at` by `notches`: positive away from the user.
+pub fn wheel(harness: &mut Harness<'_, Shell>, at: egui::Pos2, notches: f32) {
+    harness.hover_at(at);
+    harness.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, notches), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE });
+    harness.step();
+}
+
 /// Presses the main button at `from` and moves the pointer to `to`, holding it.
 pub fn drag_to(harness: &mut Harness<'_, Shell>, from: egui::Pos2, to: egui::Pos2) {
     harness.hover_at(from);

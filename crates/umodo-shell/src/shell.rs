@@ -550,6 +550,27 @@ impl Cx<'_> {
         })
     }
 
+    /// The wheel movement of this frame in points, for smooth scrolling: lines
+    /// count 40 points, a page counts `page`.
+    fn wheel_points(&self, page: f32) -> f32 {
+        self.ui.ctx().input(|i| {
+            i.events
+                .iter()
+                .map(|e| match e {
+                    egui::Event::MouseWheel { unit, delta, .. } => {
+                        let d = delta.x + delta.y;
+                        match unit {
+                            egui::MouseWheelUnit::Point => d,
+                            egui::MouseWheelUnit::Line => d * 40.0,
+                            egui::MouseWheelUnit::Page => d * page,
+                        }
+                    }
+                    _ => 0.0,
+                })
+                .sum()
+        })
+    }
+
     pub(crate) fn pointer(&self) -> Option<Pos2> {
         self.ui.ctx().input(|i| i.pointer.latest_pos())
     }
@@ -897,6 +918,60 @@ impl Cx<'_> {
 
     // ----- edge panels -------------------------------------------------------------------
 
+    /// The wheel over a crowded back scrolls it smoothly; over a crowded reel
+    /// it moves one row (or column) at a time.
+    fn strips_scroll(&mut self, p: &PanelPlan) {
+        let over = |cx: &Self, r: URect| !r.is_empty() && cx.ui.rect_contains_pointer(er(r));
+        if p.back_max_scroll > 0.0 && over(self, p.back_rect) {
+            let length = if p.edge.is_side() { p.back_rect.h } else { p.back_rect.w };
+            let d = self.wheel_points(length);
+            if d != 0.0 {
+                let next = (p.back_scroll - d).clamp(0.0, p.back_max_scroll);
+                self.out.push(Act::Quiet(Command::PanelStrips { owner: p.owner, edge: p.edge, reel_rows: None, reel_scroll: None, back_scroll: Some(next) }));
+            }
+        }
+        if p.reel_total > p.reel_visible && over(self, p.reel_rect) {
+            let d = self.wheel();
+            if d != 0.0 {
+                let next = if d < 0.0 { p.reel_scroll + 1 } else { p.reel_scroll.saturating_sub(1) }.min(p.reel_total - p.reel_visible);
+                self.out.push(Act::Quiet(Command::PanelStrips { owner: p.owner, edge: p.edge, reel_rows: None, reel_scroll: Some(next as u16), back_scroll: None }));
+            }
+        }
+    }
+
+    /// The divider between the reel and the rest of the panel. Dragged, it
+    /// shows one row (or column) more or less for each row's thickness.
+    fn reel_divider(&mut self, p: &PanelPlan, strip_color: Color32) {
+        let th = self.th;
+        let side = p.edge.is_side();
+        let d = p.reel_divider;
+        let movable = p.reel_total > 1;
+        let hit = if side { URect::new(d.x, d.y - 2.0, d.w, d.h + 4.0) } else { URect::new(d.x - 2.0, d.y, d.w + 4.0, d.h) };
+        let mut resp = self.hit(hit, ("reel-divider", p.owner, p.edge), if movable { Sense::drag() } else { Sense::hover() });
+        if movable {
+            resp = resp.on_hover_cursor(if side { CursorIcon::ResizeVertical } else { CursorIcon::ResizeHorizontal });
+        }
+        let lit = movable && (resp.hovered() || resp.dragged());
+        let (c, w) = (er(d).center(), if side { vec2(d.w * 0.5, 0.0) } else { vec2(0.0, d.h * 0.5) });
+        if lit {
+            self.fill(d, th.accent(matches!(p.owner, PanelOwner::View(_))).gamma_multiply(0.6));
+        } else {
+            self.ui.painter().line_segment([c - w, c + w], Stroke::new(2.0, strip_color));
+        }
+        let resp = self.help(resp, "Drag to show more or fewer rows of panel tabs");
+        if resp.drag_started() {
+            self.out.push(Act::Checkpoint);
+        }
+        if let (true, Some(pos)) = (resp.dragged(), self.pointer()) {
+            let (from, thick, at) = if side { (p.reel_rect.y, th.metrics.tab_h, pos.y) } else { (p.reel_rect.x, th.metrics.strip, pos.x) };
+            let rows = ((at - from) / thick).round().clamp(1.0, p.reel_total as f32) as usize;
+            if rows != p.reel_visible {
+                self.out.push(Act::Quiet(Command::PanelStrips { owner: p.owner, edge: p.edge, reel_rows: Some(rows as u8), reel_scroll: None, back_scroll: None }));
+            }
+        }
+        self.undo_if_called_off(&resp);
+    }
+
     fn panel(&mut self, p: &PanelPlan) {
         let th = self.th;
         let internal = matches!(p.owner, PanelOwner::View(_));
@@ -916,6 +991,9 @@ impl Cx<'_> {
                     continue;
                 }
                 self.fill(strip, strip_color);
+                // A scrolled back cuts off the tabs at its ends, for the eye and for the pointer.
+                let clip = self.ui.clip_rect();
+                self.ui.set_clip_rect(clip.intersect(er(strip)));
                 for t in tabs {
                     let Some(tab) = model.stack.get(t.tab) else { continue };
                     let active = model.stack.active_id() == Some(t.tab);
@@ -938,6 +1016,11 @@ impl Cx<'_> {
                     }
                     self.tab_drag(&resp, t.tab, &tab.title, strip_color);
                 }
+                self.ui.set_clip_rect(clip);
+            }
+            self.strips_scroll(p);
+            if !p.reel.is_empty() {
+                self.reel_divider(p, strip_color);
             }
             if let Some(tab) = model.stack.active_tab() {
                 for s in &p.sections {

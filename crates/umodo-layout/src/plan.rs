@@ -117,12 +117,27 @@ pub struct PanelPlan {
     pub rect: Rect,
     pub handle: Rect,
     pub handle_hit: Rect,
-    /// Panel back (pbk) and its tabs.
+    /// Panel back (pbk) and the tabs of it that show. When the tabs do not
+    /// fit, the back scrolls smoothly: the first and the last tab that show
+    /// may reach past the ends of the strip, and are cut off where it ends.
     pub back_rect: Rect,
     pub back: Vec<TabRect>,
-    /// Panel reel (prl) and its tabs.
+    /// How far the back is scrolled, and how far it can be.
+    pub back_scroll: f32,
+    pub back_max_scroll: f32,
+    /// Panel reel (prl) and the tabs of it that show: rows of tabs at the top
+    /// of a side panel, columns at the left of a top or bottom panel.
     pub reel_rect: Rect,
     pub reel: Vec<TabRect>,
+    /// Rows (or columns) of the reel: that exist, that show, the first that
+    /// shows, and how many tabs each holds. The reel scrolls by whole rows.
+    pub reel_total: usize,
+    pub reel_visible: usize,
+    pub reel_scroll: usize,
+    pub reel_per_line: usize,
+    /// The divider between the reel and the rest of the panel: dragging it
+    /// shows a row more or less for each row's thickness.
+    pub reel_divider: Rect,
     /// Where the sections of the active tab go.
     pub body: Rect,
     pub sections: Vec<SectionPlan>,
@@ -567,8 +582,15 @@ fn plan_panel(p: &Panel, owner: PanelOwner, rect: Rect, open: bool, inset: (f32,
         handle_hit,
         back_rect: Rect::ZERO,
         back: Vec::new(),
+        back_scroll: 0.0,
+        back_max_scroll: 0.0,
         reel_rect: Rect::ZERO,
         reel: Vec::new(),
+        reel_total: 0,
+        reel_visible: 0,
+        reel_scroll: 0,
+        reel_per_line: 0,
+        reel_divider: Rect::ZERO,
         body: Rect::ZERO,
         sections: Vec::new(),
     };
@@ -590,12 +612,34 @@ fn plan_panel(p: &Panel, owner: PanelOwner, rect: Rect, open: bool, inset: (f32,
         // The back runs along the outer edge of the panel.
         let limit = if side { body.w } else { body.h } * 0.5;
         plan.back_rect = body.cut(edge, m.strip.min(limit));
-        plan.back = tabs_along(&back, plan.back_rect, side, m.ptab_len);
+        let length = if side { plan.back_rect.h } else { plan.back_rect.w };
+        plan.back_max_scroll = (back.len() as f32 * m.ptab_len - length).max(0.0);
+        plan.back_scroll = p.back_scroll.clamp(0.0, plan.back_max_scroll);
+        plan.back = back_tabs(&back, plan.back_rect, side, m.ptab_len, plan.back_scroll);
     }
     if many && !reel.is_empty() {
-        // The reel sits at an end: the top of a side panel, the left of a top or bottom one.
-        plan.reel_rect = if side { body.cut(Edge::Top, m.tab_h.min(body.h * 0.5)) } else { body.cut(Edge::Left, m.strip.min(body.w * 0.5)) };
-        plan.reel = tabs_along(&reel, plan.reel_rect, !side, m.ptab_len);
+        // The reel sits at an end: rows at the top of a side panel, columns at
+        // the left of a top or bottom one. It takes at most half the panel.
+        let (end, thick, along, across) = if side { (Edge::Top, m.tab_h, body.w, body.h) } else { (Edge::Left, m.strip, body.h, body.w) };
+        let per_line = ((along / m.ptab_len).floor() as usize).max(1);
+        let total = reel.len().div_ceil(per_line);
+        let room = ((across * 0.5 / thick).floor() as usize).max(1);
+        let visible = (p.reel_rows.max(1) as usize).min(total).min(room);
+        let scroll = (p.reel_scroll as usize).min(total - visible);
+        plan.reel_rect = body.cut(end, visible as f32 * thick);
+        plan.reel_divider = body.cut(end, m.pad);
+        let cell = along / per_line as f32;
+        for (i, tab) in reel.iter().enumerate() {
+            let line = i / per_line;
+            if line < scroll || line >= scroll + visible {
+                continue;
+            }
+            let (l, c) = ((line - scroll) as f32 * thick, (i % per_line) as f32 * cell);
+            let r = &plan.reel_rect;
+            let rect = if side { Rect::new(r.x + c, r.y + l, cell, thick) } else { Rect::new(r.x + l, r.y + c, thick, cell) };
+            plan.reel.push(TabRect { tab: *tab, rect });
+        }
+        (plan.reel_total, plan.reel_visible, plan.reel_scroll, plan.reel_per_line) = (total, visible, scroll, per_line);
     }
     plan.body = body;
     if let Some(tab) = p.stack.active_tab() {
@@ -620,16 +664,17 @@ fn plan_panel(p: &Panel, owner: PanelOwner, rect: Rect, open: bool, inset: (f32,
     plan
 }
 
-fn tabs_along(tabs: &[TabId], strip: Rect, vertical: bool, len: f32) -> Vec<TabRect> {
-    let mut rest = strip;
-    let mut out = Vec::new();
-    for tab in tabs {
-        if rest.is_empty() {
-            break;
-        }
-        out.push(TabRect { tab: *tab, rect: rest.cut(if vertical { Edge::Top } else { Edge::Left }, len) });
-    }
-    out
+/// The tabs of a back that show when it is scrolled by `scroll`.
+fn back_tabs(tabs: &[TabId], strip: Rect, vertical: bool, len: f32, scroll: f32) -> Vec<TabRect> {
+    let length = if vertical { strip.h } else { strip.w };
+    tabs.iter()
+        .enumerate()
+        .filter_map(|(i, tab)| {
+            let at = i as f32 * len - scroll;
+            let rect = if vertical { Rect::new(strip.x, strip.y + at, strip.w, len) } else { Rect::new(strip.x + at, strip.y, len, strip.h) };
+            (at + len > 0.0 && at < length).then_some(TabRect { tab: *tab, rect })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -689,6 +734,30 @@ mod tests {
         let closed = body(&ws);
         assert!(pushy.w < flying.w || pushy.h < flying.h);
         assert_eq!(flying, closed);
+    }
+
+    #[test]
+    fn a_reel_of_a_bottom_panel_stands_in_columns() {
+        let catalog = catalog();
+        let mut ws = Workspace::starter(&catalog);
+        let rect = Rect::new(0.0, 0.0, 1600.0, 900.0);
+        // The bottom panel of Explorer has three tabs in its reel.
+        let has_reel = |p: &Panel| p.stack.tabs.iter().any(|t| t.strip == Strip::Reel);
+        let frame = ws.frames.iter().find(|(_, f)| f.panels.get(Edge::Bottom).is_some_and(has_reel)).map(|(id, _)| *id).expect("a bottom panel with a reel");
+        let owner = PanelOwner::Frame(frame);
+        ws.apply(&catalog, &Command::PanelConfig { owner, edge: Edge::Bottom, open: Some(true), size: None, mode: None, collapsible: None }).unwrap();
+        // Two columns asked for, scrolled further than there is: the last two show.
+        ws.apply(&catalog, &Command::PanelStrips { owner, edge: Edge::Bottom, reel_rows: Some(2), reel_scroll: Some(9), back_scroll: None }).unwrap();
+        let plan = plan_window(&ws, &ws.windows[0], rect, &Metrics::default());
+        let p = plan.areas.iter().flat_map(|a| a.panels.iter()).find(|p| p.owner == owner && p.edge == Edge::Bottom).expect("drawn");
+        assert_eq!((p.reel_per_line, p.reel_total, p.reel_visible, p.reel_scroll), (1, 3, 2, 1));
+        assert_eq!(p.reel.len(), 2);
+        for t in &p.reel {
+            assert!(t.rect.h > t.rect.w, "a column holds standing tabs");
+            assert!(p.reel_rect.contains_rect(&t.rect));
+        }
+        assert!(p.reel_divider.x >= p.reel_rect.right());
+        assert!(p.sections.iter().all(|s| s.header.x >= p.reel_divider.right()), "the sections begin after the reel");
     }
 
     #[test]
