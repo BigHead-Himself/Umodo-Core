@@ -11,8 +11,8 @@ use crate::theme::Theme;
 use egui::{Align2, Color32, CursorIcon, Id, Pos2, Response, Sense, Shape, Stroke, StrokeKind, pos2, vec2};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use umodo_layout::plan::{AreaPlan, BarPlan, FramePlan, IarePlan, PanelPlan, SplitterPlan, TabRect, WindowPlan, plan_window};
-use umodo_layout::{AppCatalog, Axis, Command, Corner, CornerOwner, Dir, Edge, Leaf, PanelMode, PanelOwner, Rect as URect, Session, TabId, TabTarget, Visibility, WindowId, Workspace};
+use umodo_layout::plan::{AreaPlan, BarPlan, FramePlan, IarePlan, PanelPlan, SectionPlan, SplitterPlan, TabRect, WindowPlan, plan_window};
+use umodo_layout::{AppCatalog, Axis, Command, Corner, CornerOwner, Dir, Edge, Leaf, PanelMode, PanelOwner, Rect as URect, SectionId, Session, TabId, TabTarget, Visibility, WindowId, Workspace};
 
 /// Something the user asked for.
 #[derive(Clone, Debug)]
@@ -89,6 +89,11 @@ impl Shell {
     /// Whether tabs are being dragged.
     pub fn dragging_tabs(&self) -> bool {
         self.gest.tab_drag.is_some()
+    }
+
+    /// The rectangle a window was last drawn in.
+    pub fn window_rect(&self, window: WindowId) -> Option<URect> {
+        self.rects.get(&window).copied()
     }
 
     /// Draws every window. `ui` is the first window; the others are opened as
@@ -768,26 +773,31 @@ impl Cx<'_> {
                 for t in tabs {
                     let Some(tab) = model.stack.get(t.tab) else { continue };
                     let active = model.stack.active_id() == Some(t.tab);
-                    let resp = self.hit(t.rect, ("ptab", t.tab.0), Sense::click());
+                    let resp = self.hit(t.rect, ("ptab", t.tab.0), Sense::click_and_drag());
+                    let lifted = self.gest.tab_drag.as_ref().is_some_and(|d| d.tabs.contains(&t.tab));
                     if active || resp.hovered() {
                         self.ui.painter().rect_filled(er(t.rect).shrink(1.5), 3.0, accent.gamma_multiply(if active { 0.30 } else { 0.15 }));
                     }
-                    let color = if active { th.colors.text.0 } else { th.colors.dim.0 };
+                    if self.gest.selected.contains(&t.tab) {
+                        self.ui.painter().rect_stroke(er(t.rect).shrink(1.5), 3.0, Stroke::new(1.5, accent), StrokeKind::Inside);
+                    }
+                    let color = if active && !lifted { th.colors.text.0 } else { th.colors.dim.0 };
                     if rotated {
                         self.text_rotated(t.rect, &tab.title, color);
                     } else {
                         self.text(t.rect, &tab.title, color, Align2::CENTER_CENTER);
                     }
                     if resp.clicked() {
-                        self.cmd(Command::TabActivate { tab: t.tab });
+                        self.tab_click(t.tab);
                     }
+                    self.tab_drag(&resp, t.tab, &tab.title, strip_color);
                 }
             }
             if let Some(tab) = model.stack.active_tab() {
                 for s in &p.sections {
                     let Some(sec) = tab.sections.iter().find(|x| x.id == s.section) else { continue };
-                    let resp = self.hit(s.header, ("section", s.section.0), Sense::click());
-                    self.fill(s.header, th.colors.section.0.gamma_multiply(if resp.hovered() { 1.6 } else { 1.0 }));
+                    let resp = self.hit(s.header, ("section", s.section.0), Sense::click_and_drag());
+                    self.fill(s.header, th.colors.section.0.gamma_multiply(if resp.hovered() || resp.dragged() { 1.6 } else { 1.0 }));
                     if s.collapsed && !side {
                         self.text_rotated(s.header, &sec.title, th.colors.text.0);
                     } else {
@@ -798,6 +808,7 @@ impl Cx<'_> {
                     if resp.clicked() {
                         self.cmd(Command::SectionCollapse { section: s.section, collapsed: !s.collapsed });
                     }
+                    self.section_drag(&resp, p, s.section, accent);
                     // An app with code draws the section; otherwise faint lines stand in for it.
                     let instance = match p.owner {
                         PanelOwner::Frame(f) => self.ws.instance_of_frame(f),
@@ -842,6 +853,34 @@ impl Cx<'_> {
             self.out.push(Act::Quiet(Command::PanelConfig { owner: p.owner, edge: p.edge, open: Some(open), size: open.then_some(size), mode: None, collapsible: None }));
         }
         self.undo_if_called_off(&resp);
+    }
+
+    /// A section header dragged along its panel: the section is put back
+    /// in before the first section whose middle lies past the pointer.
+    fn section_drag(&mut self, resp: &Response, p: &PanelPlan, section: SectionId, accent: Color32) {
+        if !(resp.dragged() || resp.drag_stopped()) {
+            return;
+        }
+        let Some(pos) = self.pointer() else { return };
+        let side = p.edge.is_side();
+        // Where a section begins and ends along the panel.
+        let span = |s: &SectionPlan| if side { (s.header.y, s.header.bottom().max(s.body.bottom())) } else { (s.header.x, s.header.right()) };
+        let others: Vec<&SectionPlan> = p.sections.iter().filter(|s| s.section != section).collect();
+        let along = if side { pos.y } else { pos.x };
+        let index = others.iter().filter(|s| (span(s).0 + span(s).1) / 2.0 < along).count();
+        let at = match (others.get(index), others.last()) {
+            (Some(next), _) => span(next).0,
+            (None, Some(last)) => span(last).1,
+            (None, None) => return,
+        };
+        let b = er(p.body);
+        let line = if side { [pos2(b.left(), at), pos2(b.right(), at)] } else { [pos2(at, b.top()), pos2(at, b.bottom())] };
+        let painter = self.ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique(("section-drag", self.window.0))));
+        painter.line_segment(line, Stroke::new(3.0, accent));
+        self.ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        if self.dropped(resp) {
+            self.cmd(Command::SectionMove { section, index });
+        }
     }
 
     // ----- borders between areas ---------------------------------------------------------

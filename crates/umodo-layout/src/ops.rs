@@ -854,6 +854,8 @@ impl Workspace {
             set.panels.push(panel);
         }
         let dst = set.get_mut(*edge).expect("exists now");
+        // A panel that receives a tab opens, so that the tab is seen to arrive.
+        dst.open = true;
         let mut at = index;
         for tab in moved {
             let i = dst.stack.insert(tab, at);

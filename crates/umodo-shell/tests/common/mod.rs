@@ -98,10 +98,12 @@ pub fn center(r: Rect) -> egui::Pos2 {
     egui::pos2(x, y)
 }
 
-/// The first window as the shell lays it out in the harness.
+/// The first window as the shell lays it out in the harness. (The harness
+/// leaves a margin around what it draws, so the rectangle is asked for.)
 pub fn plan(shell: &Shell) -> WindowPlan {
     let ws = &shell.session.ws;
-    plan_window(ws, &ws.windows[0], Rect::new(0.0, 0.0, SIZE[0], SIZE[1]), &shell.theme.metrics)
+    let rect = shell.window_rect(ws.windows[0].id).unwrap_or(Rect::new(0.0, 0.0, SIZE[0], SIZE[1]));
+    plan_window(ws, &ws.windows[0], rect, &shell.theme.metrics)
 }
 
 /// Where a tab of an app bar or an internal bar is drawn.

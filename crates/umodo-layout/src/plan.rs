@@ -273,7 +273,10 @@ fn plan_area(ws: &Workspace, id: AreaId, rect: Rect, solo: Option<IareId>, m: &M
     let aeye = Rect::new(rect.right() - m.corner - m.pad - m.icon, aswi.y, m.icon, m.icon);
     let lead = m.corner + m.icon + 2.0 * m.pad;
     let chrome = plan_chrome(rect, Leaf::Area(id), bar, panels, lead, lead, m);
-    let frame = active.frame.and_then(|f| plan_frame(ws, f, chrome.inner, solo, &aswi, &aeye, m));
+    let mut frame = active.frame.and_then(|f| plan_frame(ws, f, chrome.inner, solo, &aswi, &aeye, m));
+    if let Some(f) = &mut frame {
+        push_handles(&chrome.panels, &mut f.iares, m);
+    }
     Some(AreaPlan {
         area: id,
         rect,
@@ -286,6 +289,49 @@ fn plan_area(ws: &Workspace, id: AreaId, rect: Rect, solo: Option<IareId>, m: &M
         aeye,
         compact,
     })
+}
+
+/// The handles of app panels keep their place. The handle of an internal
+/// panel that would lie under one slides along its own edge to make room.
+fn push_handles(app: &[PanelPlan], iares: &mut [IarePlan], m: &Metrics) {
+    for i in iares {
+        let bounds = i.rect;
+        for ip in &mut i.panels {
+            for ap in app {
+                if !ip.handle_hit.intersects(&ap.handle_hit) {
+                    continue;
+                }
+                // The handle of a side panel is upright and slides up or down; the others slide left or right.
+                let upright = ip.edge.is_side();
+                let (lo, hi) = if upright { (ip.handle_hit.y, ip.handle_hit.bottom()) } else { (ip.handle_hit.x, ip.handle_hit.right()) };
+                let (other_lo, other_hi) = if upright { (ap.handle_hit.y, ap.handle_hit.bottom()) } else { (ap.handle_hit.x, ap.handle_hit.right()) };
+                let (min, max) = if upright { (bounds.y, bounds.bottom()) } else { (bounds.x, bounds.right()) };
+                let back = other_lo - m.pad - hi;
+                let forth = other_hi + m.pad - lo;
+                let fits = |d: f32| lo + d >= min && hi + d <= max;
+                // The shorter way that keeps the handle inside its own area.
+                let by = match (fits(back), fits(forth)) {
+                    (true, true) => {
+                        if -back <= forth {
+                            back
+                        } else {
+                            forth
+                        }
+                    }
+                    (true, false) => back,
+                    (false, true) => forth,
+                    (false, false) => continue,
+                };
+                for r in [&mut ip.handle, &mut ip.handle_hit] {
+                    if upright {
+                        r.y += by;
+                    } else {
+                        r.x += by;
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn plan_frame(ws: &Workspace, id: FrameId, rect: Rect, solo: Option<IareId>, aswi: &Rect, aeye: &Rect, m: &Metrics) -> Option<FramePlan> {
@@ -660,6 +706,26 @@ mod tests {
         let iares = &plan.areas[0].frame.as_ref().unwrap().iares;
         assert_eq!(iares.len(), 1);
         assert_eq!(iares[0].content, rect);
+    }
+
+    #[test]
+    fn an_app_handle_pushes_an_internal_handle_aside() {
+        let text = "apps:\n  - id: demo\n    name: Demo\n    hue: 10\n    iares:\n      - id: main\n        name: Main\n        panels:\n          - { edge: right, size: 120, tabs: [{ title: Inner, sections: [One] }] }\n    panels:\n      - { edge: right, size: 160, tabs: [{ title: Outer, sections: [Two] }] }\n";
+        let catalog = AppCatalog::from_yaml(text).unwrap();
+        let mut ws = Workspace::empty();
+        ws.new_window();
+        let area = AreaId(ws.windows[0].tiling.leaves()[0]);
+        ws.apply(&catalog, &Command::AppOpen { app: "demo".into(), area, tab: None }).unwrap();
+        let m = Metrics::default();
+        let plan = plan_window(&ws, &ws.windows[0], Rect::new(0.0, 0.0, 900.0, 600.0), &m);
+        let a = &plan.areas[0];
+        let outer = &a.panels[0];
+        let inner = &a.frame.as_ref().unwrap().iares[0].panels[0];
+        // Both panels are closed, so both handles would sit at the middle of the right edge.
+        assert!(!outer.open && !inner.open);
+        assert!(!inner.handle_hit.intersects(&outer.handle_hit), "the internal handle moved out of the way");
+        assert!(a.rect.contains_rect(&inner.handle));
+        assert_eq!(inner.handle.x, a.rect.right() - m.handle_w, "it stayed on its edge");
     }
 
     #[test]
