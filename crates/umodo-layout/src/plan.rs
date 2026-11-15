@@ -1,0 +1,661 @@
+//! Geometry: turns one window of the workspace into rectangles.
+//!
+//! The result names every part the shell draws or reacts to: areas, tab bars
+//! and their tabs, edge panels with their handles, strips and sections, the
+//! borders between areas, and the rectangle each app fills. The shell adds
+//! colour and input; it decides nothing about where things are.
+
+use crate::geom::{Axis, Dir, Edge, Rect};
+use crate::ids::*;
+use crate::model::*;
+use crate::panels::{CornerOwner, Panel, PanelMode, PanelSet, Strip};
+use crate::tabs::TabBar;
+use crate::tiling::{LeafRect, Splitter};
+use serde::{Deserialize, Serialize};
+
+/// Sizes, in logical pixels at 100% scaling.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Metrics {
+    /// Border between app areas.
+    pub gap: f32,
+    /// Border between internal areas.
+    pub igap: f32,
+    /// Height of a tab and of a tab row.
+    pub tab_h: f32,
+    /// Preferred and smallest width of a tab in a horizontal bar.
+    pub tab_w: f32,
+    pub tab_min_w: f32,
+    /// Width of a vertical tab bar.
+    pub vbar_w: f32,
+    pub icon: f32,
+    pub pad: f32,
+    /// Side of the square in each corner that reacts as a corner cap.
+    pub corner: f32,
+    /// Panel handle: drawn length and width, and the width that reacts.
+    pub handle_len: f32,
+    pub handle_w: f32,
+    pub handle_hit: f32,
+    /// Thickness of a strip of panel tabs, and the length of one tab along it.
+    pub strip: f32,
+    pub ptab_len: f32,
+    /// Section header height, body height in a side panel, width in a top or bottom panel.
+    pub section_h: f32,
+    pub section_body: f32,
+    pub section_w: f32,
+    /// Below these sizes an area drops its bars and panels.
+    pub min_area: f32,
+    pub min_iare: f32,
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Metrics {
+            gap: 5.0,
+            igap: 3.0,
+            tab_h: 26.0,
+            tab_w: 132.0,
+            tab_min_w: 64.0,
+            vbar_w: 150.0,
+            icon: 18.0,
+            pad: 4.0,
+            corner: 14.0,
+            handle_len: 100.0,
+            handle_w: 6.0,
+            handle_hit: 14.0,
+            strip: 22.0,
+            ptab_len: 84.0,
+            section_h: 22.0,
+            section_body: 96.0,
+            section_w: 200.0,
+            min_area: 120.0,
+            min_iare: 60.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabRect {
+    pub tab: TabId,
+    pub rect: Rect,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarPlan {
+    pub leaf: Leaf,
+    pub edge: Edge,
+    pub rect: Rect,
+    /// The visible tabs.
+    pub tabs: Vec<TabRect>,
+    /// The "new tab" button.
+    pub plus: Rect,
+    /// The four-arrow icon that moves the bar to another edge.
+    pub mover: Rect,
+    /// Rows (or, for a vertical bar, tabs) that exist and that fit.
+    pub total_rows: usize,
+    pub visible_rows: usize,
+    pub scroll: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SectionPlan {
+    pub section: SectionId,
+    pub header: Rect,
+    pub body: Rect,
+    pub collapsed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PanelPlan {
+    pub owner: PanelOwner,
+    pub edge: Edge,
+    pub open: bool,
+    pub flying: bool,
+    /// The whole panel. Empty while the panel is closed.
+    pub rect: Rect,
+    pub handle: Rect,
+    pub handle_hit: Rect,
+    /// Panel back (pbk) and its tabs.
+    pub back_rect: Rect,
+    pub back: Vec<TabRect>,
+    /// Panel reel (prl) and its tabs.
+    pub reel_rect: Rect,
+    pub reel: Vec<TabRect>,
+    /// Where the sections of the active tab go.
+    pub body: Rect,
+    pub sections: Vec<SectionPlan>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplitterPlan {
+    pub owner: TilingOwner,
+    pub path: Vec<usize>,
+    pub index: usize,
+    pub axis: Axis,
+    pub rect: Rect,
+    pub extent: f32,
+    pub before: Option<Leaf>,
+    pub after: Option<Leaf>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct IarePlan {
+    pub iare: IareId,
+    pub rect: Rect,
+    pub bar: Option<BarPlan>,
+    /// The active internal tab.
+    pub tab: TabId,
+    pub panels: Vec<PanelPlan>,
+    /// The rectangle the app draws into.
+    pub content: Rect,
+    /// Internal switcher icon; present when the app shows more than one internal area.
+    pub iswi: Option<Rect>,
+    pub ieye: Rect,
+    pub compact: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FramePlan {
+    pub frame: FrameId,
+    pub rect: Rect,
+    pub iares: Vec<IarePlan>,
+    pub splitters: Vec<SplitterPlan>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AreaPlan {
+    pub area: AreaId,
+    pub rect: Rect,
+    pub bar: Option<BarPlan>,
+    /// App edge panels of the app shown.
+    pub panels: Vec<PanelPlan>,
+    /// What is left for the app's internal areas, or for the launcher.
+    pub body: Rect,
+    pub frame: Option<FramePlan>,
+    /// Set when the active tab shows the launcher.
+    pub launcher: Option<TabId>,
+    pub aswi: Rect,
+    pub aeye: Rect,
+    pub compact: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowPlan {
+    pub window: WindowId,
+    pub rect: Rect,
+    pub areas: Vec<AreaPlan>,
+    pub splitters: Vec<SplitterPlan>,
+}
+
+impl WindowPlan {
+    pub fn area(&self, id: AreaId) -> Option<&AreaPlan> {
+        self.areas.iter().find(|a| a.area == id)
+    }
+
+    pub fn iare(&self, id: IareId) -> Option<(&AreaPlan, &IarePlan)> {
+        self.areas.iter().find_map(|a| a.frame.as_ref()?.iares.iter().find(|i| i.iare == id).map(|i| (a, i)))
+    }
+
+    pub fn leaf_rect(&self, leaf: Leaf) -> Option<Rect> {
+        match leaf {
+            Leaf::Area(a) => self.area(a).map(|p| p.rect),
+            Leaf::Iare(i) => self.iare(i).map(|(_, p)| p.rect),
+        }
+    }
+
+    pub fn area_at(&self, x: f32, y: f32) -> Option<&AreaPlan> {
+        self.areas.iter().find(|a| a.rect.contains(x, y))
+    }
+
+    pub fn iare_at(&self, x: f32, y: f32) -> Option<&IarePlan> {
+        self.area_at(x, y)?.frame.as_ref()?.iares.iter().find(|i| i.rect.contains(x, y))
+    }
+
+    /// The leaf next to `leaf` in a direction, at the same level. For an
+    /// internal area the search stays inside its app.
+    pub fn neighbour(&self, leaf: Leaf, dir: Dir) -> Option<Leaf> {
+        let r = self.leaf_rect(leaf)?;
+        let (cx, cy) = r.center();
+        let reach = self_gap(leaf) + 2.0;
+        let (x, y) = match dir {
+            Dir::Left => (r.x - reach, cy),
+            Dir::Right => (r.right() + reach, cy),
+            Dir::Up => (cx, r.y - reach),
+            Dir::Down => (cx, r.bottom() + reach),
+        };
+        match leaf {
+            Leaf::Area(_) => self.area_at(x, y).map(|a| Leaf::Area(a.area)),
+            Leaf::Iare(i) => {
+                let (area, _) = self.iare(i)?;
+                area.frame.as_ref()?.iares.iter().find(|p| p.rect.contains(x, y)).map(|p| Leaf::Iare(p.iare))
+            }
+        }
+    }
+}
+
+fn self_gap(leaf: Leaf) -> f32 {
+    // Generous enough to cross either kind of border.
+    if leaf.is_internal() { 8.0 } else { 10.0 }
+}
+
+/// Plans one window inside `rect`.
+pub fn plan_window(ws: &Workspace, window: &Window, rect: Rect, m: &Metrics) -> WindowPlan {
+    let (leaves, splitters) = match window.fullscreen {
+        Some(fs) => (vec![LeafRect { leaf: fs.area.0, rect }], Vec::new()),
+        None => window.tiling.layout(rect, m.gap),
+    };
+    let solo = window.fullscreen.and_then(|fs| fs.iare);
+    WindowPlan {
+        window: window.id,
+        rect,
+        areas: leaves.iter().filter_map(|l| plan_area(ws, AreaId(l.leaf), l.rect, solo, m)).collect(),
+        splitters: splitters.into_iter().map(|s| splitter_plan(s, TilingOwner::Window(window.id), |l| Leaf::Area(AreaId(l)))).collect(),
+    }
+}
+
+fn splitter_plan(s: Splitter, owner: TilingOwner, leaf: impl Fn(u64) -> Leaf) -> SplitterPlan {
+    SplitterPlan { owner, path: s.path, index: s.index, axis: s.axis, rect: s.rect, extent: s.extent, before: s.before.map(&leaf), after: s.after.map(&leaf) }
+}
+
+fn plan_area(ws: &Workspace, id: AreaId, rect: Rect, solo: Option<IareId>, m: &Metrics) -> Option<AreaPlan> {
+    let area = ws.areas.get(&id)?;
+    let active = area.stack.active_tab()?;
+    let compact = rect.w < m.min_area || rect.h < m.min_area;
+    let plain = compact || solo.is_some();
+    let bar = (!plain && area.bar.visible(area.stack.len())).then(|| (&area.bar, area.stack.tabs.iter().map(|t| t.id).collect::<Vec<_>>()));
+    let panels = match active.frame {
+        Some(f) if !plain => ws.frames.get(&f).filter(|fr| !fr.panels.is_empty()).map(|fr| (&fr.panels, PanelOwner::Frame(f))),
+        _ => None,
+    };
+    let aswi = Rect::new(rect.x + m.corner + m.pad, rect.y + (m.tab_h - m.icon) / 2.0, m.icon, m.icon);
+    let aeye = Rect::new(rect.right() - m.corner - m.pad - m.icon, aswi.y, m.icon, m.icon);
+    let lead = m.corner + m.icon + 2.0 * m.pad;
+    let chrome = plan_chrome(rect, Leaf::Area(id), bar, panels, lead, lead, m);
+    let frame = active.frame.and_then(|f| plan_frame(ws, f, chrome.inner, solo, &aswi, &aeye, m));
+    Some(AreaPlan {
+        area: id,
+        rect,
+        bar: chrome.bar,
+        panels: chrome.panels,
+        body: chrome.inner,
+        frame,
+        launcher: active.frame.is_none().then_some(active.id),
+        aswi,
+        aeye,
+        compact,
+    })
+}
+
+fn plan_frame(ws: &Workspace, id: FrameId, rect: Rect, solo: Option<IareId>, aswi: &Rect, aeye: &Rect, m: &Metrics) -> Option<FramePlan> {
+    let frame = ws.frames.get(&id)?;
+    let (leaves, splitters) = match solo {
+        Some(i) if frame.tiling.contains(i.0) => (vec![LeafRect { leaf: i.0, rect }], Vec::new()),
+        _ => frame.tiling.layout(rect, m.igap),
+    };
+    let many = leaves.len() > 1;
+    let mut iares = Vec::new();
+    for l in &leaves {
+        let iare = IareId(l.leaf);
+        let Some(ia) = ws.iares.get(&iare) else { continue };
+        let Some(tab) = ia.stack.active_tab() else { continue };
+        let r = l.rect;
+        let compact = r.w < m.min_iare || r.h < m.min_iare;
+        let plain = compact || solo.is_some();
+        // The internal icons sit in the corners; where the app's icons are
+        // already there, they move inward to stand beside them.
+        let mut iswi = Rect::new(r.x + m.corner + m.pad, r.y + (m.tab_h - m.icon) / 2.0, m.icon, m.icon);
+        if iswi.intersects(aswi) {
+            iswi.x = aswi.right() + m.pad;
+        }
+        let mut ieye = Rect::new(r.right() - m.corner - m.pad - m.icon, iswi.y, m.icon, m.icon);
+        if ieye.intersects(aeye) {
+            ieye.x = aeye.x - m.pad - m.icon;
+        }
+        let top_row = r.strip(Edge::Top, m.tab_h);
+        let mut lead_end = if many { iswi.right() } else { r.x + m.corner };
+        if aswi.intersects(&top_row) {
+            lead_end = lead_end.max(aswi.right());
+        }
+        let mut trail_start = ieye.x;
+        if aeye.intersects(&top_row) {
+            trail_start = trail_start.min(aeye.x);
+        }
+        let bar = (!plain && ia.bar.visible(ia.stack.len())).then(|| (&ia.bar, ia.stack.tabs.iter().map(|t| t.id).collect::<Vec<_>>()));
+        let panels = (!plain && !tab.panels.is_empty()).then(|| (&tab.panels, PanelOwner::View(tab.id)));
+        let chrome = plan_chrome(r, Leaf::Iare(iare), bar, panels, lead_end - r.x + m.pad, r.right() - trail_start + m.pad, m);
+        iares.push(IarePlan { iare, rect: r, bar: chrome.bar, tab: tab.id, panels: chrome.panels, content: chrome.inner, iswi: many.then_some(iswi), ieye, compact });
+    }
+    Some(FramePlan {
+        frame: id,
+        rect,
+        iares,
+        splitters: splitters.into_iter().map(|s| splitter_plan(s, TilingOwner::Frame(id), |l| Leaf::Iare(IareId(l)))).collect(),
+    })
+}
+
+struct Chrome {
+    bar: Option<BarPlan>,
+    panels: Vec<PanelPlan>,
+    inner: Rect,
+}
+
+/// Places the tab bar and the edge panels of one area (of either level) and
+/// returns what is left inside. `lead` and `trail` are the widths kept free
+/// at the two ends of a top bar for the corner icons.
+fn plan_chrome(rect: Rect, leaf: Leaf, bar: Option<(&TabBar, Vec<TabId>)>, panels: Option<(&PanelSet, PanelOwner)>, lead: f32, trail: f32, m: &Metrics) -> Chrome {
+    let mut inner = rect;
+    let mut bar_plan = None;
+    let mut out = Vec::new();
+
+    // A vertical tab bar takes its column first; a horizontal one is placed below.
+    let mut hbar = None;
+    if let Some((b, tabs)) = bar {
+        if b.edge.is_side() {
+            let col = inner.cut(b.edge, m.vbar_w.min(inner.w * 0.5));
+            bar_plan = Some(plan_vbar(leaf, b, &tabs, col, m));
+        } else {
+            hbar = Some((b, tabs));
+        }
+    }
+
+    let corners = panels.map(|(set, _)| set.corners).unwrap_or_default();
+    let mut lead = lead;
+    let mut trail = trail;
+    let mut place = |edge: Edge, inner: &mut Rect, lead: &mut f32, trail: &mut f32| {
+        let Some((set, owner)) = panels else { return };
+        let Some(p) = set.get(edge) else { return };
+        let extent = if edge.is_side() { inner.w } else { inner.h };
+        let open = p.is_open();
+        let size = if open { p.clamped_size().min(extent * 0.8) } else { 0.0 };
+        let r = inner.strip(edge, size);
+        if open && p.mode == PanelMode::Pushy {
+            inner.cut(edge, size);
+            // A pushy side panel that reaches the corners pushes the top bar's
+            // tabs along; the corner icons then sit over the panel's blank row.
+            if corners == CornerOwner::Sides {
+                match edge {
+                    Edge::Left => *lead = 0.0,
+                    Edge::Right => *trail = 0.0,
+                    _ => {}
+                }
+            }
+        }
+        out.push(plan_panel(p, owner, r, open, m));
+    };
+    let mut place_bar = |inner: &mut Rect, lead: f32, trail: f32| {
+        if let Some((b, tabs)) = hbar.take() {
+            let avail = inner.w - lead - trail - 2.0 * (m.icon + m.pad);
+            let rows = bar_rows(b, tabs.len(), avail, m);
+            let row = inner.cut(b.edge, rows.visible as f32 * m.tab_h);
+            bar_plan = Some(plan_hbar(leaf, b, &tabs, row, lead, &rows, m));
+        }
+    };
+
+    match corners {
+        CornerOwner::Sides => {
+            place(Edge::Left, &mut inner, &mut lead, &mut trail);
+            place(Edge::Right, &mut inner, &mut lead, &mut trail);
+            place_bar(&mut inner, lead, trail);
+            place(Edge::Top, &mut inner, &mut lead, &mut trail);
+            place(Edge::Bottom, &mut inner, &mut lead, &mut trail);
+        }
+        CornerOwner::Ends => {
+            place_bar(&mut inner, lead, trail);
+            place(Edge::Top, &mut inner, &mut lead, &mut trail);
+            place(Edge::Bottom, &mut inner, &mut lead, &mut trail);
+            place(Edge::Left, &mut inner, &mut lead, &mut trail);
+            place(Edge::Right, &mut inner, &mut lead, &mut trail);
+        }
+    }
+    Chrome { bar: bar_plan, panels: out, inner }
+}
+
+struct Rows {
+    tab_w: f32,
+    per_row: usize,
+    total: usize,
+    visible: usize,
+}
+
+/// Tabs keep their preferred width while they fit in the allowed rows, then
+/// shrink down to the smallest width, and after that the bar scrolls by rows.
+fn bar_rows(bar: &TabBar, n: usize, avail: f32, m: &Metrics) -> Rows {
+    let n = n.max(1);
+    let max_rows = bar.max_rows.max(1) as usize;
+    let avail = avail.max(m.tab_min_w);
+    let per_row_pref = ((avail / m.tab_w).floor() as usize).max(1);
+    let (tab_w, per_row) = if n <= per_row_pref * max_rows {
+        (m.tab_w.min(avail), per_row_pref)
+    } else {
+        let wanted = n.div_ceil(max_rows);
+        let w = (avail / wanted as f32).max(m.tab_min_w);
+        (w, ((avail / w).floor() as usize).max(1))
+    };
+    let total = n.div_ceil(per_row);
+    Rows { tab_w, per_row, total, visible: total.min(max_rows) }
+}
+
+fn plan_hbar(leaf: Leaf, bar: &TabBar, tabs: &[TabId], row: Rect, lead: f32, rows: &Rows, m: &Metrics) -> BarPlan {
+    let scroll = (bar.scroll as usize).min(rows.total - rows.visible);
+    let x0 = row.x + lead;
+    let mut out = Vec::new();
+    let mut end = (x0, row.y);
+    for (i, tab) in tabs.iter().enumerate() {
+        let (r, c) = (i / rows.per_row, i % rows.per_row);
+        if r < scroll || r >= scroll + rows.visible {
+            continue;
+        }
+        let rect = Rect::new(x0 + c as f32 * rows.tab_w, row.y + (r - scroll) as f32 * m.tab_h, rows.tab_w, m.tab_h);
+        end = (rect.right(), rect.y);
+        out.push(TabRect { tab: *tab, rect });
+    }
+    let button = |x: f32, y: f32| Rect::new(x, y + (m.tab_h - m.icon) / 2.0, m.icon, m.icon);
+    let mover = button(row.right() - m.icon - m.pad, row.bottom() - m.tab_h);
+    let plus = button((end.0 + m.pad).min(mover.x - m.icon - m.pad), end.1);
+    BarPlan { leaf, edge: bar.edge, rect: row, tabs: out, plus, mover, total_rows: rows.total, visible_rows: rows.visible, scroll }
+}
+
+fn plan_vbar(leaf: Leaf, bar: &TabBar, tabs: &[TabId], col: Rect, m: &Metrics) -> BarPlan {
+    // The first row stays free for the corner icons, the last for the buttons.
+    let mut region = col;
+    region.cut(Edge::Top, m.tab_h);
+    let buttons = region.cut(Edge::Bottom, m.tab_h);
+    let fit = ((region.h / m.tab_h).floor() as usize).max(1);
+    let total = tabs.len().max(1);
+    let visible = fit.min(total);
+    let scroll = (bar.scroll as usize).min(total - visible);
+    let out = tabs
+        .iter()
+        .enumerate()
+        .skip(scroll)
+        .take(visible)
+        .map(|(i, tab)| TabRect { tab: *tab, rect: Rect::new(region.x, region.y + (i - scroll) as f32 * m.tab_h, region.w, m.tab_h) })
+        .collect();
+    let y = buttons.y + (m.tab_h - m.icon) / 2.0;
+    BarPlan {
+        leaf,
+        edge: bar.edge,
+        rect: col,
+        tabs: out,
+        plus: Rect::new(buttons.x + m.pad, y, m.icon, m.icon),
+        mover: Rect::new(buttons.right() - m.icon - m.pad, y, m.icon, m.icon),
+        total_rows: total,
+        visible_rows: visible,
+        scroll,
+    }
+}
+
+fn plan_panel(p: &Panel, owner: PanelOwner, rect: Rect, open: bool, m: &Metrics) -> PanelPlan {
+    let edge = p.edge;
+    let side = edge.is_side();
+    let hw = m.handle_w;
+    let len = m.handle_len.min(if side { rect.h } else { rect.w } * 0.6);
+    let (cx, cy) = rect.center();
+    // An open panel's handle straddles its inner edge; a closed one lies just inside the area.
+    let handle = match edge {
+        Edge::Left => Rect::new(rect.right() - if open { hw / 2.0 } else { 0.0 }, cy - len / 2.0, hw, len),
+        Edge::Right => Rect::new(rect.x - if open { hw / 2.0 } else { hw }, cy - len / 2.0, hw, len),
+        Edge::Top => Rect::new(cx - len / 2.0, rect.bottom() - if open { hw / 2.0 } else { 0.0 }, len, hw),
+        Edge::Bottom => Rect::new(cx - len / 2.0, rect.y - if open { hw / 2.0 } else { hw }, len, hw),
+    };
+    let grow = (m.handle_hit - hw) / 2.0;
+    let handle_hit = if side { Rect::new(handle.x - grow, handle.y, m.handle_hit, handle.h) } else { Rect::new(handle.x, handle.y - grow, handle.w, m.handle_hit) };
+    let mut plan = PanelPlan {
+        owner,
+        edge,
+        open,
+        flying: p.mode == PanelMode::Flying,
+        rect,
+        handle,
+        handle_hit,
+        back_rect: Rect::ZERO,
+        back: Vec::new(),
+        reel_rect: Rect::ZERO,
+        reel: Vec::new(),
+        body: Rect::ZERO,
+        sections: Vec::new(),
+    };
+    if !open || rect.is_empty() {
+        return plan;
+    }
+    let mut body = rect;
+    if side {
+        // The blank row that leaves room for the corner icons.
+        body.cut(Edge::Top, m.tab_h.min(body.h));
+    }
+    let many = p.stack.len() > 1;
+    let in_strip = |strip: Strip| p.stack.tabs.iter().filter(|t| t.strip == strip).map(|t| t.id).collect::<Vec<_>>();
+    let (back, reel) = (in_strip(Strip::Back), in_strip(Strip::Reel));
+    if many && !back.is_empty() {
+        // The back runs along the outer edge of the panel.
+        let limit = if side { body.w } else { body.h } * 0.5;
+        plan.back_rect = body.cut(edge, m.strip.min(limit));
+        plan.back = tabs_along(&back, plan.back_rect, side, m.ptab_len);
+    }
+    if many && !reel.is_empty() {
+        // The reel sits at an end: the top of a side panel, the left of a top or bottom one.
+        plan.reel_rect = if side { body.cut(Edge::Top, m.tab_h.min(body.h * 0.5)) } else { body.cut(Edge::Left, m.strip.min(body.w * 0.5)) };
+        plan.reel = tabs_along(&reel, plan.reel_rect, !side, m.ptab_len);
+    }
+    plan.body = body;
+    if let Some(tab) = p.stack.active_tab() {
+        let mut rest = body;
+        for s in &tab.sections {
+            if rest.is_empty() {
+                break;
+            }
+            if side {
+                // Sections of a side panel are stacked, each under its header.
+                let header = rest.cut(Edge::Top, m.section_h);
+                let sbody = if s.collapsed { Rect::new(header.x, header.bottom(), header.w, 0.0) } else { rest.cut(Edge::Top, m.section_body) };
+                plan.sections.push(SectionPlan { section: s.id, header, body: sbody, collapsed: s.collapsed });
+            } else {
+                // Sections of a top or bottom panel stand side by side.
+                let mut col = rest.cut(Edge::Left, if s.collapsed { m.section_h } else { m.section_w });
+                let (header, sbody) = if s.collapsed { (col, Rect::new(col.x, col.bottom(), col.w, 0.0)) } else { (col.cut(Edge::Top, m.section_h), col) };
+                plan.sections.push(SectionPlan { section: s.id, header, body: sbody, collapsed: s.collapsed });
+            }
+        }
+    }
+    plan
+}
+
+fn tabs_along(tabs: &[TabId], strip: Rect, vertical: bool, len: f32) -> Vec<TabRect> {
+    let mut rest = strip;
+    let mut out = Vec::new();
+    for tab in tabs {
+        if rest.is_empty() {
+            break;
+        }
+        out.push(TabRect { tab: *tab, rect: rest.cut(if vertical { Edge::Top } else { Edge::Left }, len) });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::AppCatalog;
+    use crate::ops::Command;
+
+    fn catalog() -> AppCatalog {
+        AppCatalog::from_yaml(include_str!("../../../config/apps.yaml")).unwrap()
+    }
+
+    #[test]
+    fn every_part_lies_inside_its_parent() {
+        let catalog = catalog();
+        let ws = Workspace::starter(&catalog);
+        let rect = Rect::new(0.0, 0.0, 1600.0, 900.0);
+        let plan = plan_window(&ws, &ws.windows[0], rect, &Metrics::default());
+        assert_eq!(plan.areas.len(), ws.areas.len());
+        for a in &plan.areas {
+            assert!(rect.contains_rect(&a.rect));
+            assert!(a.rect.contains_rect(&a.body), "area {}: body outside", a.area);
+            for p in &a.panels {
+                assert!(a.rect.contains_rect(&p.rect), "area {}: panel outside", a.area);
+                for s in &p.sections {
+                    assert!(p.rect.contains_rect(&s.header));
+                }
+            }
+            if let Some(f) = &a.frame {
+                for i in &f.iares {
+                    assert!(a.body.contains_rect(&i.rect), "internal area {} outside its app", i.iare);
+                    assert!(i.rect.contains_rect(&i.content));
+                    assert!(!i.content.is_empty());
+                }
+                for (n, x) in f.iares.iter().enumerate() {
+                    for y in &f.iares[n + 1..] {
+                        assert!(!x.rect.intersects(&y.rect), "internal areas overlap");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_pushy_panel_takes_space_and_a_flying_one_does_not() {
+        let catalog = catalog();
+        let mut ws = Workspace::starter(&catalog);
+        let rect = Rect::new(0.0, 0.0, 1600.0, 900.0);
+        let m = Metrics::default();
+        let (frame, edge) = ws.frames.iter().find_map(|(id, f)| f.panels.panels.iter().find(|p| p.open).map(|p| (*id, p.edge))).expect("an open app panel");
+        let area = ws.area_of_frame(frame).unwrap();
+        let body = |ws: &Workspace| plan_window(ws, &ws.windows[0], rect, &m).area(area).unwrap().body;
+        let pushy = body(&ws);
+        ws.apply(&catalog, &Command::PanelConfig { owner: PanelOwner::Frame(frame), edge, open: None, size: None, mode: Some(PanelMode::Flying), collapsible: None }).unwrap();
+        let flying = body(&ws);
+        ws.apply(&catalog, &Command::PanelToggle { owner: PanelOwner::Frame(frame), edge }).unwrap();
+        let closed = body(&ws);
+        assert!(pushy.w < flying.w || pushy.h < flying.h);
+        assert_eq!(flying, closed);
+    }
+
+    #[test]
+    fn full_screen_shows_one_area() {
+        let catalog = catalog();
+        let mut ws = Workspace::starter(&catalog);
+        let rect = Rect::new(0.0, 0.0, 1600.0, 900.0);
+        ws.apply(&catalog, &Command::FullscreenToggle { internal: false }).unwrap();
+        let plan = plan_window(&ws, &ws.windows[0], rect, &Metrics::default());
+        assert_eq!(plan.areas.len(), 1);
+        assert_eq!(plan.areas[0].rect, rect);
+        ws.apply(&catalog, &Command::FullscreenToggle { internal: false }).unwrap();
+        ws.apply(&catalog, &Command::FullscreenToggle { internal: true }).unwrap();
+        let plan = plan_window(&ws, &ws.windows[0], rect, &Metrics::default());
+        let iares = &plan.areas[0].frame.as_ref().unwrap().iares;
+        assert_eq!(iares.len(), 1);
+        assert_eq!(iares[0].content, rect);
+    }
+
+    #[test]
+    fn neighbours_are_found_in_each_direction() {
+        let catalog = catalog();
+        let ws = Workspace::starter(&catalog);
+        let plan = plan_window(&ws, &ws.windows[0], Rect::new(0.0, 0.0, 1600.0, 900.0), &Metrics::default());
+        let first = plan.areas[0].area;
+        let right = plan.neighbour(Leaf::Area(first), Dir::Right).expect("an area to the right");
+        assert_eq!(plan.neighbour(right, Dir::Left), Some(Leaf::Area(first)));
+        assert_eq!(plan.neighbour(Leaf::Area(first), Dir::Left), None);
+    }
+}

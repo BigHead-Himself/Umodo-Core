@@ -1,0 +1,53 @@
+# The look of the prototype shell. Every colour and size the shell uses comes
+# from this file; none is written in the code.
+#
+# App-level details are mint, internal-level details are purple.
+colors:
+  window: "#07090c"      # behind everything; shows as the borders between areas
+  area: "#14171d"        # an area with the launcher or the picker
+  content: "#171b22"     # the rectangle an app draws into
+  bar: "#0f3a30"         # app tab bar (atbr): dark mint
+  ibar: "#2a1f4d"        # internal tab bar (itbr): dark purple
+  panel: "#0b2a23"       # app edge panel (aepn)
+  ipanel: "#1f1738"      # internal edge panel (iepn)
+  strip: "#07201a"       # tab strips of an app panel: darker mint
+  istrip: "#160f2b"      # tab strips of an internal panel: darker purple
+  section: "#ffffff14"   # section header
+  text: "#e7e9ee"
+  dim: "#8a91a0"
+  faint: "#ffffff2e"     # icons at rest
+  mint: "#00f2aa"
+  purple: "#b08bff"
+  danger: "#ff6b7a"
+  veil: "#000000a0"      # over an area that is about to be absorbed
+
+# Tabs take their hue from the app (or from the user's badge) and the rest from here.
+tabs:
+  saturation: 0.55
+  value: 0.30            # a tab at rest
+  active_value: 0.62     # the active tab
+  launcher_hue: 220
+  rounding: 5
+
+font_size: 13
+
+metrics:
+  gap: 5
+  igap: 3
+  tab_h: 26
+  tab_w: 132
+  tab_min_w: 64
+  vbar_w: 150
+  icon: 18
+  pad: 4
+  corner: 14
+  handle_len: 100
+  handle_w: 6
+  handle_hit: 14
+  strip: 22
+  ptab_len: 84
+  section_h: 22
+  section_body: 96
+  section_w: 200
+  min_area: 120
+  min_iare: 60

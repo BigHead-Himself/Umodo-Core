@@ -1,0 +1,42 @@
+# Default keys of the prototype shell. Each line binds a key to a named action;
+# the Hotkeys app will take this list over later.
+#
+# Left-hand rule: keys at or left of F4, 5, T, G, B and Space, with the agreed
+# exception of N (New) and H (Hide). F11 bindings are second bindings only.
+keys:
+  - { keys: "Ctrl+Space", action: fullscreen.app }
+  - { keys: "Ctrl+F11", action: fullscreen.app }
+  - { keys: "Ctrl+Shift+Space", action: fullscreen.internal }
+  - { keys: "Ctrl+Shift+F11", action: fullscreen.internal }
+
+  - { keys: "Ctrl+N", action: tab.new }
+  - { keys: "Ctrl+Shift+N", action: itab.new }
+  - { keys: "Ctrl+W", action: tab.close }
+  - { keys: "Ctrl+Shift+W", action: itab.close }
+  - { keys: "Ctrl+Tab", action: tab.next }
+  - { keys: "Ctrl+Shift+Tab", action: tab.previous }
+  - { keys: "Ctrl+Alt+Tab", action: itab.next }
+
+  # Focus moves with Alt and E, S, D, F as arrows. It goes to the next internal
+  # area, and crosses into the neighbouring app at the edge of an app.
+  - { keys: "Alt+E", action: focus.up }
+  - { keys: "Alt+S", action: focus.left }
+  - { keys: "Alt+D", action: focus.down }
+  - { keys: "Alt+F", action: focus.right }
+
+  # Splitting the focused app area; with Shift, the focused internal area.
+  - { keys: "Alt+V", action: split.vertical }
+  - { keys: "Alt+B", action: split.horizontal }
+  - { keys: "Alt+Shift+V", action: isplit.vertical }
+  - { keys: "Alt+Shift+B", action: isplit.horizontal }
+
+  # Edge panels of the focused app, in the order left, right, top, bottom.
+  - { keys: "Alt+1", action: panel.left }
+  - { keys: "Alt+2", action: panel.right }
+  - { keys: "Alt+3", action: panel.top }
+  - { keys: "Alt+4", action: panel.bottom }
+
+  - { keys: "Ctrl+Alt+Z", action: layout.undo }
+  - { keys: "Ctrl+Alt+Shift+Z", action: layout.redo }
+  - { keys: "Ctrl+Alt+R", action: layout.reset }
+  - { keys: "Ctrl+Alt+W", action: window.new }
