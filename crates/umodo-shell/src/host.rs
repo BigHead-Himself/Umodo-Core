@@ -103,17 +103,31 @@ pub struct HostStatus {
     pub convert_micros: u32,
 }
 
+/// A view whose triangles go into places kept for them among the shell's
+/// shapes, once the app has had a moment to answer this frame's input.
+struct Deferred {
+    instance: InstanceId,
+    view: u64,
+    layer: egui::LayerId,
+    rect: egui::Rect,
+    slots: Vec<egui::layers::ShapeIdx>,
+}
+
 pub struct Hosts {
     apps: HashMap<InstanceId, Hosted>,
     started: Instant,
     restart: Vec<InstanceId>,
+    deferred: Vec<Deferred>,
     /// Set while the shell drags something: the pointer then says nothing to the apps.
     pub quiet: bool,
+    /// How long a window's frame waits for apps to answer its input, so that
+    /// the answer shows in the same frame. A slower app shows it in the next.
+    pub wait: Duration,
 }
 
 impl Default for Hosts {
     fn default() -> Self {
-        Hosts { apps: HashMap::new(), started: Instant::now(), restart: Vec::new(), quiet: false }
+        Hosts { apps: HashMap::new(), started: Instant::now(), restart: Vec::new(), deferred: Vec::new(), quiet: false, wait: Duration::from_millis(4) }
     }
 }
 
@@ -214,21 +228,13 @@ impl Hosts {
 
         let painter = ui.painter().with_clip_rect(req.rect);
         painter.rect_filled(req.rect, 0.0, th.colors.content.0);
-        if v.meshes.is_empty() {
-            if h.stopped.is_none() {
-                painter.text(req.rect.center(), Align2::CENTER_CENTER, format!("Starting {}", h.name), th.font(), th.colors.dim.0);
-            }
-        } else {
-            if v.drawn.as_ref().is_none_or(|(at, _)| *at != origin) {
-                let started = Instant::now();
-                let meshes = v.meshes.iter().filter_map(|m| to_egui(m, origin, &h.textures)).collect();
-                v.drawn = Some((origin, meshes));
-                h.convert_micros = started.elapsed().as_micros() as u32;
-            }
-            for (clip, mesh) in v.drawn.iter().flat_map(|(_, m)| m) {
-                painter.with_clip_rect(clip.intersect(req.rect)).add(Shape::mesh(mesh.clone()));
-            }
+        if v.meshes.is_empty() && h.stopped.is_none() {
+            painter.text(req.rect.center(), Align2::CENTER_CENTER, format!("Starting {}", h.name), th.font(), th.colors.dim.0);
         }
+        // Places for the app's triangles, kept in their place among the shell's
+        // shapes; `end_window` fills them.
+        let slots = (0..v.meshes.len().max(4) + 4).map(|_| painter.add(Shape::Noop)).collect();
+        self.deferred.push(Deferred { instance: req.instance, view: req.id, layer: ui.layer_id(), rect: req.rect, slots });
         match &h.stopped {
             Some(why) => {
                 painter.rect_filled(req.rect, 0.0, th.colors.veil.0);
@@ -255,27 +261,52 @@ impl Hosts {
         Some(out)
     }
 
-    /// Sends each app what changed for it in this frame, and ends the apps
-    /// that are no longer part of the workspace.
-    pub fn end(&mut self, ctx: &egui::Context, ws: &Workspace, th: &Theme) {
-        for id in self.restart.drain(..) {
-            if let Some(h) = self.apps.remove(&id) {
-                h.free_textures(ctx);
+    /// Ends the frame of one window: sends each app what changed for it,
+    /// waits a moment for the answers to input, and puts the apps' triangles
+    /// into the places kept for them. So an app that answers within `wait`
+    /// shows the answer in the same frame as the input.
+    pub fn end_window(&mut self, ctx: &egui::Context, th: &Theme) {
+        self.send(th);
+        let deadline = Instant::now() + self.wait;
+        for h in self.apps.values_mut() {
+            while h.stopped.is_none() && h.waiting.is_some() {
+                let left = deadline.saturating_duration_since(Instant::now());
+                let Some(link) = h.link.as_mut().filter(|_| !left.is_zero()) else { break };
+                match link.recv_timeout(left) {
+                    Ok(Some(msg)) => h.apply(ctx, msg),
+                    Ok(None) => break,
+                    Err(_) => h.stop(),
+                }
             }
         }
-        let closed: Vec<InstanceId> = self.apps.keys().filter(|id| !ws.instances.contains_key(id)).copied().collect();
-        for id in closed {
-            if let Some(h) = self.apps.remove(&id) {
-                h.free_textures(ctx);
+        for d in std::mem::take(&mut self.deferred) {
+            let Some(h) = self.apps.get_mut(&d.instance) else { continue };
+            let Some(v) = h.views.get_mut(&d.view) else { continue };
+            let origin = d.rect.min;
+            if !v.meshes.is_empty() && v.drawn.as_ref().is_none_or(|(at, _)| *at != origin) {
+                let started = Instant::now();
+                let meshes = v.meshes.iter().filter_map(|m| to_egui(m, origin, &h.textures)).collect();
+                v.drawn = Some((origin, meshes));
+                h.convert_micros = started.elapsed().as_micros() as u32;
+            }
+            let Some((_, drawn)) = &v.drawn else { continue };
+            let painter = ctx.layer_painter(d.layer);
+            let room = d.slots.len() - 1;
+            for (slot, (clip, mesh)) in d.slots.iter().zip(drawn.iter().take(room)) {
+                painter.with_clip_rect(clip.intersect(d.rect)).set(*slot, Shape::mesh(mesh.clone()));
+            }
+            // More pieces than places (rare): the rest share the last place.
+            if drawn.len() > room {
+                let rest: Vec<Shape> = drawn[room..].iter().map(|(_, m)| Shape::mesh(m.clone())).collect();
+                painter.with_clip_rect(d.rect).set(d.slots[room], Shape::Vec(rest));
             }
         }
+    }
+
+    /// Sends each app what changed for it since the last time.
+    fn send(&mut self, th: &Theme) {
         let time = self.started.elapsed().as_secs_f64();
         for h in self.apps.values_mut() {
-            let gone: Vec<u64> = h.views.keys().filter(|id| !view_exists(ws, **id)).copied().collect();
-            for id in gone {
-                h.views.remove(&id);
-                h.pending.gone.push(p::ViewId(id));
-            }
             if h.pending.views.is_empty() && h.pending.gone.is_empty() {
                 continue;
             }
@@ -290,6 +321,32 @@ impl Hosts {
                 h.stop();
             }
         }
+    }
+
+    /// Ends the frame: tells the apps about views that are gone, and ends the
+    /// apps that are no longer part of the workspace.
+    pub fn end(&mut self, ctx: &egui::Context, ws: &Workspace, th: &Theme) {
+        for id in self.restart.drain(..) {
+            if let Some(h) = self.apps.remove(&id) {
+                h.free_textures(ctx);
+            }
+        }
+        let closed: Vec<InstanceId> = self.apps.keys().filter(|id| !ws.instances.contains_key(id)).copied().collect();
+        for id in closed {
+            if let Some(h) = self.apps.remove(&id) {
+                h.free_textures(ctx);
+            }
+        }
+        for h in self.apps.values_mut() {
+            let gone: Vec<u64> = h.views.keys().filter(|id| !view_exists(ws, **id)).copied().collect();
+            for id in gone {
+                h.views.remove(&id);
+                h.pending.gone.push(p::ViewId(id));
+            }
+        }
+        // Places kept by a window that did not end its frame stay empty.
+        self.deferred.clear();
+        self.send(th);
     }
 
     pub fn status(&self, instance: InstanceId) -> Option<HostStatus> {

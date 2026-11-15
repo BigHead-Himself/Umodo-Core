@@ -41,6 +41,15 @@ impl ShellLink {
             Err(TryRecvError::Disconnected) => Err(Closed),
         }
     }
+
+    /// Waits at most `timeout` for a message; `Ok(None)` means it ran out.
+    pub fn recv_timeout(&mut self, timeout: Duration) -> Result<Option<FromApp>, Closed> {
+        match self.rx.recv_timeout(timeout) {
+            Ok(m) => Ok(Some(m)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err(Closed),
+        }
+    }
 }
 
 /// The end of a link that the app holds.

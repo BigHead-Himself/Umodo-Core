@@ -18,11 +18,21 @@ fn an_app_on_a_thread_draws_and_takes_clicks() {
     h.step();
     shot(&mut h, "02-notes-on-a-thread");
 
-    // The first thing in the document view is the "Count" button.
+    // The first thing in the document view is the "Count" button. The app
+    // answers while the frame of the click waits for it (up to 50 ms here, for
+    // slow test machines; 4 ms in use), so the answer shows in that frame.
+    h.state_mut().hosts.wait = std::time::Duration::from_millis(50);
     let content = content_of(h.state(), "document");
+    let frames = h.state().hosts.status(notes).expect("Notes is hosted").frames;
     click(&mut h, content.x + 40.0, content.y + 20.0);
-    wait_until(&mut h, "the click reached the app", |s| s.hosts.status(notes).is_some_and(|st| st.notes.iter().any(|n| n == "count=1")));
     let status = h.state().hosts.status(notes).expect("Notes is hosted");
+    assert!(status.notes.iter().any(|n| n == "count=1"), "the click reached the app within its frame: {:?}", status.notes);
+    assert!(status.frames > frames, "and the app's new picture came back within it");
+    // That picture shows the button pressed; the count it shows comes with the
+    // app's next picture, as in any egui app.
+    let shown = status.frames;
+    wait_until(&mut h, "the app has drawn the new count", |s| s.hosts.status(notes).is_some_and(|st| st.frames > shown));
+    h.step();
     println!("Notes on a thread: drew in {} µs, answered input in {:?}", status.draw_micros, status.latency);
     shot(&mut h, "03-notes-after-a-click");
 }

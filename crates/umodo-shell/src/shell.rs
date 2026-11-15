@@ -262,6 +262,8 @@ impl Shell {
             painter.rect_filled(egui::Rect::from_min_size(at, galley.size()).expand2(vec2(8.0, 5.0)), 4.0, self.theme.colors.danger.0);
             painter.galley(at, galley, Color32::BLACK);
         }
+        // The apps hear this frame's input, and what they answer at once shows in this frame.
+        self.hosts.end_window(ui.ctx(), &self.theme);
     }
 
     /// Why a command would leave an area too small to use, in the windows
