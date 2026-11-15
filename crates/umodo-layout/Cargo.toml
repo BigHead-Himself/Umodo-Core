@@ -1,0 +1,13 @@
+[package]
+name = "umodo-layout"
+description = "Umodo's flexible UI as plain data: areas, tabs, panels, the operations on them and their geometry. No drawing."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_norway.workspace = true
+
+[dev-dependencies]
+fastrand.workspace = true

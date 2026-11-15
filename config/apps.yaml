@@ -1,0 +1,141 @@
+# The mock apps of the prototype. Each entry stands in for the manifest that a
+# real app will ship: its internal areas (iares), how they are arranged when
+# the app opens, and its edge panels.
+#
+# host: placeholder  the shell draws a labelled rectangle (default)
+#       thread       the app runs on its own thread and hands its drawing to the shell
+#       process      the app runs as a separate program
+#
+# multiple: this kind of internal area may be open more than once per instance
+# movable:  its tabs may be dragged into another instance of the same app
+apps:
+  - id: menus
+    name: Menus
+    hue: 165
+    iares:
+      - id: editor
+        name: Editor
+        multiple: true
+        movable: true
+        panels:
+          - edge: top
+            open: true
+            size: 90
+            tabs:
+              - { title: Menu, sections: [Menu, Item] }
+      - id: item
+        name: Item
+        movable: true
+      - id: settings
+        name: Settings
+        movable: true
+    layout:
+      axis: vertical
+      children:
+        - { frac: 0.6, node: editor }
+        - frac: 0.4
+          node:
+            axis: horizontal
+            children:
+              - { frac: 0.55, node: item }
+              - { frac: 0.45, node: settings }
+    panels:
+      - edge: right
+        open: true
+        size: 200
+        tabs:
+          - { title: Contexts, sections: [Search, Tree] }
+          - { title: Tags, sections: [Filters] }
+
+  - id: explorer
+    name: Explorer
+    hue: 35
+    iares:
+      - { id: files, name: Files, multiple: true, movable: true }
+      - { id: preview, name: Preview }
+      - { id: details, name: Details }
+    layout:
+      axis: vertical
+      children:
+        - { frac: 0.65, node: files }
+        - { frac: 0.35, node: preview }
+    panels:
+      - edge: left
+        open: true
+        size: 180
+        tabs:
+          - { title: Places, sections: [Favourites, Drives, Tags] }
+          - { title: Tree, sections: [Folders] }
+      - edge: bottom
+        size: 140
+        mode: flying
+        tabs:
+          - { title: Operations, sections: [Queue, Done] }
+          - { title: Log, sections: [Messages] }
+
+  - id: notes
+    name: Notes
+    hue: 265
+    host: thread
+    iares:
+      - { id: document, name: Document, multiple: true, movable: true }
+      - { id: outline, name: Outline }
+    panels:
+      - edge: left
+        size: 190
+        tabs:
+          - { title: Files, sections: [Idex] }
+      - edge: right
+        size: 190
+        mode: flying
+        tabs:
+          - { title: Links, sections: [Backlinks, Outgoing] }
+          - { title: Tags, sections: [All tags] }
+
+  - id: hotkeys
+    name: Hotkeys
+    hue: 205
+    iares:
+      - { id: list, name: List }
+      - { id: stack, name: Doo stack }
+    layout:
+      axis: horizontal
+      children:
+        - { frac: 0.6, node: list }
+        - { frac: 0.4, node: stack }
+    panels:
+      - edge: right
+        size: 200
+        tabs:
+          - { title: Contexts, sections: [Search, Tree] }
+
+  - id: doos
+    name: Doos
+    hue: 95
+    iares:
+      - { id: library, name: Library }
+      - { id: code, name: Code, multiple: true }
+    layout:
+      axis: vertical
+      children:
+        - { frac: 0.4, node: library }
+        - { frac: 0.6, node: code }
+
+  - id: tracker
+    name: Tracker
+    hue: 320
+    host: process
+    iares:
+      - { id: timeline, name: Timeline, multiple: true }
+
+  - id: settings
+    name: Settings
+    hue: 0
+    iares:
+      - { id: page, name: Page }
+    panels:
+      - edge: left
+        open: true
+        size: 170
+        tabs:
+          - { title: Categories, sections: [Core, Apps] }
