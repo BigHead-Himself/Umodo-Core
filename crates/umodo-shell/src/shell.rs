@@ -210,6 +210,15 @@ impl Shell {
                 };
                 self.focus_towards(dir)
             }
+            "tab.move.left" | "tab.move.right" | "tab.move.up" | "tab.move.down" => {
+                let dir = match action {
+                    "tab.move.left" => Dir::Left,
+                    "tab.move.right" => Dir::Right,
+                    "tab.move.up" => Dir::Up,
+                    _ => Dir::Down,
+                };
+                atab.and_then(|tab| self.move_towards(tab, dir))
+            }
             "layout.undo" => {
                 self.session.undo();
                 None
@@ -246,6 +255,21 @@ impl Shell {
             Leaf::Area(next) => Some(Command::FocusSet { area: next, iare: None }),
             Leaf::Iare(_) => None,
         }
+    }
+
+    /// The active tab goes to the area next to the focused one in a
+    /// direction. Where there is no area, the focused one is split.
+    fn move_towards(&self, tab: TabId, dir: Dir) -> Option<Command> {
+        let ws = &self.session.ws;
+        let focus = ws.focus?;
+        let win = ws.window(focus.window)?;
+        let plan = plan_window(ws, win, *self.rects.get(&focus.window)?, &self.theme.metrics);
+        let here = Leaf::Area(focus.area);
+        let to = match plan.neighbour(here, dir) {
+            Some(next) => TabTarget::Stack { leaf: next, index: None },
+            None => TabTarget::Split { leaf: here, edge: dir.edge() },
+        };
+        Some(Command::TabMove { tabs: vec![tab], to })
     }
 
     /// Writes the workspace to its file if it changed.

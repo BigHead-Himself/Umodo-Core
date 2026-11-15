@@ -26,7 +26,7 @@ Gate 1 = stages A to G on Windows. Then Gate 2 (one global hotkey through the ke
 
 ```
 cargo build --workspace        # also builds umodo-mock-app.exe, which the Tracker test needs
-cargo test --workspace         # 17 tests; pictures land in target/shots/*.png
+cargo test --workspace         # 18 tests; pictures land in target/shots/*.png
 target\debug\umodo.exe         # the real window; --fresh ignores the saved layout
 ```
 
@@ -66,7 +66,7 @@ Rust is at `C:\Users\Anon\.cargo\bin`; in a Bash tool call use `export PATH="/c/
 
 ## Next steps, in order
 
-1. **Keys**: done in part. Internal tabs now switch with Ctrl+` and Ctrl+Shift+` (Ctrl+Alt+Tab belongs to Windows); undo, redo and new window are Alt+Z, Alt+Shift+Z, Alt+N (Ctrl+Alt+letter is AltGr on international layouts); reset is in the corner menu only. Still to add: Alt+Shift+E/S/D/F = move the active tab to the neighbouring area in that direction (split if there is none).
+1. **Keys**: done in part. Internal tabs now switch with Ctrl+` and Ctrl+Shift+` (Ctrl+Alt+Tab belongs to Windows); undo, redo and new window are Alt+Z, Alt+Shift+Z, Alt+N (Ctrl+Alt+letter is AltGr on international layouts); reset is in the corner menu only. Alt+Shift+E/S/D/F moves the active app tab to the area in that direction, or splits when there is none (test `tests/keyboard.rs`).
 2. **Tab drag and drop** (stage C). Design: `Sense::click_and_drag()` on tabs; drag state in the Shell; drop target found from the plan under the pointer: a bar (insertion index, marker line), the middle of an area (add as a tab), one of four edge zones (`Rect::nearest_edge`, command `TabMove` with `TabTarget::Split`), outside the window (`TabTarget::NewWindow`), or a strip of boxes at the bottom listing the other windows (`TabTarget::Window`). Feedback on a top layer (`ctx.layer_painter` with `Order::Tooltip`). Ctrl-click toggles a selection, Shift-click selects a range; a drag moves the selection. Internal tabs: the same, limited to internal areas of the same app. Test with kittest: `drag_at` on a tab, `hover_at` over a zone, release, then check the workspace.
 3. **Panels** (stage D): section reorder (`SectionMove`), panel-tab drag to a strip (`TabTarget::Panel`, also where a missing reel or back would be, and the opposite edge), reel rows with stepped scroll and a draggable divider (model needs `reel_rows`, `reel_scroll`, `back_scroll` on `Panel`), handles of app panels pushing internal ones aside (in `plan.rs`).
 4. **Keyboard menus** (stage F): `MenuItem` gets an accelerator key (left-hand keys, assigned automatically); `menu::show` handles the key, Tab and Space to move and choose, Esc to close. Named actions `menu.area` (Alt+A: splits, join and swap by direction, resize steps), `menu.tab` (Alt+T), `menu.corner` (Alt+Q), `switcher.app` (Alt+G), `switcher.internal` (Alt+Shift+G). Show `Shell::last_error` on screen for a few seconds. "Define Max Rows" should become an input box.

@@ -26,6 +26,13 @@ keys:
   - { keys: "Alt+D", action: focus.down }
   - { keys: "Alt+F", action: focus.right }
 
+  # The active app tab moves to the area in that direction; where there is
+  # none, the focused area is split and the tab takes the new part.
+  - { keys: "Alt+Shift+E", action: tab.move.up }
+  - { keys: "Alt+Shift+S", action: tab.move.left }
+  - { keys: "Alt+Shift+D", action: tab.move.down }
+  - { keys: "Alt+Shift+F", action: tab.move.right }
+
   # Splitting the focused app area; with Shift, the focused internal area.
   - { keys: "Alt+V", action: split.vertical }
   - { keys: "Alt+B", action: split.horizontal }
