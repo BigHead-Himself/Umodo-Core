@@ -215,3 +215,29 @@ fn an_internal_tab_moves_inside_its_app_and_not_into_another() {
     release(&mut h, to);
     assert_eq!(h.state().session.ws, before);
 }
+
+/// Stage E: what was arranged across two windows is drawn again after a restart.
+#[test]
+fn two_windows_are_drawn_again_after_a_restart() {
+    let mut first = shell();
+    let (hotkeys, _) = find_app(&first, "hotkeys");
+    first.perform(Act::Cmd(Command::TabMove { tabs: vec![hotkeys], to: TabTarget::NewWindow }));
+    let second = first.session.ws.windows[1].id;
+    first.perform(Act::Cmd(Command::WindowPlace { window: second, pos: None, size: Some([700.0, 420.0]) }));
+    let text = first.session.ws.to_yaml().expect("the workspace can be written");
+
+    // The restart: a new shell reads the file.
+    let catalog = umodo_layout::AppCatalog::from_yaml(include_str!("../../../config/apps.yaml")).expect("the catalogue parses");
+    let ws = umodo_layout::Workspace::from_yaml(&text).expect("the workspace can be read");
+    ws.check(Some(&catalog)).expect("it is whole");
+    let restarted = Shell::new(umodo_layout::Session::new(ws, catalog));
+    let mut h = harness(restarted);
+    h.step();
+    h.step();
+    let shell = h.state();
+    assert_eq!(shell.session.ws, first.session.ws);
+    // Both windows were drawn. (Without a real screen the second one is a box inside the first.)
+    assert!(shell.window_rect(shell.session.ws.windows[0].id).is_some());
+    assert!(shell.window_rect(second).is_some());
+    shot(&mut h, "21-two-windows-after-a-restart");
+}

@@ -33,11 +33,18 @@ fn main() -> eframe::Result {
         .and_then(|text| Workspace::from_yaml(&text).ok())
         .filter(|ws| ws.check(Some(&catalog)).is_ok());
     let ws = loaded.unwrap_or_else(|| Workspace::starter(&catalog));
+    // The first window opens where and as large as it last was.
+    let (pos, size) = ws.windows.first().map(|w| (w.pos, w.size)).unwrap_or_default();
+    let mut viewport = egui::ViewportBuilder::default().with_title("Umodo").with_inner_size(size.unwrap_or([1400.0, 860.0]));
+    if let Some(pos) = pos {
+        viewport = viewport.with_position(pos);
+    }
+    if std::env::args().any(|a| a == "--no-focus") {
+        // For trying the window without taking the keyboard from what the user is doing.
+        viewport = viewport.with_active(false);
+    }
     let mut shell = Shell::new(Session::new(ws, catalog));
     shell.save_path = path;
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Umodo").with_inner_size([1400.0, 860.0]),
-        ..Default::default()
-    };
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("Umodo", options, Box::new(|_cc| Ok(Box::new(App { shell }))))
 }

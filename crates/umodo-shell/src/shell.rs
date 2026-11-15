@@ -45,6 +45,8 @@ pub struct Shell {
     anchor: Option<(WindowId, Pos2)>,
     gest: Gestures,
     rects: HashMap<WindowId, URect>,
+    /// Where and how large each extra window was opened.
+    opened: HashMap<WindowId, (Option<[f32; 2]>, [f32; 2])>,
     saved: Option<Workspace>,
 }
 
@@ -87,6 +89,7 @@ impl Shell {
             anchor: None,
             gest: Gestures::default(),
             rects: HashMap::new(),
+            opened: HashMap::new(),
             saved: None,
         }
     }
@@ -126,7 +129,14 @@ impl Shell {
         self.window_ui(ui, *first);
         for (n, id) in ids.iter().enumerate().skip(1) {
             let mut close = false;
-            let builder = egui::ViewportBuilder::default().with_title(format!("Umodo {}", n + 1)).with_inner_size([1000.0, 680.0]);
+            // A window opens where and as large as it last was. The values are
+            // kept while it is open: changing them would move the window.
+            let saved = self.session.ws.window(*id).map(|w| (w.pos, w.size.unwrap_or([1000.0, 680.0]))).unwrap_or((None, [1000.0, 680.0]));
+            let (pos, size) = *self.opened.entry(*id).or_insert(saved);
+            let mut builder = egui::ViewportBuilder::default().with_title(format!("Umodo {}", n + 1)).with_inner_size(size);
+            if let Some(pos) = pos {
+                builder = builder.with_position(pos);
+            }
             ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(("umodo-window", id.0)), builder, |ui, _class| {
                 self.window_ui(ui, *id);
                 close = ui.ctx().input(|i| i.viewport().close_requested());
@@ -135,6 +145,8 @@ impl Shell {
                 self.perform(Act::Cmd(Command::WindowClose { window: *id }));
             }
         }
+        let ws = &self.session.ws;
+        self.opened.retain(|id, _| ws.window(*id).is_some());
         self.hosts.end(&ctx, &self.session.ws, &self.theme);
     }
 
@@ -176,6 +188,18 @@ impl Shell {
             }
         }
         let Some(win) = self.session.ws.window(window).cloned() else { return };
+        // Where the window is and how large: noted for the next start.
+        let place = ctx.input(|i| {
+            let v = i.viewport();
+            let inner = v.inner_rect.filter(|_| v.minimized != Some(true))?;
+            Some((v.outer_rect.map(|o| [o.min.x, o.min.y]), [inner.width(), inner.height()]))
+        });
+        if let Some((pos, size)) = place {
+            let moved = |a: Option<[f32; 2]>, b: [f32; 2]| a.is_none_or(|a| (a[0] - b[0]).abs() > 0.5 || (a[1] - b[1]).abs() > 0.5);
+            if moved(win.size, size) || pos.is_some_and(|p| moved(win.pos, p)) {
+                let _ = self.session.run_quiet(Command::WindowPlace { window, pos, size: Some(size) });
+            }
+        }
         let rect = ur(ui.max_rect());
         self.rects.insert(window, rect);
         let plan = plan_window(&self.session.ws, &win, rect, &self.theme.metrics);

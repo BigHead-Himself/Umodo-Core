@@ -173,6 +173,29 @@ fn the_starter_layout_survives_a_restart() {
     assert_eq!(Workspace::from_yaml(&yaml).unwrap(), ws);
 }
 
+/// Stage E: a layout across two windows comes back intact.
+#[test]
+fn a_layout_across_two_windows_survives_a_restart() {
+    let catalog = catalog();
+    let mut ws = Workspace::starter(&catalog);
+    let tab = ws.areas.values().flat_map(|a| a.stack.tabs.iter()).find(|t| t.frame.is_some()).map(|t| t.id).unwrap();
+    ws.apply(&catalog, &Command::TabMove { tabs: vec![tab], to: TabTarget::NewWindow }).unwrap();
+    // An internal tab too: it leaves its app for the second window and stays part of it.
+    let view = ws.iares.values().flat_map(|i| i.stack.tabs.iter()).find(|t| t.kind.as_deref() == Some("preview")).map(|t| t.id).unwrap();
+    let second = ws.windows[1].id;
+    ws.apply(&catalog, &Command::TabMove { tabs: vec![view], to: TabTarget::Window { window: second } }).unwrap();
+    ws.apply(&catalog, &Command::WindowPlace { window: second, pos: Some([120.0, 80.0]), size: Some([900.0, 600.0]) }).unwrap();
+    assert_eq!(ws.windows.len(), 2);
+    ws.check(Some(&catalog)).unwrap();
+
+    let back = Workspace::from_yaml(&ws.to_yaml().unwrap()).unwrap();
+    assert_eq!(back, ws);
+    back.check(Some(&catalog)).unwrap();
+    assert_eq!(back.windows[1].size, Some([900.0, 600.0]));
+    assert_eq!(back.windows[1].pos, Some([120.0, 80.0]));
+    assert_eq!(back.window_of_area(back.areas.iter().find(|(_, a)| a.stack.get(tab).is_some()).map(|(id, _)| *id).unwrap()), Some(second));
+}
+
 #[test]
 fn undo_and_redo_restore_the_layout() {
     let catalog = catalog();

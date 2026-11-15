@@ -153,6 +153,16 @@ pub enum Command {
     WindowNew,
     #[serde(rename = "window.close")]
     WindowClose { window: WindowId },
+    /// Records where a window is on the screen and how large it is, so that
+    /// it comes back there after a restart.
+    #[serde(rename = "window.place")]
+    WindowPlace {
+        window: WindowId,
+        #[serde(default)]
+        pos: Option<[f32; 2]>,
+        #[serde(default)]
+        size: Option<[f32; 2]>,
+    },
     /// Lets the focused area (or internal area) fill its window, or ends that.
     #[serde(rename = "fullscreen.toggle")]
     FullscreenToggle {
@@ -168,7 +178,7 @@ fn half() -> f32 {
 impl Command {
     /// Commands that only move the focus or switch tabs are not kept for undo.
     pub fn changes_layout(&self) -> bool {
-        !matches!(self, Command::FocusSet { .. } | Command::TabActivate { .. })
+        !matches!(self, Command::FocusSet { .. } | Command::TabActivate { .. } | Command::WindowPlace { .. })
     }
 }
 
@@ -265,6 +275,17 @@ impl Workspace {
                 Ok(())
             }
             Command::WindowClose { window } => self.window_close(*window),
+            Command::WindowPlace { window, pos, size } => {
+                let w = self.windows.iter_mut().find(|w| w.id == *window).ok_or_else(|| unknown("window", window.0))?;
+                let finite = |v: &[f32; 2]| v.iter().all(|x| x.is_finite());
+                if let Some(pos) = pos.filter(finite) {
+                    w.pos = Some(pos);
+                }
+                if let Some(size) = size.filter(|s| finite(s) && s[0] >= 1.0 && s[1] >= 1.0) {
+                    w.size = Some(size);
+                }
+                Ok(())
+            }
             Command::FullscreenToggle { internal } => self.fullscreen_toggle(*internal),
         }
     }

@@ -178,6 +178,12 @@ pub struct Window {
     pub tiling: Tiling,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fullscreen: Option<Fullscreen>,
+    /// Where the window was on the screen, where the system tells (not on Wayland).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<[f32; 2]>,
+    /// The size of what the window shows, without its title bar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f32; 2]>,
 }
 
 /// The area that keyboard commands act on.
@@ -277,7 +283,7 @@ impl Workspace {
     pub fn new_window(&mut self) -> WindowId {
         let area = self.new_area();
         let id = WindowId(self.id());
-        self.windows.push(Window { id, tiling: Tiling::single(area.0), fullscreen: None });
+        self.windows.push(Window { id, tiling: Tiling::single(area.0), fullscreen: None, pos: None, size: None });
         id
     }
 
