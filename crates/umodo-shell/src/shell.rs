@@ -188,7 +188,10 @@ impl Shell {
             "itab.close" => itab.map(|tab| Command::TabClose { tab }),
             "tab.next" => step_tab(atabs(), atab, 1),
             "tab.previous" => step_tab(atabs(), atab, -1),
-            "itab.next" => focus.iare.and_then(|i| ws.iares.get(&i)).and_then(|i| step_tab(i.stack.tabs.iter().map(|t| t.id).collect(), itab, 1)),
+            "itab.next" | "itab.previous" => {
+                let by = if action == "itab.next" { 1 } else { -1 };
+                focus.iare.and_then(|i| ws.iares.get(&i)).and_then(|i| step_tab(i.stack.tabs.iter().map(|t| t.id).collect(), itab, by))
+            }
             "split.vertical" => split(Leaf::Area(area), Axis::Vertical),
             "split.horizontal" => split(Leaf::Area(area), Axis::Horizontal),
             "isplit.vertical" => focus.iare.and_then(|i| split(Leaf::Iare(i), Axis::Vertical)),

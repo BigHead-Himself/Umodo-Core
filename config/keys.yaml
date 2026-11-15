@@ -15,7 +15,9 @@ keys:
   - { keys: "Ctrl+Shift+W", action: itab.close }
   - { keys: "Ctrl+Tab", action: tab.next }
   - { keys: "Ctrl+Shift+Tab", action: tab.previous }
-  - { keys: "Ctrl+Alt+Tab", action: itab.next }
+  # Internal tabs: Ctrl and the key under Esc. (Ctrl+Alt+Tab belongs to Windows.)
+  - { keys: "Ctrl+Backtick", action: itab.next }
+  - { keys: "Ctrl+Shift+Backtick", action: itab.previous }
 
   # Focus moves with Alt and E, S, D, F as arrows. It goes to the next internal
   # area, and crosses into the neighbouring app at the edge of an app.
@@ -36,7 +38,8 @@ keys:
   - { keys: "Alt+3", action: panel.top }
   - { keys: "Alt+4", action: panel.bottom }
 
-  - { keys: "Ctrl+Alt+Z", action: layout.undo }
-  - { keys: "Ctrl+Alt+Shift+Z", action: layout.redo }
-  - { keys: "Ctrl+Alt+R", action: layout.reset }
-  - { keys: "Ctrl+Alt+W", action: window.new }
+  # No Ctrl+Alt with a letter: on international keyboard layouts that is AltGr
+  # and types a character. Resetting the layout is in the corner menu.
+  - { keys: "Alt+Z", action: layout.undo }
+  - { keys: "Alt+Shift+Z", action: layout.redo }
+  - { keys: "Alt+N", action: window.new }

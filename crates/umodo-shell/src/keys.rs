@@ -67,6 +67,6 @@ mod tests {
         assert!(keys.len() > 20);
         let pos = |text: &str| keys.iter().position(|b| b.text == text).unwrap();
         assert!(pos("Ctrl+Shift+N") < pos("Ctrl+N"));
-        assert!(pos("Ctrl+Alt+Shift+Z") < pos("Ctrl+Alt+Z"));
+        assert!(pos("Alt+Shift+Z") < pos("Alt+Z"));
     }
 }
