@@ -5,6 +5,44 @@ mod common;
 use common::*;
 
 #[test]
+fn a_split_that_leaves_no_room_is_refused_and_a_border_stops() {
+    let mut h = harness(shell());
+    h.step();
+    let min = h.state().theme.metrics.min_area;
+    let roomy = |h: &egui_kittest::Harness<'_, umodo_shell::Shell>| plan(h.state()).areas.iter().all(|a| a.rect.w >= min - 0.5 && a.rect.h >= min - 0.5);
+    // Halving the focused area again and again: at some point there is no room.
+    let mut count = h.state().session.ws.areas.len();
+    let mut refused = false;
+    for _ in 0..10 {
+        h.state_mut().named("split.vertical");
+        h.step();
+        let now = h.state().session.ws.areas.len();
+        if now == count {
+            refused = true;
+            break;
+        }
+        count = now;
+    }
+    assert!(refused, "splitting stops");
+    let error = h.state().last_error.clone().unwrap_or_default();
+    assert!(error.contains("no room"), "the reason is shown: {error:?}");
+    assert!(roomy(&h));
+    shot(&mut h, "25-no-room-to-split");
+
+    // The border between the two halves of the window, dragged nearly to the
+    // left edge, stops where the area on its left is as small as allowed.
+    let p = plan(h.state());
+    let root = p.splitters.iter().find(|s| s.path.is_empty()).expect("the window is split").clone();
+    let left = p.areas.iter().filter(|a| a.rect.x < root.rect.x).map(|a| a.rect.w).fold(f32::MAX, f32::min);
+    let from = center(root.rect);
+    drag(&mut h, from, egui::pos2(p.rect.x + 20.0, from.y));
+    assert!(roomy(&h));
+    let p = plan(h.state());
+    let now = p.areas.iter().filter(|a| a.rect.right() <= root.rect.x + 1.0).map(|a| a.rect.w).fold(f32::MAX, f32::min);
+    assert!(now < left, "the border moved: {left} then {now}");
+}
+
+#[test]
 fn split_move_close_and_restore_by_named_actions() {
     let mut h = harness(shell());
     h.step();

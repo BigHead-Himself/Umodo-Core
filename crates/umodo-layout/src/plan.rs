@@ -250,6 +250,47 @@ impl WindowPlan {
     }
 }
 
+/// What a change would make too small to use: an area narrower or lower
+/// than `min_area`, or an internal area than `min_iare`, in the windows given
+/// with the rectangles they are drawn in. An area that was already that small
+/// (a small window makes everything small), or that was hidden, is let be.
+pub fn too_small(before: &Workspace, after: &Workspace, windows: &[(WindowId, Rect)], m: &Metrics) -> Option<String> {
+    let sizes = |ws: &Workspace| {
+        let mut out = std::collections::HashMap::new();
+        for (id, rect) in windows {
+            let Some(w) = ws.window(*id) else { continue };
+            for a in plan_window(ws, w, *rect, m).areas {
+                out.insert(Leaf::Area(a.area), (a.rect.w, a.rect.h));
+                for i in a.frame.iter().flat_map(|f| f.iares.iter()) {
+                    out.insert(Leaf::Iare(i.iare), (i.rect.w, i.rect.h));
+                }
+            }
+        }
+        out
+    };
+    let (old, new) = (sizes(before), sizes(after));
+    let existed = |leaf: &Leaf| match leaf {
+        Leaf::Area(a) => before.areas.contains_key(a),
+        Leaf::Iare(i) => before.iares.contains_key(i),
+    };
+    for (leaf, (w, h)) in &new {
+        let min = if leaf.is_internal() { m.min_iare } else { m.min_area };
+        let small = |(w, h): (f32, f32)| w < min - 0.5 || h < min - 0.5;
+        if !small((*w, *h)) {
+            continue;
+        }
+        match old.get(leaf) {
+            Some(was) if small(*was) => continue,
+            None if existed(leaf) => continue,
+            _ => {
+                let what = if leaf.is_internal() { "an internal area" } else { "an area" };
+                return Some(format!("there is no room: {what} would be smaller than {min} points"));
+            }
+        }
+    }
+    None
+}
+
 fn self_gap(leaf: Leaf) -> f32 {
     // Generous enough to cross either kind of border.
     if leaf.is_internal() { 8.0 } else { 10.0 }
@@ -758,6 +799,35 @@ mod tests {
         }
         assert!(p.reel_divider.x >= p.reel_rect.right());
         assert!(p.sections.iter().all(|s| s.header.x >= p.reel_divider.right()), "the sections begin after the reel");
+    }
+
+    #[test]
+    fn a_change_that_leaves_an_area_too_small_is_found() {
+        let catalog = catalog();
+        let mut ws = Workspace::starter(&catalog);
+        let rect = Rect::new(0.0, 0.0, 1600.0, 900.0);
+        let m = Metrics::default();
+        let windows = [(ws.windows[0].id, rect)];
+        let area = *ws.areas.keys().next().unwrap();
+        // Halving an area again and again: at some point there is no room.
+        let mut refused = None;
+        for n in 0..12 {
+            let mut after = ws.clone();
+            after.apply(&catalog, &Command::TileSplit { leaf: Leaf::Area(area), axis: Axis::Vertical, frac: 0.5, new_first: false }).unwrap();
+            if let Some(why) = too_small(&ws, &after, &windows, &m) {
+                refused = Some((n, why));
+                break;
+            }
+            ws = after;
+        }
+        let (n, why) = refused.expect("refused before twelve splits");
+        assert!(n >= 1, "the first split fits");
+        assert!(why.contains("no room"), "{why}");
+        // In a window too small for anything, what was already small is let be.
+        let tiny = [(ws.windows[0].id, Rect::new(0.0, 0.0, 200.0, 150.0))];
+        let mut after = ws.clone();
+        after.apply(&catalog, &Command::TabBarSet { leaf: Leaf::Area(area), edge: Some(Edge::Bottom), show: None, max_rows: None, scroll: None }).unwrap();
+        assert_eq!(too_small(&ws, &after, &tiny, &m), None);
     }
 
     #[test]

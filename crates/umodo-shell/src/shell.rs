@@ -264,14 +264,38 @@ impl Shell {
         }
     }
 
+    /// Why a command would leave an area too small to use, in the windows
+    /// as they are drawn now.
+    fn crowding(&self, c: &Command) -> Option<String> {
+        let mut after = self.session.ws.clone();
+        after.apply(&self.session.catalog, c).ok()?;
+        let windows: Vec<(WindowId, URect)> = self.rects.iter().map(|(id, r)| (*id, *r)).collect();
+        umodo_layout::plan::too_small(&self.session.ws, &after, &windows, &self.theme.metrics)
+    }
+
     pub fn perform(&mut self, act: Act) {
         match act {
-            Act::Cmd(c) => match self.session.run(c) {
+            // A change that leaves no room is refused, with the reason; during
+            // a drag it is left out, so a border or a handle stops there.
+            Act::Cmd(c) => match self.crowding(&c).map(Err).unwrap_or_else(|| self.session.run(c).map_err(|e| e.to_string())) {
                 Ok(()) => self.last_error = None,
-                Err(e) => self.last_error = Some(e.to_string()),
+                Err(e) => self.last_error = Some(e),
             },
             Act::Quiet(c) => {
-                let _ = self.session.run_quiet(c);
+                if self.crowding(&c).is_none() {
+                    let _ = self.session.run_quiet(c);
+                } else if let Command::TileResize { owner, path, index, delta } = c {
+                    // A border moves as far as there is room.
+                    let mut d = delta;
+                    for _ in 0..10 {
+                        d /= 2.0;
+                        let shorter = Command::TileResize { owner, path: path.clone(), index, delta: d };
+                        if self.crowding(&shorter).is_none() {
+                            let _ = self.session.run_quiet(shorter);
+                            break;
+                        }
+                    }
+                }
             }
             Act::Checkpoint => self.session.checkpoint(),
             Act::Named(name) => self.named(&name),

@@ -64,8 +64,10 @@ impl MenuCx<'_> {
         pos2(r.x + 24.0, r.y + 30.0)
     }
 
+    /// Whether the model takes the command and it leaves room for every area.
     fn allowed(&self, cmd: &Command) -> bool {
-        self.ws.clone().apply(self.cat, cmd).is_ok()
+        let mut after = self.ws.clone();
+        after.apply(self.cat, cmd).is_ok() && umodo_layout::plan::too_small(self.ws, &after, &[(self.window, self.plan.rect)], &self.th.metrics).is_none()
     }
 
     fn cmd(&self, label: impl Into<String>, cmd: Command) -> MenuItem {

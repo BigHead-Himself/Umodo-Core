@@ -224,8 +224,12 @@ impl Cx<'_> {
         let Some(hover) = found else { return Target::Nothing };
         // The model has the last word: a rehearsal on a copy says whether the drop is allowed.
         let cmd = Command::TabMove { tabs: drag.tabs.clone(), to: hover.to.clone() };
-        match self.ws.clone().apply(self.cat, &cmd) {
-            Ok(()) => Target::Drop(hover),
+        let mut after = self.ws.clone();
+        match after.apply(self.cat, &cmd) {
+            Ok(()) => match umodo_layout::plan::too_small(self.ws, &after, &[(self.window, self.plan.rect)], &self.th.metrics) {
+                Some(why) => Target::Refused(why),
+                None => Target::Drop(hover),
+            },
             Err(e) => Target::Refused(e.to_string()),
         }
     }
