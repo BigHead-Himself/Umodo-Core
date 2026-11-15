@@ -23,6 +23,16 @@ Gate 1 = stages A to G on Windows. Then Gate 2 (one global hotkey through the ke
 | Gate 2 (Windows) | Built and tested (`crates/umodo-daemon`, 13 tests): a global hotkey through the low-level keyboard hook (chords such as Ctrl+Alt+Space, and combinations such as CapsLock & Space where CapsLock pressed alone keeps its job); a menu at the pointer in a window that never takes the focus (drawn with Skia on the processor, see-through around its rounded corners and shadow); a doo run with an input and an output (any language: inputs as JSON on standard input and as environment variables, outputs as JSON or plain text); the active window read (title, class, process, program path). Measured: a key reaches the daemon's loop in 0.07 ms, the menu is drawn in 3.6 ms and is on screen 9.5 ms after the key, a Python doo takes 63 ms. The menu, its keys and its doos were also tried on the real screen by posted messages (`tools/daemon-try.ps1`): the focus stayed in the window that had it. **Not tried:** the hotkeys from a real keyboard |
 | Gate 3 (Linux) | Not started: needs the Linux machine |
 
+**Gate 1 (stages A to G) and Gate 2 are built and tested on Windows.** What is left needs the user.
+
+## Waiting for the user
+
+1. **Try the shell by hand** (`target\debug\umodo.exe`; `--fresh` starts from the starter layout): Alt+letter keys (Alt+A area menu, Alt+T tab menu, Alt+Q corner menu, Alt+G app switcher, Alt+E/S/D/F focus, Alt+V/B split, Alt+Z undo): do they work without a Windows beep? Hold F1 for tooltips. Drag tabs (also out of the window, and onto the boxes at the bottom), borders, panel handles, section headers, the reel's divider (open the right panel of Hotkeys: seven tabs in its reel; wheel over the reel and over the back). Type in Notes, also with an input method (IME) if you use one. Does dragging feel right; does a drag that leaves the window behave?
+2. **Try the daemon by hand** (`target\debug\umodo-daemon.exe`): see step 9 below.
+3. **One question seen in the real window**: in an area with one tab (no tab bar), the corner icons sit over the top corners of the app's content and cover what the app draws there (Notes' "Count" button). Recommendation: tell each view which corner rectangles are covered (a "safe area", as phones do around the camera), so an app can leave them free. The other choice: a thin strip for the corner icons whenever the tab bar is hidden.
+4. **Review "Decisions made while building"** below; each one is a recommendation unless you made it.
+5. **Gate 3** needs the Linux machine (KDE Plasma on Wayland is the analysis note's suggestion).
+
 ## How to check
 
 ```
@@ -103,7 +113,7 @@ Rust is at `C:\Users\Anon\.cargo\bin`; in a Bash tool call use `export PATH="/c/
 - **Menus are drawn with Skia on the processor** into a see-through window, as the menu engine note recommends; their colours and sizes are in `config/menu-style.yaml`, apart from the shell's theme.
 - **The doos of the trial live in `doos/`** at the top of the repo, until Settings names the folders to search.
 
-## Next steps, in order
+## Steps taken (a record for whoever continues)
 
 1. **Keys**: done in part. Internal tabs now switch with Ctrl+` and Ctrl+Shift+` (Ctrl+Alt+Tab belongs to Windows); undo, redo and new window are Alt+Z, Alt+Shift+Z, Alt+N (Ctrl+Alt+letter is AltGr on international layouts); reset is in the corner menu only. Alt+Shift+E/S/D/F moves the active app tab to the area in that direction, or splits when there is none (test `tests/keyboard.rs`).
 2. **Tab drag and drop** (stage C): done. `drag.rs` finds the target under the pointer (a bar: insertion index and marker line; the middle of an area: add as a tab; a band along an edge: split; outside the window: new window; the boxes at the bottom: new window or another window) and rehearses the command on a copy of the workspace, so the model decides what is allowed and gives the reason shown beside the pointer. Gesture state lives in `Gestures` (in `shell.rs`).
