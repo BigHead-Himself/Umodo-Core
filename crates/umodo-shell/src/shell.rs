@@ -4,15 +4,16 @@
 //! what a change means (that is `umodo_layout::ops`). The shell paints the
 //! rectangles it is given and reports what the user did.
 
-use crate::drag::{TabDrag, window_name};
+use crate::drag::TabDrag;
 use crate::keys::Binding;
-use crate::menu::{self, Menu, MenuItem, MenuResult};
+use crate::menu::{self, Ask, Menu, MenuItem, MenuResult, Prompt, PromptResult};
+use crate::menus::{MenuCx, MenuKind};
 use crate::theme::Theme;
 use egui::{Align2, Color32, CursorIcon, Id, Pos2, Response, Sense, Shape, Stroke, StrokeKind, pos2, vec2};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use umodo_layout::plan::{AreaPlan, BarPlan, FramePlan, IarePlan, PanelPlan, SectionPlan, SplitterPlan, TabRect, WindowPlan, plan_window};
-use umodo_layout::{AppCatalog, Axis, Command, Corner, CornerOwner, Dir, Edge, Leaf, PanelMode, PanelOwner, Rect as URect, SectionId, Session, TabId, TabTarget, Visibility, WindowId, Workspace};
+use umodo_layout::{AppCatalog, Axis, Command, Corner, Dir, Edge, Leaf, PanelOwner, Rect as URect, SectionId, Session, TabId, TabTarget, Visibility, WindowId, Workspace};
 
 /// Something the user asked for.
 #[derive(Clone, Debug)]
@@ -24,6 +25,10 @@ pub enum Act {
     /// An action by name, as in `keys.yaml`.
     Named(String),
     OpenMenu(Menu),
+    /// Opens one of the shell's menus, in place of the menu the item was in.
+    Menu(MenuKind),
+    /// Asks for a value in a small box.
+    Ask(Ask),
 }
 
 pub struct Shell {
@@ -35,6 +40,9 @@ pub struct Shell {
     /// The apps that run code, and what they last drew.
     pub hosts: crate::host::Hosts,
     menu: Option<Menu>,
+    prompt: Option<Prompt>,
+    /// Where the menu was whose item is being carried out: what it opens appears there.
+    anchor: Option<(WindowId, Pos2)>,
     gest: Gestures,
     rects: HashMap<WindowId, URect>,
     saved: Option<Workspace>,
@@ -75,6 +83,8 @@ impl Shell {
             last_error: None,
             hosts: Default::default(),
             menu: None,
+            prompt: None,
+            anchor: None,
             gest: Gestures::default(),
             rects: HashMap::new(),
             saved: None,
@@ -89,6 +99,16 @@ impl Shell {
     /// Whether tabs are being dragged.
     pub fn dragging_tabs(&self) -> bool {
         self.gest.tab_drag.is_some()
+    }
+
+    /// The menu that is open, if one is.
+    pub fn menu(&self) -> Option<&Menu> {
+        self.menu.as_ref()
+    }
+
+    /// Whether a box that asks for a value is open.
+    pub fn asking(&self) -> bool {
+        self.prompt.is_some()
     }
 
     /// The rectangle a window was last drawn in.
@@ -127,16 +147,33 @@ impl Shell {
     }
 
     fn window_ui(&mut self, ui: &mut egui::Ui, window: WindowId) {
-        let mut fired = Vec::new();
-        ui.ctx().input_mut(|i| {
-            for b in &self.keys {
-                if i.consume_shortcut(&b.shortcut) {
-                    fired.push(b.action.clone());
+        let ctx = ui.ctx().clone();
+        // An open menu takes the keys. Otherwise they are the shell's
+        // shortcuts, unless a value is being typed.
+        if let Some(m) = self.menu.as_mut().filter(|m| m.window == window) {
+            match menu::keys(&ctx, m) {
+                MenuResult::Picked(act) => self.pick(act),
+                MenuResult::Closed => self.menu = None,
+                MenuResult::Open => {}
+            }
+        } else if self.menu.is_none() && self.prompt.is_none() {
+            let mut fired = Vec::new();
+            ctx.input_mut(|i| {
+                for b in &self.keys {
+                    if i.consume_shortcut(&b.shortcut) {
+                        fired.push(b.action.clone());
+                    }
+                }
+            });
+            // A key pressed in a window acts in that window.
+            if !fired.is_empty() && self.session.ws.focus.is_some_and(|f| f.window != window) {
+                if let Some(area) = self.session.ws.window(window).and_then(|w| w.tiling.leaves().first().copied()) {
+                    self.perform(Act::Cmd(Command::FocusSet { area: umodo_layout::AreaId(area), iare: None }));
                 }
             }
-        });
-        for action in fired {
-            self.named(&action);
+            for action in fired {
+                self.named(&action);
+            }
         }
         let Some(win) = self.session.ws.window(window).cloned() else { return };
         let rect = ur(ui.max_rect());
@@ -164,24 +201,34 @@ impl Shell {
             gest: &mut self.gest,
             window,
             hosts: &mut self.hosts,
-            keys: self.menu.is_none(),
+            keys: self.menu.is_none() && self.prompt.is_none(),
         };
         cx.draw();
-        let mut out = std::mem::take(&mut cx.out);
-        if let Some(m) = &mut self.menu {
-            if m.window == window {
-                match menu::show(ui.ctx(), m) {
-                    MenuResult::Picked(act) => {
-                        self.menu = None;
-                        out.push(act);
-                    }
-                    MenuResult::Closed => self.menu = None,
-                    MenuResult::Open => {}
-                }
+        let out = std::mem::take(&mut cx.out);
+        let mut picked = None;
+        if let Some(m) = self.menu.as_mut().filter(|m| m.window == window) {
+            match menu::show(ui.ctx(), m) {
+                MenuResult::Picked(act) => picked = Some(act),
+                MenuResult::Closed => self.menu = None,
+                MenuResult::Open => {}
             }
         }
         for act in out {
             self.perform(act);
+        }
+        if let Some(act) = picked {
+            self.pick(act);
+        }
+        if let Some(p) = self.prompt.as_mut().filter(|p| p.window == window) {
+            match menu::prompt(ui.ctx(), p) {
+                PromptResult::Done => {
+                    if let Some(p) = self.prompt.take() {
+                        self.answer(p);
+                    }
+                }
+                PromptResult::Closed => self.prompt = None,
+                PromptResult::Open => {}
+            }
         }
         // A command that was refused says why, until the next one succeeds.
         if let Some(error) = &self.last_error {
@@ -205,6 +252,56 @@ impl Shell {
             Act::Checkpoint => self.session.checkpoint(),
             Act::Named(name) => self.named(&name),
             Act::OpenMenu(m) => self.menu = Some(m),
+            Act::Menu(kind) => self.open_kind(kind),
+            Act::Ask(ask) => {
+                let at = self.anchor.take().or_else(|| {
+                    let window = self.session.ws.focus?.window;
+                    let r = self.rects.get(&window)?;
+                    Some((window, pos2(r.x + 24.0, r.y + 30.0)))
+                });
+                if let Some((window, pos)) = at {
+                    let ws = &self.session.ws;
+                    let text = match ask {
+                        Ask::MaxRows(Leaf::Area(a)) => ws.areas.get(&a).map(|a| a.bar.max_rows),
+                        Ask::MaxRows(Leaf::Iare(i)) => ws.iares.get(&i).map(|i| i.bar.max_rows),
+                    };
+                    self.prompt = Some(Prompt { window, pos, ask, text: String::new(), hint: text.unwrap_or(1).to_string(), fresh: true });
+                }
+            }
+        }
+    }
+
+    /// Carries out the item chosen in the open menu, which closes.
+    fn pick(&mut self, act: Act) {
+        self.anchor = self.menu.take().map(|m| (m.window, m.pos));
+        self.perform(act);
+        self.anchor = None;
+    }
+
+    /// Opens one of the shell's menus: where the menu it comes from was, or
+    /// else inside the area it is about.
+    fn open_kind(&mut self, kind: MenuKind) {
+        let anchor = self.anchor.take();
+        let Some(window) = anchor.map(|(w, _)| w).or(self.session.ws.focus.map(|f| f.window)) else { return };
+        let ws = &self.session.ws;
+        let (Some(win), Some(rect)) = (ws.window(window), self.rects.get(&window)) else { return };
+        let plan = plan_window(ws, win, *rect, &self.theme.metrics);
+        let cx = MenuCx { ws, cat: &self.session.catalog, th: &self.theme, plan: &plan, window };
+        let items = cx.items(kind);
+        if items.is_empty() {
+            return;
+        }
+        let pos = anchor.map(|(_, p)| p).unwrap_or_else(|| cx.anchor(kind));
+        self.menu = Some(Menu::new(window, pos, items).with_cursor());
+    }
+
+    /// Takes the value typed into a box.
+    fn answer(&mut self, p: Prompt) {
+        match p.ask {
+            Ask::MaxRows(leaf) => match p.text.trim().parse::<u8>() {
+                Ok(rows) if rows >= 1 => self.perform(Act::Cmd(Command::TabBarSet { leaf, edge: None, show: None, max_rows: Some(rows), scroll: None })),
+                _ => self.last_error = Some(format!("\"{}\" is not a number of rows", p.text.trim())),
+            },
         }
     }
 
@@ -263,6 +360,23 @@ impl Shell {
                     _ => Dir::Down,
                 };
                 atab.and_then(|tab| self.move_towards(tab, dir))
+            }
+            "menu.area" | "menu.iarea" | "menu.tab" | "menu.itab" | "menu.corner" | "menu.icorner" | "switcher.app" | "switcher.internal" => {
+                let kind = match action {
+                    "menu.area" => Some(MenuKind::Area(Leaf::Area(area))),
+                    "menu.iarea" => focus.iare.map(|i| MenuKind::Area(Leaf::Iare(i))),
+                    "menu.tab" => atab.map(MenuKind::Tab),
+                    "menu.itab" => itab.map(MenuKind::Tab),
+                    "menu.corner" => Some(MenuKind::Corner(Leaf::Area(area))),
+                    "menu.icorner" => focus.iare.map(|i| MenuKind::Corner(Leaf::Iare(i))),
+                    "switcher.app" => Some(MenuKind::AppSwitcher(area)),
+                    _ => focus.iare.map(MenuKind::InternalSwitcher),
+                };
+                match kind {
+                    Some(kind) => self.open_kind(kind),
+                    None => self.last_error = Some("no internal area is focused".into()),
+                }
+                None
             }
             "layout.undo" => {
                 self.session.undo();
@@ -436,8 +550,12 @@ impl Cx<'_> {
 
     fn open_menu(&mut self, items: Vec<MenuItem>) {
         if let Some(pos) = self.pointer() {
-            self.out.push(Act::OpenMenu(Menu { window: self.window, pos, items, fresh: true }));
+            self.out.push(Act::OpenMenu(Menu::new(self.window, pos, items)));
         }
+    }
+
+    fn menus(&self) -> MenuCx<'_> {
+        MenuCx { ws: self.ws, cat: self.cat, th: self.th, plan: self.plan, window: self.window }
     }
 
     // ----- the window -------------------------------------------------------------
@@ -492,7 +610,8 @@ impl Cx<'_> {
             cx.ui.painter().text(er(r).center(), Align2::CENTER_CENTER, initial.unwrap_or('+'), cx.th.font(), c);
         });
         if self.help(resp, "App switcher: the tabs open here, then every app").clicked() {
-            self.aswi_menu(a);
+            let items = self.menus().app_switcher(a.area);
+            self.open_menu(items);
         }
         let resp = self.icon(a.aeye, ("aeye", a.area.0), false, Self::eye);
         if self.help(resp, "Show or hide the app tab bar").clicked() {
@@ -572,7 +691,8 @@ impl Cx<'_> {
                 }
             });
             if self.help(resp, "Internal switcher: the tabs open here, then what this app can show").clicked() {
-                self.iswi_menu(i);
+                let items = self.menus().internal_switcher(i.iare);
+                self.open_menu(items);
             }
         }
         let resp = self.icon(i.ieye, ("ieye", i.iare.0), true, Self::eye);
@@ -634,8 +754,8 @@ impl Cx<'_> {
         self.fill(b.rect, if internal { th.colors.ibar.0 } else { th.colors.bar.0 });
         let bg = self.hit(b.rect, ("bar", b.leaf), Sense::click());
         if bg.secondary_clicked() {
-            let rows = (1..=4u8).map(|n| MenuItem::new(format!("{n} row{}", if n == 1 { "" } else { "s" }), Act::Cmd(Command::TabBarSet { leaf: b.leaf, edge: None, show: None, max_rows: Some(n), scroll: None })));
-            self.open_menu(std::iter::once(MenuItem::heading("Define Max Rows")).chain(rows).collect());
+            let items = self.menus().tab_bar(b.leaf);
+            self.open_menu(items);
         }
         // The wheel moves a crowded bar one row at a time.
         if bg.contains_pointer() && b.total_rows > b.visible_rows {
@@ -745,7 +865,8 @@ impl Cx<'_> {
             self.cmd(Command::TabClose { tab: t.tab });
         }
         if resp.secondary_clicked() {
-            self.tab_menu(t.tab, pinned, matches!(b.leaf, Leaf::Area(_)));
+            let items = self.menus().tab(t.tab);
+            self.open_menu(items);
         }
         self.tab_drag(&resp, t.tab, &title, color);
     }
@@ -761,7 +882,8 @@ impl Cx<'_> {
         if p.open {
             self.fill(p.rect, if internal { th.colors.ipanel.0 } else { th.colors.panel.0 });
             if self.hit(p.rect, ("panel", p.owner, p.edge), Sense::click()).secondary_clicked() {
-                self.panel_menu(p, model.mode);
+                let items = self.menus().panel(p.owner, p.edge, model.mode);
+                self.open_menu(items);
             }
             let strip_color = if internal { th.colors.istrip.0 } else { th.colors.strip.0 };
             // Vertical panel tabs are written rotated: the back of a side panel, the reel of a top or bottom one.
@@ -909,7 +1031,8 @@ impl Cx<'_> {
         }
         self.undo_if_called_off(&resp);
         if resp.secondary_clicked() {
-            self.edge_menu(s, internal);
+            let items = self.menus().edge(s, internal);
+            self.open_menu(items);
         }
     }
 
@@ -940,7 +1063,8 @@ impl Cx<'_> {
             }
             let resp = self.help(resp, "Corner: drag inward to split, outward to join. With Ctrl it acts on the internal area");
             if resp.secondary_clicked() {
-                self.corner_menu(target);
+                let items = self.menus().corner(target);
+                self.open_menu(items);
             }
         }
     }
@@ -1009,106 +1133,6 @@ impl Cx<'_> {
             (Leaf::Iare(x), Leaf::Iare(y)) => self.ws.iares.get(&x).and_then(|i| self.ws.frames.get(&i.frame)).is_some_and(|f| f.tiling.adjacent(x.0, y.0)),
             _ => false,
         }
-    }
-
-    // ----- menus ---------------------------------------------------------------------------------
-
-    fn edge_menu(&mut self, s: &SplitterPlan, internal: bool) {
-        let mut items = Vec::new();
-        if let Some(leaf) = s.before.or(s.after) {
-            items.push(MenuItem::new("Vertical Split", Act::Cmd(Command::TileSplit { leaf, axis: Axis::Vertical, frac: 0.5, new_first: false })));
-            items.push(MenuItem::new("Horizontal Split", Act::Cmd(Command::TileSplit { leaf, axis: Axis::Horizontal, frac: 0.5, new_first: false })));
-        }
-        if let (Some(before), Some(after)) = (s.before, s.after) {
-            // "Join Right" lets the left area grow to the right over its neighbour.
-            let (forward, back) = if s.axis == Axis::Vertical { ("Join Right", "Join Left") } else { ("Join Down", "Join Up") };
-            items.push(MenuItem::new(forward, Act::Cmd(Command::TileJoin { keep: before, absorb: after })).separated());
-            items.push(MenuItem::new(back, Act::Cmd(Command::TileJoin { keep: after, absorb: before })));
-            items.push(MenuItem::new("Swap Areas", Act::Cmd(Command::TileSwap { a: before, b: after })));
-        }
-        items.push(MenuItem::heading(if internal { "Internal areas (purple)" } else { "App areas (mint)" }));
-        self.open_menu(items);
-    }
-
-    fn corner_menu(&mut self, target: Leaf) {
-        let split = |axis| Act::Cmd(Command::TileSplit { leaf: target, axis, frac: 0.5, new_first: false });
-        let items = vec![
-            MenuItem::new("Open…", Act::Named("file.open".into())).enabled(false),
-            MenuItem::new("Save As…", Act::Named("file.save_as".into())).enabled(false),
-            MenuItem::new("Vertical Split", split(Axis::Vertical)).separated(),
-            MenuItem::new("Horizontal Split", split(Axis::Horizontal)),
-            MenuItem::new("Full Screen", Act::Named(if target.is_internal() { "fullscreen.internal" } else { "fullscreen.app" }.into())),
-            MenuItem::new("Undo Layout Change", Act::Named("layout.undo".into())).separated(),
-            MenuItem::new("Redo Layout Change", Act::Named("layout.redo".into())),
-            MenuItem::new("Reset Layout", Act::Named("layout.reset".into())),
-            MenuItem::new("New Window", Act::Named("window.new".into())),
-        ];
-        self.open_menu(items);
-    }
-
-    fn tab_menu(&mut self, tab: TabId, pinned: bool, app_level: bool) {
-        let th = self.th;
-        let mut items = vec![
-            MenuItem::new("Close", Act::Cmd(Command::TabClose { tab })),
-            MenuItem::new(if pinned { "Unpin" } else { "Pin" }, Act::Cmd(Command::TabPin { tab, pinned: !pinned })),
-            MenuItem::heading("Badge Hue"),
-        ];
-        for (name, hue) in [("Red", 0.0), ("Gold", 45.0), ("Green", 120.0), ("Sky", 200.0), ("Violet", 280.0)] {
-            items.push(MenuItem::new(name, Act::Cmd(Command::TabBadge { tab, hue: Some(hue) })).swatch(th.hue(hue, 0.95)));
-        }
-        items.push(MenuItem::new("None", Act::Cmd(Command::TabBadge { tab, hue: None })));
-        // "Send to": the way to move a tab to another window without relying on screen positions.
-        items.push(MenuItem::heading("Send to"));
-        items.push(MenuItem::new("New Window", Act::Cmd(Command::TabMove { tabs: vec![tab], to: TabTarget::NewWindow })));
-        for (n, w) in self.ws.windows.iter().enumerate().filter(|(_, w)| w.id != self.window) {
-            items.push(MenuItem::new(window_name(n), Act::Cmd(Command::TabMove { tabs: vec![tab], to: TabTarget::Window { window: w.id } })));
-        }
-        let _ = app_level;
-        self.open_menu(items);
-    }
-
-    /// The app switcher never destroys: it lists the tabs open here, then the apps, which open as a new tab.
-    fn aswi_menu(&mut self, a: &AreaPlan) {
-        let Some(area) = self.ws.areas.get(&a.area) else { return };
-        let mut items = vec![MenuItem::heading("Open here")];
-        for t in &area.stack.tabs {
-            let (title, hue) = self.ws.atab_label(self.cat, t);
-            items.push(MenuItem::new(title, Act::Cmd(Command::TabActivate { tab: t.id })).swatch(self.th.hue(hue.unwrap_or(self.th.tabs.launcher_hue), 0.8)));
-        }
-        items.push(MenuItem::heading("Apps"));
-        for d in &self.cat.apps {
-            items.push(MenuItem::new(&d.name, Act::Cmd(Command::AppOpen { app: d.id.clone(), area: a.area, tab: None })).swatch(self.th.hue(d.hue, 0.8)));
-        }
-        self.open_menu(items);
-    }
-
-    fn iswi_menu(&mut self, i: &IarePlan) {
-        let Some(ia) = self.ws.iares.get(&i.iare) else { return };
-        let mut items = vec![MenuItem::heading("Open here")];
-        for t in &ia.stack.tabs {
-            items.push(MenuItem::new(self.ws.itab_label(self.cat, i.iare, t), Act::Cmd(Command::TabActivate { tab: t.id })));
-        }
-        items.push(MenuItem::heading("This app can show"));
-        if let Some(d) = self.ws.app_of_frame(ia.frame).and_then(|app| self.cat.app(app)) {
-            for k in &d.iares {
-                items.push(MenuItem::new(&k.name, Act::Cmd(Command::ViewOpen { kind: k.id.clone(), iare: i.iare, tab: None })));
-            }
-        }
-        self.open_menu(items);
-    }
-
-    fn panel_menu(&mut self, p: &PanelPlan, mode: PanelMode) {
-        let (owner, edge) = (p.owner, p.edge);
-        let other = if mode == PanelMode::Pushy { PanelMode::Flying } else { PanelMode::Pushy };
-        let corners = self.ws.panels(owner).map(|s| s.corners).unwrap_or_default();
-        let other_corners = if corners == CornerOwner::Sides { CornerOwner::Ends } else { CornerOwner::Sides };
-        let items = vec![
-            MenuItem::new(if other == PanelMode::Flying { "Make Flying (cover content)" } else { "Make Pushy (compress content)" }, Act::Cmd(Command::PanelConfig { owner, edge, open: None, size: None, mode: Some(other), collapsible: None })),
-            MenuItem::new("Move to Opposite Edge", Act::Cmd(Command::PanelSwapSide { owner, edge })),
-            MenuItem::new(if other_corners == CornerOwner::Ends { "Top and Bottom Panels Take the Corners" } else { "Left and Right Panels Take the Corners" }, Act::Cmd(Command::PanelCorners { owner, corners: other_corners })),
-            MenuItem::new("Close Panel", Act::Cmd(Command::PanelToggle { owner, edge })).separated(),
-        ];
-        self.open_menu(items);
     }
 }
 

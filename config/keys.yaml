@@ -45,6 +45,18 @@ keys:
   - { keys: "Alt+3", action: panel.top }
   - { keys: "Alt+4", action: panel.bottom }
 
+  # Menus for the left hand. While a menu is open every item shows its own
+  # key; Tab and Shift+Tab move the mark, Space chooses, Esc closes.
+  # With Shift the menu is about the focused internal area.
+  - { keys: "Alt+A", action: menu.area }
+  - { keys: "Alt+Shift+A", action: menu.iarea }
+  - { keys: "Alt+T", action: menu.tab }
+  - { keys: "Alt+Shift+T", action: menu.itab }
+  - { keys: "Alt+Q", action: menu.corner }
+  - { keys: "Alt+Shift+Q", action: menu.icorner }
+  - { keys: "Alt+G", action: switcher.app }
+  - { keys: "Alt+Shift+G", action: switcher.internal }
+
   # No Ctrl+Alt with a letter: on international keyboard layouts that is AltGr
   # and types a character. Resetting the layout is in the corner menu.
   - { keys: "Alt+Z", action: layout.undo }
