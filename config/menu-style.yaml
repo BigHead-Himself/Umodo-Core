@@ -1,0 +1,20 @@
+# The look of the menus that the daemon shows at the cursor. Menus are styled
+# apart from the shell's theme (see the menu engine research note); this is a
+# first plain style for the Gate 2 prototype. Sizes are points at 100% scaling.
+font: Segoe UI
+text_size: 14
+title_size: 15
+background: "#0b2a23"   # dark mint, like an app panel
+border: "#00f2aa55"     # mint, faint
+text: "#e7e9ee"
+dim: "#8a91a0"
+accent: "#00f2aa"       # mint: the keys and a doo's output
+key_back: "#07201a"
+mark: "#00f2aa38"       # the item marked from the keyboard; half as strong under the pointer
+shadow: "#000000a8"
+rounding: 8
+item_h: 28
+pad: 5
+min_w: 260
+max_w: 520
+margin: 14              # room around the menu for its shadow
