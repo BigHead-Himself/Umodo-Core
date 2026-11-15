@@ -125,6 +125,8 @@ apps:
     name: Tracker
     hue: 320
     host: process
+    program: umodo-mock-app
+    args: ["--app", "tracker"]
     iares:
       - { id: timeline, name: Timeline, multiple: true }
 

@@ -1,0 +1,13 @@
+[package]
+name = "umodo-sdk"
+description = "What an Umodo app is built with: the hand-over contract (input in, triangles out), the links that carry it to a thread or a process, and a helper that lets an app draw with egui."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_bytes.workspace = true
+postcard.workspace = true
+bytemuck.workspace = true
+egui = { workspace = true, features = ["bytemuck"] }

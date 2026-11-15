@@ -42,6 +42,12 @@ pub struct AppDef {
     pub hue: f32,
     #[serde(default)]
     pub host: Host,
+    /// For `host: process`: the program to start, looked for beside Umodo,
+    /// and its arguments.
+    #[serde(default)]
+    pub program: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
     /// The kinds of internal area the app offers.
     #[serde(default)]
     pub iares: Vec<IareDef>,

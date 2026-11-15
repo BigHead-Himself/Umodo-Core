@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 umodo-layout.workspace = true
+umodo-sdk.workspace = true
+umodo-mock-app.workspace = true
 eframe.workspace = true
 egui.workspace = true
 serde.workspace = true

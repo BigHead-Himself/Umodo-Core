@@ -31,6 +31,8 @@ pub struct Shell {
     pub keys: Vec<Binding>,
     pub save_path: Option<PathBuf>,
     pub last_error: Option<String>,
+    /// The apps that run code, and what they last drew.
+    pub hosts: crate::host::Hosts,
     menu: Option<Menu>,
     /// Zone of the corner drag in progress, kept for hysteresis.
     zone: Option<Edge>,
@@ -56,6 +58,7 @@ impl Shell {
             keys: crate::keys::builtin(),
             save_path: None,
             last_error: None,
+            hosts: Default::default(),
             menu: None,
             zone: None,
             drag_internal: false,
@@ -69,8 +72,9 @@ impl Shell {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ids: Vec<WindowId> = self.session.ws.windows.iter().map(|w| w.id).collect();
         let Some(first) = ids.first() else { return };
-        self.window_ui(ui, *first);
         let ctx = ui.ctx().clone();
+        self.hosts.begin(&ctx);
+        self.window_ui(ui, *first);
         for (n, id) in ids.iter().enumerate().skip(1) {
             let mut close = false;
             let builder = egui::ViewportBuilder::default().with_title(format!("Umodo {}", n + 1)).with_inner_size([1000.0, 680.0]);
@@ -82,6 +86,15 @@ impl Shell {
                 self.perform(Act::Cmd(Command::WindowClose { window: *id }));
             }
         }
+        self.hosts.end(&ctx, &self.session.ws, &self.theme);
+    }
+
+    /// Draws one window of the workspace into `ui`.
+    pub fn show_window(&mut self, ui: &mut egui::Ui, window: WindowId) {
+        let ctx = ui.ctx().clone();
+        self.hosts.begin(&ctx);
+        self.window_ui(ui, window);
+        self.hosts.end(&ctx, &self.session.ws, &self.theme);
     }
 
     fn window_ui(&mut self, ui: &mut egui::Ui, window: WindowId) {
@@ -113,6 +126,8 @@ impl Shell {
             zone: &mut self.zone,
             drag_internal: &mut self.drag_internal,
             window,
+            hosts: &mut self.hosts,
+            keys: self.menu.is_none(),
         };
         cx.draw();
         let mut out = std::mem::take(&mut cx.out);
@@ -260,6 +275,9 @@ pub(crate) struct Cx<'a> {
     pub(crate) zone: &'a mut Option<Edge>,
     pub(crate) drag_internal: &'a mut bool,
     pub(crate) window: WindowId,
+    pub(crate) hosts: &'a mut crate::host::Hosts,
+    /// Whether keys may go to apps (not while a menu is open).
+    pub(crate) keys: bool,
 }
 
 impl Cx<'_> {
@@ -422,8 +440,24 @@ impl Cx<'_> {
                     self.cmd(Command::ViewOpen { kind, iare: i.iare, tab: Some(i.tab) });
                 }
             }
-            // A placeholder for the app's own drawing.
             Some(kind) => {
+                let app = def.zip(self.ws.instance_of_iare(i.iare));
+                let focused = self.ws.focus.is_some_and(|f| f.window == self.window && f.iare == Some(i.iare));
+                let title = def.and_then(|d| d.iare(kind)).map(|k| k.name.as_str()).unwrap_or(kind);
+                let hosted = app.and_then(|(d, instance)| {
+                    let req = crate::host::ViewReq { instance, app: d, id: i.tab.0, kind, title, section: false, rect: er(i.content), focused, keys: self.keys };
+                    self.hosts.view(self.ui, self.th, req)
+                });
+                if let Some(view) = &hosted {
+                    if view.pressed && !focused {
+                        self.cmd(Command::FocusSet { area: a.area, iare: Some(i.iare) });
+                    }
+                }
+                // An app without code gets a placeholder.
+                if hosted.is_some() {
+                    self.iare_chrome(i);
+                    return;
+                }
                 let hue = def.map(|d| d.hue).unwrap_or(0.0);
                 self.fill(i.content, self.th.placeholder(hue));
                 let app = def.map(|d| d.name.as_str()).unwrap_or("?");
@@ -431,6 +465,12 @@ impl Cx<'_> {
                 self.text(i.content, &format!("{app}  ·  {view}"), self.th.colors.dim.0, Align2::CENTER_CENTER);
             }
         }
+        self.iare_chrome(i);
+    }
+
+    /// What the shell draws over the content of an internal area: its tab
+    /// bar, its edge panels and its two icons.
+    fn iare_chrome(&mut self, i: &IarePlan) {
         if let Some(b) = &i.bar {
             self.bar(b);
         }
@@ -653,7 +693,18 @@ impl Cx<'_> {
                     if resp.clicked() {
                         self.cmd(Command::SectionCollapse { section: s.section, collapsed: !s.collapsed });
                     }
-                    // Faint lines stand in for the section's content.
+                    // An app with code draws the section; otherwise faint lines stand in for it.
+                    let instance = match p.owner {
+                        PanelOwner::Frame(f) => self.ws.instance_of_frame(f),
+                        PanelOwner::View(t) => self.ws.view(t).and_then(|(iare, _)| self.ws.instance_of_iare(iare)),
+                    };
+                    let def = instance.and_then(|i| self.ws.instances.get(&i)).and_then(|i| self.cat.app(&i.app));
+                    if let (Some(instance), Some(d), false) = (instance, def, s.collapsed) {
+                        let req = crate::host::ViewReq { instance, app: d, id: s.section.0, kind: "section", title: &sec.title, section: true, rect: er(s.body), focused: false, keys: false };
+                        if self.hosts.view(self.ui, self.th, req).is_some() {
+                            continue;
+                        }
+                    }
                     let body = er(s.body).shrink(8.0);
                     let mut y = body.top() + 4.0;
                     while y < body.bottom() && body.width() > 20.0 {
