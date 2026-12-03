@@ -1,0 +1,14 @@
+# Reads the drawdoo files with the drawdoo-core of branch `drawdoo` (6eafc03,
+# before points on the curve). Set the path below to a checkout of that
+# branch, e.g. `git worktree add <path> drawdoo`. Not part of the main crate.
+[package]
+name = "old-reader"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+drawdoo-core = { path = "C:/Users/Anon/AppData/Local/Temp/worktrees/UMOD-drawdoo-old/crates/drawdoo-core" }
+serde_json = "1"
+
+[workspace]
