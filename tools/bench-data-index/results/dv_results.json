@@ -1,0 +1,97 @@
+{
+ "queries": {
+  "table #t00 rating>=3 sort due": {
+   "medianMs": 109,
+   "firstMs": 92,
+   "size": 1718
+  },
+  "table all Notes sort name": {
+   "medianMs": 204,
+   "firstMs": 192,
+   "size": 10000
+  },
+  "tasks #t01 open due<=2026-12-01": {
+   "medianMs": 93,
+   "firstMs": 88,
+   "size": 3499
+  },
+  "js pages Notes rating>=4": {
+   "medianMs": 192,
+   "firstMs": 181,
+   "size": 3343
+  }
+ },
+ "render": {
+  "t00 (\u00e2\u2030\u02c61.7k rows)": {
+   "firstRowsMs": 1459,
+   "settledMs": 1459,
+   "rows": 1718,
+   "domNodes": 13841,
+   "longTasks": {
+    "n": 4,
+    "totalMs": 1439,
+    "maxMs": 925,
+    "mainThreadFreeAtMs": 1458
+   }
+  },
+  "all (10k rows)": {
+   "firstRowsMs": 3492,
+   "settledMs": 3492,
+   "rows": 10000,
+   "domNodes": 80097,
+   "longTasks": {
+    "n": 4,
+    "totalMs": 9213,
+    "maxMs": 5127,
+    "mainThreadFreeAtMs": 9231
+   }
+  },
+  "tasks t01": {
+   "firstRowsMs": 369,
+   "settledMs": 369,
+   "rows": 3499,
+   "domNodes": 21080,
+   "longTasks": {
+    "n": 2,
+    "totalMs": 657,
+    "maxMs": 356,
+    "mainThreadFreeAtMs": 670
+   }
+  }
+ },
+ "update": {
+  "t00 view, edit a matching note": {
+   "firstUpdateMs": 2645,
+   "lastUpdateMs": 2645,
+   "mutationRecords": 1,
+   "longTasks": {
+    "n": 1,
+    "totalMs": 111,
+    "maxMs": 111,
+    "mainThreadFreeAtMs": 2645
+   }
+  },
+  "t00 view, edit an unrelated note": {
+   "firstUpdateMs": null,
+   "lastUpdateMs": null,
+   "mutationRecords": 0,
+   "longTasks": {
+    "n": 1,
+    "totalMs": 106,
+    "maxMs": 106,
+    "mainThreadFreeAtMs": 2642
+   }
+  },
+  "all view, edit one note": {
+   "firstUpdateMs": null,
+   "lastUpdateMs": null,
+   "mutationRecords": 0,
+   "longTasks": {
+    "n": 2,
+    "totalMs": 398,
+    "maxMs": 342,
+    "mainThreadFreeAtMs": 3003
+   }
+  }
+ }
+}

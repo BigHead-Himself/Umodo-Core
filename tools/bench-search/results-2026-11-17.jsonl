@@ -1,0 +1,15 @@
+{"test":"winsearch: filename LIKE %planning% (whole index)","ms":591.0,"results":0}
+{"test":"winsearch: filename LIKE %planning% (whole index, 2nd run)","ms":416.0,"results":0}
+{"test":"winsearch: CONTAINS(planning) full-text","ms":27.0,"results":0}
+{"test":"winsearch: scope C:/WORKSPACE (is it indexed?)","ms":10.0,"results":0}
+{"test":"winsearch: scope C:/Users/Anon items","ms":106.0,"results":456}
+{"test":"walk: Get-ChildItem -Recurse C:\WORKSPACE count all","ms":5293.0,"results":100653}
+{"test":"walk: Get-ChildItem -Recurse -Filter *planning*","ms":1943.0,"results":10}
+{"test":"walk: rg --files --no-ignore --hidden C:\WORKSPACE (count)","ms":747.0,"results":89233}
+{"test":"walk: rg --files --no-ignore --hidden, 2nd run","ms":370.0,"results":89233}
+{"test":"walk: rg --files (respects .gitignore)","ms":500.0,"results":48044}
+{"test":"content: rg -l -i everything in N_UMOD vault","ms":34.0,"results":18}
+{"test":"content: rg -l -i \"search\" all C:\WORKSPACE text files (8.0 GB searched)","ms":37571.0,"results":2123}
+{"test":"content: rg -l regex date \d{4}-\d{2}-\d{2} C:\WORKSPACE","ms":17501.0,"results":1039}
+{"test":"content: Select-String -List search in vault *.md","ms":224.0,"results":18}
+{"note":"Everything 1.5a running: indexes NTFS C:,F:,O:,T: live; Everything64.exe 1.0 GB RAM; Everything-1.5a.db 397 MB; not timed (no es.exe)"}

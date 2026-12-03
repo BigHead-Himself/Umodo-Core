@@ -1,0 +1,32 @@
+threads: 12
+walk: 10508 md files in 263 ms
+read all files (parallel): 207 ms, 16.1 MB
+parse (line scanner): 1 thread 199 ms, 12 threads 29 ms (90500 props)
+parse (line scanner + pulldown-cmark): 1 thread 237 ms, 12 threads 53 ms (90500 props)
+parsed: 10508 docs, 90500 props, 29797 tags, 50000 links, 50000 tasks
+build store + indexes: 48 ms
+memory: process 5 MB at start; texts + parsed docs 49 MB; store + indexes +11 MB (process 65 MB)
+vault indexed: Q1 tag+rating+sort 0.10 ms (1718 rows) | Q2 folder sorted by name 0.25 ms (10000 rows) | Q3 open tasks due<= in tag 0.58 ms (3499) | Q4 rating>=4 0.01 ms (3342)
+vault full scan: Q1 0.41 ms | Q3 0.69 ms | Q4 0.25 ms
+single-file update x2000: 0.095 ms each in total (parse + reindex 0.034 ms, 50 live queries 0.0015 ms, rest = file read); diffs Diff { added: 1905, removed: 0, updated: 2212, untouched_views: 95883 }
+after updates indexed: Q1 tag+rating+sort 0.07 ms (1843 rows) | Q2 folder sorted by name 0.18 ms (10000 rows) | Q3 open tasks due<= in tag 0.40 ms (3499) | Q4 rating>=4 0.03 ms (3971)
+after updates full scan: Q1 0.23 ms | Q3 0.48 ms | Q4 0.10 ms
+save cache: 1.9 MB in 5 ms
+startup from cache: load 14 ms + rebuild indexes 12 ms + check mtime of 10508 files 99 ms (0 unreadable)
+from cache indexed: Q1 tag+rating+sort 0.11 ms (1843 rows) | Q2 folder sorted by name 0.25 ms (10000 rows) | Q3 open tasks due<= in tag 0.51 ms (3499) | Q4 rating>=4 0.04 ms (3971)
+sqlite memory: insert 10508 docs 118 ms, create indexes 141 ms
+sqlite memory queries: Q1 6.47 ms (1718) | Q2 2.53 ms (10000) | Q3 1.61 ms (3499) | Q4 0.11 ms (3342)
+sqlite memory: one-document update (delete + insert, own transaction) 0.122 ms each
+sqlite file: insert 10508 docs 133 ms, create indexes 199 ms
+sqlite file queries: Q1 13.63 ms (1718) | Q2 1.93 ms (10000) | Q3 1.17 ms (3499) | Q4 0.09 ms (3342)
+sqlite file: one-document update (delete + insert, own transaction) 1.109 ms each
+sqlite file: 9.6 MB on disk; open + first Q1 15.7 ms (1718 rows)
+scale 100000: generate 45 ms, build 405 ms, store + indexes about +96 MB (500000 tasks)
+scale 100000 indexed: Q1 tag+rating+sort 1.37 ms (17585 rows) | Q2 folder sorted by name 4.54 ms (100000 rows) | Q3 open tasks due<= in tag 3.73 ms (34915) | Q4 rating>=4 0.02 ms (33340)
+scale 100000 full scan: Q1 3.18 ms | Q3 4.95 ms | Q4 1.71 ms
+sqlite memory: insert 100000 docs 1167 ms, create indexes 1492 ms
+sqlite memory queries: Q1 75.99 ms (17585) | Q2 34.76 ms (100000) | Q3 15.01 ms (34915) | Q4 0.93 ms (33340)
+sqlite memory: one-document update (delete + insert, own transaction) 0.148 ms each
+scale 1000000: generate 544 ms, build 4666 ms, store + indexes about +1016 MB (5000000 tasks)
+scale 1000000 indexed: Q1 tag+rating+sort 16.84 ms (174392 rows) | Q2 folder sorted by name 67.78 ms (1000000 rows) | Q3 open tasks due<= in tag 69.78 ms (350802) | Q4 rating>=4 0.04 ms (332215)
+scale 1000000 full scan: Q1 31.14 ms | Q3 57.11 ms | Q4 20.36 ms

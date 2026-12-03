@@ -1,0 +1,21 @@
+{
+ "label": "R2 warm, Dataview",
+ "timeline": [
+  "285ms page target available",
+  "1571ms metadata cache holds all 10508 md files",
+  "1918ms layout ready (heap 124 MB, mc 10508)",
+  "3695ms dv ready (heap 226 MB, mc 10508)"
+ ],
+ "last": {
+  "layout": true,
+  "mc": 10508,
+  "dv": true,
+  "dvOn": true,
+  "dcOn": false,
+  "heap": 215
+ },
+ "logs": [
+  "714ms Dataview: version 0.5.68 (requires obsidian 0.13.11)",
+  "3650ms Dataview: all 10508 files have been indexed in 2.018s (10508 cached, 0 skipped)."
+ ]
+}

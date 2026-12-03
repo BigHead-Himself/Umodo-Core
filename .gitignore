@@ -1,6 +1,9 @@
 # Umodo Web is its own repository (BigHead-Himself/Umodo-Web)
 umodo_web/
 
+# Obsidian settings, left from when this folder was a vault (before 2026-11-18; the notes are in N-ALL\UMOD)
+.obsidian/
+
 # Build output and local tooling
 target/
 node_modules/

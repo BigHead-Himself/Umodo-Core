@@ -1,0 +1,114 @@
+{
+ "queries": {
+  "@page #t00 rating>=3": {
+   "medianMs": 5.7,
+   "firstMs": 4.7,
+   "size": 1718
+  },
+  "@page #t00 rating>=3 + sort due (js)": {
+   "medianMs": 46.1,
+   "firstMs": 44,
+   "size": 1718
+  },
+  "@page all Notes": {
+   "medianMs": 42.4,
+   "firstMs": 41.9,
+   "size": 10000
+  },
+  "@task open in #t01 pages": {
+   "medianMs": 20,
+   "firstMs": 20,
+   "size": 5333
+  },
+  "@page rating>=4 (no index on rating)": {
+   "medianMs": 10.1,
+   "firstMs": 9.9,
+   "size": 3342
+  }
+ },
+ "render": {
+  "t00 paged": {
+   "firstRowsMs": 142,
+   "settledMs": 142,
+   "rows": 50,
+   "domNodes": 472,
+   "longTasks": {
+    "n": 0,
+    "totalMs": 0,
+    "maxMs": 0,
+    "mainThreadFreeAtMs": 0
+   }
+  },
+  "all paged": {
+   "firstRowsMs": 107,
+   "settledMs": 107,
+   "rows": 50,
+   "domNodes": 472,
+   "longTasks": {
+    "n": 1,
+    "totalMs": 65,
+    "maxMs": 65,
+    "mainThreadFreeAtMs": 93
+   }
+  },
+  "all unpaged (10k rows)": {
+   "firstRowsMs": 3772,
+   "settledMs": 3772,
+   "rows": 10000,
+   "domNodes": 70097,
+   "longTasks": {
+    "n": 5,
+    "totalMs": 6195,
+    "maxMs": 2936,
+    "mainThreadFreeAtMs": 6229
+   }
+  },
+  "tasks t01 paged": {
+   "firstRowsMs": 72,
+   "settledMs": 72,
+   "rows": 50,
+   "domNodes": 261,
+   "longTasks": {
+    "n": 0,
+    "totalMs": 0,
+    "maxMs": 0,
+    "mainThreadFreeAtMs": 0
+   }
+  }
+ },
+ "update": {
+  "t00 view, edit the shown note": {
+   "firstUpdateMs": 559,
+   "lastUpdateMs": 563,
+   "mutationRecords": 23,
+   "longTasks": {
+    "n": 0,
+    "totalMs": 0,
+    "maxMs": 0,
+    "mainThreadFreeAtMs": 0
+   }
+  },
+  "t00 view, edit an unrelated note": {
+   "firstUpdateMs": null,
+   "lastUpdateMs": null,
+   "mutationRecords": 0,
+   "longTasks": {
+    "n": 0,
+    "totalMs": 0,
+    "maxMs": 0,
+    "mainThreadFreeAtMs": 0
+   }
+  },
+  "all unpaged view, edit one note (hidden field)": {
+   "firstUpdateMs": null,
+   "lastUpdateMs": null,
+   "mutationRecords": 0,
+   "longTasks": {
+    "n": 1,
+    "totalMs": 214,
+    "maxMs": 214,
+    "mainThreadFreeAtMs": 775
+   }
+  }
+ }
+}

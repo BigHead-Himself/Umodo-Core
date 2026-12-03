@@ -1,0 +1,16 @@
+{
+ "label": "R1 cold, no plugins",
+ "timeline": [
+  "281ms page target available",
+  "1236ms layout ready (heap 54 MB, mc 1)",
+  "10751ms metadata cache holds all 10508 md files"
+ ],
+ "last": {
+  "layout": true,
+  "mc": 10508,
+  "dvOn": false,
+  "dcOn": false,
+  "heap": 107
+ },
+ "logs": []
+}

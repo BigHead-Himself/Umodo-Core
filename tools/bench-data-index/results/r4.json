@@ -1,0 +1,16 @@
+{
+ "label": "R4 warm, no community plugins",
+ "timeline": [
+  "259ms page target available",
+  "1238ms metadata cache holds all 10512 md files",
+  "1409ms layout ready (heap 119 MB, mc 10512)"
+ ],
+ "last": {
+  "layout": true,
+  "mc": 10512,
+  "dvOn": false,
+  "dcOn": false,
+  "heap": 119
+ },
+ "logs": []
+}

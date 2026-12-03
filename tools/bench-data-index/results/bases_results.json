@@ -1,0 +1,80 @@
+{
+ "render": {
+  "t00 (1,718 results)": {
+   "firstRowsMs": 154,
+   "settledMs": 154,
+   "rows": 22,
+   "domNodes": 543,
+   "longTasks": {
+    "n": 0,
+    "totalMs": 0,
+    "maxMs": 0,
+    "mainThreadFreeAtMs": 0
+   },
+   "resultCount": "1,718 results"
+  },
+  "all (10,000 results)": {
+   "firstRowsMs": 254,
+   "settledMs": 254,
+   "rows": 22,
+   "domNodes": 543,
+   "longTasks": {
+    "n": 1,
+    "totalMs": 145,
+    "maxMs": 145,
+    "mainThreadFreeAtMs": 247
+   },
+   "resultCount": "10,000 results"
+  }
+ },
+ "update": {
+  "t00 view, edit the shown note": {
+   "firstUpdateMs": 71,
+   "lastUpdateMs": 71,
+   "mutationRecords": 11,
+   "longTasks": {
+    "n": 0,
+    "totalMs": 0,
+    "maxMs": 0,
+    "mainThreadFreeAtMs": 0
+   }
+  },
+  "t00 view, edit an unrelated note": {
+   "firstUpdateMs": 69,
+   "lastUpdateMs": 69,
+   "mutationRecords": 8,
+   "longTasks": {
+    "n": 0,
+    "totalMs": 0,
+    "maxMs": 0,
+    "mainThreadFreeAtMs": 0
+   }
+  },
+  "all view, edit one note (hidden field)": {
+   "firstUpdateMs": 92,
+   "lastUpdateMs": 92,
+   "mutationRecords": 8,
+   "longTasks": {
+    "n": 0,
+    "totalMs": 0,
+    "maxMs": 0,
+    "mainThreadFreeAtMs": 0
+   }
+  }
+ },
+ "scroll": {
+  "all view, 40 jumps top to bottom": {
+   "found": true,
+   "scrollHeight": 300030,
+   "medianFrameMs": 33,
+   "worstFrameMs": 65,
+   "rowsInDom": 23,
+   "longTasks": {
+    "n": 0,
+    "totalMs": 0,
+    "maxMs": 0,
+    "mainThreadFreeAtMs": 0
+   }
+  }
+ }
+}

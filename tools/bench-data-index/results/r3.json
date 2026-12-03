@@ -1,0 +1,18 @@
+{
+ "label": "R3 warm, Datacore",
+ "timeline": [
+  "361ms page target available",
+  "1582ms metadata cache holds all 10521 md files",
+  "1704ms layout ready (heap 121 MB, mc 10521)",
+  "11510ms dc ready (heap 435 MB, mc 10521)"
+ ],
+ "last": {
+  "layout": true,
+  "mc": 10521,
+  "dc": true,
+  "dvOn": false,
+  "dcOn": true,
+  "heap": 435
+ },
+ "logs": []
+}
