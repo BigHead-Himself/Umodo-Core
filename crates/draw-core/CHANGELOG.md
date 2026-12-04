@@ -1,5 +1,12 @@
 # draw-core changes
 
+## 0.2.0 (2026-12-03)
+
+- `Object::parent_here` and `Object::lock_aspect`: "Parent new objects here" and the aspect-ratio padlock for
+  every object, not only pictures (pictures keep theirs in `Picture`). Absent (false) in older files.
+- `Picture::pinned`: a picture pinned over the screen (Drawdoo's snip mode, LWin+RButton). Absent (false) in
+  older files.
+
 ## 0.1.0 (2026-12-03)
 
 First version, split out of Drawdoo's `drawdoo-core` when Drawdoo moved to its own repository (Umodo-Drawdoo):

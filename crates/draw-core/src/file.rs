@@ -157,7 +157,7 @@ pub fn write_idex(idex: &Path, manifest: &Idex) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Kind, Object, Point, Space};
+    use crate::model::{Kind, Object, Picture, Point, Space};
     use crate::ops::record;
 
     #[test]
@@ -193,5 +193,23 @@ mod tests {
         // An object as Drawdoo writes it, with its layer and what it derives for readers.
         let o: Object = serde_json::from_str(include_str!("../tests/pinched_polygon.json")).unwrap();
         assert_eq!((o.kind, o.closed, o.name.as_str()), (Kind::Polygon, true, "polygon-6"));
+        // A file older than 0.2.0: no "Parent new objects here", no padlock.
+        assert!(!o.parent_here && !o.lock_aspect);
+    }
+
+    #[test]
+    fn an_objects_options_and_a_pinned_picture_read_back_and_are_left_out_when_off() {
+        let mut o = Object::new(3, Kind::Square, 0);
+        let plain = serde_json::to_string(&o).unwrap();
+        assert!(!plain.contains("parent_here") && !plain.contains("lock_aspect"));
+        o.parent_here = true;
+        o.lock_aspect = true;
+        let mut pic = Picture::new("pictures/a.png".into(), 10, 10);
+        pic.pinned = true;
+        o.picture = Some(pic);
+        let back: Object = serde_json::from_str(&serde_json::to_string(&o).unwrap()).unwrap();
+        assert!(back.parent_here && back.lock_aspect && back.picture.unwrap().pinned);
+        let old: Picture = serde_json::from_str(r#"{"file": "pictures/a.png", "w": 10, "h": 10}"#).unwrap();
+        assert!(!old.pinned && old.lock_aspect);
     }
 }
