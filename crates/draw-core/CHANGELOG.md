@@ -6,6 +6,9 @@
   every object, not only pictures (pictures keep theirs in `Picture`). Absent (false) in older files.
 - `Picture::pinned`: a picture pinned over the screen (Drawdoo's snip mode, LWin+RButton). Absent (false) in
   older files.
+- `Object::sticky` (2026-12-04, before 0.2.0 was tagged): any object can be sticky, usable while the app is
+  otherwise off (Drawdoo's snips are pictures with it on). `Object::is_sticky` also counts `Picture::pinned`
+  (files written before); `Object::set_sticky` clears it, so it is no longer written.
 
 ## 0.1.0 (2026-12-03)
 

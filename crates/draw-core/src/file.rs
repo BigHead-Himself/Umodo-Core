@@ -212,4 +212,25 @@ mod tests {
         let old: Picture = serde_json::from_str(r#"{"file": "pictures/a.png", "w": 10, "h": 10}"#).unwrap();
         assert!(!old.pinned && old.lock_aspect);
     }
+
+    #[test]
+    fn sticky_is_any_objects_and_pinned_pictures_read_as_sticky() {
+        let mut o = Object::new(4, Kind::Line, 0);
+        assert!(!o.is_sticky() && !serde_json::to_string(&o).unwrap().contains("sticky"));
+        o.set_sticky(true);
+        let back: Object = serde_json::from_str(&serde_json::to_string(&o).unwrap()).unwrap();
+        assert!(back.sticky && back.is_sticky());
+        // A pinned picture of an older file is sticky; turned off, `pinned` goes too and is no longer written.
+        let mut pin = Object::new(5, Kind::Picture, 0);
+        let mut pic = Picture::new("pictures/snip.png".into(), 10, 10);
+        pic.pinned = true;
+        pin.picture = Some(pic);
+        let read: Object = serde_json::from_str(&serde_json::to_string(&pin).unwrap()).unwrap();
+        assert!(read.is_sticky() && !read.sticky);
+        let mut off = read.clone();
+        off.set_sticky(false);
+        assert!(!off.is_sticky());
+        let text = serde_json::to_string(&off).unwrap();
+        assert!(!text.contains("pinned") && !text.contains("sticky"));
+    }
 }
