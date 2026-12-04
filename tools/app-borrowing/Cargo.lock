@@ -49,7 +49,7 @@ name = "app-borrowing"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "drawdoo-core",
+ "drawdoo-edit",
  "egui",
  "png",
  "pollster",
@@ -245,9 +245,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "drawdoo-core"
-version = "0.0.1"
+name = "draw-core"
+version = "0.1.0"
+source = "git+https://github.com/BigHead-Himself/Umodo-Core?tag=draw-core-v0.1.0#6b8cb8bffd01a9f58a9a54a9e8358925509fc547"
 dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "drawdoo-edit"
+version = "0.1.0"
+source = "git+https://github.com/BigHead-Himself/Umodo-Drawdoo?rev=b11ee4a9dd0c5f9b7320b8c59b4a53115a017f3f#b11ee4a9dd0c5f9b7320b8c59b4a53115a017f3f"
+dependencies = [
+ "draw-core",
  "serde",
  "serde_json",
 ]

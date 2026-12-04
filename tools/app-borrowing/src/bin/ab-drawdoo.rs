@@ -1,14 +1,15 @@
 //! Angle 5, the data side: can another app use drawdoos without Drawdoo
 //! running? Reads every drawdoo file in O:\Mindoos\Drawdoos with the
 //! drawdoo-core crate of this branch (the version the installed Drawdoo was
-//! built from), flattens each object with its geometry, and makes the raster
+//! built from; since 2026-12-03 drawdoo-edit of Umodo-Drawdoo, on draw-core's
+//! data), flattens each object with its geometry, and makes the raster
 //! masks Curator would use (closed shapes filled, open ones as strokes).
 //! Prints counts and timings only; nothing about the drawings' content.
 //!
 //! `ab-drawdoo [folder] [--mask-png file]`
 
-use drawdoo_core::geom;
-use drawdoo_core::model::Doc;
+use drawdoo_edit::geom;
+use drawdoo_edit::model::{Doc, ObjectExt};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 

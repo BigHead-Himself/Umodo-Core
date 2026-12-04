@@ -1,7 +1,8 @@
 # app-borrowing: what one Umodo app can borrow from another
 
 Research tests of 2026-12-03 for the note `N-ALL\UMOD\Research\Borrowing between apps - five angles tested in Rust.md`.
-Standalone crate (not a workspace member); it uses `umodo-sdk`'s contract types and `drawdoo-core` by path.
+Standalone crate (not a workspace member); it uses `umodo-sdk`'s contract types by path and, since 2026-12-03,
+`drawdoo-edit` from the Umodo-Drawdoo repository (then `drawdoo-core` by path; Drawdoo's data is draw-core's now).
 
 ## The five angles and the scenario for each
 

@@ -7,7 +7,9 @@ description = "Research tests (2026-12-03): what one Umodo app can borrow from a
 
 [dependencies]
 umodo-sdk = { path = "../../crates/umodo-sdk" }
-drawdoo-core = { path = "../../crates/drawdoo-core" }
+# Drawdoo's geometry (to make masks) and, through it, draw-core's data: since 2026-12-03 Drawdoo is in its own
+# repository (Umodo-Drawdoo), its data in draw-core (crates/draw-core here). Pinned to the commit of the split.
+drawdoo-edit = { git = "https://github.com/BigHead-Himself/Umodo-Drawdoo", rev = "b11ee4a9dd0c5f9b7320b8c59b4a53115a017f3f" }
 egui = { version = "0.37", features = ["bytemuck", "default_fonts"] }
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
