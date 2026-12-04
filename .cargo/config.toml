@@ -2,3 +2,8 @@
 # the test program now and then, so the tests of one program run one by one.
 [env]
 RUST_TEST_THREADS = "1"
+
+# Git dependencies on the private Umodo repositories (e.g. tools/app-borrowing on
+# Umodo-Drawdoo) are fetched with git itself, which has the GitHub login.
+[net]
+git-fetch-with-cli = true

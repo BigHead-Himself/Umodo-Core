@@ -1,6 +1,9 @@
 # Umodo Web is its own repository (BigHead-Himself/Umodo-Web)
 umodo_web/
 
+# The main apps are repositories of their own (Umodo-Mindoo, Umodo-Drawdoo), checked out here on the user's PC
+apps/
+
 # Obsidian settings, left from when this folder was a vault (before 2026-11-18; the notes are in N-ALL\UMOD)
 .obsidian/
 

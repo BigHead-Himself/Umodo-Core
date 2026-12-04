@@ -1,32 +1,34 @@
-# Umodo
+# Umodo Core
 
 **Umodo** ("universal modular open source", or "your modules") is a planned open-source desktop app for curating, navigating and automating everything on a computer: floating menus opened with hotkeys and hotstrings, bridges into other applications, and modules that gradually replace small single-purpose apps.
 
-Umodo itself is at the prototype stage. What is here:
+This repository is **Umodo Core**: the core, the core apps (they run as threads of the core) and the core services, at the prototype stage. Apps fall in three levels:
+
+1. **Core apps**: the core itself and first-party apps running as its threads. Here.
+2. **Main apps**: first-party apps with their own process and no privileges beyond a user app's, offered when Umodo is installed. Each in its own repository.
+3. **User apps**: third-party apps with their own process, in their own repositories.
 
 | Folder | What |
 |---|---|
-| `crates/` | The Rust workspace of the core prototype (`umodo-layout`, `umodo-shell`, `umodo-sdk`, `umodo-daemon`, `umodo-mock-app`) and of **Drawdoo** (`drawdoo`, `drawdoo-core`; installed by `tools/drawdoo-install.ps1` in `%LOCALAPPDATA%\Umodo\Drawdoo`). `STATUS.md`: the prototype's status. |
+| `crates/` | The Rust workspace of the core prototype (`umodo-layout`, `umodo-shell`, `umodo-sdk`, `umodo-daemon`, `umodo-mock-app`) and the core services: **draw-core** (`crates/draw-core`), drawdoos as data for any app to read and write (versioned on its own, tags `draw-core-v<version>`; see its README). `STATUS.md`: the prototype's status. |
 | `config/`, `doos/` | The prototype's settings (apps, keys, menu style, theme) and sample doos. |
-| `tools/` | Explorations, benchmarks and install scripts. |
-| `umodo_web/` | **Umodo Web**, the browser extension. It is a separate repository ([Umodo-Web](https://github.com/BigHead-Himself/Umodo-Web)) and is ignored here. |
-| `apps/mindoo/` | **Mindoo**, an official (first-party) app with its own process, outside the core: tidydoo, markodoo and recodoo, your voice (and, for recodoo, your screen and actions) turned by Claude into text or a task. Installed by `apps/mindoo/install.ps1` in `%LOCALAPPDATA%\Umodo\Mindoo`; see its README. |
-| `tracker/`, `menus/`, `hotkeys/`, `explorer/`, … | Desktop modules (not started) |
+| `tools/` | Explorations, benchmarks and research tests. |
+
+The main apps and Umodo Web live in repositories of their own. On this PC they are checked out inside this folder, which ignores them:
+
+| Folder | Repository |
+|---|---|
+| `apps/mindoo/` | [Umodo-Mindoo](https://github.com/BigHead-Himself/Umodo-Mindoo): **Mindoo**, tidydoo, markodoo and recodoo, your voice (and for recodoo your screen and actions) turned by Claude into text or a task. |
+| `apps/drawdoo/` | [Umodo-Drawdoo](https://github.com/BigHead-Himself/Umodo-Drawdoo): **Drawdoo**, drawing and editing drawdoos by hand over the screen (on draw-core). |
+| `umodo_web/` | [Umodo-Web](https://github.com/BigHead-Himself/Umodo-Web): **Umodo Web**, the browser extension. |
+
+Until 2026-12-03 Mindoo (`apps/mindoo`) and Drawdoo (`crates/drawdoo`, `crates/drawdoo-core`) were in this repository, then called Umodo; their history went with them.
 
 ## Working on several apps at once
 
-- `main` is the trunk: what is done is merged into it, and the checkout in `C:\WORKSPACE\UMOD` stays on `main`, so it
-  always shows every app as it is.
-- Each piece of work (an app, a feature, a fix) gets a short branch from `main`, named after the app
-  (`mindoo-…`, `drawdoo-…`, `core-…`), worked on in its own git worktree outside the repository folder
-  (`git worktree add %TEMP%\worktrees\UMOD-<branch> -b <branch> main`), so several sessions can change
-  different apps at the same time without switching each other's branch or mixing uncommitted files. When it is
-  done: merge it into `main` (`git merge` in the main checkout), push, `git worktree remove`.
-- Each app lives in its own folder (`apps/<app>`, `crates/<app>`), so branches for different apps rarely touch the
-  same files. Shared files (this README, `Cargo.lock`, `Cargo.toml`) are where merges can conflict: keep edits
-  there small. An app with its own process can be a Cargo workspace of its own (as `apps/mindoo/rust`).
-- What runs is installed, not run from a checkout: each app's install script builds it and copies it to
-  `%LOCALAPPDATA%\Umodo\<App>`, so changing branches or removing a worktree never breaks a running app. Install
-  from `main` (or from a branch while testing it, then again from `main` after the merge).
+- In every repository `main` is the trunk: what is done is merged into it, and each checkout on this PC (`C:\WORKSPACE\UMOD`, `apps\<app>`) stays on `main`.
+- Each piece of work gets a short branch from `main`, worked on in its own git worktree outside the checkout (`git worktree add %TEMP%\worktrees\<repo>-<branch> -b <branch> main`), so several sessions can change the same repository at the same time without switching each other's branch or mixing uncommitted files. When it is done: merge it into `main`, push, `git worktree remove`.
+- Apps in different repositories don't share files, so work on different apps never conflicts. A change that spans repositories goes through a release: change and tag the core service (e.g. `draw-core-v0.2.0`), then move the app's pin to the new tag. While working on both, an app can point at a local checkout of the core service (`path = ...`) and pin the tag before it is merged.
+- What runs is installed, not run from a checkout: each app's install script builds it and copies it to `%LOCALAPPDATA%\Umodo\<App>`, so changing branches or removing a worktree never breaks a running app. Install from `main`.
 
 BigHead™ name and images © BigHead-Himself, all rights reserved.

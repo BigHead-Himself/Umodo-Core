@@ -1,0 +1,11 @@
+[package]
+name = "draw-core"
+description = "Drawdoos as data, a Umodo core service: the model, the log of changes and the files, the minimum for any app to read and write drawdoos programmatically. No operating-system code, no drawing."
+# Its own version, not the workspace's: apps pin it (git tag draw-core-v<version>). See README.md.
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json = "1"
