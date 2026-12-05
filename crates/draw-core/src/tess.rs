@@ -45,11 +45,13 @@ pub struct Options {
     /// then left out, until it fits).
     pub max_samples: usize,
     pub max_tris: usize,
+    /// Gradients between points' colours on convex shapes as colours at the fill's corners (no texture).
+    pub vertex_gradients: bool,
 }
 
 impl Default for Options {
     fn default() -> Options {
-        Options { scale: 1.0, tol: 0.25, aa: true, fill_model: FillModel::Separate, field_max: 128, field_cell: 2.0, attr_step: 6.0, light_elevation: 45.0, max_samples: 50_000, max_tris: 400_000 }
+        Options { scale: 1.0, tol: 0.25, aa: true, fill_model: FillModel::Separate, field_max: 128, field_cell: 2.0, attr_step: 6.0, light_elevation: 45.0, max_samples: 50_000, max_tris: 400_000, vertex_gradients: true }
     }
 }
 
@@ -438,9 +440,23 @@ pub fn tessellate(s: &Shape, o: &Options) -> Out {
                 (g.pts.clone(), (0..m).collect())
             };
             // What the fill is textured with, and its colour per corner.
+            // A gradient between the points' colours on a convex shape: colours at the fill's corners (all on
+            // the outline) are enough, the GPU blends them (exact for a gradient along one direction on a
+            // rectangle), so no texture is computed.
+            let convex = {
+                let mut pos = false;
+                let mut neg = false;
+                for k in 0..g.dir.len() {
+                    let c = curve::cross(g.dir[k], g.dir[(k + 1) % g.dir.len()]);
+                    pos |= c > 1e-9;
+                    neg |= c < -1e-9;
+                }
+                !(pos && neg)
+            };
+            let vertex_grad = fill_varies && o.fill_model == FillModel::Separate && convex && picture.is_none() && o.vertex_gradients;
             let (tex, field_ix) = if let Some(pic) = picture {
                 (Tex::Picture(pic.tex), None)
-            } else if fill_varies {
+            } else if fill_varies && !vertex_grad {
                 let objc = s.look.fill;
                 let vals: Vec<([f32; 4], f32)> = at.iter().map(|a| (a.fill, a.fill_i)).collect();
                 let margin = if feather { (0..m).map(|k| outside(k)).fold(0.0, f64::max) } else { aa };
@@ -474,12 +490,12 @@ pub fn tessellate(s: &Shape, o: &Options) -> Out {
                     by_pos.insert(((q[0] as f32).to_bits(), (q[1] as f32).to_bits()), inner_k[i]);
                 }
                 for q in &verts {
-                    let uv = if tex == Tex::None {
-                        [0.0, 0.0]
-                    } else {
-                        let k = by_pos.get(&((q[0] as f32).to_bits(), (q[1] as f32).to_bits())).copied().unwrap_or_else(|| nearest_sample(&g.pts, *q));
-                        uv_of(k, *q)
-                    };
+                    let kq = || by_pos.get(&((q[0] as f32).to_bits(), (q[1] as f32).to_bits())).copied().unwrap_or_else(|| nearest_sample(&g.pts, *q));
+                    if vertex_grad {
+                        fm.vt([q[0] as f32, q[1] as f32], [0.0, 0.0], rgba8(fade(at[kq()].fill, opacity)));
+                        continue;
+                    }
+                    let uv = if tex == Tex::None { [0.0, 0.0] } else { uv_of(kq(), *q) };
                     fm.vt([q[0] as f32, q[1] as f32], uv, c8);
                 }
                 for t in idx.chunks_exact(3) {

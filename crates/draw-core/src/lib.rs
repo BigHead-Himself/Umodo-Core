@@ -16,6 +16,7 @@ pub mod ops;
 pub mod service;
 pub mod shape;
 pub mod tess;
+pub mod theme;
 
 /// This crate's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

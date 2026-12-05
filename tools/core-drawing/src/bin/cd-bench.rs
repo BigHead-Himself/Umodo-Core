@@ -78,7 +78,8 @@ fn main() {
         }
         s
     };
-    rows.push(("button: fill gradient (field)".into(), gradient(button(plain(), 200.0, 40.0)), base));
+    rows.push(("button: fill gradient (colours at the corners)".into(), gradient(button(plain(), 200.0, 40.0)), base));
+    rows.push(("button: fill gradient (computed texture)".into(), gradient(button(plain(), 200.0, 40.0)), Options { vertex_gradients: false, ..base }));
     {
         let mut l = plain();
         l.stroke = Rgbai::rgba(0.8, 0.9, 1.0, 1.0);

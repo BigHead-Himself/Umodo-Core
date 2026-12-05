@@ -29,6 +29,26 @@ pub fn rounded_rect(id: u64, x: f64, y: f64, w: f64, h: f64, r: f64, look: Look)
     Shape::new(id, true, pts, look)
 }
 
+/// A rectangle with its own radius at each corner (top left, top right, bottom right, bottom left); a radius of
+/// 0 leaves the corner's two anchors together. Eight anchors, four straight sides.
+pub fn rrect4(id: u64, x: f64, y: f64, w: f64, h: f64, r: [f64; 4], look: Look) -> Shape {
+    let lim = (w / 2.0).min(h / 2.0).max(0.0);
+    let r = r.map(|v| v.clamp(0.0, lim));
+    let k = r.map(|v| v * KAPPA);
+    let a = |i: u64, px: f64, py: f64, hin: [f64; 2], hout: [f64; 2]| Anchor::new(id * 100 + i, px, py, 1.0).handles(hin, hout);
+    let pts = vec![
+        a(0, x + r[0], y, [-k[0], 0.0], [0.0, 0.0]),
+        a(1, x + w - r[1], y, [0.0, 0.0], [k[1], 0.0]),
+        a(2, x + w, y + r[1], [0.0, -k[1]], [0.0, 0.0]),
+        a(3, x + w, y + h - r[2], [0.0, 0.0], [0.0, k[2]]),
+        a(4, x + w - r[2], y + h, [k[2], 0.0], [0.0, 0.0]),
+        a(5, x + r[3], y + h, [0.0, 0.0], [-k[3], 0.0]),
+        a(6, x, y + h - r[3], [0.0, k[3]], [0.0, 0.0]),
+        a(7, x, y + r[0], [0.0, 0.0], [0.0, -k[0]]),
+    ];
+    Shape::new(id, true, pts, look)
+}
+
 pub fn ellipse(id: u64, cx: f64, cy: f64, rx: f64, ry: f64, look: Look) -> Shape {
     let (kx, ky) = (rx * KAPPA, ry * KAPPA);
     let a = |i: u64, px: f64, py: f64, hin: [f64; 2], hout: [f64; 2]| Anchor::new(id * 100 + i, px, py, 1.0).handles(hin, hout);
