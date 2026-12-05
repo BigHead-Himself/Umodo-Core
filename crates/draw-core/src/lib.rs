@@ -13,6 +13,7 @@ pub mod file;
 pub mod mesh;
 pub mod model;
 pub mod ops;
+pub mod service;
 pub mod shape;
 pub mod tess;
 
