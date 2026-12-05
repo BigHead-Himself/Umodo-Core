@@ -1,5 +1,21 @@
 # draw-core changes
 
+## Research, branch research-core-drawing-service (2026-12-04/05, not released)
+
+draw-core as a core service that draws, for Drawdoo and for UI themes (note `N-ALL\UMOD\Research\Draw-core as
+a core service - looks, themes, thin Drawdoo.md`, tests in `tools/core-drawing`):
+
+- `shape`: canonical shapes: anchors on the curve with explicit handles, a width per anchor, looks per point
+  (curve and fill colours with intensities, glow, inner and outer bevels, tube, feathering) interpolated along the
+  curve, the shape's own looks and picture, `ext` per app; `validate` against `Limits`; every field optional in
+  JSON.
+- `curve`: flattening with each sample's edge and place along it; distances, inside, mean value coordinates.
+- `tess` and `mesh`: the looks as triangles with a colour per corner (the hand-over contract's mesh), lyon for
+  fills, a work budget per shape; `field`: computed textures for fills whose colour varies inside.
+- `theme`: parts drawn once and stretched (corners kept), states by rules, tints, the 8-anchor button rule.
+- `service`: drawings kept, previews, commits (written by a thread of their own), meshes cached per shape, ids made
+  unique per app, a JSON wire format.
+
 ## 0.2.0 (2026-12-03)
 
 - `Object::parent_here` and `Object::lock_aspect`: "Parent new objects here" and the aspect-ratio padlock for
