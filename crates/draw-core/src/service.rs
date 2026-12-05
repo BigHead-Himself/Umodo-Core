@@ -63,6 +63,17 @@ pub enum FromApp {
     },
     /// Keys the app takes while it owns the input, and whether it wants characters (a text field is open).
     Keys { vks: Vec<u16>, text: bool },
+    /// A menu the core's Menus app shows for the app (drawn with the theme, opened without asking the app);
+    /// choosing an item sends its command back (`ToApp::Command`).
+    Menu { id: String, items: Vec<MenuItem> },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MenuItem {
+    pub label: String,
+    pub command: String,
+    #[serde(default)]
+    pub key: Option<char>,
 }
 
 /// Core to app.
@@ -74,6 +85,8 @@ pub enum ToApp {
     /// Another app changed the drawing.
     Changed { doc: String, shapes: Vec<Shape>, removed: Vec<Id>, seq: u64 },
     Rejected { what: String },
+    /// A command chosen in one of the app's menus, or bound to a hotkey in the Hotkeys app; answered by `Done`.
+    Command { seq: u64, name: String },
 }
 
 /// One drawing the core keeps.
