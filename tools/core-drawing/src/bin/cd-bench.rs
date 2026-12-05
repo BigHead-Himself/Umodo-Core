@@ -143,8 +143,8 @@ fn main() {
 
     let mut md = String::new();
     writeln!(md, "# Tessellation speed (release build, one thread, {})\n", std::env::consts::ARCH).ok();
-    writeln!(md, "| Shape and looks | Median us | p95 us | Samples | Corners (vertices) | Triangles | Bytes (meshes + fields) |").ok();
-    writeln!(md, "|---|---|---|---|---|---|---|").ok();
+    writeln!(md, "| Shape and looks | Median us | p95 us | Samples | Corners (vertices) | Triangles | Bytes (meshes + fields) | Shape as JSON (bytes) |").ok();
+    writeln!(md, "|---|---|---|---|---|---|---|---|").ok();
     for (name, s, o) in &rows {
         let out = tess::tessellate(s, o);
         let (med, p95) = time_us(&mut || {
@@ -152,7 +152,8 @@ fn main() {
         });
         let fields: usize = out.fields.iter().map(|f| (f.w * f.h) as usize).sum();
         let fld = if fields > 0 { format!(" ({} texels)", fields) } else { String::new() };
-        writeln!(md, "| {} | {:.1} | {:.1} | {} | {} | {} | {}{} |", name, med, p95, out.samples, out.vertices(), out.tris(), out.bytes(), fld).ok();
+        let json = serde_json::to_vec(s).map(|v| v.len()).unwrap_or(0);
+        writeln!(md, "| {} | {:.1} | {:.1} | {} | {} | {} | {}{} | {} |", name, med, p95, out.samples, out.vertices(), out.tris(), out.bytes(), fld, json).ok();
     }
     // A theme's screen: 200 buttons of 40 sizes, everything on, first frame (nothing cached) vs cached.
     {
