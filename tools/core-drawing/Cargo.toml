@@ -10,4 +10,7 @@ draw-core = { path = "../../crates/draw-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 png = "0.18"
+# Version-skew test only: a compact format that is not self-describing, against JSON.
+postcard = { version = "1", features = ["use-std"] }
+fastrand = "2"
 

@@ -40,11 +40,16 @@ pub struct Options {
     pub attr_step: f32,
     /// Corners of the light in tubes: how high it stands (degrees above the screen).
     pub light_elevation: f32,
+    /// Work budget per shape (a shape from a buggy or hostile app must not stall the core): at most this many
+    /// samples (the tolerance is loosened until it fits) and about this many triangles (looks are simplified,
+    /// then left out, until it fits).
+    pub max_samples: usize,
+    pub max_tris: usize,
 }
 
 impl Default for Options {
     fn default() -> Options {
-        Options { scale: 1.0, tol: 0.25, aa: true, fill_model: FillModel::Separate, field_max: 128, field_cell: 2.0, attr_step: 6.0, light_elevation: 45.0 }
+        Options { scale: 1.0, tol: 0.25, aa: true, fill_model: FillModel::Separate, field_max: 128, field_cell: 2.0, attr_step: 6.0, light_elevation: 45.0, max_samples: 50_000, max_tris: 400_000 }
     }
 }
 
@@ -58,6 +63,9 @@ pub struct Out {
     pub bounds: [f32; 4],
     /// Samples of the flattened curve.
     pub samples: usize,
+    /// 0: as asked; 1: tolerance loosened (too many samples); 2: rounder corners cut to fewer triangles;
+    /// 3: glow, bevels and feathering left out; 4: only the fill and a plain curve (the budget, `Options`).
+    pub degraded: u8,
 }
 
 impl Out {
@@ -82,6 +90,8 @@ struct Geo {
     dir: Vec<P>,
     nrm: Vec<P>,
     plen: Vec<f64>,
+    /// The angle of one step of a round join (smaller: rounder, more triangles).
+    fan: f64,
 }
 
 impl Geo {
@@ -103,7 +113,7 @@ impl Geo {
             nrm.push([u[1] * sign, -u[0] * sign]);
             plen.push(l);
         }
-        Geo { corner: flat.samples.iter().map(|s| s.corner).collect(), pts, closed, dir, nrm, plen }
+        Geo { corner: flat.samples.iter().map(|s| s.corner).collect(), pts, closed, dir, nrm, plen, fan: PI / 10.0 }
     }
     fn m(&self) -> usize {
         self.pts.len()
@@ -156,7 +166,7 @@ fn columns(g: &Geo, rows: usize, d: &dyn Fn(usize, usize) -> f64) -> Vec<Col> {
         }
         let turn = curve::cross(g.dir[kin], g.dir[k]);
         let ang = curve::dot(nin, nout).clamp(-1.0, 1.0).acos();
-        let steps = ((ang / (PI / 10.0)).ceil() as usize).max(1);
+        let steps = ((ang / g.fan).ceil() as usize).clamp(1, 16);
         let signed = if turn >= 0.0 { ang } else { -ang };
         // The inner side's mitre, cut back to the shorter neighbouring piece.
         let lim = g.plen[kin].min(g.plen[k]);
@@ -283,11 +293,41 @@ pub fn tessellate(s: &Shape, o: &Options) -> Out {
         let (a, b) = (&res[e], &res[(e + 1) % n]);
         a.stroke != b.stroke || a.fill != b.fill || a.glow != b.glow || a.bevel_in != b.bevel_in || a.bevel_out != b.bevel_out || a.tube != b.tube || a.feather != b.feather
     };
-    let flat = curve::flatten(s, o.tol as f64 / scale, o.attr_step as f64 / scale, &differs);
+    let (mut tol, mut step) = (o.tol as f64 / scale, o.attr_step as f64 / scale);
+    let mut flat = curve::flatten(s, tol, step, &differs);
+    let mut tries = 0;
+    while flat.samples.len() > o.max_samples.max(16) && tries < 8 {
+        tol *= 4.0;
+        step *= 4.0;
+        flat = curve::flatten(s, tol, step, &differs);
+        tries += 1;
+        out.degraded = 1;
+    }
     out.samples = flat.samples.len();
     let at: Vec<At> = flat.samples.iter().map(|sm| interpolate(&res[sm.edge as usize], &res[(sm.edge as usize + 1) % n], sm.s)).collect();
-    let g = Geo::new(&flat);
+    let mut g = Geo::new(&flat);
     let m = g.m();
+    // The budget: about how many triangles the looks would make; simplify until it fits.
+    let corners = g.corner.iter().filter(|c| **c).count();
+    let glow_on = at.iter().any(|a| a.glow.size > 0.0 && a.glow.color[3] > 0.0);
+    let bev_on = at.iter().any(|a| a.bevel_in.size > 0.0 || a.bevel_out.size > 0.0);
+    let tube_on = at.iter().any(|a| a.tube != 0.0);
+    let est = |fan_steps: usize, extras: bool| -> usize {
+        let rows = 4 + if tube_on { 7 } else { 0 } + 5 + if extras { (if glow_on { 10 } else { 0 }) + (if bev_on { 10 } else { 0 }) } else { 0 };
+        (m + corners * fan_steps) * rows * 2
+    };
+    let mut extras = true;
+    if est(10, true) > o.max_tris {
+        g.fan = PI / 2.0;
+        out.degraded = out.degraded.max(2);
+        if est(2, true) > o.max_tris {
+            extras = false;
+            out.degraded = 3;
+            if est(2, false) > o.max_tris {
+                out.degraded = 4;
+            }
+        }
+    }
     let opacity = s.look.opacity.clamp(0.0, 1.0);
     let light = s.look.light;
     let ld = light_dir(&light);
@@ -314,7 +354,7 @@ pub fn tessellate(s: &Shape, o: &Options) -> Out {
     }
 
     // ---------------------------------------------------------------- glow (under everything)
-    let has_glow = at.iter().any(|a| a.glow.size > 0.0 && a.glow.color[3] > 0.0);
+    let has_glow = extras && glow_on;
     if has_glow {
         // f: 0 at the curve's edge (its half width), 1 at the glow's end; alpha (1 - f)^2.
         let fr = [0.0f64, 0.25, 0.5, 0.75, 1.0];
@@ -371,7 +411,7 @@ pub fn tessellate(s: &Shape, o: &Options) -> Out {
         let k2 = b.depth * facing * (1.0 - f).powf(1.5);
         fade(shade_col(&light, k2), opacity)
     };
-    if closed && at.iter().any(|a| a.bevel_out.size > 0.0 && a.bevel_out.depth != 0.0) {
+    if extras && closed && at.iter().any(|a| a.bevel_out.size > 0.0 && a.bevel_out.depth != 0.0) {
         let d = |k: usize, j: usize| bevel_rows(false, k, j);
         let cols = columns(&g, 5, &d);
         let col = |k: usize, j: usize, nn: P| bevel_col(false, k, j, nn);
@@ -384,7 +424,7 @@ pub fn tessellate(s: &Shape, o: &Options) -> Out {
             let objc = s.look.fill.pm();
             o.fill_model == FillModel::Unified && at.iter().any(|a| a.fill != objc)
         };
-        let feather = o.fill_model == FillModel::Separate && at.iter().any(|a| a.feather.inside > 0.0 || a.feather.outside > 0.0);
+        let feather = extras && o.fill_model == FillModel::Separate && at.iter().any(|a| a.feather.inside > 0.0 || a.feather.outside > 0.0);
         let picture = s.look.picture.as_ref();
         let visible = picture.is_some() || at.iter().any(|a| a.fill[3] > 0.0) || s.look.fill.c[3] > 0.0;
         if visible {
@@ -470,7 +510,7 @@ pub fn tessellate(s: &Shape, o: &Options) -> Out {
     }
 
     // ---------------------------------------------------------------- inner bevel
-    if closed && at.iter().any(|a| a.bevel_in.size > 0.0 && a.bevel_in.depth != 0.0) {
+    if extras && closed && at.iter().any(|a| a.bevel_in.size > 0.0 && a.bevel_in.depth != 0.0) {
         let d = |k: usize, j: usize| bevel_rows(true, k, j);
         let cols = columns(&g, 5, &d);
         let col = |k: usize, j: usize, nn: P| bevel_col(true, k, j, nn);
@@ -479,7 +519,7 @@ pub fn tessellate(s: &Shape, o: &Options) -> Out {
 
     // ---------------------------------------------------------------- the curve
     if at.iter().any(|a| a.w > 0.0 && a.stroke[3] > 0.0) {
-        let tube = at.iter().any(|a| a.tube != 0.0);
+        let tube = out.degraded < 4 && tube_on;
         // Across the width, from one edge (-1) to the other (1); the outer rows are the anti-aliasing fringe.
         let fr: Vec<f32> = if tube { vec![-1.0, -2.0 / 3.0, -1.0 / 3.0, 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0] } else { vec![-1.0, 1.0] };
         let nfr = fr.len();

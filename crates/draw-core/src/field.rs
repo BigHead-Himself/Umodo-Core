@@ -44,6 +44,17 @@ pub fn ramp(u: f32, ie: f32, io: f32) -> f32 {
 /// past the outline (they take the nearest edge colour there, for bands drawn outside); each texel is at
 /// least `cell` units, at most `max` along the longer side.
 pub fn fill_field(poly: &[P], vals: &[([f32; 4], f32)], obj: ([f32; 4], f32), model: FillModel, margin: f64, cell: f64, max: u32) -> Field {
+    // A long outline is thinned for the per-texel distances (at most 256 pieces): the cost stays bounded.
+    let thin: Vec<P>;
+    let thin_vals: Vec<([f32; 4], f32)>;
+    let (poly, vals) = if poly.len() > 256 {
+        let k = poly.len().div_ceil(256);
+        thin = poly.iter().step_by(k).copied().collect();
+        thin_vals = vals.iter().step_by(k).copied().collect();
+        (&thin[..], &thin_vals[..])
+    } else {
+        (poly, vals)
+    };
     let m = poly.len();
     let mut b = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
     for q in poly {

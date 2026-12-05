@@ -172,9 +172,11 @@ fn is_one(v: &f32) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Look {
     /// The curve's colour; alpha 0 or a width of 0 hides the curve.
+    #[serde(default = "white")]
     pub stroke: Rgbai,
     /// The object's fill colour: a closed shape's fill. Its intensity weighs it against the points' fill
     /// colours (unified fill model).
+    #[serde(default = "none_color")]
     pub fill: Rgbai,
     #[serde(default = "no_glow", skip_serializing_if = "is_no_glow")]
     pub glow: Glow,
@@ -197,6 +199,12 @@ pub struct Look {
     pub picture: Option<PictureFill>,
 }
 
+fn white() -> Rgbai {
+    Rgbai::WHITE
+}
+fn none_color() -> Rgbai {
+    Rgbai::NONE
+}
 fn no_glow() -> Glow {
     Glow::NONE
 }
@@ -244,6 +252,7 @@ pub struct Anchor {
     #[serde(default, skip_serializing_if = "is_origin")]
     pub hout: [f64; 2],
     /// The curve's width here.
+    #[serde(default = "one")]
     pub w: f32,
     #[serde(default, skip_serializing_if = "PointLook::is_empty")]
     pub look: PointLook,
@@ -276,8 +285,11 @@ pub struct Shape {
     pub id: Id,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
+    #[serde(default)]
     pub closed: bool,
+    #[serde(default)]
     pub anchors: Vec<Anchor>,
+    #[serde(default)]
     pub look: Look,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ext: BTreeMap<String, Value>,
