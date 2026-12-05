@@ -230,16 +230,21 @@ fn main() {
         let s = widths(star(34, 155.0, 115.0, 95.0, 42.0, 5, l), 0.0);
         cells.push(Cell { label: "S: CONCAVE STAR, 10 PX IN", shapes: vec![s], model: FillModel::Separate });
     }
-    render_grid(&cells, 5, &pics, &Path::new(&out_dir).join("fill-models.png"));
+    // The fill models with the exact gradient (a computed texture), not the cheaper colours at the corners.
+    render_grid_with(&cells, 5, &pics, &Path::new(&out_dir).join("fill-models.png"), false);
 }
 
 fn render_grid(cells: &[Cell], cols: usize, pics: &[TexImg], path: &Path) {
+    render_grid_with(cells, cols, pics, path, true)
+}
+
+fn render_grid_with(cells: &[Cell], cols: usize, pics: &[TexImg], path: &Path, vertex_gradients: bool) {
     let (cw, ch) = (320usize, 250usize);
     let rows = cells.len().div_ceil(cols);
     let mut im = Image::checker(cols * cw, rows * ch, [0.11, 0.115, 0.13], [0.15, 0.155, 0.17], 10);
     for (i, c) in cells.iter().enumerate() {
         let (x0, y0) = ((i % cols) * cw, (i / cols) * ch);
-        let o = Options { fill_model: c.model, ..Options::default() };
+        let o = Options { fill_model: c.model, vertex_gradients, ..Options::default() };
         for s in &c.shapes {
             let out = tess::tessellate(s, &o);
             im.draw_out(&out, pics, x0 as f32 + 5.0, y0 as f32 + 18.0, 1.0);
