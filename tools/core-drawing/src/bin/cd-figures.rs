@@ -230,6 +230,24 @@ fn main() {
         let s = widths(star(34, 155.0, 115.0, 95.0, 42.0, 5, l), 0.0);
         cells.push(Cell { label: "S: CONCAVE STAR, 10 PX IN", shapes: vec![s], model: FillModel::Separate });
     }
+    // Gradients two ways: colours at the fill's corners (cheap) against a computed texture (exact).
+    {
+        let mut l = look();
+        l.stroke = Rgbai::NONE;
+        l.fill = Rgbai::rgba(0.4, 0.4, 0.4, 1.0);
+        let mut r = widths(rounded_rect(40, 50.0, 50.0, 210.0, 130.0, 22.0, l.clone()), 0.0);
+        for (i, a) in r.anchors.iter_mut().enumerate() {
+            let top = matches!(i, 0 | 1 | 2 | 7);
+            a.look.fill = Some(if top { Rgbai::new(0.55, 0.8, 1.0, 1.0, 1.0) } else { Rgbai::new(0.05, 0.15, 0.45, 1.0, 1.0) });
+        }
+        let mut e = widths(ellipse(41, 155.0, 115.0, 110.0, 70.0, l), 0.0);
+        for (i, a) in e.anchors.iter_mut().enumerate() {
+            a.look.fill = Some(if i == 0 { Rgbai::new(1.0, 1.0, 1.0, 1.0, 1.0) } else { Rgbai::new(0.1, 0.3, 0.9, 1.0, 1.0) });
+        }
+        let v = |s: &Shape, label: &'static str| Cell { label, shapes: vec![s.clone()], model: FillModel::Separate };
+        render_grid_with(&[v(&r, "TOP TO BOTTOM: CORNER COLOURS"), v(&e, "ONE WHITE POINT: CORNER COLOURS")], 2, &pics, &Path::new(&out_dir).join("gradients-corners.png"), true);
+        render_grid_with(&[v(&r, "TOP TO BOTTOM: COMPUTED TEXTURE"), v(&e, "ONE WHITE POINT: COMPUTED TEXTURE")], 2, &pics, &Path::new(&out_dir).join("gradients-texture.png"), false);
+    }
     // The fill models with the exact gradient (a computed texture), not the cheaper colours at the corners.
     render_grid_with(&cells, 5, &pics, &Path::new(&out_dir).join("fill-models.png"), false);
 }
