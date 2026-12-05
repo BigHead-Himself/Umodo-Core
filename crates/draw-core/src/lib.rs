@@ -7,9 +7,14 @@
 //!
 //! Coordinates are in the drawdoo's space (`model::Space`): for `screen`, physical pixels of the desktop.
 
+pub mod curve;
+pub mod field;
 pub mod file;
+pub mod mesh;
 pub mod model;
 pub mod ops;
+pub mod shape;
+pub mod tess;
 
 /// This crate's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

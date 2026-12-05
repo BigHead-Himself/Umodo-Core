@@ -1,0 +1,13 @@
+[package]
+name = "core-drawing"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Research tests (2026-12-04): draw-core as a core service: its looks (bevels, gradients, feathering, glow, pictures) as triangles, a mock UI themed with it, a thin Drawdoo talking to a draw-core service. Results in results/ and in N-ALL UMOD/Research/Draw-core as a core service - looks, themes, thin Drawdoo.md"
+
+[dependencies]
+draw-core = { path = "../../crates/draw-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.18"
+

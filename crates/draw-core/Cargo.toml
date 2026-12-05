@@ -9,3 +9,5 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json = "1"
+# Research (2026-12-04): filling a closed outline (any shape, also one that crosses itself) with triangles.
+lyon_tessellation = "1.0"
