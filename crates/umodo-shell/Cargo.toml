@@ -18,6 +18,9 @@ egui.workspace = true
 serde.workspace = true
 serde_norway.workspace = true
 dirs.workspace = true
+# Research (2026-12-04): the chrome drawn from a theme made of drawdoos (src/skin.rs).
+draw-core = { path = "../draw-core" }
+serde_json = "1"
 
 [dev-dependencies]
 egui_kittest.workspace = true

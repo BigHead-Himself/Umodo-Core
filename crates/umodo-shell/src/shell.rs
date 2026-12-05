@@ -39,6 +39,9 @@ pub struct Shell {
     pub last_error: Option<String>,
     /// The apps that run code, and what they last drew.
     pub hosts: crate::host::Hosts,
+    /// Research (2026-12-04): the chrome drawn by draw-core from a theme made of drawdoos (`UMODO_SKIN` names
+    /// its file); None: the shell's own flat drawing.
+    pub skin: Option<std::rc::Rc<crate::skin::Skin>>,
     menu: Option<Menu>,
     prompt: Option<Prompt>,
     /// Where the menu was whose item is being carried out: what it opens appears there.
@@ -84,6 +87,7 @@ impl Shell {
             save_path: None,
             last_error: None,
             hosts: Default::default(),
+            skin: std::env::var("UMODO_SKIN").ok().and_then(|p| crate::skin::Skin::load(std::path::Path::new(&p))).map(std::rc::Rc::new),
             menu: None,
             prompt: None,
             anchor: None,
@@ -226,6 +230,7 @@ impl Shell {
             window,
             hosts: &mut self.hosts,
             keys: self.menu.is_none() && self.prompt.is_none(),
+            skin: self.skin.as_deref(),
         };
         cx.draw();
         let out = std::mem::take(&mut cx.out);
@@ -514,6 +519,7 @@ pub(crate) struct Cx<'a> {
     pub(crate) hosts: &'a mut crate::host::Hosts,
     /// Whether keys may go to apps (not while a menu is open).
     pub(crate) keys: bool,
+    pub(crate) skin: Option<&'a crate::skin::Skin>,
 }
 
 impl Cx<'_> {
@@ -830,7 +836,9 @@ impl Cx<'_> {
     fn bar(&mut self, b: &BarPlan) {
         let internal = b.leaf.is_internal();
         let th = self.th;
-        self.fill(b.rect, if internal { th.colors.ibar.0 } else { th.colors.bar.0 });
+        if !self.skin.is_some_and(|sk| sk.paint(self.ui, "bar", "rest", er(b.rect), if internal { Some(260.0) } else { None })) {
+            self.fill(b.rect, if internal { th.colors.ibar.0 } else { th.colors.bar.0 });
+        }
         let bg = self.hit(b.rect, ("bar", b.leaf), Sense::click());
         if bg.secondary_clicked() {
             let items = self.menus().tab_bar(b.leaf);
@@ -916,7 +924,11 @@ impl Cx<'_> {
         }
         // A tab that is being dragged fades where it was; a selected one is outlined.
         let lifted = self.gest.tab_drag.as_ref().is_some_and(|d| d.tabs.contains(&t.tab));
-        self.ui.painter().rect_filled(body, th.tabs.rounding, if lifted { color.gamma_multiply(0.35) } else { color });
+        let state = if active { "active" } else if resp.hovered() { "hover" } else { "rest" };
+        let skinned = !lifted && self.skin.is_some_and(|sk| sk.paint(self.ui, "tab", state, body, Some(hue)));
+        if !skinned {
+            self.ui.painter().rect_filled(body, th.tabs.rounding, if lifted { color.gamma_multiply(0.35) } else { color });
+        }
         if self.gest.selected.contains(&t.tab) {
             self.ui.painter().rect_stroke(body, th.tabs.rounding, Stroke::new(1.5, th.accent(b.leaf.is_internal())), StrokeKind::Inside);
         }
@@ -1015,7 +1027,9 @@ impl Cx<'_> {
         let Some(model) = self.ws.panels(p.owner).and_then(|s| s.get(p.edge)) else { return };
         let side = p.edge.is_side();
         if p.open {
-            self.fill(p.rect, if internal { th.colors.ipanel.0 } else { th.colors.panel.0 });
+            if !self.skin.is_some_and(|sk| sk.paint(self.ui, "panel", "rest", er(p.rect), if internal { Some(260.0) } else { None })) {
+                self.fill(p.rect, if internal { th.colors.ipanel.0 } else { th.colors.panel.0 });
+            }
             if self.hit(p.rect, ("panel", p.owner, p.edge), Sense::click()).secondary_clicked() {
                 let items = self.menus().panel(p.owner, p.edge, model.mode);
                 self.open_menu(items);
@@ -1036,7 +1050,10 @@ impl Cx<'_> {
                     let resp = self.hit(t.rect, ("ptab", t.tab.0), Sense::click_and_drag());
                     self.name(&resp, egui::Role::Tab, &tab.title);
                     let lifted = self.gest.tab_drag.as_ref().is_some_and(|d| d.tabs.contains(&t.tab));
-                    if active || resp.hovered() {
+                    let pstate = if active { "active" } else if resp.hovered() { "hover" } else { "rest" };
+                    let hue = if internal { Some(260.0) } else { None };
+                    let skinned = !lifted && self.skin.is_some_and(|sk| sk.paint(self.ui, "ptab", pstate, er(t.rect).shrink(1.5), hue));
+                    if !skinned && (active || resp.hovered()) {
                         self.ui.painter().rect_filled(er(t.rect).shrink(1.5), 3.0, accent.gamma_multiply(if active { 0.30 } else { 0.15 }));
                     }
                     if self.gest.selected.contains(&t.tab) {
@@ -1101,7 +1118,10 @@ impl Cx<'_> {
         let cursor = if side { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical };
         let resp = self.hit(p.handle_hit, ("handle", p.owner, p.edge), Sense::click_and_drag()).on_hover_cursor(cursor);
         let lit = resp.hovered() || resp.dragged();
-        self.ui.painter().rect_filled(er(p.handle), 3.0, accent.gamma_multiply(if lit { 1.0 } else { 0.55 }));
+        let hue = if internal { Some(260.0) } else { None };
+        if !self.skin.is_some_and(|sk| sk.paint(self.ui, "handle", if lit { "hover" } else { "rest" }, er(p.handle), hue)) {
+            self.ui.painter().rect_filled(er(p.handle), 3.0, accent.gamma_multiply(if lit { 1.0 } else { 0.55 }));
+        }
         let resp = self.help(resp, "Panel handle: click to open or close, drag to size");
         if resp.clicked() {
             self.cmd(Command::PanelToggle { owner: p.owner, edge: p.edge });

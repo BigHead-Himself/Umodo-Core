@@ -32,11 +32,18 @@ pub struct Template {
     pub pins: Vec<[Pin; 2]>,
 }
 
-fn pin(v: f64, lo: f64, hi: f64) -> Pin {
+/// Where an anchor stays along one axis: near a side (within a third), with that side; in the middle third,
+/// with the side its handles bend toward (the end of a pill's straight side belongs to the corner its arc
+/// leads to), or at its share of the way when its handles do not lean either way.
+fn pin(v: f64, lo: f64, hi: f64, lean: f64) -> Pin {
     let w = (hi - lo).max(1e-9);
-    if v - lo <= w / 3.0 {
+    if v - lo <= w / 3.0 && v - lo < hi - v {
         Pin::Start(v - lo)
-    } else if hi - v <= w / 3.0 {
+    } else if hi - v <= w / 3.0 && hi - v < v - lo {
+        Pin::End(hi - v)
+    } else if lean < -1e-6 {
+        Pin::Start(v - lo)
+    } else if lean > 1e-6 {
         Pin::End(hi - v)
     } else {
         Pin::Ratio((v - lo) / w)
@@ -47,7 +54,14 @@ fn pin(v: f64, lo: f64, hi: f64) -> Pin {
 pub fn template(s: &Shape) -> Template {
     let f = curve::flatten(s, 0.1, 0.0, &|_| false);
     let b = if f.samples.is_empty() { s.control_bounds() } else { f.bounds() };
-    let pins = s.anchors.iter().map(|a| [pin(a.p[0], b[0], b[2]), pin(a.p[1], b[1], b[3])]).collect();
+    let pins = s
+        .anchors
+        .iter()
+        .map(|a| {
+            let lean = [a.hin[0] + a.hout[0], a.hin[1] + a.hout[1]];
+            [pin(a.p[0], b[0], b[2], lean[0]), pin(a.p[1], b[1], b[3], lean[1])]
+        })
+        .collect();
     Template { shape: s.clone(), bounds: b, pins }
 }
 

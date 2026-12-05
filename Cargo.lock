@@ -3884,10 +3884,12 @@ name = "umodo-shell"
 version = "0.0.1"
 dependencies = [
  "dirs",
+ "draw-core",
  "eframe",
  "egui",
  "egui_kittest",
  "serde",
+ "serde_json",
  "serde_norway",
  "umodo-layout",
  "umodo-mock-app",
