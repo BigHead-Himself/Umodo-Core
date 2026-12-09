@@ -1,0 +1,29 @@
+[package]
+name = "media-shapes"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Research tests (2026-12-09): media inside draw-core shapes. Video frames clipped to drawdoo shapes on the GPU against a Curator-style mask; clipping live views in Ideator boxes (scissor, rounded-rect, stencil, offscreen); video in Drawdoo's see-through window; decoding many videos; Markdown flowed into shapes; Ideator boxes as draw-core shapes. Results in results/ and in N-ALL UMOD/Research/Media in shapes - Drawdoo, Curator and Ideator boxes.md"
+
+[dependencies]
+draw-core = { path = "../../crates/draw-core" }
+core-drawing = { path = "../core-drawing" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.18"
+fastrand = "2"
+wgpu = "30"
+pollster = "1"
+bytemuck = { version = "1", features = ["derive"] }
+parley = "0.14"
+ab_glyph = "0.2"
+pulldown-cmark = { version = "0.13", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+] }

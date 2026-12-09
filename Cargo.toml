@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tools/core-drawing"]
+members = ["crates/*", "tools/core-drawing", "tools/media-shapes"]
 
 [workspace.package]
 version = "0.0.1"
