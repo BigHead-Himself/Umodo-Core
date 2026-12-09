@@ -20,6 +20,9 @@ ab_glyph = "0.2"
 pulldown-cmark = { version = "0.13", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
+# The same windows crate as wgpu-hal's, so its raw D3D12 objects can be handed over (shared textures between
+# programs, ms-share).
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi_Common", "Win32_System_Performance"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

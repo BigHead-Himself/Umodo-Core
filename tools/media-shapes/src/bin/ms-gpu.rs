@@ -5,7 +5,7 @@
 //!
 //! ms-gpu <results folder>
 
-use core_drawing::raster::{Image, TexImg};
+use core_drawing::raster::Image;
 use core_drawing::shapes::{rgb, rounded_rect, smooth};
 use draw_core::mesh::Tex;
 use draw_core::shape::{Feather, Look, PictureFill, Rgbai, Shape};
@@ -526,7 +526,9 @@ fn main() {
     {
         let mut enc = g.device.create_command_encoder(&Default::default());
         let (w, h) = (1920usize, 1080usize);
-        g.upload(&vid_tex[0].0, w as u32, h as u32, 4, &frames[0][3]);
+        // A frame of the user's own render if given (MS_FRAME: raw RGBA 1920 x 1080), else the test video.
+        let own = std::env::var("MS_FRAME").ok().and_then(|p| std::fs::read(p).ok()).filter(|b| b.len() == w * h * 4);
+        g.upload(&vid_tex[0].0, w as u32, h as u32, 4, own.as_deref().unwrap_or(&frames[0][3]));
         let k = 860.0 / w as f32;
         let blob = mk_blob(w as f64, h as f64);
         let left = shape_drawables(&g, &blob, 60.0, 50.0, k);
@@ -625,8 +627,22 @@ fn main() {
         }
         g.finish_timed(enc, 0);
         let px = g.read_back(&canvas, CW, CH);
-        save_png(&dir.join("gpu-figure.png"), CW, CH, &px);
-        let _ = TexImg { w: 1, h: 1, rgba: &[0, 0, 0, 0] };
+        // Labels.
+        let mut im = Image::new(CW as usize, CH as usize, [0.0, 0.0, 0.0]);
+        for (i, p) in im.px.iter_mut().enumerate() {
+            *p = [px[i * 4] as f32 / 255.0, px[i * 4 + 1] as f32 / 255.0, px[i * 4 + 2] as f32 / 255.0, 1.0];
+        }
+        let ink = [0.15, 0.17, 0.25];
+        im.text("DRAWDOO SHAPE: DRAW-CORE MESH, VIDEO AS ITS PICTURE", 60, 18, 2, ink);
+        im.text("CURATOR-STYLE: RECTANGLE X MASK TEXTURE", 1000, 18, 2, ink);
+        for (i, l) in ["SCISSOR RECTANGLE", "ROUNDED RECT PER PIXEL", "STENCIL, ANY SHAPE", "OFFSCREEN + SHAPE, FEATHERED"].iter().enumerate() {
+            im.text(l, 60 + i * 455, 560, 2, ink);
+        }
+        let mut out = Vec::with_capacity(px.len());
+        for p in &im.px {
+            out.extend_from_slice(&[(p[0] * 255.0) as u8, (p[1] * 255.0) as u8, (p[2] * 255.0) as u8, 255]);
+        }
+        save_png(&dir.join("gpu-figure.png"), CW, CH, &out);
     }
     std::fs::write(dir.join("gpu.md"), &md).unwrap();
     print!("{md}");
