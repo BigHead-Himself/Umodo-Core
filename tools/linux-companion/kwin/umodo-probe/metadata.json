@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Authors": [{ "Name": "Umodo research" }],
+        "Description": "Research probe (2026-12-13): pushes window activations to Umodo and answers a shortcut that Umodo can invoke over D-Bus with the pointer position and the active window.",
+        "Id": "umodo-probe",
+        "License": "MIT",
+        "Name": "Umodo probe",
+        "Version": "0.1"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

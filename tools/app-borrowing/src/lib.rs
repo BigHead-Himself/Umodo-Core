@@ -8,5 +8,4 @@ pub mod proto;
 pub mod raster;
 pub mod runner;
 pub mod shell;
-#[cfg(windows)]
 pub mod shm;

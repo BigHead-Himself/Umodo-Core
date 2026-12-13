@@ -1,0 +1,7 @@
+{
+    "uuid": "umodo-probe@umodo.app",
+    "name": "Umodo probe",
+    "description": "Research probe (2026-12-13), not for extensions.gnome.org: gives Umodo the pointer, the focused window, the window list, moving a window, a picture drawn by the shell at the pointer, typing any character, and focus changes, over D-Bus (app.umodo.Probe).",
+    "shell-version": ["46", "47", "48", "49", "50", "51"],
+    "version": 1
+}

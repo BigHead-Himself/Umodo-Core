@@ -51,6 +51,7 @@ dependencies = [
  "bytemuck",
  "drawdoo-edit",
  "egui",
+ "libc",
  "png",
  "pollster",
  "postcard",

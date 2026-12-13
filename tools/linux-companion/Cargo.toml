@@ -1,0 +1,25 @@
+[package]
+name = "linux-companion"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Research probes (2026-12-13) for Umodo on Linux as one self-installed build plus companions: keyboard helper (evdev/uinput), KWin script and GNOME extension adapters over D-Bus, a layer-shell overlay. Compiles for Linux only; see README.md and N-ALL UMOD/Research/Linux one build plus companion - restrictions, GPU, sharing.md"
+
+[[bin]]
+name = "ulp"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = "0.13"
+xkbcommon = "0.9"
+zbus = "5"
+smithay-client-toolkit = "0.21"
+wayland-client = "0.31"
+png = "0.18"
+serde = "1"
+
+# Standalone: not a member of the Umodo workspace.
+[workspace]
+
+[profile.release]
+debug = false
