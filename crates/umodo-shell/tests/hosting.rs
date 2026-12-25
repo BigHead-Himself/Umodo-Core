@@ -65,3 +65,32 @@ fn an_app_that_ends_leaves_its_picture_and_the_shell_running() {
     click(&mut h, content.x + content.w / 2.0, content.y + content.h / 2.0);
     wait_until(&mut h, "Tracker runs again", |s| s.hosts.status(tracker).is_some_and(|st| st.running && st.has_picture));
 }
+
+/// A box that is asleep shows its last picture, and a click wakes its app. If
+/// that is quick, the click can be kept and handed on, so that even such a box
+/// answers the first click.
+#[test]
+fn a_click_wakes_an_app_soon() {
+    let mut shell = shell();
+    let area = shell.session.ws.focus.expect("something is focused").area;
+    shell.perform(Act::Cmd(Command::AppOpen { app: "tracker".into(), area, tab: None }));
+    let (_, tracker) = find_app(&shell, "tracker");
+    let mut h = harness(shell);
+    let mut took = Vec::new();
+    for _ in 0..8 {
+        wait_until(&mut h, "Tracker has drawn", |s| s.hosts.status(tracker).is_some_and(|st| st.running && st.has_picture));
+        assert!(h.state_mut().hosts.kill(tracker));
+        wait_until(&mut h, "the shell noticed", |s| s.hosts.status(tracker).is_some_and(|st| !st.running));
+        let content = content_of(h.state(), "timeline");
+        let t = std::time::Instant::now();
+        click(&mut h, content.x + content.w / 2.0, content.y + content.h / 2.0);
+        while !h.state().hosts.status(tracker).is_some_and(|st| st.running && st.has_picture) {
+            assert!(t.elapsed().as_secs() < 10, "it never drew again");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            h.step();
+        }
+        took.push(t.elapsed().as_millis());
+    }
+    took.sort();
+    println!("From the click on a sleeping app to its first new picture, ms: {took:?}");
+}
