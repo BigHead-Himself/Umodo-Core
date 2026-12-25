@@ -2,7 +2,9 @@
 
 Research tools (2026-12-13) for the note *Linux one build plus companion - restrictions, GPU, sharing* (N-ALL, `UMOD/Research`). They test, on a real Linux install, the assumptions of the "one self-installed build plus companions" design: a keyboard helper below the desktop, a KWin script on KDE, an unlisted Shell extension on GNOME, and a layer-shell overlay.
 
-Written on Windows and **compiled for Linux (`cargo check --target x86_64-unknown-linux-gnu`), never run**. Expect small fixes on first contact. The test IDs (T1, T2, ...) are the ones in the note's test plan; write the results there.
+**Run on 2026-12-25** in two virtual machines: [KDE Plasma](results/2026-12-25-kde.md), [GNOME](results/2026-12-25-gnome.md), [one build for old distributions](results/2026-12-25-build.md). Not run yet: the graphics card tests (T24 to T28, real hardware) and Hyprland. The test IDs (T1, T2, ...) are the ones in the note's test plan.
+
+Without anybody at the keyboard: `tests/kde.sh`, `tests/gnome.sh`, `tests/helper.sh` and `tests/selfinstall.sh` press the keys themselves (`ulp play`, a pretend user made with uinput) and read what a test window got (`ulp window`).
 
 ## Build (on Linux)
 
@@ -71,6 +73,17 @@ gnome-extensions enable umodo-probe@umodo.app      # takes effect after logging 
 | T23 | `ulp gnome-watch --seconds 30` | Focus changes arrive as they happen |
 
 Remove: `gnome-extensions uninstall umodo-probe@umodo.app`.
+
+## Added while testing
+
+| Command | What for |
+|---|---|
+| `ulp shot`, `ulp cast`, `ulp gnome-shot` | T32: the screen through KWin, the portal (still or stream) or the extension |
+| `ulp gnome-paste <text>` | T22: any character on GNOME, through the clipboard |
+| `ulp gnome-watch` | T23, T31: also says when something is copied |
+| `sudo ulp nav` | Tab or CapsLock held and the wheel turned: zooming out into a stak or a canvas, while both keys keep their own job |
+| `ulp lock`, `ulp lock-watch` | Content that stays in place on the screen while its window is dragged |
+| `skia-floor/` | T2: a small program with Skia, built inside older distributions |
 
 ## Related
 
