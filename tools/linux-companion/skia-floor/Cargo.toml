@@ -1,0 +1,19 @@
+[package]
+name = "skia-floor"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Research probe (T2): does Skia link and draw in the build that has to start on old distributions? Draws a menu on the processor and says how long it took."
+
+[features]
+# FreeType inside Skia: the system's is too old on Rocky Linux 9. Ready-made libraries exist only for some
+# sets of features; this one has gl and textlayout too.
+embed = ["skia-safe/embed-freetype", "skia-safe/gl", "skia-safe/textlayout"]
+
+[dependencies]
+skia-safe = "0.157"
+
+[workspace]
+
+[profile.release]
+debug = false

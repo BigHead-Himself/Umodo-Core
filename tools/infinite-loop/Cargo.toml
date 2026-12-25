@@ -1,0 +1,21 @@
+[package]
+name = "infinite-loop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Research test (2026-12-25): zooming out of Umodo again and again. The live screen becomes a picture in a box of a stak or a canvas, at the same place, pixel for pixel; a drawing goes on from a canvas onto the desktop. Draws without a window; writes numbers and an endless film."
+
+[dependencies]
+umodo-shell = { path = "../../crates/umodo-shell" }
+umodo-layout = { path = "../../crates/umodo-layout" }
+egui = { version = "0.37", features = ["default_fonts"] }
+egui-wgpu = "0.37"
+wgpu = "30"
+pollster = "1"
+png = "0.18"
+
+# Standalone: not a member of the Umodo workspace.
+[workspace]
+
+[profile.release]
+debug = false

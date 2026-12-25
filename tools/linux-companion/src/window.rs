@@ -58,13 +58,14 @@ pub fn run(args: &Args) -> Result<(), String> {
     let activation = ActivationState::bind(&globals, &qh).ok();
     let window = shell.create_window(compositor.create_surface(&qh), WindowDecorations::RequestServer, &qh);
     window.set_title(title);
-    window.set_app_id("app.umodo.ProbeWindow");
+    let app_id = args.get("app-id").unwrap_or("app.umodo.ProbeWindow");
+    window.set_app_id(app_id);
     if args.flag("fullscreen") {
         window.set_fullscreen(None);
     }
     window.commit();
     if let Some(a) = &activation {
-        a.request_token(&qh, RequestData { seat_and_serial: None, surface: Some(window.wl_surface().clone()), app_id: Some("app.umodo.ProbeWindow".into()), udata: () });
+        a.request_token(&qh, RequestData { seat_and_serial: None, surface: Some(window.wl_surface().clone()), app_id: Some(app_id.into()), udata: () });
     }
     let pool = SlotPool::new((w * h * 4) as usize, &shm).map_err(|e| e.to_string())?;
     let typed = Arc::new(Mutex::new(String::new()));

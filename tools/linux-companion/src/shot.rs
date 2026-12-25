@@ -148,3 +148,37 @@ pub fn cast(args: &Args) -> Result<(), String> {
     std::thread::sleep(std::time::Duration::from_millis(args.num("hold-ms", 500)));
     Ok(())
 }
+
+/// Pictures of one row of the screen, as fast as KWin gives them, while a window of `ulp lock` is dragged.
+pub fn lock_watch(args: &Args) -> Result<(), String> {
+    let conn = Connection::session().map_err(|e| e.to_string())?;
+    let (row, width) = (args.num("row", 400i32), args.num("width", 1280u32));
+    let started = Instant::now();
+    let mut seen: Vec<(f64, i32, i32)> = Vec::new();
+    while ms(started) < args.num("seconds", 4.0f64) * 1000.0 {
+        let (mut r, w) = std::io::pipe().map_err(|e| e.to_string())?;
+        let o: Options = HashMap::from([("native-resolution", Value::from(true))]);
+        let reply = conn
+            .call_method(Some("org.kde.KWin"), "/org/kde/KWin/ScreenShot2", Some("org.kde.KWin.ScreenShot2"), "CaptureArea", &(0i32, row, width, 2u32, o, Fd::from(w.as_fd())))
+            .map_err(|e| format!("KWin: {e}"))?;
+        drop(w);
+        let _ = reply;
+        let mut data = Vec::new();
+        r.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        let find = |c: [u8; 3]| data[..(width as usize * 4).min(data.len())].chunks_exact(4).position(|p| p[..3] == c).map_or(-1, |x| x as i32);
+        seen.push((ms(started), find([255, 0, 255]), find([0, 255, 255])));
+    }
+    let Some(&(_, _, bar)) = seen.iter().find(|s| s.1 >= 0 && s.2 >= 0) else { return Err("the window was not seen".into()) };
+    let moving: Vec<_> = seen.windows(2).filter(|p| p[0].1 != p[1].1 && p[1].2 >= 0).map(|p| p[1]).collect();
+    let mut off: Vec<f64> = moving.iter().map(|s| (s.2 - bar).abs() as f64).collect();
+    let bad = off.iter().filter(|o| **o > 0.0).count();
+    off.sort_by(f64::total_cmp);
+    let edges = seen.iter().filter(|s| s.1 >= 0).map(|s| s.1);
+    println!("{} pictures, {} of them while the edge moved ({} to {} px); the bar was off in {bad}, by {} px median, {} at most; not on the screen in {}", seen.len(), moving.len(), edges.clone().min().unwrap_or(0), edges.max().unwrap_or(0), off.get(off.len() / 2).unwrap_or(&0.0), off.last().unwrap_or(&0.0), seen.iter().filter(|s| s.2 < 0).count());
+    if args.flag("list") {
+        for s in &moving {
+            println!("{:.0} ms: edge {} bar {}", s.0, s.1, s.2);
+        }
+    }
+    Ok(())
+}

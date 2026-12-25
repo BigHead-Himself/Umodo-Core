@@ -10,6 +10,8 @@ mod input;
 #[cfg(target_os = "linux")]
 mod kwin;
 #[cfg(target_os = "linux")]
+mod lock;
+#[cfg(target_os = "linux")]
 mod overlay;
 #[cfg(target_os = "linux")]
 mod play;
@@ -80,13 +82,18 @@ Keyboard helper (run with sudo, or with access to /dev/input and /dev/uinput):
 
 Unattended tests (sudo for play):
   ulp play <steps> [--wait-file f]     a pretend user: virtual keyboard, mouse, absolute pointer (see play.rs)
-  ulp window [--title t] [--seconds 20] [--motion] [--fullscreen]
+  ulp window [--title t] [--seconds 20] [--motion] [--fullscreen] [--app-id id]
                                        a window that writes down focus, keys, wheel, clicks, pointer
 
 Pictures of the screen (run as the logged-in user):
   ulp shot [--way kwin|portal] [--out f.png] [--repeat 1] [--app id]
                                        kwin needs a .desktop file that names org.kde.KWin.ScreenShot2
   ulp cast [--app id] [--token-file f] a stream of the screen through the portal, remembered with a token
+
+Content that stays in place on the screen while its window is dragged (KDE):
+  ulp lock [--how resize|move] [--seconds 8]
+  ulp lock-watch [--row 400] [--seconds 4] [--list]
+                                       pictures of one row meanwhile: how far was the content off
 
 KDE Plasma (run as the logged-in user):
   ulp kwin [--center] [--watch 20] [--repeat 1]
@@ -143,6 +150,8 @@ fn run(cmd: &str, args: &Args) -> Result<(), String> {
         "play" => play::run(args),
         "shot" => shot::shot(args),
         "cast" => shot::cast(args),
+        "lock" => lock::run(args),
+        "lock-watch" => shot::lock_watch(args),
         "window" => window::run(args),
         _ => {
             print!("{HELP}");

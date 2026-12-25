@@ -163,3 +163,37 @@ pub fn listen(args: &Args) -> Result<(), String> {
     }
     Ok(())
 }
+
+const PLACES: &str = r#"
+function watch(w) {
+    if (!w || w.caption !== "%CAPTION%") return false;
+    const send = function () { callDBus("%BUS%", "/probe", "app.umodo.Probe", "Report", "x " + Math.round(w.frameGeometry.x)); };
+    w.frameGeometryChanged.connect(send);
+    send();
+    return true;
+}
+if (!workspace.windowList().some(watch)) workspace.windowAdded.connect(function (w) { watch(w); });
+"#;
+
+/// The left edge of the window with this caption, each time KWin moves it.
+pub fn places(caption: &str) -> Result<mpsc::Receiver<i32>, String> {
+    let (conn, rx) = session(None)?;
+    let me = conn.unique_name().ok_or("no unique name on the session bus")?.to_string();
+    let path = std::env::temp_dir().join("umodo-probe-places.js");
+    std::fs::write(&path, PLACES.replace("%BUS%", &me).replace("%CAPTION%", caption)).map_err(|e| e.to_string())?;
+    let _ = kwin_call(&conn, "/Scripting", "org.kde.kwin.Scripting", "unloadScript", &"umodo-probe-places");
+    let id: i32 = kwin_call(&conn, "/Scripting", "org.kde.kwin.Scripting", "loadScript", &(path.to_string_lossy().as_ref(), "umodo-probe-places"))?.body().deserialize().map_err(|e| e.to_string())?;
+    kwin_call(&conn, &format!("/Scripting/Script{id}"), "org.kde.kwin.Script", "run", &())?;
+    let (tx, out) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _conn = conn;
+        for (_, text) in rx {
+            if let Some(x) = text.strip_prefix("x ").and_then(|x| x.parse().ok()) {
+                if tx.send(x).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    Ok(out)
+}

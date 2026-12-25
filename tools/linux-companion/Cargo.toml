@@ -15,6 +15,7 @@ xkbcommon = "0.9"
 zbus = "5"
 smithay-client-toolkit = "0.21"
 wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
 png = "0.18"
 serde = "1"
 

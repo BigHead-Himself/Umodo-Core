@@ -40,12 +40,12 @@ impl Out {
 }
 
 fn now_text() -> String {
-    let out = std::process::Command::new("powershell").args(["-NoProfile", "-Command", "Get-Date -Format s"]).output();
+    let out = if cfg!(windows) { std::process::Command::new("powershell").args(["-NoProfile", "-Command", "Get-Date -Format s"]).output() } else { std::process::Command::new("date").arg("+%FT%T").output() };
     out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
 fn machine() -> String {
-    "i5-11600K, 64 GB, 2x RTX 3060, Windows 11, release build".into()
+    std::env::var("AB_MACHINE").unwrap_or_else(|_| "i5-11600K, 64 GB, 2x RTX 3060, Windows 11, release build".into())
 }
 
 fn results_dir() -> PathBuf {
@@ -89,7 +89,8 @@ fn picture(shell: &mut Shell, name: &str, w: usize, h: usize) {
 
 /// Copies of the research notes, so that changing one never touches the vault.
 fn notes_copy() -> (PathBuf, Vec<String>) {
-    let src = Path::new(r"C:\WORKSPACE\N-ALL\UMOD\Research");
+    // AB_NOTES: another folder of notes, for running on another machine.
+    let src = std::env::var_os("AB_NOTES").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\WORKSPACE\N-ALL\UMOD\Research"));
     let dst = std::env::temp_dir().join("ab-notes");
     let _ = std::fs::remove_dir_all(&dst);
     std::fs::create_dir_all(&dst).unwrap();
