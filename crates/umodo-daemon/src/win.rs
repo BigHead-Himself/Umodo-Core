@@ -7,9 +7,11 @@
 //! over as thread messages, so the hook functions return at once.
 
 use crate::draw::Picture;
-use crate::hotkey::{Key, KeyEvent, Matcher, Trigger};
+use crate::hotkey::{Heard, Key, KeyEvent, Keyboard, Trigger};
+pub use crate::parts::{Event, HookMsg, PopupEvent, WindowInfo};
+use crate::parts::place_in;
 use std::cell::RefCell;
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -64,19 +66,6 @@ pub fn quit(thread: u32) {
 }
 
 // ----- the active window ---------------------------------------------------------
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct WindowInfo {
-    pub hwnd: isize,
-    pub title: String,
-    pub class: String,
-    pub pid: u32,
-    /// The program's file name, as "notepad.exe", and its full path.
-    pub exe: Option<String>,
-    pub path: Option<String>,
-    /// Left, top, right, bottom on the screen, in pixels.
-    pub rect: [i32; 4],
-}
 
 /// The window the user is working in.
 pub fn active_window() -> Option<WindowInfo> {
@@ -162,34 +151,11 @@ pub fn send_text(text: &str) -> u32 {
 
 // ----- the hooks ---------------------------------------------------------------------
 
-/// What the hooks hand to the loop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HookMsg {
-    /// A hotkey fired, by its place in the list given to `Hooks::install`.
-    Hotkey(usize),
-    /// A key meant for the open menu. `repeat`: the key is held down.
-    MenuKey { key: Key, shift: bool, repeat: bool },
-    /// The menu should close: a click outside it, or a key it does not use.
-    MenuClose,
-    /// Keys are waiting to be sent: take them with `take_sends`.
-    SendKeys,
-    /// Another thread woke the loop.
-    Wake,
-}
-
-struct OpenMenu {
-    keys: HashSet<u16>,
-    rect: [i32; 4],
-}
-
 struct HookState {
-    matcher: Matcher,
+    keyboard: Keyboard,
+    /// Where the open menu is.
+    menu_rect: [i32; 4],
     thread: u32,
-    menu: Option<OpenMenu>,
-    /// Keys held down, as typed.
-    down: HashSet<u16>,
-    /// Keys whose going down the menu took: their repeats and going up go to it too.
-    taken: HashSet<u16>,
     sends: Vec<(Key, bool)>,
     fired_at: Option<Instant>,
 }
@@ -203,51 +169,22 @@ impl HookState {
 
     /// Whether the key event goes no further.
     fn key(&mut self, key: Key, down: bool, injected: bool) -> bool {
-        if injected && !self.matcher.accept_injected {
-            return false;
-        }
-        let event = KeyEvent { key, down, injected };
-        if !down {
-            self.down.remove(&key.0);
-            if self.taken.remove(&key.0) {
-                return true;
-            }
-            return self.apply(event);
-        }
-        let repeat = !self.down.insert(key.0);
-        let shift = [0x10, 0xA0, 0xA1].iter().any(|c| self.down.contains(c));
-        if self.taken.contains(&key.0) {
-            if self.menu.is_some() {
-                self.post(WM_MENU_KEY, key.0 as usize, shift as isize | 2);
-            }
-            return true;
-        }
-        if let Some(menu) = &self.menu {
-            if !repeat && !key.is_modifier() {
-                if menu.keys.contains(&key.0) {
-                    self.taken.insert(key.0);
-                    self.post(WM_MENU_KEY, key.0 as usize, shift as isize);
-                    return true;
+        let done = self.keyboard.key(KeyEvent { key, down, injected });
+        for h in done.heard {
+            match h {
+                Heard::Hotkey(i) => {
+                    self.fired_at = Some(Instant::now());
+                    self.post(WM_HOTKEY_FIRED, i, 0);
                 }
-                // A key the menu does not use closes it and does its own job.
-                self.menu = None;
-                self.post(WM_MENU_CLOSE, 0, 0);
+                Heard::MenuKey { key, shift, repeat } => self.post(WM_MENU_KEY, key.0 as usize, shift as isize | (repeat as isize) << 1),
+                Heard::MenuClose => self.post(WM_MENU_CLOSE, 0, 0),
             }
         }
-        self.apply(event)
-    }
-
-    fn apply(&mut self, event: KeyEvent) -> bool {
-        let v = self.matcher.feed(event);
-        if let Some(i) = v.fired {
-            self.fired_at = Some(Instant::now());
-            self.post(WM_HOTKEY_FIRED, i, 0);
-        }
-        if !v.send.is_empty() {
-            self.sends.extend(v.send);
+        if !done.send.is_empty() {
+            self.sends.extend(done.send);
             self.post(WM_SEND_KEYS, 0, 0);
         }
-        v.swallow
+        done.swallow
     }
 }
 
@@ -277,12 +214,9 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: F::WPARAM, lparam: F::LP
         HOOK.with(|h| {
             if let Ok(mut h) = h.try_borrow_mut() {
                 if let Some(s) = h.as_mut() {
-                    let outside = s.menu.as_ref().is_some_and(|menu| {
-                        let [l, t, r, b] = menu.rect;
-                        !(m.pt.x >= l && m.pt.x < r && m.pt.y >= t && m.pt.y < b)
-                    });
-                    if outside {
-                        s.menu = None;
+                    let [l, t, r, b] = s.menu_rect;
+                    if s.keyboard.menu_is_open() && !(m.pt.x >= l && m.pt.x < r && m.pt.y >= t && m.pt.y < b) {
+                        s.keyboard.menu_closed();
                         s.post(WM_MENU_CLOSE, 0, 0);
                     }
                 }
@@ -303,9 +237,9 @@ impl Hooks {
     /// `accept_injected`: let keys sent by other programs fire hotkeys
     /// (for tests). Keys Umodo sends itself never do.
     pub fn install(triggers: Vec<Trigger>, accept_injected: bool) -> Result<Hooks, String> {
-        let mut matcher = Matcher::new(triggers);
-        matcher.accept_injected = accept_injected;
-        let state = HookState { matcher, thread: thread_id(), menu: None, down: HashSet::new(), taken: HashSet::new(), sends: Vec::new(), fired_at: None };
+        let mut keyboard = Keyboard::new(triggers);
+        keyboard.matcher.accept_injected = accept_injected;
+        let state = HookState { keyboard, menu_rect: [0; 4], thread: thread_id(), sends: Vec::new(), fired_at: None };
         HOOK.with(|h| *h.borrow_mut() = Some(state));
         unsafe {
             let module = GetModuleHandleW(null());
@@ -338,7 +272,8 @@ impl Drop for Hooks {
 pub fn menu_opened(keys: impl IntoIterator<Item = Key>, rect: [i32; 4]) {
     HOOK.with(|h| {
         if let Some(s) = h.borrow_mut().as_mut() {
-            s.menu = Some(OpenMenu { keys: keys.into_iter().map(|k| k.0).collect(), rect });
+            s.keyboard.menu_opened(keys);
+            s.menu_rect = rect;
         }
     });
 }
@@ -346,7 +281,7 @@ pub fn menu_opened(keys: impl IntoIterator<Item = Key>, rect: [i32; 4]) {
 pub fn menu_closed() {
     HOOK.with(|h| {
         if let Some(s) = h.borrow_mut().as_mut() {
-            s.menu = None;
+            s.keyboard.menu_closed();
         }
     });
 }
@@ -362,20 +297,6 @@ pub fn fired_at() -> Option<Instant> {
 }
 
 // ----- the menu window -------------------------------------------------------------------
-
-/// What happens on the menu window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PopupEvent {
-    Hover(Option<usize>),
-    Choose(usize),
-}
-
-/// Something for the loop: from the hooks, or from the menu window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Event {
-    Hook(HookMsg),
-    Popup(PopupEvent),
-}
 
 struct PopupData {
     hwnd: isize,
@@ -597,8 +518,6 @@ pub fn scale_at(p: (i32, i32)) -> f32 {
 /// Where to put a menu picture so that the menu's corner sits at the point,
 /// kept inside the work area of that screen (clear of the taskbar).
 pub fn place(pic: &Picture, p: (i32, i32)) -> (i32, i32) {
-    let (mx, my) = (pic.panel[0] as i32, pic.panel[1] as i32);
-    let (pw, ph) = (pic.panel[2] as i32, pic.panel[3] as i32);
     let work = unsafe {
         let mon = G::MonitorFromPoint(F::POINT { x: p.0, y: p.1 }, G::MONITOR_DEFAULTTONEAREST);
         let mut info: G::MONITORINFO = std::mem::zeroed();
@@ -606,15 +525,7 @@ pub fn place(pic: &Picture, p: (i32, i32)) -> (i32, i32) {
         G::GetMonitorInfoW(mon, &mut info);
         info.rcWork
     };
-    let mut x = p.0 + 2;
-    let mut y = p.1 + 2;
-    if x + pw > work.right {
-        x = (p.0 - pw - 2).max(work.left);
-    }
-    if y + ph > work.bottom {
-        y = (work.bottom - ph).max(work.top);
-    }
-    (x - mx, y - my)
+    place_in([work.left, work.top, work.right, work.bottom], pic.panel.map(|v| v as i32), p)
 }
 
 // ----- the loop ------------------------------------------------------------------------------

@@ -9,9 +9,10 @@
 //!
 //! Keys are Windows virtual-key codes. Other systems map their codes to them.
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct Key(pub u16);
 
 impl Key {
@@ -93,7 +94,7 @@ impl Key {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct Mods {
     pub ctrl: bool,
     pub alt: bool,
@@ -101,7 +102,7 @@ pub struct Mods {
     pub win: bool,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Trigger {
     /// Exactly these modifiers held and the key pressed.
     Chord { mods: Mods, key: Key },
@@ -253,6 +254,96 @@ impl Matcher {
     }
 }
 
+/// What the loop hears about a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// A hotkey fired, by its place in the list.
+    Hotkey(usize),
+    /// A key meant for the open menu. `repeat`: the key is held down.
+    MenuKey { key: Key, shift: bool, repeat: bool },
+    /// A key that the open menu does not use closes it.
+    MenuClose,
+}
+
+/// What becomes of a key event.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Handled {
+    /// The event goes no further: the focused app never sees it.
+    pub swallow: bool,
+    pub heard: Vec<Heard>,
+    /// Keys to send now, going down (true) or up.
+    pub send: Vec<(Key, bool)>,
+}
+
+/// The matcher together with the open menu. Feed it every key event in order.
+#[derive(Debug, Default)]
+pub struct Keyboard {
+    pub matcher: Matcher,
+    /// The keys that the open menu takes.
+    menu: Option<HashSet<u16>>,
+    /// Keys held down, as typed.
+    down: HashSet<u16>,
+    /// Keys whose going down the menu took: their repeats and going up go to it too.
+    taken: HashSet<u16>,
+}
+
+impl Keyboard {
+    pub fn new(triggers: Vec<Trigger>) -> Keyboard {
+        Keyboard { matcher: Matcher::new(triggers), ..Keyboard::default() }
+    }
+
+    pub fn menu_opened(&mut self, keys: impl IntoIterator<Item = Key>) {
+        self.menu = Some(keys.into_iter().map(|k| k.0).collect());
+    }
+
+    pub fn menu_closed(&mut self) {
+        self.menu = None;
+    }
+
+    pub fn menu_is_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    pub fn key(&mut self, e: KeyEvent) -> Handled {
+        if e.injected && !self.matcher.accept_injected {
+            return Handled::default();
+        }
+        let code = e.key.0;
+        if !e.down {
+            self.down.remove(&code);
+            if self.taken.remove(&code) {
+                return Handled { swallow: true, ..Handled::default() };
+            }
+            return self.matched(e, Vec::new());
+        }
+        let repeat = !self.down.insert(code);
+        let shift = [0x10, 0xA0, 0xA1].iter().any(|c| self.down.contains(c));
+        if self.taken.contains(&code) {
+            let heard = if self.menu.is_some() { vec![Heard::MenuKey { key: e.key, shift, repeat: true }] } else { Vec::new() };
+            return Handled { swallow: true, heard, send: Vec::new() };
+        }
+        let mut heard = Vec::new();
+        if let Some(menu) = &self.menu {
+            if !repeat && !e.key.is_modifier() {
+                if menu.contains(&code) {
+                    self.taken.insert(code);
+                    return Handled { swallow: true, heard: vec![Heard::MenuKey { key: e.key, shift, repeat: false }], send: Vec::new() };
+                }
+                // A key the menu does not use closes it and does its own job.
+                self.menu = None;
+                heard.push(Heard::MenuClose);
+            }
+        }
+        self.matched(e, heard)
+    }
+
+    fn matched(&mut self, e: KeyEvent, mut heard: Vec<Heard>) -> Handled {
+        let v = self.matcher.feed(e);
+        heard.extend(v.fired.map(Heard::Hotkey));
+        Handled { swallow: v.swallow, heard, send: v.send }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +413,27 @@ mod tests {
         assert_eq!(m.feed(down(Key(b'X' as u16))), Verdict::default());
         m.feed(up(Key(b'X' as u16)));
         assert_eq!(m.feed(up(Key::CAPSLOCK)), Verdict::swallow());
+    }
+
+    #[test]
+    fn an_open_menu_takes_its_keys_and_another_key_closes_it() {
+        let mut k = Keyboard::new(vec![Trigger::parse("CapsLock & Space").unwrap()]);
+        let (a, x) = (Key(b'A' as u16), Key(b'X' as u16));
+        assert_eq!(k.key(down(a)), Handled::default(), "without a menu the key passes");
+        k.key(up(a));
+        k.key(down(Key::CAPSLOCK));
+        assert_eq!(k.key(down(Key::SPACE)).heard, [Heard::Hotkey(0)]);
+        k.menu_opened([a, Key::SPACE]);
+        // The hotkey's own keys, still held, do nothing to the menu.
+        assert_eq!(k.key(down(Key::SPACE)), Handled { swallow: true, ..Handled::default() });
+        k.key(up(Key::SPACE));
+        k.key(up(Key::CAPSLOCK));
+        assert_eq!(k.key(down(a)), Handled { swallow: true, heard: vec![Heard::MenuKey { key: a, shift: false, repeat: false }], send: vec![] });
+        assert_eq!(k.key(down(a)).heard, [Heard::MenuKey { key: a, shift: false, repeat: true }]);
+        assert!(k.key(up(a)).swallow, "its going up is the menu's as well");
+        assert_eq!(k.key(down(x)), Handled { swallow: false, heard: vec![Heard::MenuClose], send: vec![] });
+        assert!(!k.menu_is_open());
+        assert_eq!(k.key(down(a)), Handled::default());
     }
 
     #[test]

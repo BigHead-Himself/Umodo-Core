@@ -1,23 +1,32 @@
-//! The Gate 2 daemon, to try by hand. Press CapsLock & Space (or
+//! The daemon of Gates 2 and 3, to try by hand. Press CapsLock & Space (or
 //! Ctrl+Alt+Space) anywhere: a menu opens at the pointer without taking the
 //! focus from the window you are in. Its items run doos with an input and an
 //! output, type a doo's output into that window, and show what the daemon
 //! read about it.
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn main() {
-    eprintln!("The daemon is built for Windows so far; Linux is Gate 3.");
+    eprintln!("The daemon is built for Windows and Linux so far.");
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn main() {
+    // The keyboard helper is the same program, run by the system's administrator.
+    #[cfg(target_os = "linux")]
+    if let Some(socket) = std::env::args().skip_while(|a| a != "--keys").nth(1) {
+        if let Err(e) = umodo_daemon::linux::keys::run(&socket) {
+            eprintln!("keyboard helper: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Err(e) = app::main() {
         eprintln!("{e}");
         std::process::exit(1);
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod app {
     use serde_json::{Map, Value};
     use std::path::PathBuf;
@@ -26,7 +35,7 @@ mod app {
     use umodo_daemon::doo::Doo;
     use umodo_daemon::draw::{self, Item, MenuView, Style};
     use umodo_daemon::hotkey::{Key, Trigger};
-    use umodo_daemon::win::{self, Event, HookMsg, Hooks, Popup, PopupEvent, WindowInfo};
+    use umodo_daemon::os::{self, Event, HookMsg, Hooks, Popup, PopupEvent, WindowInfo};
 
     const ITEMS: [(char, &str); 4] = [('a', "Window title in capitals"), ('s', "Type today's date here"), ('d', "About this window"), ('q', "Quit the daemon")];
 
@@ -64,7 +73,7 @@ Esc or a click elsewhere closes it.";
     }
 
     pub fn main() -> Result<(), String> {
-        win::dpi_aware();
+        os::dpi_aware();
         let mut keys: Vec<String> = Vec::new();
         let mut args = std::env::args().skip(1);
         while let Some(a) = args.next() {
@@ -92,12 +101,12 @@ Esc or a click elsewhere closes it.";
         let doos = vec![load("upper.py"), load("today.py"), None, None];
         let hooks = Hooks::install(triggers, false)?;
         let (tx, rx) = mpsc::channel();
-        let mut app = App { style: Style::builtin(), popup: Popup::new()?, view: MenuView::default(), at: (0, 0), open: false, target: None, doos, tx, rx, thread: win::thread_id() };
-        println!("Umodo daemon (Gate 2). Press {} anywhere for the menu.", keys.join(" or "));
+        let mut app = App { style: Style::builtin(), popup: Popup::new()?, view: MenuView::default(), at: (0, 0), open: false, target: None, doos, tx, rx, thread: os::thread_id() };
+        println!("Umodo daemon. Press {} anywhere for the menu.", keys.join(" or "));
         println!("Esc closes the menu. Q in the menu, or Ctrl+C here, ends the daemon.");
         // Scripts that try the daemon post its messages to this thread (tools/daemon-try.ps1).
         println!("thread {}", app.thread);
-        win::run(|e| app.handle(e));
+        os::run(|e| app.handle(e));
         drop(hooks);
         Ok(())
     }
@@ -120,7 +129,7 @@ Esc or a click elsewhere closes it.";
                 Event::Hook(HookMsg::MenuKey { key, shift, repeat }) => return self.key(key, shift, repeat),
                 Event::Hook(HookMsg::MenuClose) => self.close(),
                 Event::Hook(HookMsg::SendKeys) => {
-                    win::send_keys(&win::take_sends(), true);
+                    os::send_keys(&os::take_sends(), true);
                 }
                 Event::Hook(HookMsg::Wake) => self.finished(),
                 Event::Popup(PopupEvent::Hover(h)) => {
@@ -133,8 +142,8 @@ Esc or a click elsewhere closes it.";
         }
 
         fn open_menu(&mut self) {
-            let target = win::active_window();
-            let pointer = win::cursor();
+            let target = os::active_window();
+            let pointer = os::cursor();
             let (title, subtitle) = match &target {
                 Some(w) => {
                     let title = if w.title.is_empty() { "(a window without a title)".to_string() } else { w.title.clone() };
@@ -143,14 +152,14 @@ Esc or a click elsewhere closes it.";
                 None => ("No window is active".to_string(), String::new()),
             };
             let items = ITEMS.iter().map(|(k, l)| Item { key: *k, label: l.to_string(), enabled: true }).collect();
-            self.view = MenuView { title, subtitle, items, mark: Some(0), hover: None, note: None, scale: win::scale_at(pointer) };
+            self.view = MenuView { title, subtitle, items, mark: Some(0), hover: None, note: None, scale: os::scale_at(pointer) };
             self.target = target;
             let pic = draw::menu(&self.view, &self.style);
-            self.at = win::place(&pic, pointer);
+            self.at = os::place(&pic, pointer);
             self.open = true;
             self.popup.show(&pic, self.at);
-            win::menu_opened(menu_keys(), self.popup.rect());
-            if let Some(t) = win::fired_at() {
+            os::menu_opened(menu_keys(), self.popup.rect());
+            if let Some(t) = os::fired_at() {
                 println!("menu on screen {:.1} ms after the key", t.elapsed().as_secs_f64() * 1000.0);
             }
         }
@@ -160,7 +169,7 @@ Esc or a click elsewhere closes it.";
                 let pic = draw::menu(&self.view, &self.style);
                 self.popup.show(&pic, self.at);
                 // A note can make the menu larger: the hook learns where it is now.
-                win::menu_opened(menu_keys(), self.popup.rect());
+                os::menu_opened(menu_keys(), self.popup.rect());
             }
         }
 
@@ -168,7 +177,7 @@ Esc or a click elsewhere closes it.";
             if self.open {
                 self.open = false;
                 self.popup.hide();
-                win::menu_closed();
+                os::menu_closed();
             }
         }
 
@@ -210,7 +219,7 @@ Esc or a click elsewhere closes it.";
                 }
                 2 => {
                     let note = match &self.target {
-                        Some(w) => format!("{} · class {} · {} × {} px", w.path.as_deref().unwrap_or("?"), w.class, w.rect[2] - w.rect[0], w.rect[3] - w.rect[1]),
+                        Some(w) => format!("{} · class {} · {} × {}", w.path.as_deref().unwrap_or("?"), w.class, w.rect[2] - w.rect[0], w.rect[3] - w.rect[1]),
                         None => "No window is active".into(),
                     };
                     println!("{note}");
@@ -240,7 +249,7 @@ Esc or a click elsewhere closes it.";
                 let t = Instant::now();
                 let result = doo.run(&inputs, Duration::from_secs(10)).map_err(|e| e.to_string()).map(|out| out.get("text").and_then(Value::as_str).unwrap_or("").to_string());
                 let _ = tx.send(Done { item, result, took: t.elapsed() });
-                win::wake(thread);
+                os::wake(thread);
             });
         }
 
@@ -253,7 +262,7 @@ Esc or a click elsewhere closes it.";
                         self.draw();
                     }
                     (1, Ok(text)) => {
-                        win::send_text(&text);
+                        os::send_text(&text);
                     }
                     (_, Err(e)) => {
                         if self.open {

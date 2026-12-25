@@ -1,0 +1,7 @@
+{
+    "uuid": "umodo@umodo.app",
+    "name": "Umodo",
+    "description": "Shows Umodo's menus above the windows, and tells Umodo where the pointer is and which window is active: GNOME gives programs neither.",
+    "shell-version": ["48", "49", "50", "51"],
+    "version": 1
+}

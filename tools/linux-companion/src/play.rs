@@ -12,6 +12,8 @@
 //!
 //! `--wait-file <path>`: make the devices, then wait for that file before
 //! playing, so that a helper started in between finds the devices.
+//! `--stdin`: play each line that comes, and answer "played" to each, so that
+//! one pretend user serves a whole test.
 
 use crate::Args;
 use crate::input::{char_table, keymap};
@@ -101,7 +103,21 @@ pub fn run(args: &Args) -> Result<(), String> {
         None => pause(args.num("delay-ms", 700u64)),
     }
     let verbose = args.flag("verbose");
-    for step in args.words.iter().flat_map(|w| w.split_whitespace()) {
+    let words = args.words.join(" ");
+    play(&mut user, &words, &table, tap, verbose)?;
+    if args.flag("stdin") {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            play(&mut user, &line, &table, tap, verbose)?;
+            println!("played");
+        }
+    }
+    // Let the last events arrive before the devices go away.
+    pause(200);
+    Ok(())
+}
+
+fn play(user: &mut User, steps: &str, table: &std::collections::HashMap<char, (u16, u32)>, tap: u64, verbose: bool) -> Result<(), String> {
+    for step in steps.split_whitespace() {
         if verbose {
             println!("{} play {step}", crate::epoch_ms());
         }
@@ -174,7 +190,5 @@ pub fn run(args: &Args) -> Result<(), String> {
             pause(tap);
         }
     }
-    // Let the last events arrive before the devices go away.
-    pause(200);
     Ok(())
 }

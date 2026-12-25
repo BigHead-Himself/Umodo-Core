@@ -155,9 +155,10 @@ impl Doo {
     fn command(&self) -> Command {
         let p = self.path.as_os_str();
         let ext = self.path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut c = match ext.as_str() {
             "py" | "pyw" => {
-                let mut c = Command::new("python");
+                let mut c = Command::new(if cfg!(windows) { "python" } else { "python3" });
                 c.arg(p).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
                 c
             }

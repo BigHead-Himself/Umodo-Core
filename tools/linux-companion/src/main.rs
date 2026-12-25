@@ -81,7 +81,8 @@ Keyboard helper (run with sudo, or with access to /dev/input and /dev/uinput):
                                        Tab or CapsLock held + wheel = zoom out / in; both keys keep their own job
 
 Unattended tests (sudo for play):
-  ulp play <steps> [--wait-file f]     a pretend user: virtual keyboard, mouse, absolute pointer (see play.rs)
+  ulp play <steps> [--wait-file f] [--stdin]
+                                       a pretend user: virtual keyboard, mouse, absolute pointer (see play.rs)
   ulp window [--title t] [--seconds 20] [--motion] [--fullscreen] [--app-id id]
                                        a window that writes down focus, keys, wheel, clicks, pointer
 
