@@ -90,7 +90,7 @@ fn tree(s: &Surface, at: At, node: &Node, say: Say) -> Value {
 }
 
 pub fn app_name(id: Id) -> &'static str {
-    ["Explorer", "Stax", "Idex", "Curator"][id as usize % 4]
+    ["Idex", "Explorer", "Stax", "Curator"][id as usize % 4]
 }
 
 /// A box as lines. Single slots on top of each other need no line for the tree; anything else gets one, `panes`, and
