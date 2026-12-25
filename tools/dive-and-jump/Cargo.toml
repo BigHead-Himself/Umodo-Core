@@ -1,0 +1,21 @@
+[package]
+name = "dive-and-jump"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Research test (2026-12-25): an app area or an inner area shrinks into a box of a page or a canvas while the mouse is dragged, and grows back. Three ways for the edge panels and tab bars around it: covered, pushed away, squeezed. A window to try it, or a film and numbers without one."
+
+[dependencies]
+egui = { version = "0.37", features = ["default_fonts"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "wayland", "x11"] }
+egui-wgpu = "0.37"
+wgpu = "30"
+pollster = "1"
+png = "0.18"
+
+# Standalone: not a member of the Umodo workspace.
+[workspace]
+
+[profile.release]
+debug = false
+strip = true
