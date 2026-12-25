@@ -195,7 +195,9 @@ pub fn char_table(km: &xkb::Keymap) -> HashMap<char, (u16, u32)> {
     let mut table: HashMap<char, (u16, u32)> = HashMap::new();
     km.key_for_each(|km, kc| {
         let raw = kc.raw();
-        if raw < 8 {
+        // Newer layout files also give characters to keys no keyboard has (KEY_EURO is
+        // 435). Programs only get key codes up to 255, so those would arrive as nothing.
+        if !(8..=255).contains(&raw) {
             return;
         }
         for level in 0..km.num_levels_for_key(kc, 0).min(4) {

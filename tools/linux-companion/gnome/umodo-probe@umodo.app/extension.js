@@ -32,6 +32,12 @@ const IFACE = `<node>
       <arg type="s" direction="in" name="text"/>
       <arg type="s" direction="out" name="note"/>
     </method>
+    <method name="Capture">
+      <arg type="s" direction="in" name="path"/>
+      <arg type="s" direction="out" name="area"/>
+    </method>
+    <method name="Paste"><arg type="s" direction="in" name="text"/></method>
+    <signal name="ClipboardChanged"><arg type="s" name="text"/></signal>
     <signal name="FocusChanged"><arg type="s" name="json"/></signal>
     <signal name="PictureKey"><arg type="s" name="key"/></signal>
     <signal name="PictureClick"><arg type="s" name="where"/></signal>
@@ -92,6 +98,23 @@ class Service {
     TypeText(text) {
         return this._ext.typeText(text);
     }
+
+    // The whole screen as a PNG file, without a dialog or a flash.
+    async CaptureAsync([path], invocation) {
+        try {
+            const stream = Gio.File.new_for_path(path).replace(null, false, Gio.FileCreateFlags.NONE, null);
+            const [area] = await new Shell.Screenshot().screenshot(false, stream);
+            stream.close(null);
+            invocation.return_value(new GLib.Variant('(s)', [`${area.width}x${area.height}`]));
+        } catch (e) {
+            invocation.return_dbus_error('app.umodo.Error', `${e}`);
+        }
+    }
+
+    // Text that the layout can't type: through the clipboard, which gets its old text back.
+    Paste(text) {
+        this._ext.paste(text);
+    }
 }
 
 export default class UmodoProbe extends Extension {
@@ -101,6 +124,12 @@ export default class UmodoProbe extends Extension {
         this._ownerId = Gio.bus_own_name_on_connection(Gio.DBus.session, 'app.umodo.Probe', Gio.BusNameOwnerFlags.NONE, null, null);
         this._focusId = global.display.connect('notify::focus-window', () => {
             this._emit('FocusChanged', JSON.stringify(info(global.display.focus_window)));
+        });
+        // GNOME gives no program the clipboard unless it has the focus; the shell itself always sees it.
+        this._selection = global.display.get_selection();
+        this._ownerChangedId = this._selection.connect('owner-changed', (_s, type) => {
+            if (type === Meta.SelectionType.SELECTION_CLIPBOARD)
+                St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_c, text) => this._emit('ClipboardChanged', text ?? ''));
         });
         this._picture = null;
         this._grab = null;
@@ -121,7 +150,30 @@ export default class UmodoProbe extends Extension {
             this._dbus.unexport();
             this._dbus = null;
         }
+        if (this._ownerChangedId) {
+            this._selection.disconnect(this._ownerChangedId);
+            this._ownerChangedId = 0;
+        }
         this._keyboard = null;
+    }
+
+    _keys() {
+        this._keyboard ??= Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
+        return this._keyboard;
+    }
+
+    paste(text) {
+        const clipboard = St.Clipboard.get_default();
+        clipboard.get_text(St.ClipboardType.CLIPBOARD, (_c, old) => {
+            clipboard.set_text(St.ClipboardType.CLIPBOARD, text);
+            const k = this._keys();
+            for (const [key, state] of [[Clutter.KEY_Control_L, 1], [Clutter.KEY_v, 1], [Clutter.KEY_v, 0], [Clutter.KEY_Control_L, 0]])
+                k.notify_keyval(GLib.get_monotonic_time(), key, state ? Clutter.KeyState.PRESSED : Clutter.KeyState.RELEASED);
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
+                clipboard.set_text(St.ClipboardType.CLIPBOARD, old ?? '');
+                return GLib.SOURCE_REMOVE;
+            });
+        });
     }
 
     _emit(name, text) {
@@ -180,10 +232,7 @@ export default class UmodoProbe extends Extension {
     // not keys of the user's layout. Whether characters missing from the
     // layout come through is what this probe is for.
     typeText(text) {
-        if (!this._keyboard) {
-            const seat = Clutter.get_default_backend().get_default_seat();
-            this._keyboard = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
-        }
+        this._keys();
         for (const ch of text) {
             const keyval = ch === '\n' ? Clutter.KEY_Return : Clutter.unicode_to_keysym(ch.codePointAt(0));
             this._keyboard.notify_keyval(GLib.get_monotonic_time(), keyval, Clutter.KeyState.PRESSED);

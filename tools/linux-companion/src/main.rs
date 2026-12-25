@@ -14,6 +14,8 @@ mod overlay;
 #[cfg(target_os = "linux")]
 mod play;
 #[cfg(target_os = "linux")]
+mod shot;
+#[cfg(target_os = "linux")]
 mod window;
 
 /// Milliseconds since 1970, so that the output of several probes can be compared.
@@ -81,6 +83,11 @@ Unattended tests (sudo for play):
   ulp window [--title t] [--seconds 20] [--motion] [--fullscreen]
                                        a window that writes down focus, keys, wheel, clicks, pointer
 
+Pictures of the screen (run as the logged-in user):
+  ulp shot [--way kwin|portal] [--out f.png] [--repeat 1] [--app id]
+                                       kwin needs a .desktop file that names org.kde.KWin.ScreenShot2
+  ulp cast [--app id] [--token-file f] a stream of the screen through the portal, remembered with a token
+
 KDE Plasma (run as the logged-in user):
   ulp kwin [--center] [--watch 20] [--repeat 1]
                                        KWin script made on the fly: cursor, active window, windows
@@ -92,7 +99,10 @@ GNOME (run as the logged-in user, needs gnome/umodo-probe@umodo.app enabled):
   ulp gnome-menu [--seconds 15]        picture at the pointer drawn by the shell, keys while it is shown
   ulp gnome-type <text> [--delay-ms 3000]
                                        type through the shell's virtual keyboard (any character)
-  ulp gnome-watch [--seconds 30]       focused-window changes as they happen
+  ulp gnome-watch [--seconds 30]       focused-window and clipboard changes as they happen
+  ulp gnome-shot [--out f.png] [--repeat 1]
+                                       the whole screen, taken by the shell without a dialog
+  ulp gnome-paste <text>               any text into the focused window through the clipboard
 
 Wayland layer shell (KDE, Hyprland, Sway, niri, COSMIC; not GNOME):
   ulp overlay [--x 100 --y 100] [--w 320 --h 200] [--keyboard none|ondemand|exclusive]
@@ -126,9 +136,13 @@ fn run(cmd: &str, args: &Args) -> Result<(), String> {
         "gnome-menu" => gnome::menu(args),
         "gnome-type" => gnome::type_text(args),
         "gnome-watch" => gnome::watch(args),
+        "gnome-shot" => gnome::shot(args),
+        "gnome-paste" => gnome::paste(args),
         "overlay" => overlay::run(args),
         "nav" => input::nav(args),
         "play" => play::run(args),
+        "shot" => shot::shot(args),
+        "cast" => shot::cast(args),
         "window" => window::run(args),
         _ => {
             print!("{HELP}");

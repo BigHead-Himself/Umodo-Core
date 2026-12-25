@@ -22,7 +22,7 @@ fi
 if run T8; then say "T8 typing through uinput, layout ${LAYOUT:-us}"
   window $T/w.txt 4
   sudo $ULP type "${TEXT:-Hello, AltGr: @ € ñ, not on the layout: ✓}" --layout ${LAYOUT:-us} --delay-ms 100
-  sleep 3; typed $T/w.txt
+  sleep 4.2; typed $T/w.txt
 fi
 if run T9; then say "T9 lock screen"
   s=$(loginctl list-sessions --no-legend | awk '/seat0/{print $1; exit}')

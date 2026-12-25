@@ -12,7 +12,7 @@ if run T19; then say "T19 answers"; window $T/w1.txt 4 --title one; "$ULP" gnome
 if run T20; then say "T20 moving windows"; window $T/w1.txt 4 --title one; "$ULP" gnome --center | cut -c1-260; "$ULP" gnome | cut -c1-260; sleep 3; fi
 if run T21; then say "T21 menu drawn by the shell"
   window $T/w1.txt 9 --title one
-  ("$ULP" gnome-menu --seconds 5 > $T/m.txt 2>&1 &); sleep 1.2
+  ("$ULP" gnome-menu --seconds 5 > $T/m.txt 2>&1 &); sleep 2.8
   play "t:xy s300 KEY_ESC s400 t:zz"; sleep 5; cut -c1-200 $T/m.txt; typed $T/w1.txt; grep -E 'focus' $T/w1.txt | cut -c1-80
 fi
 if run T22; then say "T22 typing any character"

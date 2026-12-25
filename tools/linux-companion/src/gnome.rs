@@ -129,11 +129,32 @@ pub fn type_text(args: &Args) -> Result<(), String> {
 
 pub fn watch(args: &Args) -> Result<(), String> {
     let seconds = args.num("seconds", 30u64);
-    let rx = signals(&["FocusChanged"])?;
-    eprintln!("Watching focus changes for {seconds} s: switch between windows.");
+    let rx = signals(&["FocusChanged", "ClipboardChanged"])?;
+    eprintln!("Watching focus and clipboard for {seconds} s: switch between windows, copy text.");
     let t0 = Instant::now();
-    while let Ok((at, _, text)) = rx.recv_timeout(Duration::from_secs(seconds).saturating_sub(t0.elapsed())) {
-        println!("{:>9.1} s  {text}", (at - t0).as_secs_f64());
+    while let Ok((at, name, text)) = rx.recv_timeout(Duration::from_secs(seconds).saturating_sub(t0.elapsed())) {
+        println!("{:>9.1} s  {name} {text}", (at - t0).as_secs_f64());
     }
     Ok(())
+}
+
+/// The whole screen as a file, taken by the shell itself: no dialog.
+pub fn shot(args: &Args) -> Result<(), String> {
+    let conn = session()?;
+    let p = proxy(&conn)?;
+    let out = args.get("out").unwrap_or("/tmp/ulp-shot.png");
+    let mut times = Vec::new();
+    let mut area = String::new();
+    for _ in 0..args.num("repeat", 1usize) {
+        let t = Instant::now();
+        area = p.call("Capture", &out).map_err(|e| e.to_string())?;
+        times.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+    println!("GNOME wrote {area} to {out}: {}", stats(&mut times));
+    Ok(())
+}
+
+pub fn paste(args: &Args) -> Result<(), String> {
+    let conn = session()?;
+    proxy(&conn)?.call::<_, _, ()>("Paste", &args.words.join(" ").as_str()).map_err(|e| e.to_string())
 }
