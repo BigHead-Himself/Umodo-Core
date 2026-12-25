@@ -507,10 +507,12 @@ name = "linux-companion"
 version = "0.1.0"
 dependencies = [
  "evdev",
+ "libc",
  "png",
  "serde",
  "smithay-client-toolkit",
  "wayland-client",
+ "wayland-protocols",
  "xkbcommon 0.9.0",
  "zbus",
 ]

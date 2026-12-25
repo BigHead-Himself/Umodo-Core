@@ -7,10 +7,12 @@
 //! the compositor only ever sees the virtual keyboard. Needs root, or read
 //! access to /dev/input/event* and write access to /dev/uinput.
 
+use crate::hold::{Button, Holding, In, Out};
 use crate::{Args, stats};
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, Device, EventSummary, EventType, InputEvent, KeyCode, RelativeAxisCode};
 use std::collections::HashMap;
+use std::os::fd::AsRawFd;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 use xkbcommon::xkb;
@@ -399,7 +401,7 @@ fn virtual_mouse() -> Result<VirtualDevice, String> {
         .map_err(|e| format!("can't create the virtual mouse: {e}"))
 }
 
-/// Tab and the wheel, CapsLock and the wheel (Planning: Zooming Out and In).
+/// Tab and the wheel, CapsLock and the wheel, the earlier hotkeys for what `dive` does now.
 /// Both keys are held back until it is clear what they are for:
 /// - the wheel turns: they are a prefix, and never reach the desktop;
 /// - another key goes down first (fast typing): they are typed before it;
@@ -554,5 +556,249 @@ pub fn nav(args: &Args) -> Result<(), String> {
     println!("keys passed on, delay added: {}", stats(&mut keys));
     println!("mouse passed on, delay added: {}", stats(&mut moves));
     println!("zooms: {}", stats(&mut fired));
+    Ok(())
+}
+
+/// Grabs a device or lets it go, while another thread goes on reading it: its events then come to us alone.
+fn set_grab(fd: i32, on: bool) -> bool {
+    const EVIOCGRAB: libc::c_ulong = 0x4004_4590;
+    unsafe { libc::ioctl(fd, EVIOCGRAB as _, on as libc::c_int) == 0 }
+}
+
+/// A virtual device that looks like this one to the desktop.
+fn copy_of(d: &Device) -> Result<VirtualDevice, String> {
+    let err = |e: std::io::Error| format!("can't copy {}: {e}", d.name().unwrap_or("?"));
+    let mut b = VirtualDevice::builder().map_err(err)?.name(d.name().unwrap_or("mouse")).input_id(d.input_id());
+    if let Some(k) = d.supported_keys() {
+        b = b.with_keys(k).map_err(err)?;
+    }
+    if let Some(a) = d.supported_relative_axes() {
+        b = b.with_relative_axes(a).map_err(err)?;
+    }
+    b.with_properties(d.properties()).map_err(err)?.build().map_err(err)
+}
+
+/// Time that is never set to another value, unlike the clock: the kernel then stamps the device's events with it.
+fn steady_time(fd: i32) {
+    const EVIOCSCLOCKID: libc::c_ulong = 0x4004_45a0;
+    unsafe { libc::ioctl(fd, EVIOCSCLOCKID as _, &libc::CLOCK_MONOTONIC as *const _) };
+}
+
+fn steady_now() -> Duration {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+}
+
+/// The key left of 1, or Esc, held and the mouse dragged; Esc held and the wheel turned (Planning: Diving, Jumping
+/// and Sliding). `hold.rs` decides what is a gesture; this only carries it out.
+///
+/// Keyboards are grabbed all the time. Mice are grabbed only while one of the two keys is held; with `--always` they
+/// are grabbed for good, and each goes on through a copy of itself with the same name and abilities, so that the
+/// desktop keeps the settings that it has for it.
+pub fn dive(args: &Args) -> Result<(), String> {
+    let seconds = args.num("seconds", 60u64);
+    let always = args.flag("always");
+    let mask = !args.flag("no-mask");
+    let verbose = args.flag("verbose");
+    // For tests: how long the helper sleeps before it grabs the mice, as if the computer were busy.
+    let late = Duration::from_millis(args.num("late-ms", 0u64));
+    // For tests: it also ends when its input is closed.
+    let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if args.flag("stdin") {
+        let closed = closed.clone();
+        std::thread::spawn(move || {
+            while std::io::stdin().read_line(&mut String::new()).is_ok_and(|n| n > 0) {}
+            closed.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+    }
+    let mut kbd = virtual_keyboard()?;
+    let mut copies: Vec<VirtualDevice> = vec![];
+    let (tx, rx) = mpsc::channel::<(bool, usize, Vec<InputEvent>)>();
+    let (mut keyboards, mut mice) = (0, vec![]);
+    for (path, mut d) in evdev::enumerate() {
+        if d.name().is_some_and(|n| n.starts_with("umodo-probe virtual")) {
+            continue;
+        }
+        let is_kbd = is_keyboard(&d);
+        let is_mouse = is_pointer(&d) && d.supported_relative_axes().is_some_and(|a| a.contains(RelativeAxisCode::REL_X));
+        if !is_kbd && !is_mouse {
+            continue;
+        }
+        let mouse = mice.len();
+        if is_kbd {
+            keyboards += 1;
+        } else {
+            mice.push(d.as_raw_fd());
+            if always {
+                copies.push(copy_of(&d)?);
+            }
+        }
+        if (is_kbd || always) && !set_grab(d.as_raw_fd(), true) {
+            return Err(format!("can't grab {}", path.display()));
+        }
+        steady_time(d.as_raw_fd());
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut frame = Vec::new();
+            while let Ok(events) = d.fetch_events() {
+                for ev in events {
+                    if ev.event_type() == EventType::SYNCHRONIZATION {
+                        if !frame.is_empty() && tx.send((is_kbd, mouse, std::mem::take(&mut frame))).is_err() {
+                            return;
+                        }
+                    } else {
+                        frame.push(ev);
+                    }
+                }
+            }
+        });
+    }
+    if !always {
+        copies.push(virtual_mouse()?);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    println!("{} dive ready: {keyboards} keyboards, {} mice{}", crate::epoch_ms(), mice.len(), if always { " (grabbed)" } else { "" });
+
+    let button = |k: KeyCode| match k {
+        KeyCode::BTN_LEFT => Button::Left,
+        KeyCode::BTN_RIGHT => Button::Right,
+        k => Button::Other(k.code()),
+    };
+    let mut hold = Holding::default();
+    // The times between which the mice were grabbed: an event from outside of them reached the desktop by itself.
+    let mut grabs: Vec<(Duration, Option<Duration>)> = if always { vec![(Duration::ZERO, None)] } else { vec![] };
+    // Buttons that are down, and those of them whose press the desktop got from the mouse itself.
+    let (mut down, mut seen_down): (Vec<Button>, Vec<Button>) = (vec![], vec![]);
+    let (mut keys, mut moves, mut found, mut to_grab) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut by, mut steps, mut last) = (0, 0, 0);
+    let (mut on, mut off) = (Vec::new(), Vec::new());
+    let end = Instant::now() + Duration::from_secs(seconds);
+    while Instant::now() < end && !closed.load(std::sync::atomic::Ordering::Relaxed) {
+        let Ok((is_kbd, from, frame)) = rx.recv_timeout(Duration::from_millis(200)) else { continue };
+        // What was held back while a key goes on goes to the mouse that moved last.
+        if !is_kbd {
+            last = if always { from } else { 0 };
+        }
+        let mouse = &mut copies[last];
+        let at = frame[0].timestamp().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+        let age = || steady_now().saturating_sub(at).as_secs_f64() * 1e3;
+        let now = at.as_secs_f64();
+        let seen = !is_kbd && !grabs.iter().any(|(on, off)| at >= *on && off.is_none_or(|off| at < off));
+        let mut inputs = vec![];
+        let (mut dx, mut dy, mut wheel) = (0, 0, vec![]);
+        for ev in &frame {
+            match ev.destructure() {
+                EventSummary::Key(_, k, v) if is_kbd => inputs.push(In::Key(k.code(), v)),
+                EventSummary::Key(_, k, v) => {
+                    down.retain(|b| *b != button(k));
+                    seen_down.retain(|b| *b != button(k));
+                    if v == 1 {
+                        down.push(button(k));
+                        if seen {
+                            seen_down.push(button(k));
+                        }
+                    }
+                    inputs.push(In::Button(button(k), v == 1));
+                }
+                EventSummary::RelativeAxis(_, RelativeAxisCode::REL_X, v) => dx += v,
+                EventSummary::RelativeAxis(_, RelativeAxisCode::REL_Y, v) => dy += v,
+                EventSummary::RelativeAxis(..) => wheel.push(*ev),
+                _ => {}
+            }
+        }
+        if (dx, dy) != (0, 0) {
+            inputs.push(In::Move(dx, dy));
+        }
+        if let Some(w) = wheel.iter().find(|e| e.code() == RelativeAxisCode::REL_WHEEL.0) {
+            inputs.push(In::Wheel(w.value()));
+        } else if !seen && !wheel.is_empty() {
+            let _ = mouse.emit(&wheel);
+        }
+        for input in inputs {
+            if verbose {
+                println!("{} {:.4} {input:?}{}", crate::epoch_ms(), now, if seen { " (seen)" } else { "" });
+            }
+            if let In::Button(b, true) = input
+                && seen
+                && hold.holds_mouse()
+            {
+                println!("{} a button came before the mouse was grabbed: no gesture", crate::epoch_ms());
+                hold.leaked(b);
+                continue;
+            }
+            for out in hold.step(input, now) {
+                match out {
+                    Out::Pass(p) if p == input && seen => {}
+                    Out::Pass(In::Key(k, v)) => {
+                        key(&mut kbd, KeyCode::new(k), v);
+                        keys.push(age());
+                    }
+                    Out::Pass(In::Button(b, v)) => {
+                        let k = match b {
+                            Button::Left => KeyCode::BTN_LEFT,
+                            Button::Right => KeyCode::BTN_RIGHT,
+                            Button::Other(k) => KeyCode::new(k),
+                        };
+                        let _ = mouse.emit(&[InputEvent::new(EventType::KEY.0, k.code(), v as i32)]);
+                    }
+                    Out::Pass(In::Move(x, y)) => {
+                        let _ = mouse.emit(&[InputEvent::new(EventType::RELATIVE.0, RelativeAxisCode::REL_X.0, x), InputEvent::new(EventType::RELATIVE.0, RelativeAxisCode::REL_Y.0, y)]);
+                        moves.push(age());
+                    }
+                    Out::Pass(In::Wheel(_)) => {
+                        let _ = mouse.emit(&wheel);
+                    }
+                    Out::Drag { key, button, new } => {
+                        found.push(age());
+                        (by, steps) = (0, 0);
+                        println!("{} drag {} {button:?}{}", crate::epoch_ms(), if key == crate::hold::ESC { "app" } else { "area" }, if new { " new" } else { "" });
+                    }
+                    Out::By(n) => (by, steps) = (n, steps + 1),
+                    Out::End => println!("{} let go at {by} after {steps} movements", crate::epoch_ms()),
+                    Out::Slide(n) => {
+                        found.push(age());
+                        println!("{} slide {}", crate::epoch_ms(), if n > 0 { "in" } else { "out" });
+                    }
+                    Out::Mask if mask => {
+                        key(&mut kbd, KeyCode::KEY_UNKNOWN, 1);
+                        key(&mut kbd, KeyCode::KEY_UNKNOWN, 0);
+                    }
+                    Out::Mask => {}
+                }
+            }
+        }
+        // Once grabbed, a mouse stays so until its buttons are up: what went down for us must not come up for others,
+        // nor the other way round.
+        let grabbed = grabs.last().is_some_and(|g| g.1.is_none());
+        let want = always || (seen_down.is_empty() && (hold.holds_mouse() || (grabbed && !down.is_empty())));
+        if want != grabbed {
+            if want && !late.is_zero() {
+                std::thread::sleep(late);
+            }
+            let before = steady_now();
+            for fd in &mice {
+                set_grab(*fd, want);
+            }
+            if want { &mut on } else { &mut off }.push((steady_now() - before).as_secs_f64() * 1e3);
+            if want {
+                grabs.push((steady_now(), None));
+                to_grab.push(age());
+                if grabs.len() > 8 {
+                    grabs.remove(0);
+                }
+            } else if let Some(g) = grabs.last_mut() {
+                g.1 = Some(before);
+            }
+        }
+    }
+    println!("keys passed on, delay added: {}", stats(&mut keys));
+    println!("mouse passed on, delay added: {}", stats(&mut moves));
+    println!("gestures recognised after: {}", stats(&mut found));
+    if !always {
+        println!("mice grabbed after the key went down: {}", stats(&mut to_grab));
+        println!("how long the kernel takes to grab them: {}", stats(&mut on));
+        println!("how long it takes to let them go: {}", stats(&mut off));
+    }
     Ok(())
 }

@@ -202,6 +202,7 @@ impl PointerHandler for Log {
                 PointerEventKind::Leave { .. } => log(format_args!("pointer left")),
                 PointerEventKind::Motion { .. } if self.motion => log(format_args!("pointer at {:?}", e.position)),
                 PointerEventKind::Press { button, .. } => log(format_args!("button down {button:#x} at {:?}", e.position)),
+                PointerEventKind::Release { button, .. } => log(format_args!("button up {button:#x} at {:?}", e.position)),
                 PointerEventKind::Axis { vertical, .. } => log(format_args!("wheel {:?}", vertical)),
                 _ => {}
             }

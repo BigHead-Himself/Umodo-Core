@@ -5,6 +5,8 @@
 
 #[cfg(target_os = "linux")]
 mod gnome;
+#[cfg(any(target_os = "linux", test))]
+mod hold;
 #[cfg(target_os = "linux")]
 mod input;
 #[cfg(target_os = "linux")]
@@ -79,6 +81,9 @@ Keyboard helper (run with sudo, or with access to /dev/input and /dev/uinput):
 
   ulp nav [--seconds 60] [--grab-mouse] [--repeat-ms 500]
                                        Tab or CapsLock held + wheel = zoom out / in; both keys keep their own job
+  ulp dive [--seconds 60] [--always] [--no-mask]
+                                       the key left of 1, or Esc, held + left or right button dragged = jump / dive,
+                                       with Alt into a new stak or idek folder; Esc held + wheel = slide
 
 Unattended tests (sudo for play):
   ulp play <steps> [--wait-file f] [--stdin]
@@ -148,6 +153,7 @@ fn run(cmd: &str, args: &Args) -> Result<(), String> {
         "gnome-paste" => gnome::paste(args),
         "overlay" => overlay::run(args),
         "nav" => input::nav(args),
+        "dive" => input::dive(args),
         "play" => play::run(args),
         "shot" => shot::shot(args),
         "cast" => shot::cast(args),

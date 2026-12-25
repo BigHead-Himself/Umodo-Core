@@ -81,7 +81,8 @@ Remove: `gnome-extensions uninstall umodo-probe@umodo.app`.
 | `ulp shot`, `ulp cast`, `ulp gnome-shot` | T32: the screen through KWin, the portal (still or stream) or the extension |
 | `ulp gnome-paste <text>` | T22: any character on GNOME, through the clipboard |
 | `ulp gnome-watch` | T23, T31: also says when something is copied |
-| `sudo ulp nav` | Tab or CapsLock held and the wheel turned: zooming out into a stak or a canvas, while both keys keep their own job |
+| `sudo ulp nav` | Tab or CapsLock held and the wheel turned: zooming out into a stak or a canvas, while both keys keep their own job (replaced by `ulp dive`) |
+| `sudo ulp dive --always` | The key left of 1, or Esc, held and the mouse dragged: jump and dive; Esc and the wheel: slide. `tests/dive.py` tries it, `results/2026-12-25-dive.md` has what came out |
 | `ulp lock`, `ulp lock-watch` | Content that stays in place on the screen while its window is dragged; `--how cut` is the way that is exact |
 | `skia-floor/` | T2: a small program with Skia, built inside older distributions |
 

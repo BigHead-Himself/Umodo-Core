@@ -1,3 +1,4 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! dive-and-jump: an area shrinks into a box of a page or a canvas while the mouse is dragged, and grows back.
 //!
 //!   dive-and-jump                 a window to try it
@@ -283,6 +284,33 @@ struct Drag {
     from: Pos2,
     began: f32,
     last: Vec<(f64, f32)>,
+    /// Where the pointer was before, and how far the mouse has gone on where the pointer couldn't: at the edge of
+    /// the screen.
+    seen: Pos2,
+    beyond: Vec2,
+    /// The way of the pointer and the way of the mouse, to know how much the one is of the other.
+    ways: Vec2,
+}
+
+impl Drag {
+    fn new(at: Pos2, from: Pos2, began: f32) -> Drag {
+        Drag { from, began, last: vec![], seen: at, beyond: Vec2::ZERO, ways: Vec2::ZERO }
+    }
+
+    /// The pointer's place as if the screen had no edge.
+    fn place(&mut self, at: Pos2, mouse: Option<Vec2>) -> Pos2 {
+        let went = at - self.seen;
+        self.seen = at;
+        for axis in 0..2 {
+            let raw = mouse.unwrap_or_default()[axis];
+            if went[axis] != 0.0 {
+                self.ways += vec2(went[axis].abs(), raw.abs());
+            } else if raw.abs() >= 2.0 {
+                self.beyond[axis] += raw * if self.ways.y > 20.0 { self.ways.x / self.ways.y } else { 1.0 };
+            }
+        }
+        at + self.beyond
+    }
 }
 
 struct Window {
@@ -324,8 +352,9 @@ impl Window {
         let (_, _, area) = split(win);
         let (now, dt) = ctx.input(|i| (i.time, i.stable_dt.min(0.1)));
         // The key left of 1, whatever it types: ` on a US keyboard, ' on a Brazilian one.
-        let grave = ctx.input(|i| i.key_down(egui::Key::Backtick) || i.key_down(egui::Key::Quote));
-        let esc = ctx.input(|i| i.key_down(egui::Key::Escape));
+        // Ctrl and Shift do the same, for when another program (such as AutoHotkey) keeps these two keys to itself.
+        let grave = ctx.input(|i| i.key_down(egui::Key::Backtick) || i.key_down(egui::Key::Quote) || i.modifiers.ctrl);
+        let esc = ctx.input(|i| i.key_down(egui::Key::Escape) || i.modifiers.shift);
         ctx.input(|i| {
             for (key, how) in [(egui::Key::Num1, How::Cover), (egui::Key::Num2, How::Push), (egui::Key::Num3, How::Squeeze)] {
                 if i.key_pressed(key) {
@@ -355,18 +384,19 @@ impl Window {
                 }
                 if t >= 0.999 && (Show { pair, ..Show::new() }).ends(area).full.contains(at) {
                     self.show.pair = pair;
-                    self.drag = Some(Drag { from: at, began: 1.0, last: vec![] });
+                    self.drag = Some(Drag::new(at, at, 1.0));
                 } else if t < 0.5 && ends.hole.contains(at) {
-                    self.drag = Some(Drag { from: at, began: 0.0, last: vec![] });
+                    self.drag = Some(Drag::new(at, at, 0.0));
                 } else if self.settle.is_some() {
                     // Caught on its way.
-                    self.drag = Some(Drag { from: at - vec2((t - t.round()) * self.travel, 0.0), began: t.round(), last: vec![] });
+                    self.drag = Some(Drag::new(at, at - vec2((t - t.round()) * self.travel, 0.0), t.round()));
                 }
                 self.settle = None;
             }
         }
         if let (Some(d), Some(at)) = (&mut self.drag, at) {
-            self.show.t = (d.began + number(d.from, at) / self.travel).clamp(0.0, 1.0);
+            let place = d.place(at, ctx.input(|i| i.pointer.motion()));
+            self.show.t = (d.began + number(d.from, place) / self.travel).clamp(0.0, 1.0);
             d.last.push((now, self.show.t));
             d.last.retain(|(time, _)| now - time < 0.08);
             if !ctx.input(|i| i.pointer.any_down()) {
@@ -389,7 +419,8 @@ impl Window {
         let notes = [
             "Left or down: jump. The area becomes a box.".to_string(),
             "Right or up, from inside the box: dive. The box becomes the area.".to_string(),
-            "vkC0 is the key left of 1. The other keys: 1, 2, 3 choose what the panels do, the wheel scrolls the page, R gives the box on the canvas another shape, S makes the end slow, Up and Down change how far one drags.".to_string(),
+            "vkC0 is the key left of 1. If another program keeps it or Esc to itself (AutoHotkey does), hold Ctrl for vkC0 and Shift for Esc.".to_string(),
+            "The other keys: 1, 2, 3 choose what the panels do, the wheel scrolls the page, R gives the box on the canvas another shape, S makes the end slow, Up and Down change how far one drags.".to_string(),
             format!("Now {:.0} pixels for the whole way{}.", self.travel, if self.slow > 1.0 { ", slow" } else { "" }),
         ];
         let p = ctx.layer_painter(egui::LayerId::background());
@@ -451,6 +482,31 @@ mod tests {
                 self.frame(vec![]);
             }
         }
+    }
+
+    #[test]
+    fn a_drag_goes_on_at_the_edge_of_the_screen() {
+        let mut h = Hand::new();
+        h.w.travel = 1000.0;
+        let (_, _, area) = split(screen());
+        let a = pos2(area.min.x + 60.0, area.center().y);
+        h.frame(vec![Event::PointerMoved(a)]);
+        h.key(Key::Escape, true);
+        h.button(a, PointerButton::Primary, true);
+        // The pointer goes two pixels for each step of the mouse, as fast as it is set, until the screen ends.
+        let room = a.x;
+        for i in 1..=20 {
+            let x = room - room * i as f32 / 20.0;
+            h.frame(vec![Event::PointerMoved(pos2(x, a.y)), Event::MouseMoved(vec2(-room / 40.0, 0.0))]);
+        }
+        assert!((h.w.show.t - (1.0 - room / 1000.0)).abs() < 0.01, "{}", h.w.show.t);
+        for _ in 0..10 {
+            h.frame(vec![Event::PointerMoved(pos2(0.0, a.y)), Event::MouseMoved(vec2(-10.0, 0.0))]);
+        }
+        assert!((h.w.show.t - (1.0 - (room + 200.0) / 1000.0)).abs() < 0.01, "{} instead of {}", h.w.show.t, 1.0 - (room + 200.0) / 1000.0);
+        // Turning around counts at once.
+        h.frame(vec![Event::PointerMoved(pos2(40.0, a.y)), Event::MouseMoved(vec2(20.0, 0.0))]);
+        assert!((h.w.show.t - (1.0 - (room + 160.0) / 1000.0)).abs() < 0.01, "{}", h.w.show.t);
     }
 
     #[test]
