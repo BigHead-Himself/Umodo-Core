@@ -9,13 +9,24 @@
 
 use crate::{Args, stats};
 use evdev::uinput::VirtualDevice;
-use evdev::{AttributeSet, Device, EventSummary, EventType, InputEvent, KeyCode};
+use evdev::{AttributeSet, Device, EventSummary, EventType, InputEvent, KeyCode, RelativeAxisCode};
 use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 use xkbcommon::xkb;
 
 const OUR_NAME: &str = "umodo-probe virtual keyboard";
+
+const MODIFIERS: [KeyCode; 8] = [
+    KeyCode::KEY_LEFTCTRL,
+    KeyCode::KEY_RIGHTCTRL,
+    KeyCode::KEY_LEFTALT,
+    KeyCode::KEY_RIGHTALT,
+    KeyCode::KEY_LEFTSHIFT,
+    KeyCode::KEY_RIGHTSHIFT,
+    KeyCode::KEY_LEFTMETA,
+    KeyCode::KEY_RIGHTMETA,
+];
 
 fn is_keyboard(d: &Device) -> bool {
     d.supported_keys().is_some_and(|k| k.contains(KeyCode::KEY_A) && k.contains(KeyCode::KEY_SPACE) && k.contains(KeyCode::KEY_ENTER))
@@ -170,7 +181,7 @@ pub fn hotkey(args: &Args) -> Result<(), String> {
 
 /// A keymap compiled from layout names, as the helper would get it from the
 /// user's session (the compositor sends its keymap to every client).
-fn keymap(args: &Args) -> Result<xkb::Keymap, String> {
+pub fn keymap(args: &Args) -> Result<xkb::Keymap, String> {
     let layout = args.get("layout").unwrap_or("us").to_string();
     let variant = args.get("variant").unwrap_or("").to_string();
     let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
@@ -180,7 +191,7 @@ fn keymap(args: &Args) -> Result<xkb::Keymap, String> {
 
 /// Which key and modifiers type each character, by level: 0 none, 1 Shift,
 /// 2 AltGr, 3 Shift+AltGr (the usual meaning of levels on PC layouts).
-fn char_table(km: &xkb::Keymap) -> HashMap<char, (u16, u32)> {
+pub fn char_table(km: &xkb::Keymap) -> HashMap<char, (u16, u32)> {
     let mut table: HashMap<char, (u16, u32)> = HashMap::new();
     km.key_for_each(|km, kc| {
         let raw = kc.raw();
@@ -276,6 +287,7 @@ pub fn hotstring(args: &Args) -> Result<(), String> {
     let mut typed = String::new();
     let mut times = Vec::new();
     let mut passed = Vec::new();
+    let mut down: Vec<KeyCode> = Vec::new();
     loop {
         if esc.timed_out() {
             break;
@@ -285,6 +297,10 @@ pub fn hotstring(args: &Args) -> Result<(), String> {
         if grab {
             key(&mut out, code, value);
             passed.push(age_ms(&ev));
+            down.retain(|k| *k != code);
+            if value != 0 {
+                down.push(code);
+            }
         }
         if code == KeyCode::KEY_ESC && value == 1 && esc.esc() {
             break;
@@ -315,9 +331,12 @@ pub fn hotstring(args: &Args) -> Result<(), String> {
             for (abbr, full) in rules {
                 let start_ok = typed.strip_suffix(abbr).is_some_and(|before| before.chars().last().is_none_or(|p| !p.is_alphanumeric()));
                 if start_ok {
-                    if grab {
-                        // Let the ending key go up first, so it doesn't repeat.
-                        std::thread::sleep(Duration::from_millis(30));
+                    // Lift every key that is down on the virtual keyboard: the kernel
+                    // drops a second press of a key that is already down, so the
+                    // replacement would lose its first space (2026-12-25), and a held
+                    // Shift would mix in.
+                    for k in &down {
+                        key(&mut out, *k, 0);
                     }
                     for _ in 0..abbr.chars().count() + 1 {
                         key(&mut out, KeyCode::KEY_BACKSPACE, 1);
@@ -326,6 +345,10 @@ pub fn hotstring(args: &Args) -> Result<(), String> {
                     let mut replacement = full.to_string();
                     replacement.push(c);
                     let missing = type_with(&mut out, &table, &replacement);
+                    // The user still holds Shift, Ctrl...: put them back.
+                    for k in down.iter().filter(|k| MODIFIERS.contains(k)) {
+                        key(&mut out, *k, 1);
+                    }
                     let ms = age_ms(&ev);
                     times.push(ms);
                     println!("{abbr} -> {full:?} typed {ms:.1} ms after the ending key{}", if missing.is_empty() { String::new() } else { format!("; not on the layout: {missing:?}") });
@@ -347,5 +370,187 @@ pub fn hotstring(args: &Args) -> Result<(), String> {
     if grab {
         println!("passed-through keys, delay added by the helper: {}", stats(&mut passed));
     }
+    Ok(())
+}
+
+/// The virtual mouse that moves on in place of grabbed ones.
+fn virtual_mouse() -> Result<VirtualDevice, String> {
+    let mut buttons = AttributeSet::<KeyCode>::new();
+    for code in KeyCode::BTN_LEFT.code()..=KeyCode::BTN_TASK.code() {
+        buttons.insert(KeyCode::new(code));
+    }
+    let mut rel = AttributeSet::<RelativeAxisCode>::new();
+    for a in [
+        RelativeAxisCode::REL_X,
+        RelativeAxisCode::REL_Y,
+        RelativeAxisCode::REL_WHEEL,
+        RelativeAxisCode::REL_HWHEEL,
+        RelativeAxisCode::REL_WHEEL_HI_RES,
+        RelativeAxisCode::REL_HWHEEL_HI_RES,
+    ] {
+        rel.insert(a);
+    }
+    VirtualDevice::builder()
+        .and_then(|b| b.name("umodo-probe virtual mouse").with_keys(&buttons))
+        .and_then(|b| b.with_relative_axes(&rel))
+        .and_then(|b| b.build())
+        .map_err(|e| format!("can't create the virtual mouse: {e}"))
+}
+
+/// Tab and the wheel, CapsLock and the wheel (Planning: Zooming Out and In).
+/// Both keys are held back until it is clear what they are for:
+/// - the wheel turns: they are a prefix, and never reach the desktop;
+/// - another key goes down first (fast typing): they are typed before it;
+/// - they are let go: they are typed then;
+/// - Tab is held for `--repeat-ms` (500) without the wheel: it is pressed and repeats.
+/// Alt, Shift or the OS key with Tab pass at once (Alt+Tab).
+///
+/// With `--grab-mouse` the wheel doesn't reach the window below while a prefix
+/// is held; all mouse input then goes through a virtual mouse.
+pub fn nav(args: &Args) -> Result<(), String> {
+    let seconds = args.num("seconds", 60u64);
+    let grab_mouse = args.flag("grab-mouse");
+    let repeat_ms = args.num("repeat-ms", 500u64);
+    let mut kbd = virtual_keyboard()?;
+    let mut mouse = if grab_mouse { Some(virtual_mouse()?) } else { None };
+    let (tx, rx) = mpsc::channel::<(bool, Vec<InputEvent>)>();
+    let mut n = (0, 0);
+    for (path, mut d) in evdev::enumerate() {
+        let name = d.name().unwrap_or("?").to_string();
+        if name.starts_with("umodo-probe virtual") {
+            continue;
+        }
+        let is_kbd = is_keyboard(&d);
+        let has_wheel = d.supported_relative_axes().is_some_and(|a| a.contains(RelativeAxisCode::REL_WHEEL));
+        if !is_kbd && !has_wheel {
+            continue;
+        }
+        if is_kbd || grab_mouse {
+            d.grab().map_err(|e| format!("can't grab {}: {e}", path.display()))?;
+        }
+        if is_kbd { n.0 += 1 } else { n.1 += 1 }
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut frame = Vec::new();
+            while let Ok(events) = d.fetch_events() {
+                for ev in events {
+                    if ev.event_type() == EventType::SYNCHRONIZATION {
+                        if !frame.is_empty() && tx.send((is_kbd, std::mem::take(&mut frame))).is_err() {
+                            return;
+                        }
+                    } else {
+                        frame.push(ev);
+                    }
+                }
+            }
+        });
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    println!("{} nav ready: {} keyboards, {} mice{}", crate::epoch_ms(), n.0, n.1, if grab_mouse { " (grabbed)" } else { "" });
+    if let Some(f) = args.get("ready-file") {
+        std::fs::write(f, "").map_err(|e| e.to_string())?;
+    }
+
+    struct Held {
+        code: KeyCode,
+        since: Instant,
+        ctrl: bool,
+        used: bool,
+        typed: bool,
+    }
+    let mut held: Option<Held> = None;
+    let mut mods: Vec<KeyCode> = Vec::new();
+    let mut esc = Escape::new(seconds);
+    let (mut keys, mut moves, mut fired) = (Vec::new(), Vec::new(), Vec::new());
+    let is_ctrl = |k: &KeyCode| *k == KeyCode::KEY_LEFTCTRL || *k == KeyCode::KEY_RIGHTCTRL;
+    'main: while !esc.timed_out() {
+        let wait = match &held {
+            Some(h) if !h.used && !h.typed && h.code == KeyCode::KEY_TAB => Duration::from_millis(repeat_ms).saturating_sub(h.since.elapsed()),
+            _ => Duration::from_millis(200),
+        };
+        let Ok((is_kbd, frame)) = rx.recv_timeout(wait) else {
+            if let Some(h) = held.as_mut().filter(|h| !h.used && !h.typed && h.code == KeyCode::KEY_TAB && h.since.elapsed() >= Duration::from_millis(repeat_ms)) {
+                key(&mut kbd, h.code, 1);
+                h.typed = true;
+                println!("{} Tab held: pressed after {} ms", crate::epoch_ms(), h.since.elapsed().as_millis());
+            }
+            continue;
+        };
+        if !is_kbd {
+            let wheel = frame.iter().find(|e| e.event_type() == EventType::RELATIVE && e.code() == RelativeAxisCode::REL_WHEEL.0).map(|e| e.value());
+            let zoom = match (&mut held, wheel) {
+                (Some(h), Some(v)) if !h.typed => {
+                    h.used = true;
+                    let ms = age_ms(&frame[0]);
+                    fired.push(ms);
+                    println!(
+                        "{} zoom {} {}{} ({ms:.2} ms after the wheel reached the kernel)",
+                        crate::epoch_ms(),
+                        if v > 0 { "in" } else { "out" },
+                        if h.code == KeyCode::KEY_TAB { "stak" } else { "canvas" },
+                        if h.ctrl { ", a new one" } else { "" }
+                    );
+                    true
+                }
+                _ => false,
+            };
+            if let Some(m) = mouse.as_mut().filter(|_| !zoom) {
+                let _ = m.emit(&frame);
+                moves.push(age_ms(&frame[0]));
+            }
+            continue;
+        }
+        for ev in &frame {
+            let EventSummary::Key(_, code, value) = ev.destructure() else { continue };
+            if code == KeyCode::KEY_ESC && value == 1 && esc.esc() {
+                break 'main;
+            }
+            if MODIFIERS.contains(&code) {
+                mods.retain(|m| *m != code);
+                if value != 0 {
+                    mods.push(code);
+                }
+            }
+            if code == KeyCode::KEY_TAB || code == KeyCode::KEY_CAPSLOCK {
+                match value {
+                    1 if mods.iter().all(is_ctrl) => {
+                        // One prefix at a time: a second one types the first.
+                        if let Some(h) = held.take().filter(|h| !h.used && !h.typed) {
+                            key(&mut kbd, h.code, 1);
+                            key(&mut kbd, h.code, 0);
+                        }
+                        held = Some(Held { code, since: Instant::now(), ctrl: !mods.is_empty(), used: false, typed: false });
+                        continue;
+                    }
+                    0 if held.as_ref().is_some_and(|h| h.code == code) => {
+                        let h = held.take().unwrap();
+                        if h.typed {
+                            key(&mut kbd, code, 0);
+                        } else if !h.used {
+                            key(&mut kbd, code, 1);
+                            key(&mut kbd, code, 0);
+                            println!("{} {code:?} typed when let go, {} ms after it went down", crate::epoch_ms(), h.since.elapsed().as_millis());
+                        }
+                        continue;
+                    }
+                    2 if held.as_ref().is_some_and(|h| h.code == code && !h.typed) => continue,
+                    _ => {}
+                }
+            } else if value == 1
+                && !MODIFIERS.contains(&code)
+                && let Some(h) = held.as_mut().filter(|h| !h.used && !h.typed)
+            {
+                // Fast typing: the next key went down before this one came up.
+                key(&mut kbd, h.code, 1);
+                h.typed = true;
+                println!("{} {:?} typed because {code:?} followed", crate::epoch_ms(), h.code);
+            }
+            key(&mut kbd, code, value);
+            keys.push(age_ms(ev));
+        }
+    }
+    println!("keys passed on, delay added: {}", stats(&mut keys));
+    println!("mouse passed on, delay added: {}", stats(&mut moves));
+    println!("zooms: {}", stats(&mut fired));
     Ok(())
 }

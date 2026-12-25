@@ -11,6 +11,15 @@ mod input;
 mod kwin;
 #[cfg(target_os = "linux")]
 mod overlay;
+#[cfg(target_os = "linux")]
+mod play;
+#[cfg(target_os = "linux")]
+mod window;
+
+/// Milliseconds since 1970, so that the output of several probes can be compared.
+pub fn epoch_ms() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
 
 /// Command-line options: `--name value` pairs and `--flag`s after the subcommand.
 pub struct Args {
@@ -64,6 +73,14 @@ Keyboard helper (run with sudo, or with access to /dev/input and /dev/uinput):
   ulp type <text> [--layout us] [--variant ''] [--delay-ms 3000]
                                        type through uinput with the layout's keys
 
+  ulp nav [--seconds 60] [--grab-mouse] [--repeat-ms 500]
+                                       Tab or CapsLock held + wheel = zoom out / in; both keys keep their own job
+
+Unattended tests (sudo for play):
+  ulp play <steps> [--wait-file f]     a pretend user: virtual keyboard, mouse, absolute pointer (see play.rs)
+  ulp window [--title t] [--seconds 20] [--motion] [--fullscreen]
+                                       a window that writes down focus, keys, wheel, clicks, pointer
+
 KDE Plasma (run as the logged-in user):
   ulp kwin [--center] [--watch 20] [--repeat 1]
                                        KWin script made on the fly: cursor, active window, windows
@@ -110,6 +127,9 @@ fn run(cmd: &str, args: &Args) -> Result<(), String> {
         "gnome-type" => gnome::type_text(args),
         "gnome-watch" => gnome::watch(args),
         "overlay" => overlay::run(args),
+        "nav" => input::nav(args),
+        "play" => play::run(args),
+        "window" => window::run(args),
         _ => {
             print!("{HELP}");
             Err(format!("unknown command {cmd}"))
