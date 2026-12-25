@@ -1,6 +1,6 @@
 # Umodo prototype: status and handoff
 
-Updated 2026-12-25 (Gate 3, branch `alpha-groundwork`); the rest is of 2026-11-15 (fourth session). Read this first when continuing; it is meant to make the earlier chat transcripts unnecessary.
+Updated 2026-12-25 (Gate 3); the rest is of 2026-11-15 (fourth session). Read this first when continuing; it is meant to make the earlier chat transcripts unnecessary.
 
 ## What this is
 
