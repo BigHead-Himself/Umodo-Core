@@ -92,7 +92,7 @@ Pictures of the screen (run as the logged-in user):
   ulp cast [--app id] [--token-file f] a stream of the screen through the portal, remembered with a token
 
 Content that stays in place on the screen while its window is dragged (KDE):
-  ulp lock [--how resize|move] [--seconds 8]
+  ulp lock [--how resize|move|cut] [--seconds 8]
   ulp lock-watch [--row 400] [--seconds 4] [--list]
                                        pictures of one row meanwhile: how far was the content off
 

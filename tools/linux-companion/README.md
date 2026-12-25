@@ -82,7 +82,7 @@ Remove: `gnome-extensions uninstall umodo-probe@umodo.app`.
 | `ulp gnome-paste <text>` | T22: any character on GNOME, through the clipboard |
 | `ulp gnome-watch` | T23, T31: also says when something is copied |
 | `sudo ulp nav` | Tab or CapsLock held and the wheel turned: zooming out into a stak or a canvas, while both keys keep their own job |
-| `ulp lock`, `ulp lock-watch` | Content that stays in place on the screen while its window is dragged |
+| `ulp lock`, `ulp lock-watch` | Content that stays in place on the screen while its window is dragged; `--how cut` is the way that is exact |
 | `skia-floor/` | T2: a small program with Skia, built inside older distributions |
 
 ## Related
