@@ -16,6 +16,9 @@ const PIECE: u64 = 64 * 1024;
 /// Two files with the same one are the same in all likelihood, except for files that are written in place and only differ
 /// somewhere between, like disk images.
 pub fn quick(path: &str) -> std::io::Result<String> {
+    if is_elsewhere(&std::fs::metadata(path)?) {
+        return Err(std::io::Error::other("the content isn't on this device"));
+    }
     let mut f = File::open(path)?;
     let size = f.metadata()?.len();
     let mut h = blake3::Hasher::new();
@@ -34,6 +37,27 @@ pub fn quick(path: &str) -> std::io::Result<String> {
     Ok(format!("qf1:{}", &hex[..32]))
 }
 
+/// The file of a cloud, whose content would have to be fetched first: Umodex never reads one of these by itself.
+fn is_elsewhere(m: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    return {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN, _RECALL_ON_DATA_ACCESS.
+        m.file_attributes() & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+    };
+    #[cfg(target_vendor = "apple")]
+    return {
+        use std::os::darwin::fs::MetadataExt;
+        // SF_DATALESS.
+        m.st_flags() & 0x4000_0000 != 0
+    };
+    #[cfg(not(any(windows, target_vendor = "apple")))]
+    {
+        _ = m;
+        false
+    }
+}
+
 /// The fingerprint of the whole content.
 pub fn whole(path: &str) -> std::io::Result<String> {
     let mut f = File::open(path)?;
@@ -47,8 +71,9 @@ pub fn whole(path: &str) -> std::io::Result<String> {
     }
 }
 
-/// Everything by which this file or folder is found again. None: there is nothing at this path.
-pub fn target(path: &str) -> Option<Target> {
+/// Everything by which this file or folder is found again. None: there is nothing at this path. `read`: its content too.
+/// That takes by far the longest for a file that wasn't opened for a while: virus scanners look at the whole of it first.
+pub fn target(path: &str, read: bool) -> Option<Target> {
     let m = std::fs::metadata(path).ok()?;
     let mut t = Target { ids: seekore::sys::number_of(path).map(|n| n.to_string()).into_iter().collect(), ..Default::default() };
     // Rust doesn't ask every system for it that knows it.
@@ -64,7 +89,7 @@ pub fn target(path: &str) -> Option<Target> {
     t.file = Some(path.into());
     t.size = Some(m.len());
     t.changed = changed(&m).map(utc_text);
-    t.quick = quick(path).ok();
+    t.quick = if read { quick(path).ok() } else { None };
     Some(t)
 }
 

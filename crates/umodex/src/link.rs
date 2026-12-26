@@ -184,7 +184,7 @@ impl Umodex {
     /// A link to this file, with everything by which it is found again. `folder`: where the link will be.
     pub fn link_to(&self, path: &str, folder: &str) -> Result<Target, String> {
         let path = path.replace('\\', "/");
-        let mut t = anchor::target(&path).ok_or_else(|| format!("there is nothing at {path}"))?;
+        let mut t = anchor::target(&path, true).ok_or_else(|| format!("there is nothing at {path}"))?;
         let near = Address::from_to(Path::new(folder), Path::new(&path)).to_string();
         if t.folder.is_some() {
             t.folder = Some(near);

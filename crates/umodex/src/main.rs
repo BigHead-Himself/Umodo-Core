@@ -58,6 +58,13 @@ enum Form {
     Got,
 }
 
+/// The whole path of what was typed. `C:` is the disk here, and not the folder that Windows would take it for: the one in
+/// which somebody last worked on that disk.
+fn whole(p: &str) -> Result<String, String> {
+    let disk = cfg!(windows) && p.len() == 2 && p.ends_with(':');
+    std::path::absolute(if disk { format!("{p}/") } else { p.into() }).map(|p| umodo_formats::address::path_text(&p)).map_err(|e| e.to_string())
+}
+
 fn options() -> Result<Options, String> {
     let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
     let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).or_else(|_| std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()));
@@ -69,7 +76,7 @@ fn options() -> Result<Options, String> {
         match x.as_str() {
             "--profile" => o.profile = next()?.into(),
             "--device" => o.device = clean(&next()?),
-            "--root" => o.roots.push(umodo_formats::address::path_text(&std::path::absolute(next()?).map_err(|e| e.to_string())?)),
+            "--root" => o.roots.push(whole(&next()?)?),
             "--index" => o.index = Some(next()?.into()),
             "--sort" => o.ask = o.ask.sort(&next()?)?,
             "--group" => o.ask = o.ask.group(&next()?)?,
@@ -187,7 +194,6 @@ fn run() -> Result<(), String> {
     let command = o.rest[0].as_str();
     let text = o.rest[1..].join(" ");
     let one = || o.rest.get(1).cloned().ok_or(format!("{command} needs a file"));
-    let whole = |p: &str| std::path::absolute(p).map(|p| umodo_formats::address::path_text(&p)).map_err(|e| e.to_string());
     if command == "explain" {
         let s = umodo_formats::query::parse(&text);
         println!("{}", umodo_formats::query::explain(&s, &umodo_formats::time::Now::here()));

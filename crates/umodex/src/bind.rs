@@ -9,8 +9,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use seekore::disk::{Disk, attr};
 use seekore::live::Changed;
 use seekore::sys::{Number, short};
-use umodo_formats::fold::fold;
 use seekore::bits::Bits;
+use umodo_formats::fold::fold;
+use umodo_formats::time::{Micros, read_utc};
+use umodo_formats::types::common::Target;
 
 /// The entries of one disk that are items.
 #[derive(Debug, Default)]
@@ -53,11 +55,17 @@ pub struct State {
     pub back: FxHashMap<u32, Vec<u32>>,
     /// Items that have a path on this device, but nothing is there: by that path, compared as names are.
     lost: FxHashMap<String, Vec<Lost>>,
+    /// When the files of those were changed that were seen on a disk. There can be more here: it only saves going through
+    /// all of them for every file that is new.
+    lost_times: FxHashSet<u32>,
     pub companions: crate::companion::Companions,
     /// Another number whenever something is different: what was said, or where a file is.
     pub version: u64,
-    /// Items whose files were changed since it was noted by what they are found again.
+    /// Items whose files were changed since it was noted by what they are found again, or were never read for that.
     pub stale: FxHashSet<u32>,
+    /// Those that were read and gave nothing to note, by the size and time that the file had: the content is what it was, or
+    /// it can't be read.
+    read: FxHashMap<u32, (u64, u32)>,
 }
 
 /// A file or folder that was found at another place.
@@ -103,14 +111,31 @@ impl State {
         self.is_as_noted(n);
     }
 
-    /// Notes that its file isn't any more what the logs say.
+    /// Notes that its file isn't any more what the logs say, or that they don't say enough.
     fn is_as_noted(&mut self, n: u32) {
         let p = self.place[n as usize];
         let Some(o) = self.items.list[n as usize].of.as_ref().filter(|_| !self.is_made(n)) else { return };
-        let time = o.changed.1.map(|t| t.div_euclid(1_000_000));
-        if !p.folder && (o.size.1 != Some(p.size) || time != Some(p.time as i64)) {
+        let noted = o.quick.1.is_some() && o.size.1 == Some(p.size) && seconds(o.changed.1) == Some(p.time as i64);
+        if !p.folder && !noted && self.read.get(&n) != Some(&(p.size, p.time)) {
             self.stale.insert(n);
         }
+    }
+
+    /// Its file was read again. Returns what has to be noted: nothing if the content is what it was. Then only the time may
+    /// be another one, or other disks and devices have it less exactly.
+    pub fn was_read(&mut self, n: u32, mut now: Target) -> Option<Target> {
+        self.stale.remove(&n);
+        let o = self.items.list[n as usize].of.as_ref()?;
+        now.ids.retain(|id| !o.ids.iter().any(|x| x.1 == *id));
+        if now.quick.is_none() || now.quick == o.quick.1 && now.ids.is_empty() {
+            let time = seconds(now.changed.as_deref().and_then(read_utc)).unwrap_or(0);
+            self.read.insert(n, (now.size.unwrap_or(0), time as u32));
+            return None;
+        }
+        // What the logs say already.
+        now.file = now.file.filter(|p| o.path(self.device) != Some(p));
+        now.created = now.created.filter(|c| read_utc(c) != o.created.1);
+        Some(now)
     }
 
     /// Which part of a file it is, like `page=3`. Empty for the file itself.
@@ -148,6 +173,9 @@ impl State {
 
     fn lose(&mut self, l: Lost) {
         if let Some(p) = self.path_here(l.item) {
+            if l.was.number != 0 {
+                self.lost_times.insert(l.was.time);
+            }
             self.lost.entry(fold(&p)).or_default().push(l);
         }
     }
@@ -179,6 +207,7 @@ impl State {
             self.on(d.stamp);
         }
         self.lost.clear();
+        self.lost_times.clear();
         let open: Vec<u32> = (0..self.items.list.len() as u32).filter(|n| self.place[*n as usize].stamp == 0).collect();
         self.find(&open, disks);
     }
@@ -200,10 +229,13 @@ impl State {
                 }
             }
         }
-        self.lost.retain(|_, l| {
-            l.retain(|x| !items.contains(&x.item));
-            !l.is_empty()
-        });
+        if !self.lost.is_empty() {
+            let told: FxHashSet<u32> = items.iter().copied().collect();
+            self.lost.retain(|_, l| {
+                l.retain(|x| !told.contains(&x.item));
+                !l.is_empty()
+            });
+        }
         self.find(items, disks);
         self.adopt(items);
     }
@@ -351,7 +383,7 @@ impl State {
         let m = d.meta_but_id(e);
         let folder = m.attr & attr::FOLDER != 0;
         let like = |l: &Lost| l.was.number != 0 && l.was.stamp == d.stamp && l.was.folder == folder && l.was.time == m.time && (folder || l.was.size == m.size);
-        if !self.lost.values().flatten().any(like) {
+        if !self.lost_times.contains(&m.time) || !self.lost.values().flatten().any(like) {
             return;
         }
         let id = d.id(e);
@@ -371,6 +403,15 @@ impl State {
                 out.push(Moved::Item(l.item, path.to_string()));
             }
         }
+    }
+
+    /// The item, or the part of it, that was at this path, where the index knows nothing now: it is missing, or its disk isn't
+    /// there.
+    pub fn missing_at(&self, path: &str, part: &str, disk: Option<&Disk>) -> Option<u32> {
+        let path = path.trim_end_matches('/');
+        let exact = disk.map_or(cfg!(any(target_os = "linux", target_os = "android")), |d| d.minds_capitals());
+        let is_it = |n: &u32| self.items.list[*n as usize].is_there() && self.part_of(*n) == part && (!exact || self.path_here(*n).is_some_and(|p| p == path));
+        self.lost.get(&fold(path))?.iter().map(|l| l.item).filter(is_it).min_by_key(|n| self.items.list[*n as usize].id)
     }
 
     /// Its file was on this device, and isn't where it was.
@@ -429,9 +470,8 @@ impl State {
         let o = self.items.list[n as usize].of.as_ref().unwrap();
         let m = d.meta_but_id(e);
         let folder = m.attr & attr::FOLDER != 0;
-        let secs = |t: Option<i64>| t.map(|t| t.div_euclid(1_000_000));
-        let (size, time) = (o.size.1 == Some(m.size), secs(o.changed.1) == Some(m.time as i64));
-        let made = secs(o.created.1).filter(|_| m.made != 0).map(|t| t == m.made as i64);
+        let (size, time) = (o.size.1 == Some(m.size), seconds(o.changed.1) == Some(m.time as i64));
+        let made = seconds(o.created.1).filter(|_| m.made != 0).map(|t| t == m.made as i64);
         // What was a folder is no file.
         let kind = o.file.1.as_ref().is_some_and(|f| f.1 == folder);
         let how = match (kind, numbered) {
@@ -500,6 +540,10 @@ fn moved_to(d: &Disk, was: &Place) -> Option<u32> {
         let m = d.meta_but_id(*e);
         (m.attr & attr::FOLDER != 0) == was.folder && m.time == was.time && (was.folder || m.size == was.size)
     })
+}
+
+fn seconds(t: Option<Micros>) -> Option<i64> {
+    t.map(|t| t.div_euclid(1_000_000))
 }
 
 fn plain(d: &Disk, e: u32) -> String {

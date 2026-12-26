@@ -30,6 +30,8 @@ The same text works in the search bar, in saved searches (`.seek`), in filters, 
 
 Capital letters and accents don't count unless they are asked for with `case:` or `accents:`.
 
+The name of an info has at least two letters in a search: `c:` is a disk, and `p`, `c`, `s` and `r` stand for relations.
+
 A text with a `/` in it (or a `\`, which is the same) is looked for in the whole path, from any folder on: `work/*.png` finds `C:/Old/Work/a.png`, and so does `/work/*.png`. One that begins with a disk begins there: `C:/Work/*.png`. Below a certain folder: `in:/home/me/Work *.png`.
 
 In a path, `**/` stands for any number of folders, also for none: `a/**/b` finds `a/b`, `a/x/b` and `a/x/y/b`.

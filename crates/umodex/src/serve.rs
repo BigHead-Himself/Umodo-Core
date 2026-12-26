@@ -19,6 +19,10 @@
 //!
 //! `"ready": false` in an answer means that a disk is still being read, so that there may be more.
 //!
+//! The answer to `say` has the IDs of the items, in the same order. What can't be said is left out, for example about a file
+//! that isn't there any more: `{"id": 3, "said": ["01a2b478-7852-75c7-bf6d-26746106b25a", null], "failed": [{"act": 1, "why":
+//! "there is nothing at C:/a.pdf"}]}`. If nothing at all can be said, there is an `error` instead.
+//!
 //! An open search (`watch`) answers again under its `id` whenever its rows change, until `end` names it.
 
 use crate::Umodex;
@@ -40,20 +44,35 @@ use umodo_formats::types::info::{Act, Seek};
 
 /// What is said, with `file` or `folder` instead of an item for things that may not be items yet.
 pub fn read_act(u: &Umodex, v: &Json) -> Result<Act, String> {
-    let mut o = v.as_object().cloned().ok_or("an act is an object")?;
-    let path = o.shift_remove("file").or_else(|| o.shift_remove("folder"));
-    let part = o.shift_remove("part");
-    o.entry("time").or_insert("".into());
-    let mut a: Act = serde_json::from_value(Json::Object(o)).map_err(|e| e.to_string())?;
-    if let Some(p) = path.as_ref().and_then(Json::as_str) {
-        let b = u.about_part(p, part.as_ref().and_then(Json::as_str).unwrap_or(""))?;
-        (a.item, a.of) = (b.item, a.of.or(b.of));
-    }
-    if a.item.is_none() && a.moved.is_none() {
-        // Something new that isn't a file.
-        a.item = Some(id_text(crate::items::new_id(umodo_formats::time::now())));
-    }
-    Ok(a)
+    read_acts(u, std::slice::from_ref(v)).remove(0)
+}
+
+pub fn read_acts(u: &Umodex, l: &[Json]) -> Vec<Result<Act, String>> {
+    let read = |v: &Json| {
+        let mut o = v.as_object().cloned().ok_or("an act is an object")?;
+        let path = o.shift_remove("file").or_else(|| o.shift_remove("folder"));
+        let part = o.shift_remove("part");
+        o.entry("time").or_insert("".into());
+        let a: Act = serde_json::from_value(Json::Object(o)).map_err(|e| e.to_string())?;
+        let text = |v: Option<Json>| v.as_ref().and_then(Json::as_str).map(str::to_string);
+        Ok((a, text(path).map(|p| (p, text(part).unwrap_or_default()))))
+    };
+    let acts: Vec<Result<_, String>> = l.iter().map(read).collect();
+    let at: Vec<(&str, &str)> = acts.iter().flatten().filter_map(|a| a.1.as_ref()).map(|(p, part)| (&p[..], &part[..])).collect();
+    let mut about = u.about_all(&at).into_iter();
+    let whole = |a: Result<(Act, Option<_>), String>| {
+        let (mut a, at) = a?;
+        if at.is_some() {
+            let b = about.next().unwrap()?;
+            (a.item, a.of) = (b.item, a.of.or(b.of));
+        }
+        if a.item.is_none() && a.moved.is_none() {
+            // Something new that isn't a file.
+            a.item = Some(id_text(crate::items::new_id(umodo_formats::time::now())));
+        }
+        Ok(a)
+    };
+    acts.into_iter().map(whole).collect()
 }
 
 /// What `find` or `watch` asks for.
@@ -172,11 +191,19 @@ impl Server {
             };
         }
         if let Some(l) = q.get("say") {
-            let one = std::slice::from_ref(l);
-            let acts = l.as_array().map_or(one, Vec::as_slice).iter().map(|a| read_act(u, a)).collect::<Result<Vec<_>, _>>()?;
-            let ids: Vec<Option<String>> = acts.iter().map(|a| a.item.clone()).collect();
-            u.say(acts)?;
-            return Ok(Some(json!({"said": ids})));
+            let acts = read_acts(u, l.as_array().map_or(std::slice::from_ref(l), Vec::as_slice));
+            let mut o = Map::new();
+            o.insert("said".into(), acts.iter().map(|a| a.as_ref().ok()?.item.clone()).collect());
+            let failed: Vec<Json> = acts.iter().enumerate().filter_map(|(i, a)| Some(json!({"act": i, "why": a.as_ref().err()?}))).collect();
+            if !failed.is_empty() {
+                if failed.len() == acts.len() {
+                    acts.into_iter().next().unwrap()?;
+                    unreachable!();
+                }
+                o.insert("failed".into(), failed.into());
+            }
+            u.say(acts.into_iter().flatten().collect())?;
+            return Ok(Some(o.into()));
         }
         if let Some(p) = text("about") {
             return u.row_of(p).map(|r| Some(row(&r))).ok_or_else(|| format!("nothing is known about {p}"));

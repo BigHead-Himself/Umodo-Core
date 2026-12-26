@@ -256,16 +256,23 @@ fn grouped(see: &See, l: Vec<Ref>, by: &[By]) -> (Vec<Ref>, Vec<Group>) {
         return (l, vec![]);
     }
     let levels: Vec<Level> = by.iter().map(|b| level(see, &l, b)).collect();
-    let mut all: Vec<([u32; LEVELS], u32)> = Vec::with_capacity(l.len());
-    for i in 0..l.len() {
-        let mut keys = vec![[0u32; LEVELS]];
-        for (n, v) in levels.iter().enumerate() {
-            let of = &v.of[v.at[i] as usize..v.at[i + 1] as usize];
-            let of = if of.is_empty() { &[NONE][..] } else { of };
-            keys = keys.iter().flat_map(|k| of.iter().map(move |g| { let mut k = *k; k[n] = *g; k })).collect();
-        }
-        all.extend(keys.into_iter().map(|k| (k, i as u32)));
-    }
+    // One with two genres of three decades is in six groups.
+    let each = |i: usize| {
+        let of: [&[u32]; LEVELS] = std::array::from_fn(|n| match levels.get(n).map(|v| &v.of[v.at[i] as usize..v.at[i + 1] as usize]) {
+            None => &[0][..],
+            Some([]) => &[NONE],
+            Some(l) => l,
+        });
+        (0..of.iter().map(|l| l.len()).product()).map(move |mut c| {
+            let k = of.map(|l| {
+                let g = l[c % l.len()];
+                c /= l.len();
+                g
+            });
+            (k, i as u32)
+        })
+    };
+    let mut all: Vec<([u32; LEVELS], u32)> = (0..l.len()).into_par_iter().with_min_len(4096).flat_map_iter(each).collect();
     all.par_sort_unstable();
     fn make(all: &[([u32; LEVELS], u32)], start: usize, n: usize, levels: &[Level]) -> Vec<Group> {
         let Some(l) = levels.get(n) else { return vec![] };

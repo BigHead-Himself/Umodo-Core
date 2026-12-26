@@ -52,3 +52,16 @@ fn songs(profile: &Path) -> Result<usize, String> {
 
 `cargo test -p umodex`. They make their own folders and remove them: `items` (logs of several devices in any order),
 `files` (files that are moved, replaced and copied while the index runs or doesn't), `companions`, `links`, `results`.
+
+`python tools/speed.py <umodex> <an empty folder> C:` measures it with a whole disk, and ends the program hard while it writes.
+On 2026-12-26, with 1.4 million files (SSD, 6 cores) and something said about 95,000 of them:
+
+| | |
+|---|---|
+| Searches by names, sizes, times, kinds and infos | 3 to 45 ms |
+| All files in groups by their extension | 0.35 s |
+| Something is said about 1,000 files for the first time, or again | 0.11 s, 0.04 s |
+| An open search shows what was said after | 0.05 s |
+| Start with what was kept | 3.6 s |
+| Memory | 90 MB for the files, and 2.3 KB for each item with five infos |
+| Of 19,950 acts that were confirmed before the hard end | all are there |

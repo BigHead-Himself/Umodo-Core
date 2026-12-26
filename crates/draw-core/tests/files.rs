@@ -574,7 +574,9 @@ fn together(seed: u64) {
         }
     }
     // Everybody saves, and then again until there is nothing new for anybody.
-    programs.iter_mut().for_each(|p| drop(save(p)));
+    programs.iter_mut().for_each(|p| {
+        save(p);
+    });
     let mut n = 0;
     while programs.iter_mut().map(&save).filter(|j| *j).count() > 0 {
         n += 1;

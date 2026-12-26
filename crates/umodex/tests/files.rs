@@ -2,7 +2,7 @@
 
 mod common;
 use common::{Dir, act, found, rows, say, until, until_is};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::fs;
 
 #[test]
@@ -144,7 +144,7 @@ fn two_devices() {
     // The phone has the file at another place.
     let logs = d.0.join("logs/phone");
     fs::create_dir_all(&logs).unwrap();
-    let t = umodex::anchor::target(&a).unwrap();
+    let t = umodex::anchor::target(&a, true).unwrap();
     let line = json!({"time": "2026-11-01T10:00:00.000001Z", "item": "019a0000-0000-7000-8000-000000000001", "set": {"rating": 5}, "of": {"file": "/storage/emulated/0/Music/a.txt", "size": t.size, "quick": t.quick}});
     fs::write(logs.join("2026-11.jsonl"), format!("{}\n{line}\n", json!({"umodo": "store/1", "device": "phone"}))).unwrap();
     until("found by its content", || rows(&u, "rating:5", "name").iter().any(|r| r.file.as_ref().is_some_and(|f| f.path == a)));
@@ -178,7 +178,7 @@ fn said_on_two_devices() {
     let logs = d.0.join("logs/phone");
     fs::create_dir_all(&logs).unwrap();
     let line = |n: u8, path: &str, like: &str| {
-        let t = umodex::anchor::target(like).unwrap();
+        let t = umodex::anchor::target(like, true).unwrap();
         json!({"time": format!("2026-11-01T10:00:00.00000{n}Z"), "item": theirs(n), "add": {"tag": "phone", "year": 1960 + n as i32}, "of": {"file": format!("/storage/emulated/0/{path}"), "size": t.size, "quick": t.quick}}).to_string()
     };
     let lines = [
@@ -271,6 +271,66 @@ fn changed_and_moved() {
         let u = d.open("pc");
         until_is("by its number", vec![Some(d.path("y.bin"))], || rows(&u, "rating:1", "name").into_iter().map(|r| r.file.map(|f| f.path)).collect());
     }
+}
+
+/// When something is said about many files, their content is read afterwards, and noted only if it says something new.
+#[test]
+fn read_later() {
+    let d = Dir::new("later");
+    let hour = std::time::Duration::from_secs(3600);
+    let old = |p: &str, ago: u32| fs::File::options().write(true).open(p).unwrap().set_modified(std::time::SystemTime::now() - hour * ago).unwrap();
+    let files: Vec<String> = (0..40).map(|i| d.write(&format!("{i}.txt"), &format!("number {i}"))).collect();
+    files.iter().for_each(|f| old(f, 9));
+    let u = d.open("pc");
+    let quick = |i: usize| u.state().items.list[i].of.as_ref().unwrap().quick.1.clone();
+    let log = || -> String { fs::read_dir(d.0.join("logs/pc")).unwrap().flatten().map(|f| fs::read_to_string(f.path()).unwrap()).collect() };
+    let acts = u.about_all(&files.iter().map(|f| (&f[..], "")).collect::<Vec<_>>());
+    assert!(acts.iter().all(|a| a.as_ref().is_ok_and(|a| a.of.as_ref().is_some_and(|o| o.size.is_some() && o.quick.is_none()))));
+    u.say(acts.into_iter().flatten().collect()).unwrap();
+    until("all read", || (0..40).all(|i| quick(i).is_some()));
+    assert_eq!(quick(7), umodex::anchor::quick(&files[7]).ok());
+    assert_eq!(log().lines().count(), 81, "one line for each, and another one for its content");
+    // Only touched: there is nothing to note. Something else in it, of the same size: there is, but not before a day is over.
+    let before = quick(8);
+    old(&files[7], 5);
+    fs::write(&files[8], "number X").unwrap();
+    old(&files[8], 5);
+    let state = |i: usize| u.state().placed(i as u32).time;
+    until("seen", || [7, 8].into_iter().all(|i| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 - i64::from(state(i)) < 6 * 3600));
+    u.catch_up();
+    assert_eq!((log().lines().count(), quick(8)), (81, before));
+    drop(u);
+    let text = log();
+    let last = text.lines().last().unwrap();
+    assert_eq!(text.lines().count(), 82, "at the end it is noted at once");
+    assert!(last.contains("\"quick\"") && last.contains("\"size\":8") && !last.contains("\"file\""), "{last}");
+}
+
+/// Many things are said at once, of which some can't be.
+#[test]
+fn said_at_once() {
+    let d = Dir::new("once");
+    let files: Vec<String> = (0..200).map(|i| d.write(&format!("{i}.txt"), &i.to_string())).collect();
+    let none = d.path("none.txt");
+    let u = std::sync::Arc::new(d.open("pc"));
+    let (out, got) = std::sync::mpsc::channel();
+    let mut s = umodex::serve::Server::new(u.clone(), move |v| out.send(v).unwrap());
+    let mut acts: Vec<Value> = files.iter().enumerate().map(|(i, f)| json!({"file": f, "set": {"nr": i}})).collect();
+    acts.push(json!({"file": files[5], "part": "page=2", "set": {"nr": 2000}}));
+    acts.push(json!({"file": files[5], "add": {"tag": "twice"}}));
+    acts.push(json!({"file": none, "set": {"nr": 1000}}));
+    acts.push(json!(7));
+    s.line(&json!({"id": 1, "say": acts}).to_string());
+    let a = got.recv().unwrap();
+    assert_eq!(a["failed"], json!([{"act": 202, "why": format!("there is nothing at {none}")}, {"act": 203, "why": "an act is an object"}]));
+    let ids = a["said"].as_array().unwrap();
+    assert_eq!((ids.len(), &ids[202], &ids[203]), (204, &Value::Null, &Value::Null));
+    assert_eq!(ids[5], ids[201], "the same file is the same item");
+    assert_ne!(ids[5], ids[200], "and a page of it another one");
+    assert_eq!(found(&u, "nr:5 #twice"), ["5.txt"]);
+    assert_eq!(u.search("nr:*", 0..1).total, 201);
+    s.line(&json!({"id": 2, "say": {"file": none, "set": {"nr": 1}}}).to_string());
+    assert_eq!(got.recv().unwrap(), json!({"id": 2, "error": format!("there is nothing at {none}")}));
 }
 
 /// Something is said about a page of a file, and not about the file.

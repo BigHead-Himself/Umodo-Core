@@ -35,7 +35,7 @@ use seekore::disk::Disk;
 use seekore::seeker::{Event, Seeker, View};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -54,6 +54,23 @@ pub struct Setup {
     pub files: seekore::seeker::Setup,
     /// Where Umodo is installed, for addresses like `umodo:/apps`.
     pub umodo: Option<PathBuf>,
+}
+
+/// Does something with each of these, with so many at a time. It has its own threads: those of the searches mustn't wait
+/// for a disk.
+fn side_by_side<T: Sync, R: Send>(most: usize, l: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let n = l.len().min(most);
+    if n < 2 {
+        return l.iter().map(f).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let work = || std::iter::from_fn(|| Some(next.fetch_add(1, Relaxed)).filter(|i| *i < l.len())).map(|i| (i, f(&l[i]))).collect::<Vec<_>>();
+    let mut all: Vec<(usize, R)> = std::thread::scope(|s| {
+        let t: Vec<_> = (0..n).map(|_| s.spawn(work)).collect();
+        t.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    all.sort_unstable_by_key(|x| x.0);
+    all.into_iter().map(|x| x.1).collect()
 }
 
 /// What a program that shows items wants to know.
@@ -159,14 +176,31 @@ impl Umodex {
 
     /// The same about a part of a file, like `page=3`.
     pub fn about_part(&self, path: &str, part: &str) -> Result<Act, String> {
-        let path = self.seeker.real_path(path);
-        // One that only a companion speaks of has no lasting ID yet.
-        if let Some(id) = self.id_of_part(&path, part).filter(|id| id >> 76 & 0xf != 8) {
-            return Ok(Act { item: Some(id_text(id)), ..Default::default() });
+        self.about_all(&[(path, part)]).remove(0)
+    }
+
+    /// The same about many: paths, each with a part or "". Nobody should have to wait until the content of all of them is read:
+    /// if there are more than a few, that is done afterwards.
+    pub fn about_all(&self, l: &[(&str, &str)]) -> Vec<Result<Act, String>> {
+        let read = l.len() <= 16;
+        let mut found = side_by_side(8, l, |(path, part)| {
+            let path = self.seeker.real_path(path);
+            // One that only a companion speaks of has no lasting ID yet.
+            if let Some(id) = self.id_of_part(&path, part).filter(|id| id >> 76 & 0xf != 8) {
+                return Ok((path, Act { item: Some(id_text(id)), ..Default::default() }));
+            }
+            let mut of = anchor::target(&path, read).ok_or_else(|| format!("there is nothing at {path}"))?;
+            of.part = Some(part.to_string()).filter(|p| !p.is_empty());
+            Ok((path, Act { item: Some(id_text(new_id(now()))), of: Some(of), ..Default::default() }))
+        });
+        // The same thing twice is still one thing.
+        let mut ids: rustc_hash::FxHashMap<(&str, &str), String> = Default::default();
+        for (f, (_, part)) in found.iter_mut().zip(l) {
+            let Ok((path, act)) = f else { continue };
+            let id = act.item.get_or_insert_default();
+            *id = ids.entry((path, part)).or_insert_with(|| id.clone()).clone();
         }
-        let mut of = anchor::target(&path).ok_or_else(|| format!("there is nothing at {path}"))?;
-        of.part = Some(part.to_string()).filter(|p| !p.is_empty());
-        Ok(Act { item: Some(id_text(new_id(now()))), of: Some(of), ..Default::default() })
+        found.into_iter().map(|f| f.map(|x| x.1)).collect()
     }
 
     /// The item that a file is, if it is one.
@@ -181,7 +215,7 @@ impl Umodex {
             let d = bind::disk_of(disks, path);
             let found = d.and_then(|d| s.all_at(d, d.at_path(path)?).filter(|n| s.part_of(*n) == part && s.items.list[*n as usize].is_there()).min_by_key(|n| s.items.list[*n as usize].id));
             // Where nothing is, or nothing is indexed, only what was said about the paths can tell.
-            found.or_else(|| s.with_path(path, part, d)).map(|n| s.items.list[n as usize].id)
+            found.or_else(|| s.missing_at(path, part, d)).map(|n| s.items.list[n as usize].id)
         })
     }
 
@@ -388,17 +422,18 @@ impl Core {
         self.note_again(seeker, Some(A_DAY));
     }
 
-    /// Notes anew by what changed files are found again: of those for which it was noted longer ago than this.
+    /// Notes by what files are found again: of those that were never read for that, and of those that were changed since, if
+    /// it was noted longer ago than this.
     fn note_again(&self, seeker: &Seeker, after: Option<Micros>) {
         let start = Instant::now();
         let t = now();
         let l: Vec<(u32, Id, String)> = {
             let s = self.read();
             let due = |n: &u32| {
-                let noted = s.items.list[*n as usize].of.as_ref().map_or(0, |o| o.changed.0.time.max(o.size.0.time));
+                let noted = s.items.list[*n as usize].of.as_ref().filter(|o| o.quick.1.is_some()).map_or(0, |o| o.changed.0.time.max(o.size.0.time));
                 let p = s.placed(*n);
                 // Not while it is still being written.
-                p.stamp != 0 && after.is_none_or(|a| t - noted > a && t - p.time as i64 * 1_000_000 > A_MINUTE)
+                p.stamp != 0 && after.is_none_or(|a| t - noted > a && !(0..A_MINUTE).contains(&(t - p.time as i64 * 1_000_000)))
             };
             s.stale.iter().copied().filter(due).filter_map(|n| Some((n, s.items.list[n as usize].id, s.path_of(n)?))).collect()
         };
@@ -407,14 +442,13 @@ impl Core {
             if start.elapsed() > Duration::from_secs(2) {
                 break;
             }
-            use rayon::prelude::*;
-            let of: Vec<Option<Target>> = l.par_iter().with_max_len(1).map(|x| anchor::target(&x.2)).collect();
-            {
+            let read = side_by_side(4, l, |x| anchor::target(&x.2, true).unwrap_or_default());
+            let acts = {
                 let mut s = self.write();
-                l.iter().for_each(|x| _ = s.stale.remove(&x.0));
-            }
-            let acts = l.iter().zip(of).filter_map(|(x, of)| Some(Act { item: Some(id_text(x.1)), by: Some("umodex".into()), of: Some(of?), ..Default::default() }));
-            if let Err(e) = self.say(acts.collect(), seeker) {
+                let new = |((n, id, _), of): (&(u32, Id, String), Target)| Some(Act { item: Some(id_text(*id)), by: Some("umodex".into()), of: Some(s.was_read(*n, of)?), ..Default::default() });
+                l.iter().zip(read).filter_map(new).collect()
+            };
+            if let Err(e) = self.say(acts, seeker) {
                 eprintln!("umodex: {e}");
             }
         }
@@ -493,7 +527,7 @@ impl Core {
             let mut good = l.iter().zip(&taken).filter(|(g, t)| (t.is_none() || !was_here) && same(g));
             let Some((g, taken)) = good.next() else { continue };
             let Some((other, its)) = taken else {
-                acts.push(Act { item: Some(id_text(id)), by: by.clone(), of: anchor::target(&g.path), ..Default::default() });
+                acts.push(Act { item: Some(id_text(id)), by: by.clone(), of: anchor::target(&g.path, true), ..Default::default() });
                 continue;
             };
             // The same file on two devices, about which something was said on both. Not if it could be another one here just as
@@ -534,19 +568,6 @@ fn moved_act(s: &State, m: Moved) -> Act {
             *(if folder { &mut of.folder } else { &mut of.file }) = Some(path);
             Act { by, item: Some(id_text(i.id)), of: Some(of), ..Default::default() }
         }
-    }
-}
-
-impl State {
-    /// Goes through all items, for a path at which the index knows no file.
-    fn with_path(&self, path: &str, part: &str, disk: Option<&Disk>) -> Option<u32> {
-        use rayon::prelude::*;
-        let exact = disk.map_or(cfg!(any(target_os = "linux", target_os = "android")), |d| d.minds_capitals());
-        let f = umodo_formats::fold::fold(path);
-        (0..self.items.list.len() as u32).into_par_iter().find_first(|n| {
-            let i = &self.items.list[*n as usize];
-            i.is_there() && self.part_of(*n) == part && i.of.as_ref().and_then(|o| o.path(self.device)).is_some_and(|p| p == path || !exact && umodo_formats::fold::fold(p) == f)
-        })
     }
 }
 

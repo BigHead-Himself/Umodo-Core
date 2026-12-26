@@ -654,7 +654,7 @@ fn number(ids: &mut Vec<(Stamp, String)>, at: Stamp, id: &str) {
                 *x = (at, id.into());
             }
         }
-        None => ids.push((at, id.into())),
+        None => tight(ids, (at, id.into())),
     }
     ids.sort_by(|a, b| a.1.cmp(&b.1));
 }
