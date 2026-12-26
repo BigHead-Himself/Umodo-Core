@@ -23,7 +23,7 @@ mod test;
 pub mod words;
 
 pub use say::explain;
-pub use test::{Matcher, TextMatcher};
+pub use test::{Matcher, TextMatcher, natural};
 
 use crate::fold::Exact;
 use std::ops::Range;

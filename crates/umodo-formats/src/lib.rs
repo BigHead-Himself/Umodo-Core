@@ -4,6 +4,8 @@
 
 pub mod address;
 pub mod fold;
+pub mod formula;
+pub mod infos;
 pub mod json;
 pub mod merge;
 pub mod query;
