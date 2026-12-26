@@ -1,0 +1,299 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://umodo.org/formats/keys-1.schema.json",
+  "title": "Hotkeys",
+  "description": "A set of hotkeys and hotstrings: the keys, what they run, and when they hold.",
+  "type": "object",
+  "properties": {
+    "umodo": {
+      "const": "keys/1",
+      "description": "The type of the file and the version of its meaning. Always the first key."
+    },
+    "title": {"type": "string", "description": "The name that people see. Without it, the file's own name."},
+    "about": {
+      "type": "string",
+      "description": "A sentence or two for whoever reads the file, person or AI: what it is for, what to watch out for."
+    },
+    "needs": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "What a program must know of to change this file without breaking it. One that doesn't know all of it only\nshows the file."
+    },
+    "icon": {
+      "type": "string",
+      "description": "An emoji, the name of one of Umodo's icons (\"star\"), or a picture file."
+    },
+    "tags": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Tags, without the #. \"work/2026\" is also found as \"work\"."
+    },
+    "infos": {"$ref": "#/$defs/Infos", "description": "Infos of the file, written as in a jinfo."},
+    "share": {
+      "description": "Who made it and what others may do with it, for files that are passed on.",
+      "$ref": "#/$defs/Share"
+    },
+    "keys": {"type": "array", "items": {"$ref": "#/$defs/Hotkey"}, "description": "The hotkeys."},
+    "changes": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/Change"},
+      "description": "Changes to the hotkeys of other sets, by their ids."
+    },
+    "when": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/Context"},
+      "description": "Contexts that hold for all hotkeys here."
+    },
+    "off": {"type": "boolean", "description": "Turned off."}
+  },
+  "required": ["umodo", "keys"],
+  "$defs": {
+    "Infos": {
+      "type": "object",
+      "description": "Infos: a key, and one value or a list of them. A value is a text, a number, true or false, a time (\"2026-07-15\"), a color (\"#ff8800\"), or an object whose first key says what it is: {\"file\": \"../Album/a.png\"}, {\"item\": \"0193…\"}, {\"amount\": 1250, \"unit\": \"EUR\"}, {\"from\": \"2026-07-15\", \"to\": \"2026-07-20\"}, {\"duration\": \"1h30m\"}. {\"value\": 4, \"by\": \"me\", \"infos\": {…}} says more about a value.",
+      "additionalProperties": true,
+      "examples": [
+        {
+          "rating": 4,
+          "city": ["Rome", "Florence"],
+          "date": "2026-07-15",
+          "thumbnail": {"file": "../Album/pic23.png"}
+        }
+      ]
+    },
+    "Share": {
+      "type": "object",
+      "properties": {
+        "by": {"type": "string", "description": "Who made it."},
+        "version": {
+          "type": "string",
+          "description": "The version of the content, like \"1.4.0\" (not of the format)."
+        },
+        "license": {
+          "type": "string",
+          "description": "The license, by its short SPDX name, like \"MIT\" or \"CC-BY-4.0\"."
+        },
+        "web": {"type": "string", "description": "Where it comes from, and where newer versions are."},
+        "from": {"type": "string", "description": "What it was made from."}
+      },
+      "description": "For files that are passed on."
+    },
+    "Hotkey": {
+      "type": "object",
+      "properties": {
+        "hotkey": {
+          "type": "string",
+          "description": "The keys, the held ones first: \"Ctrl+Shift+G\", \"CapsLock+D\", \"LAlt+LMouse\". Any key can be held. [KeyG] is\nthe key in that place, whatever is printed on it."
+        },
+        "hotstring": {"type": "string", "description": "Letters that are typed: \"##\", \"btw\"."},
+        "id": {"type": "string", "description": "Its name, so that a user's own set can change it."},
+        "type": {"description": "\"press\" if left out.", "$ref": "#/$defs/HotkeyType"},
+        "does": {"description": "What it runs.", "$ref": "#/$defs/Does"},
+        "does-twice": {
+          "description": "What it runs when pressed twice, for the type \"twice\".",
+          "$ref": "#/$defs/Does"
+        },
+        "when": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Context"},
+          "description": "Contexts that must all hold. For one or the other, there are two hotkeys."
+        },
+        "within": {
+          "description": "How long it waits for the second press (\"twice\"), or how quick the press must be (\"quick\").",
+          "$ref": "#/$defs/Duration"
+        },
+        "still": {
+          "type": "number",
+          "description": "For \"quick\": how far the mouse may move meanwhile, in points."
+        },
+        "every": {"description": "For \"loop\": the time between two runs.", "$ref": "#/$defs/Duration"},
+        "times": {
+          "type": "integer",
+          "description": "For \"loop\": the most runs. Without it, until the key is released.",
+          "minimum": 0
+        },
+        "then": {
+          "type": "string",
+          "description": "For a hotstring: what must be typed after it, or \"nothing\" to run at once. Without it, a space or\npunctuation."
+        },
+        "passes": {"type": "boolean", "description": "The keys also do what they usually do."},
+        "off": {"type": "boolean", "description": "Turned off."},
+        "title": {
+          "type": "string",
+          "description": "Its name for people. Without it, the keys and the type: \"Ctrl+G (Press)\"."
+        },
+        "about": {"type": "string", "description": "What it is for."},
+        "infos": {"$ref": "#/$defs/Infos"}
+      },
+      "description": "A hotkey: keys, and what they run in which contexts. `hotkey` is pressed, `hotstring` is typed."
+    },
+    "HotkeyType": {
+      "oneOf": [
+        {"type": "string", "const": "press", "description": "Runs once when the last key goes down."},
+        {
+          "type": "string",
+          "const": "drag",
+          "description": "The same, for something that lasts as long as the key is held."
+        },
+        {
+          "type": "string",
+          "const": "twice",
+          "description": "One thing when pressed once, another when pressed twice."
+        },
+        {"type": "string", "const": "loop", "description": "Again and again while the key is held."},
+        {"type": "string", "const": "release", "description": "When the key goes up, whatever else it did."},
+        {
+          "type": "string",
+          "const": "quick",
+          "description": "Only if the key goes up again soon, and the mouse has hardly moved."
+        }
+      ]
+    },
+    "Does": {
+      "anyOf": [
+        {"type": "string"},
+        {"$ref": "#/$defs/Call"},
+        {"type": "array", "items": {"$ref": "#/$defs/Does"}, "description": "Several, one after the other."}
+      ],
+      "description": "What runs: the name or path of a doo (\"rename.py\", \"umodo:copy\"), or an object whose first key says what kind of thing\nit is."
+    },
+    "Call": {
+      "type": "object",
+      "properties": {
+        "doo": {
+          "type": "string",
+          "description": "A doo: a code file, a program, or one that a program brings (\"boxcore:new-box\")."
+        },
+        "doos": {"type": "string", "description": "A group of doos, by its .udoos file."},
+        "menu": {"type": "string", "description": "Shows a menu, by its .umenu file."},
+        "send": {
+          "type": "string",
+          "description": "Presses keys: \"Ctrl+C\", or several after each other: \"Ctrl+A Ctrl+C\"."
+        },
+        "types": {"type": "string", "description": "Types a text."},
+        "open": {"type": "string", "description": "Opens a file, a folder, a program or a page."},
+        "seek": {
+          "type": "string",
+          "description": "Shows what a search finds: a .seek file, or the text of a search."
+        },
+        "workspace": {"type": "string", "description": "Restores a workspace, by its .uwork file."},
+        "with": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Values for its inputs. \"{selection}\" stands for what is selected, \"=…\" for a formula."
+        }
+      },
+      "description": "A call. One of the first eight keys says what is called."
+    },
+    "Context": {
+      "anyOf": [{"type": "string"}, {"$ref": "#/$defs/Holds"}],
+      "description": "A condition: the name of a context that a program brings (\"boxcore:caret-in-stak\"), or an object that says what must\nhold."
+    },
+    "Holds": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "description": "The program in front: \"blender.exe\", or several of which one is.",
+          "$ref": "#/$defs/OneOrMany"
+        },
+        "window": {
+          "type": "string",
+          "description": "Text in the title of the window in front. * and ? work as in a search."
+        },
+        "area": {
+          "type": "string",
+          "description": "The area of Umodo under the mouse: \"Explorer/Contents\"."
+        },
+        "text-field": {"type": "boolean", "description": "Whether the cursor is in a field for text."},
+        "track": {
+          "type": "string",
+          "description": "The latest value on a track of trakore, compared as in a search: {\"track\": \"app.idle\", \"is\": \">5m\"}."
+        },
+        "variable": {"type": "string", "description": "A variable that doos and hotkeys can set."},
+        "is": {
+          "description": "What the track or the variable must be: \"draw\", \">5\", \"3..5\". Without it, anything but nothing, false or 0."
+        },
+        "hours": {
+          "type": "array",
+          "items": {"type": "string"},
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Between two times of the day: [\"22:00\", \"06:00\"]."
+        },
+        "days": {"type": "array", "items": {"$ref": "#/$defs/Day"}, "description": "On these days."},
+        "system": {
+          "description": "\"windows\", \"linux\", \"macos\", \"android\" or \"ios\", or several of them.",
+          "$ref": "#/$defs/OneOrMany"
+        },
+        "if": {
+          "type": "string",
+          "description": "A formula over the infos of what is selected, like \"rating > 3\"."
+        },
+        "not": {"description": "What must not hold.", "$ref": "#/$defs/Context"}
+      },
+      "description": "Conditions; all that are named must hold."
+    },
+    "OneOrMany": {
+      "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+      "description": "One text, or a list of them."
+    },
+    "Day": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]},
+    "Duration": {
+      "type": "string",
+      "examples": ["250ms"],
+      "pattern": "^([0-9.]+ ?(us|ms|s|m|min|h|d|w|mo|y) ?)+$",
+      "description": "How long: \"250ms\", \"1.5s\", \"1h30m\", \"4d\"."
+    },
+    "Change": {
+      "type": "object",
+      "properties": {
+        "of": {"type": "string", "description": "The set and the hotkey: \"boxcore/new-box\"."},
+        "hotkey": {
+          "type": "string",
+          "description": "The keys, the held ones first: \"Ctrl+Shift+G\", \"CapsLock+D\", \"LAlt+LMouse\". Any key can be held. [KeyG] is\nthe key in that place, whatever is printed on it."
+        },
+        "hotstring": {"type": "string", "description": "Letters that are typed: \"##\", \"btw\"."},
+        "id": {"type": "string", "description": "Its name, so that a user's own set can change it."},
+        "type": {"description": "\"press\" if left out.", "$ref": "#/$defs/HotkeyType"},
+        "does": {"description": "What it runs.", "$ref": "#/$defs/Does"},
+        "does-twice": {
+          "description": "What it runs when pressed twice, for the type \"twice\".",
+          "$ref": "#/$defs/Does"
+        },
+        "when": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Context"},
+          "description": "Contexts that must all hold. For one or the other, there are two hotkeys."
+        },
+        "within": {
+          "description": "How long it waits for the second press (\"twice\"), or how quick the press must be (\"quick\").",
+          "$ref": "#/$defs/Duration"
+        },
+        "still": {
+          "type": "number",
+          "description": "For \"quick\": how far the mouse may move meanwhile, in points."
+        },
+        "every": {"description": "For \"loop\": the time between two runs.", "$ref": "#/$defs/Duration"},
+        "times": {
+          "type": "integer",
+          "description": "For \"loop\": the most runs. Without it, until the key is released.",
+          "minimum": 0
+        },
+        "then": {
+          "type": "string",
+          "description": "For a hotstring: what must be typed after it, or \"nothing\" to run at once. Without it, a space or\npunctuation."
+        },
+        "passes": {"type": "boolean", "description": "The keys also do what they usually do."},
+        "off": {"type": "boolean", "description": "Turned off."},
+        "title": {
+          "type": "string",
+          "description": "Its name for people. Without it, the keys and the type: \"Ctrl+G (Press)\"."
+        },
+        "about": {"type": "string", "description": "What it is for."},
+        "infos": {"$ref": "#/$defs/Infos"}
+      },
+      "required": ["of"],
+      "description": "What the user changed about a hotkey that a program brings. Only what is different is here."
+    }
+  }
+}

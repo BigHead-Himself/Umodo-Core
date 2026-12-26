@@ -1,0 +1,14 @@
+{
+  "umodo": "showdoo/1",
+  "title": "How to draw a speech bubble",
+  "from": "2026-12-26T10:00:00Z",
+  "to": "2026-12-26T10:03:12Z",
+  "tracks": ["pc-main/core/pointer", "pc-main/drawdoo/draw.op"],
+  "media": [{"file": "screen.mkv", "shows": "screen", "from": "2026-12-26T10:00:00.080Z", "length": 191.7}],
+  "video": {
+    "interface": "repaint",
+    "voice": "pristine",
+    "voice-file": "better take.flac",
+    "focus": "pointer"
+  }
+}

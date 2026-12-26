@@ -1,0 +1,4 @@
+{"umodo":"track/1","track":"pc-main/core/app.focus","kind":"app.focus/1","shape":"state","precision-us":1000,"source":{"program":"umodo","version":"1.5.0"}}
+{"t":1798276323000000,"v":{"app":"blender.exe","title":"scene.blend"}}
+{"t":1798276391250000,"v":{"app":"chrome.exe","title":"Porto - Maps","url":"https://example.org/maps"}}
+{"t":1798276800000000,"v":null}

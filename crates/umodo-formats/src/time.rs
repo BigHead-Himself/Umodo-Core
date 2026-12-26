@@ -221,6 +221,46 @@ pub fn utc_text(t: Micros) -> String {
     out
 }
 
+/// A time as text, in the signs that most programs know (Unicode's): yyyy, MM, MMMM, dd, EEEE, HH, mm, ss, a. What
+/// stands in single quotes stays as it is.
+pub fn format(t: Micros, how: &str, zone: &TimeZone) -> String {
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    let Ok(ts) = Timestamp::from_microsecond(t) else { return String::new() };
+    let d = zone.to_datetime(ts);
+    let mut out = String::new();
+    let mut rest = how;
+    while let Some(c) = rest.chars().next() {
+        if c == '\'' {
+            // Two of them are one.
+            let end = rest[1..].find('\'').map_or(rest.len(), |i| i + 1);
+            out.push_str(if end == 1 { "'" } else { &rest[1..end] });
+            rest = rest.get(end + 1..).unwrap_or("");
+            continue;
+        }
+        let n = rest.chars().take_while(|x| *x == c).count();
+        let two = |v: i64| if n >= 2 { format!("{v:02}") } else { v.to_string() };
+        let short = |s: &str| if n >= 4 { s.to_string() } else { s[..3].to_string() };
+        out.push_str(&match c {
+            'y' if n == 2 => format!("{:02}", d.year().rem_euclid(100)),
+            'y' => format!("{:04}", d.year()),
+            'M' if n >= 3 => short(MONTHS[d.month() as usize - 1]),
+            'M' => two(d.month().into()),
+            'd' => two(d.day().into()),
+            'E' => short(DAYS[d.weekday().to_monday_zero_offset() as usize]),
+            'H' => two(d.hour().into()),
+            'h' => two(((i64::from(d.hour()) + 11) % 12) + 1),
+            'm' => two(d.minute().into()),
+            's' => two(d.second().into()),
+            'S' => format!("{:06}", d.subsec_nanosecond() / 1000)[..n.min(6)].to_string(),
+            'a' => if d.hour() < 12 { "AM" } else { "PM" }.to_string(),
+            c => c.to_string().repeat(n),
+        });
+        rest = &rest[n * c.len_utf8()..];
+    }
+    out
+}
+
 /// The day number since 1970-01-01 as year, month and day (Howard Hinnant's method).
 pub fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;

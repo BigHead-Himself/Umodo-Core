@@ -1,0 +1,879 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://umodo.org/formats/doo-1.schema.json",
+  "title": "Doo",
+  "description": "What the code file beside it takes, gives and is good for, so that it can be used as a node, in menus, as an effect and with hotkeys.",
+  "type": "object",
+  "properties": {
+    "umodo": {
+      "const": "doo/1",
+      "description": "The type of the file and the version of its meaning. Always the first key."
+    },
+    "title": {"type": "string", "description": "The name that people see. Without it, the file's own name."},
+    "about": {
+      "type": "string",
+      "description": "A sentence or two for whoever reads the file, person or AI: what it is for, what to watch out for."
+    },
+    "needs": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "What a program must know of to change this file without breaking it. One that doesn't know all of it only\nshows the file."
+    },
+    "icon": {
+      "type": "string",
+      "description": "An emoji, the name of one of Umodo's icons (\"star\"), or a picture file."
+    },
+    "tags": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Tags, without the #. \"work/2026\" is also found as \"work\"."
+    },
+    "infos": {"$ref": "#/$defs/Infos", "description": "Infos of the file, written as in a jinfo."},
+    "share": {
+      "description": "Who made it and what others may do with it, for files that are passed on.",
+      "$ref": "#/$defs/Share"
+    },
+    "good-for": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/GoodFor"},
+      "description": "What it is good for. Umodo offers it there."
+    },
+    "inputs": {"type": "array", "items": {"$ref": "#/$defs/Input"}, "description": "What it takes."},
+    "outputs": {"type": "array", "items": {"$ref": "#/$defs/Output"}, "description": "What it gives."},
+    "runs": {
+      "description": "How it is started, if not in the usual way for a file of its kind.",
+      "$ref": "#/$defs/Runs"
+    },
+    "metal": {
+      "description": "How its controls lie: {\"holds\": \"width\"} is the control of the input called \"width\". Without it, there is one\nper row.",
+      "$ref": "#/$defs/TilesOfPart"
+    },
+    "asks": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "What it wants to be allowed to do. The user is asked once."
+    },
+    "systems": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "\"windows\", \"linux\", \"macos\", \"android\", \"ios\", if it doesn't run everywhere."
+    },
+    "when": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/Context"},
+      "description": "Contexts that it only makes sense in."
+    },
+    "examples": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/Example"},
+      "description": "Examples, for people and AIs, that Umodo also tests it with."
+    }
+  },
+  "required": ["umodo"],
+  "$defs": {
+    "Infos": {
+      "type": "object",
+      "description": "Infos: a key, and one value or a list of them. A value is a text, a number, true or false, a time (\"2026-07-15\"), a color (\"#ff8800\"), or an object whose first key says what it is: {\"file\": \"../Album/a.png\"}, {\"item\": \"0193…\"}, {\"amount\": 1250, \"unit\": \"EUR\"}, {\"from\": \"2026-07-15\", \"to\": \"2026-07-20\"}, {\"duration\": \"1h30m\"}. {\"value\": 4, \"by\": \"me\", \"infos\": {…}} says more about a value.",
+      "additionalProperties": true,
+      "examples": [
+        {
+          "rating": 4,
+          "city": ["Rome", "Florence"],
+          "date": "2026-07-15",
+          "thumbnail": {"file": "../Album/pic23.png"}
+        }
+      ]
+    },
+    "Share": {
+      "type": "object",
+      "properties": {
+        "by": {"type": "string", "description": "Who made it."},
+        "version": {
+          "type": "string",
+          "description": "The version of the content, like \"1.4.0\" (not of the format)."
+        },
+        "license": {
+          "type": "string",
+          "description": "The license, by its short SPDX name, like \"MIT\" or \"CC-BY-4.0\"."
+        },
+        "web": {"type": "string", "description": "Where it comes from, and where newer versions are."},
+        "from": {"type": "string", "description": "What it was made from."}
+      },
+      "description": "For files that are passed on."
+    },
+    "GoodFor": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "node",
+          "description": "A node: it has inputs and outputs that can be wired. Its tag is nodoo."
+        },
+        {
+          "type": "string",
+          "const": "menu",
+          "description": "A menu item: it has controls. Its tag is menoo."
+        },
+        {
+          "type": "string",
+          "const": "effect",
+          "description": "An effect: it changes data, mostly pictures and video. Its tag is fexdoo."
+        },
+        {
+          "type": "string",
+          "const": "hotkey",
+          "description": "A hotkey: it needs nothing that somebody has to type in first. Its tag is hotdoo."
+        }
+      ]
+    },
+    "Input": {
+      "type": "object",
+      "properties": {
+        "input": {"type": "string", "description": "Its name, as the code knows it."},
+        "title": {"type": "string", "description": "What people see."},
+        "about": {"type": "string", "description": "What it is for, for people and AIs."},
+        "type": {"description": "\"text\" if left out.", "$ref": "#/$defs/Kind"},
+        "many": {"type": "boolean", "description": "Several values."},
+        "needed": {"type": "boolean", "description": "It must have a value."},
+        "default": {"description": "Its value at first."},
+        "from": {
+          "type": "string",
+          "description": "Where its value comes from if nobody gives it one: \"{selection}\", \"{clipboard}\", \"{folder}\", \"=…\"."
+        },
+        "min": {"type": "number"},
+        "max": {"type": "number"},
+        "step": {"type": "number", "description": "It goes in steps of this size."},
+        "unit": {"type": "string", "description": "The unit of a number: \"px\", \"EUR\"."},
+        "choices": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Choice"},
+          "description": "The only values that it can have."
+        },
+        "files": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "For files: which ones, like [\"png\", \"jpg\"]. \"folder\" stands for folders."
+        },
+        "control": {
+          "type": "string",
+          "description": "The control that shows it, where another one than usual is meant: \"dial\", \"radio\", \"padlock\"."
+        }
+      },
+      "required": ["input"],
+      "description": "Something that a doo takes or gives, or a setting. The values that it can have, and how its control looks."
+    },
+    "Kind": {
+      "oneOf": [
+        {"type": "string", "enum": ["text", "number", "yes-no", "file", "item", "json"]},
+        {
+          "type": "string",
+          "const": "time",
+          "description": "A point or a stretch of time, as exact as it is known: 2026, 2026-07-15, 2026-07-15T10:30Z."
+        },
+        {"type": "string", "const": "duration", "description": "How long: 1h30m, 4d."},
+        {"type": "string", "const": "size", "description": "Bytes, shown as KB, MB, GB."},
+        {"type": "string", "const": "color", "title": "rrggbb or #rrggbbaa."},
+        {"type": "string", "const": "choice", "description": "One of the words in `choices`."}
+      ],
+      "description": "What kind of values a key has."
+    },
+    "Choice": {
+      "anyOf": [
+        {"type": "string"},
+        {"type": "number"},
+        {
+          "type": "object",
+          "properties": {
+            "choice": {"description": "The value."},
+            "title": {"type": "string", "description": "What people see."},
+            "icon": {"type": "string"},
+            "tip": {"type": "string"}
+          },
+          "required": ["choice"]
+        }
+      ],
+      "description": "One of several things to choose from."
+    },
+    "Output": {
+      "type": "object",
+      "properties": {
+        "output": {"type": "string", "description": "Its name, as the code knows it."},
+        "title": {"type": "string", "description": "What people see."},
+        "about": {"type": "string", "description": "What it is for, for people and AIs."},
+        "type": {"description": "\"text\" if left out.", "$ref": "#/$defs/Kind"},
+        "many": {"type": "boolean", "description": "Several values."},
+        "needed": {"type": "boolean", "description": "It must have a value."},
+        "default": {"description": "Its value at first."},
+        "from": {
+          "type": "string",
+          "description": "Where its value comes from if nobody gives it one: \"{selection}\", \"{clipboard}\", \"{folder}\", \"=…\"."
+        },
+        "min": {"type": "number"},
+        "max": {"type": "number"},
+        "step": {"type": "number", "description": "It goes in steps of this size."},
+        "unit": {"type": "string", "description": "The unit of a number: \"px\", \"EUR\"."},
+        "choices": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Choice"},
+          "description": "The only values that it can have."
+        },
+        "files": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "For files: which ones, like [\"png\", \"jpg\"]. \"folder\" stands for folders."
+        },
+        "control": {
+          "type": "string",
+          "description": "The control that shows it, where another one than usual is meant: \"dial\", \"radio\", \"padlock\"."
+        }
+      },
+      "required": ["output"],
+      "description": "Something that a doo gives."
+    },
+    "Runs": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "The program and what is passed to it: [\"python\", \"{doo}\", \"--width\", \"{width}\"]. {doo} is the code file, and\nother names in { } are inputs."
+        },
+        "talks": {"description": "How it gets its inputs and gives its outputs.", "$ref": "#/$defs/Talks"},
+        "stays": {"type": "boolean", "description": "It keeps running, and gets a line for each call."},
+        "within": {"description": "The longest that it may take.", "$ref": "#/$defs/Duration"},
+        "in": {
+          "type": "string",
+          "description": "The folder that it starts in: \"{folder}\" is that of the first file it is given."
+        },
+        "needs": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "What must be installed: [\"python>=3.11\", \"pillow\"]."
+        },
+        "on": {
+          "type": "object",
+          "additionalProperties": {"type": "array", "items": {"type": "string"}},
+          "description": "Other programs for some systems."
+        }
+      },
+      "description": "How a doo is started and spoken to."
+    },
+    "Talks": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "json",
+          "description": "One JSON object with the inputs on its standard input, one with the outputs on its standard output."
+        },
+        {
+          "type": "string",
+          "const": "args",
+          "description": "The inputs are in its command, and what it prints is its only output."
+        },
+        {"type": "string", "const": "nothing", "description": "Nothing goes in or out."}
+      ]
+    },
+    "Duration": {
+      "type": "string",
+      "examples": ["250ms"],
+      "pattern": "^([0-9.]+ ?(us|ms|s|m|min|h|d|w|mo|y) ?)+$",
+      "description": "How long: \"250ms\", \"1.5s\", \"1h30m\", \"4d\"."
+    },
+    "TilesOfPart": {
+      "description": "How things lie: {\"row\": […]} and {\"column\": […]} for the slots of one pane, {\"beside\": […]} and {\"stacked\": […]} for panes. Anything else is a slot.",
+      "anyOf": [
+        {"$ref": "#/$defs/Row"},
+        {"$ref": "#/$defs/Column"},
+        {"$ref": "#/$defs/Beside"},
+        {"$ref": "#/$defs/Stacked"},
+        {
+          "properties": {"row": false, "column": false, "beside": false, "stacked": false},
+          "$ref": "#/$defs/Part"
+        }
+      ]
+    },
+    "Part": {
+      "type": "object",
+      "properties": {
+        "button": {"type": "string", "description": "Runs what `does` says. Its value is the text on it."},
+        "plus": {
+          "type": "string",
+          "description": "A button that adds something, or shows the remaining options."
+        },
+        "menu-button": {"type": "string", "description": "A button that opens the menu in `menu`."},
+        "ask-ai": {
+          "type": "string",
+          "description": "A button that opens a field to ask an AI for something. `about` tells the AI what it is for."
+        },
+        "delete": {"type": "string", "description": "A button with an X that removes something."},
+        "checkbox": {"type": "boolean", "description": "A box with a mark in it when it is on."},
+        "switch": {"type": "boolean", "description": "A switch."},
+        "toggle": {
+          "type": "boolean",
+          "description": "A button that stays down. `choices` can hold its text when off and when on."
+        },
+        "padlock": {"type": "boolean", "description": "A padlock: true is locked."},
+        "eye": {"type": "boolean", "description": "An eye: true is visible."},
+        "dropdown": {"description": "A list that opens to choose from `choices`."},
+        "radio": {"description": "All `choices` are in sight, with a circle before each."},
+        "buttons": {"description": "All `choices` are in sight, as buttons of which one is lit."},
+        "cycle": {"description": "A button that goes to the next of `choices` with each click."},
+        "calendar": {"type": "string", "description": "A date, chosen from a calendar."},
+        "slider": {
+          "type": "number",
+          "description": "A slider from `min` to `max`. With `step` it goes in steps."
+        },
+        "dial": {"type": "number", "description": "A knob from `min` to `max`."},
+        "number": {
+          "type": "number",
+          "description": "A field for a number. With `step` 1 it takes whole numbers only."
+        },
+        "field": {
+          "type": "string",
+          "description": "A field for text. `lines` makes it higher than one line."
+        },
+        "color": {"type": "string", "description": "A color, chosen in a color picker."},
+        "color-box": {
+          "type": "string",
+          "description": "The color square itself, without a button to open it."
+        },
+        "hotkey-field": {"type": "string", "description": "A hotkey, chosen by pressing it."},
+        "label": {"type": "string", "description": "Only text, an icon, or both."},
+        "picture": {"type": "string", "description": "A picture file."},
+        "video": {"type": "string", "description": "A video file."},
+        "progress": {"type": "number", "description": "A bar from 0 to 1, or a circle with `round`."},
+        "sound": {
+          "type": "string",
+          "description": "The loudness of a sound that is playing or being recorded."
+        },
+        "graph": {
+          "type": "array",
+          "description": "A tiny graph of numbers, drawn as `as` says: line, bars, pie, heat."
+        },
+        "tabs": {
+          "type": "object",
+          "description": "Tabs: each key is the title of a tab, its value what lies in it."
+        },
+        "list": {
+          "description": "Many alike: a list of values, or the name of what gives them. `as` says how they lie: row, column, grid, table, cards, tiles, bricks, kanban, tree."
+        },
+        "divider": {
+          "type": "boolean",
+          "description": "A thin line between slots. true if the user can drag it."
+        },
+        "gap": {
+          "description": "Empty space: \"stretch\" takes all that is left, a number is so many characters wide."
+        },
+        "holds": {
+          "type": "string",
+          "description": "The control for something that the file declares elsewhere, by its name: an input or an output of a doo, an info."
+        },
+        "doo": {
+          "type": "string",
+          "description": "The controls of a doo, by its name or path. `shows` says which of them, `with` sets the others."
+        },
+        "auto": {
+          "type": "string",
+          "description": "In a menu: what the automenu of this name finds grows here."
+        },
+        "category": {
+          "type": "string",
+          "description": "In a menu: the name of a group of items, which takes a slot of its own."
+        },
+        "name": {
+          "type": "string",
+          "description": "The name by which its value is known to the doo or plugin behind it, and to wires."
+        },
+        "title": {"type": "string", "description": "The text beside it."},
+        "icon": {"type": "string", "description": "The icon beside it, or on it."},
+        "tip": {"type": "string", "description": "The tooltip."},
+        "about": {"type": "string", "description": "What an AI should know about it."},
+        "min": {"type": "number", "description": "The smallest value."},
+        "max": {
+          "type": "number",
+          "description": "The largest value. For an automenu, the most slots that it may take."
+        },
+        "step": {"type": "number", "description": "The value goes in steps of this size."},
+        "unit": {"type": "string", "description": "Shown behind the number: \"px\", \"%\"."},
+        "choices": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Choice"},
+          "description": "What there is to choose from: texts, or {\"choice\": \"png\", \"title\": \"PNG\"}. \"-\" is a line between them."
+        },
+        "faint": {"type": "string", "description": "Shown faintly while there is no value."},
+        "lines": {"type": "integer", "description": "How many lines high a field is.", "minimum": 0},
+        "as": {"type": "string", "description": "How a graph or a list is shown."},
+        "arrows": {"description": "Little arrows beside it, to go up and down.", "$ref": "#/$defs/Arrows"},
+        "big": {"type": "boolean", "description": "A larger, round button with only an icon."},
+        "round": {"type": "boolean", "description": "Drawn around a circle instead of along a line."},
+        "tint": {"description": "Its color, where it has one of its own.", "$ref": "#/$defs/Color"},
+        "does": {
+          "description": "What runs when it is clicked, or when its value changes.",
+          "$ref": "#/$defs/Does"
+        },
+        "keys": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Hotkey"},
+          "description": "More hotkeys that hold while the mouse is over it, like {\"hotkey\": \"Ctrl+LMouse\", \"does\": \"umodo:select\"}."
+        },
+        "menu": {
+          "description": "The menu that it opens: a file, or what lies in it.",
+          "$ref": "#/$defs/Menulet"
+        },
+        "from": {
+          "type": "string",
+          "description": "Where its value comes from: another part (\"zoom\"), an info (\"rating\"), or a formula (\"=width / 2\")."
+        },
+        "only-if": {"type": "string", "description": "It is only there while this formula is true."},
+        "shows": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Which of a doo's inputs and outputs are shown."
+        },
+        "with": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Values for the inputs of a doo that aren't shown."
+        },
+        "inside": {
+          "description": "What lies in it, for a button that is a region of its own.",
+          "$ref": "#/$defs/TilesOfPart"
+        },
+        "badge": {"type": "string", "description": "The category it belongs to, shown as a badge."},
+        "grows": {
+          "description": "For an automenu: where the next slots go, \"right\", \"left\", \"up\" or \"down\". Without it, where there is room.",
+          "$ref": "#/$defs/Side"
+        },
+        "category-first": {
+          "type": "boolean",
+          "description": "For an automenu: its first slot holds the name of its category."
+        },
+        "frozen": {
+          "type": "boolean",
+          "description": "Its name on the screen can be frozen while the rest scrolls."
+        }
+      },
+      "description": "What a slot holds: one control, a text, a picture. The first key says which, and its value is what it shows or is set to: {\"slider\": 0.5, \"name\": \"zoom\", \"min\": 0, \"max\": 1}. {} is an empty slot."
+    },
+    "Arrows": {"type": "string", "enum": ["up-down", "left-right"]},
+    "Color": {
+      "type": "string",
+      "examples": ["#ff8800"],
+      "pattern": "^(#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})|[a-z][a-z0-9-]*)$",
+      "description": "A color: #rrggbb, #rrggbbaa for a see-through one, or the name of a color of the theme, like \"accent\"."
+    },
+    "Does": {
+      "anyOf": [
+        {"type": "string"},
+        {"$ref": "#/$defs/Call"},
+        {"type": "array", "items": {"$ref": "#/$defs/Does"}, "description": "Several, one after the other."}
+      ],
+      "description": "What runs: the name or path of a doo (\"rename.py\", \"umodo:copy\"), or an object whose first key says what kind of thing\nit is."
+    },
+    "Call": {
+      "type": "object",
+      "properties": {
+        "doo": {
+          "type": "string",
+          "description": "A doo: a code file, a program, or one that a program brings (\"boxcore:new-box\")."
+        },
+        "doos": {"type": "string", "description": "A group of doos, by its .udoos file."},
+        "menu": {"type": "string", "description": "Shows a menu, by its .umenu file."},
+        "send": {
+          "type": "string",
+          "description": "Presses keys: \"Ctrl+C\", or several after each other: \"Ctrl+A Ctrl+C\"."
+        },
+        "types": {"type": "string", "description": "Types a text."},
+        "open": {"type": "string", "description": "Opens a file, a folder, a program or a page."},
+        "seek": {
+          "type": "string",
+          "description": "Shows what a search finds: a .seek file, or the text of a search."
+        },
+        "workspace": {"type": "string", "description": "Restores a workspace, by its .uwork file."},
+        "with": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Values for its inputs. \"{selection}\" stands for what is selected, \"=…\" for a formula."
+        }
+      },
+      "description": "A call. One of the first eight keys says what is called."
+    },
+    "Hotkey": {
+      "type": "object",
+      "properties": {
+        "hotkey": {
+          "type": "string",
+          "description": "The keys, the held ones first: \"Ctrl+Shift+G\", \"CapsLock+D\", \"LAlt+LMouse\". Any key can be held. [KeyG] is\nthe key in that place, whatever is printed on it."
+        },
+        "hotstring": {"type": "string", "description": "Letters that are typed: \"##\", \"btw\"."},
+        "id": {"type": "string", "description": "Its name, so that a user's own set can change it."},
+        "type": {"description": "\"press\" if left out.", "$ref": "#/$defs/HotkeyType"},
+        "does": {"description": "What it runs.", "$ref": "#/$defs/Does"},
+        "does-twice": {
+          "description": "What it runs when pressed twice, for the type \"twice\".",
+          "$ref": "#/$defs/Does"
+        },
+        "when": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Context"},
+          "description": "Contexts that must all hold. For one or the other, there are two hotkeys."
+        },
+        "within": {
+          "description": "How long it waits for the second press (\"twice\"), or how quick the press must be (\"quick\").",
+          "$ref": "#/$defs/Duration"
+        },
+        "still": {
+          "type": "number",
+          "description": "For \"quick\": how far the mouse may move meanwhile, in points."
+        },
+        "every": {"description": "For \"loop\": the time between two runs.", "$ref": "#/$defs/Duration"},
+        "times": {
+          "type": "integer",
+          "description": "For \"loop\": the most runs. Without it, until the key is released.",
+          "minimum": 0
+        },
+        "then": {
+          "type": "string",
+          "description": "For a hotstring: what must be typed after it, or \"nothing\" to run at once. Without it, a space or\npunctuation."
+        },
+        "passes": {"type": "boolean", "description": "The keys also do what they usually do."},
+        "off": {"type": "boolean", "description": "Turned off."},
+        "title": {
+          "type": "string",
+          "description": "Its name for people. Without it, the keys and the type: \"Ctrl+G (Press)\"."
+        },
+        "about": {"type": "string", "description": "What it is for."},
+        "infos": {"$ref": "#/$defs/Infos"}
+      },
+      "description": "A hotkey: keys, and what they run in which contexts. `hotkey` is pressed, `hotstring` is typed."
+    },
+    "HotkeyType": {
+      "oneOf": [
+        {"type": "string", "const": "press", "description": "Runs once when the last key goes down."},
+        {
+          "type": "string",
+          "const": "drag",
+          "description": "The same, for something that lasts as long as the key is held."
+        },
+        {
+          "type": "string",
+          "const": "twice",
+          "description": "One thing when pressed once, another when pressed twice."
+        },
+        {"type": "string", "const": "loop", "description": "Again and again while the key is held."},
+        {"type": "string", "const": "release", "description": "When the key goes up, whatever else it did."},
+        {
+          "type": "string",
+          "const": "quick",
+          "description": "Only if the key goes up again soon, and the mouse has hardly moved."
+        }
+      ]
+    },
+    "Context": {
+      "anyOf": [{"type": "string"}, {"$ref": "#/$defs/Holds"}],
+      "description": "A condition: the name of a context that a program brings (\"boxcore:caret-in-stak\"), or an object that says what must\nhold."
+    },
+    "Holds": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "description": "The program in front: \"blender.exe\", or several of which one is.",
+          "$ref": "#/$defs/OneOrMany"
+        },
+        "window": {
+          "type": "string",
+          "description": "Text in the title of the window in front. * and ? work as in a search."
+        },
+        "area": {
+          "type": "string",
+          "description": "The area of Umodo under the mouse: \"Explorer/Contents\"."
+        },
+        "text-field": {"type": "boolean", "description": "Whether the cursor is in a field for text."},
+        "track": {
+          "type": "string",
+          "description": "The latest value on a track of trakore, compared as in a search: {\"track\": \"app.idle\", \"is\": \">5m\"}."
+        },
+        "variable": {"type": "string", "description": "A variable that doos and hotkeys can set."},
+        "is": {
+          "description": "What the track or the variable must be: \"draw\", \">5\", \"3..5\". Without it, anything but nothing, false or 0."
+        },
+        "hours": {
+          "type": "array",
+          "items": {"type": "string"},
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Between two times of the day: [\"22:00\", \"06:00\"]."
+        },
+        "days": {"type": "array", "items": {"$ref": "#/$defs/Day"}, "description": "On these days."},
+        "system": {
+          "description": "\"windows\", \"linux\", \"macos\", \"android\" or \"ios\", or several of them.",
+          "$ref": "#/$defs/OneOrMany"
+        },
+        "if": {
+          "type": "string",
+          "description": "A formula over the infos of what is selected, like \"rating > 3\"."
+        },
+        "not": {"description": "What must not hold.", "$ref": "#/$defs/Context"}
+      },
+      "description": "Conditions; all that are named must hold."
+    },
+    "OneOrMany": {
+      "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+      "description": "One text, or a list of them."
+    },
+    "Day": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]},
+    "Menulet": {
+      "anyOf": [{"type": "string"}, {"$ref": "#/$defs/TilesOfPart"}],
+      "description": "A menu that opens from a button: a .umenu file, or its layout."
+    },
+    "Side": {"type": "string", "enum": ["right", "left", "up", "down"]},
+    "Row": {
+      "type": "object",
+      "properties": {
+        "row": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/TilesOfPart"},
+          "description": "From left to right."
+        },
+        "widths": {
+          "type": "array",
+          "items": {"type": "number"},
+          "description": "The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them."
+        },
+        "sizes": {
+          "description": "\"fit\": each slot as large as what is in it. \"even\": all as large as each other.",
+          "$ref": "#/$defs/Sizes"
+        },
+        "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
+        "title": {"type": "string", "description": "A header above it."},
+        "icon": {"type": "string", "description": "The icon in the header."},
+        "fold": {
+          "description": "Whether it can be folded away, and how it is at first. Without it, it can't.",
+          "$ref": "#/$defs/Fold"
+        },
+        "look": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Look"},
+          "description": "What is drawn below or around its slots, from the outside in."
+        },
+        "each": {
+          "type": "boolean",
+          "description": "The look goes around each slot rather than around all of them."
+        },
+        "tint": {
+          "type": "number",
+          "maximum": 360,
+          "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
+          "minimum": 0
+        },
+        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
+        "width": {
+          "type": "number",
+          "description": "How wide it is, in points. For the towers of a menu and the panes of a box."
+        },
+        "app": {
+          "type": "string",
+          "description": "For the areas of a window: the app that all of them belong to."
+        }
+      },
+      "required": ["row"],
+      "description": "Slots of one pane, next to each other. They are as wide as each other, unless something else is said."
+    },
+    "Sizes": {
+      "oneOf": [
+        {"type": "string", "const": "fit", "description": "As large as what is in it."},
+        {"type": "string", "const": "even", "description": "All as large as each other."}
+      ]
+    },
+    "Fold": {"type": "string", "enum": ["open", "closed"]},
+    "Look": {
+      "oneOf": [
+        {"type": "string", "enum": ["none"]},
+        {"type": "string", "const": "raised", "description": "A box lighter than what it lies on."},
+        {"type": "string", "const": "sunken", "description": "A box darker than what it lies on."},
+        {"type": "string", "const": "hole", "description": "An edge with a shadow inwards."},
+        {"type": "string", "const": "moat", "description": "A thicker border around the slots."},
+        {"type": "string", "const": "lines", "description": "Thin lines between the slots, as in a table."}
+      ]
+    },
+    "Narrow": {
+      "oneOf": [
+        {"type": "string", "enum": ["scroll"]},
+        {"type": "string", "const": "wrap", "description": "Slots that don't fit go to the next line."},
+        {
+          "type": "string",
+          "const": "steps",
+          "description": "Scrolls slot by slot, with an arrow at the edge."
+        }
+      ]
+    },
+    "Column": {
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/TilesOfPart"},
+          "description": "From top to bottom."
+        },
+        "heights": {
+          "type": "array",
+          "items": {"type": "number"},
+          "description": "The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them."
+        },
+        "sizes": {
+          "description": "\"fit\": each slot as large as what is in it. \"even\": all as large as each other.",
+          "$ref": "#/$defs/Sizes"
+        },
+        "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
+        "title": {"type": "string", "description": "A header above it."},
+        "icon": {"type": "string", "description": "The icon in the header."},
+        "fold": {
+          "description": "Whether it can be folded away, and how it is at first. Without it, it can't.",
+          "$ref": "#/$defs/Fold"
+        },
+        "look": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Look"},
+          "description": "What is drawn below or around its slots, from the outside in."
+        },
+        "each": {
+          "type": "boolean",
+          "description": "The look goes around each slot rather than around all of them."
+        },
+        "tint": {
+          "type": "number",
+          "maximum": 360,
+          "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
+          "minimum": 0
+        },
+        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
+        "width": {
+          "type": "number",
+          "description": "How wide it is, in points. For the towers of a menu and the panes of a box."
+        },
+        "app": {
+          "type": "string",
+          "description": "For the areas of a window: the app that all of them belong to."
+        }
+      },
+      "required": ["column"],
+      "description": "Slots of one pane, on top of each other. Each is as high as what is in it, unless something else is said."
+    },
+    "Beside": {
+      "type": "object",
+      "properties": {
+        "beside": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/TilesOfPart"},
+          "description": "From left to right."
+        },
+        "widths": {
+          "type": "array",
+          "items": {"type": "number"},
+          "description": "The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them."
+        },
+        "sizes": {
+          "description": "\"fit\": each slot as large as what is in it. \"even\": all as large as each other.",
+          "$ref": "#/$defs/Sizes"
+        },
+        "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
+        "title": {"type": "string", "description": "A header above it."},
+        "icon": {"type": "string", "description": "The icon in the header."},
+        "fold": {
+          "description": "Whether it can be folded away, and how it is at first. Without it, it can't.",
+          "$ref": "#/$defs/Fold"
+        },
+        "look": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Look"},
+          "description": "What is drawn below or around its slots, from the outside in."
+        },
+        "each": {
+          "type": "boolean",
+          "description": "The look goes around each slot rather than around all of them."
+        },
+        "tint": {
+          "type": "number",
+          "maximum": 360,
+          "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
+          "minimum": 0
+        },
+        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
+        "width": {
+          "type": "number",
+          "description": "How wide it is, in points. For the towers of a menu and the panes of a box."
+        },
+        "app": {
+          "type": "string",
+          "description": "For the areas of a window: the app that all of them belong to."
+        }
+      },
+      "required": ["beside"],
+      "description": "Panes next to each other."
+    },
+    "Stacked": {
+      "type": "object",
+      "properties": {
+        "stacked": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/TilesOfPart"},
+          "description": "From top to bottom."
+        },
+        "heights": {
+          "type": "array",
+          "items": {"type": "number"},
+          "description": "The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them."
+        },
+        "sizes": {
+          "description": "\"fit\": each slot as large as what is in it. \"even\": all as large as each other.",
+          "$ref": "#/$defs/Sizes"
+        },
+        "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
+        "title": {"type": "string", "description": "A header above it."},
+        "icon": {"type": "string", "description": "The icon in the header."},
+        "fold": {
+          "description": "Whether it can be folded away, and how it is at first. Without it, it can't.",
+          "$ref": "#/$defs/Fold"
+        },
+        "look": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Look"},
+          "description": "What is drawn below or around its slots, from the outside in."
+        },
+        "each": {
+          "type": "boolean",
+          "description": "The look goes around each slot rather than around all of them."
+        },
+        "tint": {
+          "type": "number",
+          "maximum": 360,
+          "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
+          "minimum": 0
+        },
+        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
+        "width": {
+          "type": "number",
+          "description": "How wide it is, in points. For the towers of a menu and the panes of a box."
+        },
+        "app": {
+          "type": "string",
+          "description": "For the areas of a window: the app that all of them belong to."
+        }
+      },
+      "required": ["stacked"],
+      "description": "Panes on top of each other."
+    },
+    "Example": {
+      "type": "object",
+      "properties": {
+        "with": {"type": "object", "additionalProperties": true, "description": "Its inputs."},
+        "gives": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "The outputs that it should give."
+        },
+        "about": {"type": "string"}
+      },
+      "required": ["with"]
+    }
+  }
+}

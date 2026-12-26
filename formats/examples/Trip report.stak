@@ -1,0 +1,18 @@
+{"umodo":"stak/1","title":"Trip report","about":"One block per line, in reading order. Lines after a box belong to it.","theme":"headings","fonts":{"text":"Segoe UI 11","title":"Segoe UI Semibold 16"}}
+{"text":"Lisbon and Porto, in three weeks."}
+{"box":"Costs","id":"c7k2","level":1,"infos":{"total":{"amount":1250,"unit":"EUR"},"rating":4},"tags":["travel/2026"]}
+{"text":["It cost ",{"bold":"a third more"}," than planned, mostly for ",{"link":"travel","part":"box=t5m8"},":"]}
+{"panes":{"row":["a","b"],"widths":[0.6,0.4]}}
+{"embed":"Costs by month","slot":"a","file":"budget.xlsx","part":"sheet=Costs","height":320}
+{"embed":"Chart","slot":"b","file":"costs-chart.png"}
+{"text":"The rest was hotels."}
+{"bullet":"Flights went up most","level":1}
+{"bullet":["Hotels, ",{"italic":"if booked early"},", did not"],"level":1}
+{"text":["Paid back: ",{"checkbox":true,"name":"paid"}]}
+{"box":"Timeline","id":"t5m8","level":2}
+{"embed":"Timeline","file":"Timeline.draw"}
+{"table":[["From","To","Hours"],["Lisbon","Porto","3.2"],["Porto","Lisbon","2.9"]],"header":true}
+{"box":"Photos","id":"p2x9","level":1}
+{"embed":"The best ones","ui":{"area":"Contents","app":"Explorer","part":"main","link":"photos","state":{"in":"Photos","find":"@picture rating:>3","as":"cards"}},"height":400}
+{"metal":{"row":[{"slider":160,"name":"size","title":"Size","min":80,"max":400,"step":20,"unit":"px"},{"button":"Copy to the album","icon":"copy","does":"copy-to-album.py"}]}}
+{"wire":"p2x9.size","to":"p2x9.photos.size"}

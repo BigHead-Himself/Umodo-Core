@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://umodo.org/formats/track-1.head.schema.json",
+  "title": "Track",
+  "description": "What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the history of that file; in the folder of a device it is what trakore recorded there. Every line of the file is a JSON object of its own. This schema is for the first one.",
+  "type": "object",
+  "properties": {
+    "umodo": {
+      "const": "track/1",
+      "description": "The type of the file and the version of its meaning. Always the first key."
+    },
+    "title": {"type": "string", "description": "The name that people see. Without it, the file's own name."},
+    "about": {
+      "type": "string",
+      "description": "A sentence or two for whoever reads the file, person or AI: what it is for, what to watch out for."
+    },
+    "needs": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "What a program must know of to change this file without breaking it. One that doesn't know all of it only\nshows the file."
+    },
+    "icon": {
+      "type": "string",
+      "description": "An emoji, the name of one of Umodo's icons (\"star\"), or a picture file."
+    },
+    "tags": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Tags, without the #. \"work/2026\" is also found as \"work\"."
+    },
+    "infos": {"$ref": "#/$defs/Infos", "description": "Infos of the file, written as in a jinfo."},
+    "share": {
+      "description": "Who made it and what others may do with it, for files that are passed on.",
+      "$ref": "#/$defs/Share"
+    },
+    "track": {
+      "type": "string",
+      "description": "For a track of a device: the device, what recorded it, and what it is: \"pc-main/core/app.focus\"."
+    },
+    "item": {"type": "string", "description": "For a history: the file that it belongs to."},
+    "kind": {
+      "type": "string",
+      "description": "What the values are, and the version of their meaning: \"app.focus/1\"."
+    },
+    "kinds": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "The same for a file with several kinds: {\"draw.op\": 1}."
+    },
+    "shape": {"$ref": "#/$defs/Shape"},
+    "precision-us": {"type": "integer", "description": "How exact the times are, in microseconds."},
+    "unit": {
+      "type": "string",
+      "description": "The unit of the values, as UCUM writes it: \"/min\", \"kg\", \"By/s\"."
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "What measured it: its maker, its model, its program."
+    },
+    "pinned-by": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Why these records are kept: \"recodoo-00012\"."
+    }
+  },
+  "required": ["umodo"],
+  "$defs": {
+    "Infos": {
+      "type": "object",
+      "description": "Infos: a key, and one value or a list of them. A value is a text, a number, true or false, a time (\"2026-07-15\"), a color (\"#ff8800\"), or an object whose first key says what it is: {\"file\": \"../Album/a.png\"}, {\"item\": \"0193…\"}, {\"amount\": 1250, \"unit\": \"EUR\"}, {\"from\": \"2026-07-15\", \"to\": \"2026-07-20\"}, {\"duration\": \"1h30m\"}. {\"value\": 4, \"by\": \"me\", \"infos\": {…}} says more about a value.",
+      "additionalProperties": true,
+      "examples": [
+        {
+          "rating": 4,
+          "city": ["Rome", "Florence"],
+          "date": "2026-07-15",
+          "thumbnail": {"file": "../Album/pic23.png"}
+        }
+      ]
+    },
+    "Share": {
+      "type": "object",
+      "properties": {
+        "by": {"type": "string", "description": "Who made it."},
+        "version": {
+          "type": "string",
+          "description": "The version of the content, like \"1.4.0\" (not of the format)."
+        },
+        "license": {
+          "type": "string",
+          "description": "The license, by its short SPDX name, like \"MIT\" or \"CC-BY-4.0\"."
+        },
+        "web": {"type": "string", "description": "Where it comes from, and where newer versions are."},
+        "from": {"type": "string", "description": "What it was made from."}
+      },
+      "description": "For files that are passed on."
+    },
+    "Shape": {
+      "oneOf": [
+        {"type": "string", "const": "state", "description": "A value that holds until the next one."},
+        {"type": "string", "const": "span", "description": "Something with a beginning and an end."},
+        {"type": "string", "const": "sample", "description": "A value that was measured at a moment."},
+        {"type": "string", "const": "event", "description": "Something that happened at a moment."}
+      ]
+    }
+  }
+}

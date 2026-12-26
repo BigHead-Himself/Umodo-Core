@@ -1,0 +1,75 @@
+{
+  "umodo": "draw/1",
+  "title": "Timeline",
+  "made": "2026-12-26T09:12:03Z",
+  "changed": "2026-12-26T09:14:40Z",
+  "seq": 9,
+  "space": {"on": "canvas"},
+  "objects": [
+    {
+      "object": "line",
+      "id": "a1b2",
+      "name": "line-1",
+      "points": [[0, 200], [900, 200]],
+      "color": "#9aa0b4",
+      "width": 3
+    },
+    {
+      "object": "circle",
+      "id": "k3f9",
+      "name": "circle-2",
+      "closed": true,
+      "points": [[80, 160], [120, 200], [80, 240], [40, 200]],
+      "color": "#6ee7c5",
+      "fill": "#6ee7c540",
+      "width": 4,
+      "curve": 1,
+      "text": ["Lisbon, ", {"bold": "9 days"}],
+      "looks": {"like": "a mint circle at the left end of the line", "area": [40, 160, 80, 80]}
+    },
+    {
+      "object": "free",
+      "id": "m2p7",
+      "name": "free-3",
+      "points": [[130, 180], [190, 140], {"at": [260, 130], "width": 7}, [330, 150], [380, 182]],
+      "color": "#ff8800",
+      "width": 4,
+      "curve": 1
+    },
+    {
+      "object": "arrow",
+      "id": "q8r1",
+      "name": "the train",
+      "named": true,
+      "arrow": true,
+      "points": [[430, 110], [430, 180]],
+      "color": "#ffffff",
+      "width": 3,
+      "comments": ["3.2 hours"],
+      "points-at": [{"by": "end", "at": [430, 180], "object": "a1b2"}]
+    },
+    {
+      "object": "picture",
+      "id": "v4w6",
+      "name": "picture-5",
+      "closed": true,
+      "points": [
+        {"at": [600, 40], "pixel": [0, 0]},
+        {"at": [840, 40], "pixel": [1200, 0]},
+        {"at": [840, 160], "pixel": [1200, 600]},
+        {"at": [600, 160], "pixel": [0, 600]}
+      ],
+      "locks": ["proportions", "turn"],
+      "media": {
+        "file": {
+          "file": "pictures/porto.jpg",
+          "idek": "0193f2a0-7c1e-7b3a-9d55-2f1e8c0a4b6d",
+          "hash": "blake3:5ad1c7e09b3f4826a1d0e9c8b7f65432100f1e2d3c4b5a69788796a5b4c3d2e1"
+        },
+        "size": [1200, 600],
+        "tune": [0, 1.2, 1],
+        "source": "https://example.org/porto.jpg"
+      }
+    }
+  ]
+}

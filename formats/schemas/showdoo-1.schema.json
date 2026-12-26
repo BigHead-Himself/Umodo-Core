@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://umodo.org/formats/showdoo-1.schema.json",
+  "title": "Showdoo",
+  "description": "A recording that is made into a video, described in the same way as a recodoo.",
+  "$ref": "#/$defs/Recording",
+  "$defs": {
+    "Recording": {
+      "type": "object",
+      "properties": {
+        "umodo": {
+          "type": "string",
+          "description": "The type of the file and the version of its meaning, like \"menu/1\". Always the first key."
+        },
+        "title": {
+          "type": "string",
+          "description": "The name that people see. Without it, the file's own name."
+        },
+        "about": {
+          "type": "string",
+          "description": "A sentence or two for whoever reads the file, person or AI: what it is for, what to watch out for."
+        },
+        "needs": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "What a program must know of to change this file without breaking it. One that doesn't know all of it only\nshows the file."
+        },
+        "icon": {
+          "type": "string",
+          "description": "An emoji, the name of one of Umodo's icons (\"star\"), or a picture file."
+        },
+        "tags": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Tags, without the #. \"work/2026\" is also found as \"work\"."
+        },
+        "infos": {"$ref": "#/$defs/Infos", "description": "Infos of the file, written as in a jinfo."},
+        "share": {
+          "description": "Who made it and what others may do with it, for files that are passed on.",
+          "$ref": "#/$defs/Share"
+        },
+        "from": {"type": "string", "description": "When it began and ended."},
+        "to": {"type": "string"},
+        "id": {"type": "string"},
+        "tracks": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "The tracks that are kept for it: \"pc-main/core/app.focus\"."
+        },
+        "pauses": {
+          "type": "array",
+          "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2},
+          "description": "When it was paused: from, to."
+        },
+        "media": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Recorded"},
+          "description": "The recordings beside it."
+        },
+        "said": {"type": "string", "description": "What was said: a file, or the text."},
+        "summary": {"type": "string", "description": "What it came to: a summary for people."},
+        "task": {
+          "description": "The task as an AI wrote it down, for one that is done in two steps.",
+          "$ref": "#/$defs/Link"
+        },
+        "places": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/WorkPlace"},
+          "description": "The folders that it is about, with their branches."
+        },
+        "ai": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Worker"},
+          "description": "The AIs that work on it, in this order."
+        },
+        "files": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Link"},
+          "description": "Files, pictures and pages that belong to it."
+        },
+        "commands": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Words that were said to the program rather than to the AI: \"make issues\"."
+        },
+        "issues": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "The issues that were filed for it."
+        },
+        "done": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Done"},
+          "description": "What was done in the end: commits, branches, files."
+        },
+        "video": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "For a showdoo: what the video is like."
+        }
+      },
+      "required": ["umodo", "from", "to"],
+      "description": "A recording that is given to an AI (a recodoo), or made into a video (a showdoo). It keeps a stretch of the tracks\nthat trakore records, and the recordings of the screen and the voice beside it."
+    },
+    "Infos": {
+      "type": "object",
+      "description": "Infos: a key, and one value or a list of them. A value is a text, a number, true or false, a time (\"2026-07-15\"), a color (\"#ff8800\"), or an object whose first key says what it is: {\"file\": \"../Album/a.png\"}, {\"item\": \"0193…\"}, {\"amount\": 1250, \"unit\": \"EUR\"}, {\"from\": \"2026-07-15\", \"to\": \"2026-07-20\"}, {\"duration\": \"1h30m\"}. {\"value\": 4, \"by\": \"me\", \"infos\": {…}} says more about a value.",
+      "additionalProperties": true,
+      "examples": [
+        {
+          "rating": 4,
+          "city": ["Rome", "Florence"],
+          "date": "2026-07-15",
+          "thumbnail": {"file": "../Album/pic23.png"}
+        }
+      ]
+    },
+    "Share": {
+      "type": "object",
+      "properties": {
+        "by": {"type": "string", "description": "Who made it."},
+        "version": {
+          "type": "string",
+          "description": "The version of the content, like \"1.4.0\" (not of the format)."
+        },
+        "license": {
+          "type": "string",
+          "description": "The license, by its short SPDX name, like \"MIT\" or \"CC-BY-4.0\"."
+        },
+        "web": {"type": "string", "description": "Where it comes from, and where newer versions are."},
+        "from": {"type": "string", "description": "What it was made from."}
+      },
+      "description": "For files that are passed on."
+    },
+    "Recorded": {
+      "type": "object",
+      "properties": {
+        "file": {"$ref": "#/$defs/Link", "description": "The file."},
+        "shows": {
+          "type": "string",
+          "description": "\"screen\", \"voice\", \"camera\", or the name of a monitor."
+        },
+        "from": {"type": "string", "description": "When its first moment was."},
+        "length": {"type": "number", "description": "Its length in seconds."},
+        "area": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "The part of the screen: left, top, width, height."
+        },
+        "words": {
+          "description": "The words, each with when it was said, in a track.",
+          "$ref": "#/$defs/Link"
+        }
+      },
+      "required": ["file", "shows"]
+    },
+    "Link": {
+      "anyOf": [{"type": "string"}, {"$ref": "#/$defs/Target"}],
+      "description": "A file, a folder, a page on the web or an item: its address, or an object with the address and what helps to find\nit again when it has been moved. Paths are written with /, from the folder of the file that says them."
+    },
+    "Target": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The path of the file, from the folder of the file that says it."
+        },
+        "folder": {"type": "string", "description": "The path of the folder, if it is a folder."},
+        "item": {"type": "string", "description": "Its item in Umodex."},
+        "part": {
+          "type": "string",
+          "description": "Which part of it is meant: \"page=3\", \"heading=Costs\", \"t=10,20\" (seconds), \"xywh=percent:10,10,50,50\",\n\"sheet=Costs\", \"box=c7k2\"."
+        },
+        "title": {"type": "string", "description": "The name to show."},
+        "paths": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Where it was last found on each device: the device's name and the whole path."
+        },
+        "idek": {
+          "type": "string",
+          "description": "The idek that the path starts from, by its id, for files that are passed from one idek to another."
+        },
+        "ids": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "The numbers that disks gave it: \"ntfs:9C336BBD:0005000000012AB4\"."
+        },
+        "size": {"type": "integer", "description": "Bytes.", "minimum": 0},
+        "changed": {"type": "string", "description": "When it was last changed."},
+        "quick": {
+          "type": "string",
+          "description": "A fast fingerprint: of the size and of the beginning, the middle and the end."
+        },
+        "hash": {
+          "type": "string",
+          "description": "The fingerprint of the whole content, like \"blake3:af13…\"."
+        },
+        "names": {"type": "array", "items": {"type": "string"}, "description": "Names that it had before."},
+        "web": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Where it is on the web, or where it came from."
+        },
+        "seen": {"type": "string", "description": "When it was last found."}
+      },
+      "description": "What a link points to, and every way to find it again. They are tried from the cheapest to the dearest: the path,\nthe paths on this device, the number that the disk gave the file, a file of the same name and size, the same\ncontent. Whoever finds it writes down where, so that the next time takes one try."
+    },
+    "WorkPlace": {
+      "type": "object",
+      "properties": {
+        "folder": {"type": "string"},
+        "branch": {"type": "string"},
+        "web": {"type": "string", "description": "Its address on GitHub or elsewhere."},
+        "title": {"type": "string"}
+      },
+      "required": ["folder"]
+    },
+    "Worker": {
+      "type": "object",
+      "properties": {
+        "does": {"type": "string", "description": "What it does: \"write the task\", \"do the task\"."},
+        "model": {"type": "string"},
+        "effort": {"type": "string", "description": "How hard it thinks."},
+        "account": {"type": "string"},
+        "session": {"type": "string", "description": "The conversation, by its id."}
+      },
+      "required": ["does"]
+    },
+    "Done": {
+      "type": "object",
+      "properties": {
+        "commit": {"type": "string"},
+        "branch": {"type": "string"},
+        "file": {"$ref": "#/$defs/Link"},
+        "web": {"type": "string"},
+        "about": {"type": "string"}
+      }
+    }
+  }
+}

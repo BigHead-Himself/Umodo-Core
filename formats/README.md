@@ -1,0 +1,141 @@
+# Umodo's file formats
+
+Every file of Umodo is JSON, or one JSON object per line where a file grows or holds many rows (JSONL). This page says what all of them share. Each type has a page of its own with examples and all its keys, and JSON Schemas for editors and other tools.
+
+The pages, the schemas and the checks in the code are all made from the Rust types in [`crates/umodo-formats`](../crates/umodo-formats/src/types), so they can't say different things.
+
+## Types
+
+<!-- types: made by `cargo run -p umodo-formats --example formats -- docs` -->
+| Type | Files | What it is |
+| --- | --- | --- |
+| [stak](stak.md) | `name.stak`, `name.ext.stak`, `_.stak` (lines) | Text in boxes that belong together, one line per block, read from top to bottom. As `_.stak` it describes the folder that it lies in. |
+| [boxy](boxy.md) | `name.boxy`, `name.ext.boxy`, `_.boxy` (lines) | One box: text, files and parts of apps. As `budget.xlsx.boxy` it is what is written around that file, and as `_.boxy` what is around the files of its folder. |
+| [ican](ican.md) | `_idek/idex/_.ican` | Where the boxes of an idek lie on its canvas, and the lines between them. There is one per idek, `_idek/idex/_.ican`. |
+| [draw](draw.md) | `name.draw` | Objects drawn on a screen, a picture, a video or a canvas. It holds all that is needed to draw them, but the pictures and videos. |
+| [track](track.md) | `name.ext.tcore`, `_.tcore` (lines) | What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the history of that file; in the folder of a device it is what trakore recorded there. |
+| [jinfo](jinfo.md) | `name.ext.jinfo`, `_.jinfo` | Infos about the file or folder that it is named after, and about many files at once. |
+| [link](link.md) | `name.ext.ulink` | A link to a file, a folder or a page that still works after it was moved or renamed, on every system. |
+| [seek](seek.md) | `name.seek` | A saved search: what is searched, which infos are shown, and how. |
+| [got](got.md) | `name.got` (lines) | What a search found, one line per result. The first line says which search it was, and when. |
+| [work](work.md) | `name.uwork` | How windows, areas or panels are arranged, and what is open in them. |
+| [menu](menu.md) | `name.umenu` | A menu: its slots, what they do, where it appears and how it looks. |
+| [keys](keys.md) | `name.ukeys` | A set of hotkeys and hotstrings: the keys, what they run, and when they hold. |
+| [when](when.md) | `name.uwhen` | Something that runs by itself when something else happens. |
+| [doo](doo.md) | `code.py.udoo` | What the code file beside it takes, gives and is good for, so that it can be used as a node, in menus, as an effect and with hotkeys. |
+| [doos](doos.md) | `name.udoos` | Doos that are wired together and used like one. |
+| [look](look.md) | `name.ulook` | Colors, shapes and fonts. Only what is different from the theme that it starts from. |
+| [cura](cura.md) | `name.cura` | An edit of pictures, video and sound: tracks of clips, with their effects, and the prompts that made them. The media stay as they are. |
+| [kiip](kiip.md) | `name.kiip` | Parts of videos, music and podcasts that somebody picked, to be played one after the other. Others find the media through their ids on platforms and catalogs. |
+| [recodoo](recodoo.md) | `name.ext.recodoo`, `_.recodoo` | A recording that an AI works from: which stretch of which tracks it keeps, the recordings beside it, the task and what came of it. |
+| [showdoo](showdoo.md) | `name.ext.showdoo`, `_.showdoo` | A recording that is made into a video, described in the same way as a recodoo. |
+| [auto](auto.md) | sent between programs | What an automenu sends each time that it runs: what it found, and if it wants, how that is shown and what it does. |
+| [idek](idek.md) | `_idek/id.json` | Says that the folder above is an idek, and which one. |
+| [package](package.md) | `manifest.json` | What an app, a plugin, a service or a bridge is, what it brings, and what it wants to be allowed to do. |
+| [settings](settings.md) | `setup/settings/<app>/settings.json` | The settings of one app or plugin that are different from how they come. |
+| [setup](setup.md) | `setup/setup.json` | The apps, plugins and bridges that a profile uses. |
+| [main](main.md) | `umodo.json` | What this computer runs: its name, the versions, and where the profiles are. |
+| [store](store.md) | `umodex/<device>/<year>-<month>.jsonl` (lines) | What was said about items on one device in one month, one line per act. The items are made from all such logs together. |
+| [entries](entries.md) | `local/os-entries.jsonl` (lines) | Everything that Umodo wrote outside of its main folder, so that it can be taken away again. |
+<!-- end -->
+
+## What all files share
+
+A file begins like this:
+
+```json
+{
+  "umodo": "menu/1",
+  "title": "Files",
+  "about": "Opens beside the mouse in Explorer.",
+  "icon": "folder",
+  "tags": ["work/2026"],
+  "infos": {"rating": 4},
+  "share": {"by": "BigHead", "license": "MIT", "version": "1.2.0", "web": "https://example.org"}
+}
+```
+
+Only `umodo` has to be there. In a file with one object per line, all of this is on the first line.
+
+| Key | Meaning |
+| --- | --- |
+| `umodo` | The type of the file and the version of its meaning. Always the first key. A file that was renamed or sent as text is still recognized by it. |
+| `title` | The name that people see. Without it, the file's own name. |
+| `about` | A sentence or two for whoever reads the file, person or AI: what it is for, what to watch out for. JSON has no comments, so `about` can stand in almost every object, and is kept. |
+| `needs` | What a program must know of to change this file without breaking it. One that doesn't know all of it only shows the file. |
+| `icon` | An emoji, the name of one of Umodo's icons, or a picture file. |
+| `tags` | Tags, without the `#`. `work/2026` is also found as `work`. |
+| `infos` | Infos of the file: keys and values that Umodex finds and Explorer shows. Written as in a [jinfo](jinfo.md). |
+| `share` | For files that are passed on: `by`, `version` (of the content), `license`, `web`, `from` (what it was made from). |
+
+## Rules
+
+1. **The first key of a thing says what it is.** `{"button": "Copy"}`, `{"hotkey": "Ctrl+G"}`, `{"file": "a.png"}`, `{"box": "Costs"}`. Its value is the thing's name or content. The other keys say more about it.
+2. **The same word means the same thing everywhere**, also in the search bar: `title`, `about`, `file`, `item`, `infos`, `does`, `when`, `with`, `row`, `column`. Keys are plain English, in small letters, with hyphens.
+3. **Only what is different from the usual is written.** A key that is missing means the usual. `null` isn't written.
+4. **Unknown keys, words and lines are kept.** A program that changes a file leaves everything alone that it doesn't know. So old and new versions of Umodo, and plugins, can work on the same file.
+5. **A plugin's keys have its name and a colon**: `"mindoo:from": "recodoo-12"`. Keys without a colon belong to Umodo.
+6. **The version only goes up when old files would mean something else.** New keys don't raise it. A program opens files of older versions by bringing them up to date, and keeps a copy of the old one in `_saves` when it saves. Files of newer versions are only shown.
+7. **One wrong part doesn't spoil the rest.** What can't be read stays in the file, is reported with its line, and everything else opens. In files with one object per line, a bad line loses only itself.
+8. **Things that others speak of have an `id`**: four or more small letters and digits, unique in the file, chosen at random, so that things added on two devices don't get the same one. Whoever writes a file by hand can leave it out; Umodo fills it in.
+
+## Values
+
+Wherever a value is asked for, such as in `infos`, it can be:
+
+| Written as | What it is |
+| --- | --- |
+| `"Rome"`, `4.5`, `true` | A text, a number, yes or no |
+| `["Rome", "Florence"]` | Several values |
+| `"2026-07-15"`, `"2026-07"`, `"2026-07-15T18:30"`, `"2026-07-15T16:30:00Z"` | A time, as exact as it is written. Without a zone, it is that time wherever one is |
+| `{"from": "2026-07-15", "to": "2026-07-23"}` | A stretch of time, or a range of numbers |
+| `{"duration": "1h30m"}` | How long: `us`, `ms`, `s`, `m`, `h`, `d`, `w`, `mo`, `y` |
+| `{"amount": 1250, "unit": "EUR"}` | A number with its unit |
+| `"#ff8800"`, `"#ff880080"` | A color, and one that is half see-through |
+| `{"file": "../Album/pic23.png"}`, `{"folder": "…"}`, `{"web": "https://…"}` | Something on disk or on the web |
+| `{"item": "0193f2a0-…"}` | An item of Umodex |
+| `{"value": 4, "by": "me", "infos": {…}}` | A value that has infos itself |
+| `{"text": "2026"}`, `{"number": 5}`, `{"time": "…"}`, `{"color": "…"}`, `{"json": …}` | For the rare case that a value would otherwise be taken for something else |
+
+Tracks count time in whole microseconds since 1970 (UTC), as numbers, because they hold millions of them.
+
+## Addresses
+
+Paths are written with `/` on every system.
+
+| Written as | What it is |
+| --- | --- |
+| `picture.png`, `../Album/pic23.png` | From the folder of the file that says it |
+| `C:/Music/a.flac`, `/home/me/a.flac` | A whole path. It only works on one device |
+| `documents:Report/a.stak` | From a known folder: `home`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`, `shared` (on phones), `idek` (the idek that the file is in), `profile`, `umodo` |
+| `volume-9C336BBD:Photos/a.jpg` | On a certain disk, whatever letter or place it has now |
+| `https://…` | On the web |
+
+`part` says which part of a file is meant: `page=3`, `sheet=Costs`, `heading=Costs`, `box=c7k2`, `t=10,20` (seconds), `xywh=percent:10,10,50,50` (left, top, width, height). It is a key of its own, never behind a `#` in the path, because `#` can be part of a file's name.
+
+A file that must be found again after it was moved is written as an object with everything that helps: see [link](link.md). The same keys can stand wherever a file is named.
+
+## Hotkeys
+
+`Ctrl+Shift+G`, `CapsLock+D`, `LAlt+LMouse`: the keys that are held, then the one that is pressed. Any key can be held. A letter is the key that types it; `[KeyG]` is the key in that place, whatever is printed on it. All names are in [`keys.rs`](../crates/umodo-formats/src/keys.rs).
+
+## How things lie
+
+Menus, panels, boxes and windows use the same four words:
+
+```json
+{"beside": [{"column": [{"button": "Copy"}, {"button": "Paste"}]}, {"row": [{}, {}]}], "widths": [0.6, 0.4]}
+```
+
+`row` and `column` hold the slots of one pane. `beside` and `stacked` hold panes next to and on top of each other. Anything else is a slot, and `{}` is an empty one. `widths` and `heights` are shares of the whole, and only there if somebody set them.
+
+## Searches and formulas
+
+The text of a search is the same in the search bar, in a [seek](seek.md), in triggers and in filters. How it is written: [search.md](search.md).
+
+## How Umodo writes files
+
+- UTF-8, lines end with `\n`, two spaces per level. What fits on a line of 110 letters stays on one, so that a thing can be read at a glance and a change shows as one line.
+- A new file is written beside the old one and then takes its place, so nobody ever sees half a file.
+- If somebody else saved the file meanwhile, both changes are joined. Things in lists are matched by their `id`, or else by their first key and its value.
+- Files from people and AIs may have comments, a comma too many, single quotes, `\` in paths or a missing bracket. They are read, and written tidily the next time.

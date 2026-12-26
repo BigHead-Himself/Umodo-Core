@@ -238,7 +238,7 @@ pub fn closest<'a>(word: &str, known: impl IntoIterator<Item = &'a str>) -> Opti
         3..=5 => 1,
         _ => 2,
     };
-    known.into_iter().map(|k| (distance(&w, k), k)).filter(|(d, _)| *d <= far && *d > 0).min_by_key(|(d, _)| *d).map(|(_, k)| k)
+    known.into_iter().filter(|k| *k != word).map(|k| (distance(&w, &k.to_lowercase()), k)).filter(|(d, _)| *d <= far).min_by_key(|(d, _)| *d).map(|(_, k)| k)
 }
 
 /// How many letters must be put in, left out, changed or swapped.

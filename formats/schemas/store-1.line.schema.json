@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://umodo.org/formats/store-1.line.schema.json",
+  "title": "Umodex log",
+  "description": "What was said about items on one device in one month, one line per act. The items are made from all such logs together. Every line of the file is a JSON object of its own. This schema is for all but the first one.",
+  "type": "object",
+  "properties": {
+    "time": {
+      "type": "string",
+      "description": "When, to the microsecond. Never the same twice on a device, and never earlier than what it had already seen."
+    },
+    "item": {"type": "string", "description": "The item, by its ID."},
+    "by": {
+      "type": "string",
+      "description": "Who: \"user\", \"app:curator\", \"agent:claude\", \"rule:music\", \"import:lastfm\"."
+    },
+    "is": {"type": "string", "description": "The item is of this kind from now on."},
+    "set": {"$ref": "#/$defs/Infos", "description": "Replaces the values of these keys."},
+    "add": {"$ref": "#/$defs/Infos", "description": "Adds values to these keys."},
+    "drop": {
+      "$ref": "#/$defs/Infos",
+      "description": "Takes these values away. true takes away all of a key's."
+    },
+    "of": {
+      "description": "What the item is a file, folder or page of, or that it was found somewhere else.",
+      "$ref": "#/$defs/Target"
+    },
+    "ties": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Connects it with other items: {\"parent\": [\"0193…\"], \"copy-of\": [\"0193…\"]}."
+    },
+    "unties": {"type": "object", "additionalProperties": true, "description": "Takes connections away."},
+    "gone": {"type": "boolean", "description": "It is deleted. A later act brings it back."},
+    "same-as": {
+      "type": "string",
+      "description": "It was the same as this other item, whose ID counts from now on."
+    },
+    "in": {"type": "string", "description": "The act was made in this app, or by this session of an agent."}
+  },
+  "required": ["time", "item"],
+  "$defs": {
+    "Infos": {
+      "type": "object",
+      "description": "Infos: a key, and one value or a list of them. A value is a text, a number, true or false, a time (\"2026-07-15\"), a color (\"#ff8800\"), or an object whose first key says what it is: {\"file\": \"../Album/a.png\"}, {\"item\": \"0193…\"}, {\"amount\": 1250, \"unit\": \"EUR\"}, {\"from\": \"2026-07-15\", \"to\": \"2026-07-20\"}, {\"duration\": \"1h30m\"}. {\"value\": 4, \"by\": \"me\", \"infos\": {…}} says more about a value.",
+      "additionalProperties": true,
+      "examples": [
+        {
+          "rating": 4,
+          "city": ["Rome", "Florence"],
+          "date": "2026-07-15",
+          "thumbnail": {"file": "../Album/pic23.png"}
+        }
+      ]
+    },
+    "Target": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The path of the file, from the folder of the file that says it."
+        },
+        "folder": {"type": "string", "description": "The path of the folder, if it is a folder."},
+        "item": {"type": "string", "description": "Its item in Umodex."},
+        "part": {
+          "type": "string",
+          "description": "Which part of it is meant: \"page=3\", \"heading=Costs\", \"t=10,20\" (seconds), \"xywh=percent:10,10,50,50\",\n\"sheet=Costs\", \"box=c7k2\"."
+        },
+        "title": {"type": "string", "description": "The name to show."},
+        "paths": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Where it was last found on each device: the device's name and the whole path."
+        },
+        "idek": {
+          "type": "string",
+          "description": "The idek that the path starts from, by its id, for files that are passed from one idek to another."
+        },
+        "ids": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "The numbers that disks gave it: \"ntfs:9C336BBD:0005000000012AB4\"."
+        },
+        "size": {"type": "integer", "description": "Bytes.", "minimum": 0},
+        "changed": {"type": "string", "description": "When it was last changed."},
+        "quick": {
+          "type": "string",
+          "description": "A fast fingerprint: of the size and of the beginning, the middle and the end."
+        },
+        "hash": {
+          "type": "string",
+          "description": "The fingerprint of the whole content, like \"blake3:af13…\"."
+        },
+        "names": {"type": "array", "items": {"type": "string"}, "description": "Names that it had before."},
+        "web": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Where it is on the web, or where it came from."
+        },
+        "seen": {"type": "string", "description": "When it was last found."}
+      },
+      "description": "What a link points to, and every way to find it again. They are tried from the cheapest to the dearest: the path,\nthe paths on this device, the number that the disk gave the file, a file of the same name and size, the same\ncontent. Whoever finds it writes down where, so that the next time takes one try."
+    }
+  }
+}

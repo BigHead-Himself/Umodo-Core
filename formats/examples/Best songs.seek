@@ -1,0 +1,21 @@
+{
+  "umodo": "seek/1",
+  "title": "Best songs",
+  "icon": "🎵",
+  "search": {
+    "find": "@song rating:>4 #!live",
+    "in": ["C:/Music", "tags"],
+    "filters": [
+      {"filter": "This year", "find": "date:this-year", "on": true},
+      {"filter": "Long ones", "find": "length:>6m"}
+    ]
+  },
+  "show": [
+    "rating",
+    {"info": "song ~ album ~ artist", "title": "Artist", "place": "beside"},
+    {"info": "=plays / days(age(added))", "title": "Plays per day", "width": 120}
+  ],
+  "view": {"as": "table", "sort": ["rating desc", "title"], "group": ["album"]},
+  "word": "best",
+  "hotkey": "CapsLock+B"
+}

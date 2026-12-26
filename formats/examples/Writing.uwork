@@ -1,0 +1,39 @@
+{
+  "umodo": "work/1",
+  "title": "Writing",
+  "hotkey": "Win+[Digit2]",
+  "windows": [
+    {
+      "monitor": "1",
+      "state": "maximized",
+      "tabs": [
+        {
+          "title": "Report",
+          "tiles": {
+            "beside": [
+              {
+                "stacked": [{"area": "Contents", "state": {"in": "C:/Work/Report"}}, {}],
+                "heights": [0.55, 0.45],
+                "app": "Explorer"
+              },
+              {
+                "area": "Page",
+                "app": "Stax",
+                "opens": "C:/Work/Report/Report.stak",
+                "panels": {
+                  "right": {
+                    "tab": "Outline",
+                    "size": 260,
+                    "sections": [{"section": "Outline"}, {"section": "Links", "closed": true}]
+                  }
+                }
+              }
+            ],
+            "widths": [0.42, 0.58]
+          }
+        }
+      ]
+    },
+    {"monitor": "2", "at": [0, 0], "size": [0.5, 1], "program": "zotero.exe"}
+  ]
+}

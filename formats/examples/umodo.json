@@ -1,0 +1,19 @@
+{
+  "umodo": "main/1",
+  "device": "pc-main",
+  "machine": "windows:6f1c0b52",
+  "core": "1.5.0",
+  "packages": {"drawdoo": "1.2.0", "mindoo": "3.4.1"},
+  "keep": 3,
+  "profiles": [
+    {"profile": "mine", "folder": "your-stuff"},
+    {
+      "profile": "work",
+      "folder": {
+        "folder": "../OneDrive/Umodo work",
+        "paths": {"pc-main": "C:/Users/me/OneDrive/Umodo work"}
+      }
+    }
+  ],
+  "profile": "mine"
+}

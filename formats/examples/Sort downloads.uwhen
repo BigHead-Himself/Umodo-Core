@@ -1,0 +1,8 @@
+{
+  "umodo": "when/1",
+  "title": "Sort downloads",
+  "on": {"finds": "@file in:downloads ext:pdf"},
+  "does": [{"doo": "sort-pdf.py", "with": {"file": "{file}"}}, "umodo:notify"],
+  "when": [{"hours": ["08:00", "23:00"]}, {"not": {"variable": "presenting"}}],
+  "rest": "10s"
+}

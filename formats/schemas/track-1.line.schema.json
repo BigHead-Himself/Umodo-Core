@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://umodo.org/formats/track-1.line.schema.json",
+  "title": "Track",
+  "description": "What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the history of that file; in the folder of a device it is what trakore recorded there. Every line of the file is a JSON object of its own. This schema is for all but the first one.",
+  "type": "object",
+  "properties": {
+    "t": {
+      "$ref": "#/$defs/Moment",
+      "description": "When: microseconds since 1970 (UTC). For things that last, when it began."
+    },
+    "d": {"type": "integer", "description": "How long it lasted, in microseconds."},
+    "v": {"description": "The value. For several at once, with `step`: a list of them."},
+    "step": {"type": "integer", "description": "The time between the values of a list, in microseconds."},
+    "k": {"type": "string", "description": "The kind, in a file with several."},
+    "seq": {"type": "integer", "description": "Its number in this file, from 1.", "minimum": 0},
+    "by": {
+      "type": "string",
+      "description": "Who: \"user\", \"app:drawdoo\", \"agent:claude\", \"rule:work\", \"import:fit\"."
+    },
+    "of": {
+      "type": "string",
+      "description": "What it is about, if that isn't the whole file: a time span, an item."
+    },
+    "src": {"type": "string", "description": "Where it came from, if there are several sources."},
+    "did": {
+      "type": "string",
+      "description": "Histories: what was done, in a word or two: \"drew\", \"moved\"."
+    },
+    "note": {"type": "string", "description": "Histories: the same for people: \"drew circle-4\"."},
+    "changes": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/Change"},
+      "description": "Histories: what changed in the file."
+    },
+    "order": {
+      "type": "array",
+      "items": {"type": "array", "items": {"type": "string"}},
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "Histories: the order of the things in the file, before and after, by their ids."
+    },
+    "path": {
+      "type": "array",
+      "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+      "description": "Histories: the path of the pointer: x, y, and milliseconds since `t`."
+    },
+    "undoes": {
+      "type": "integer",
+      "description": "Histories: it took back the change with this number.",
+      "minimum": 0
+    },
+    "redoes": {
+      "type": "integer",
+      "description": "Histories: it did the change with this number again.",
+      "minimum": 0
+    }
+  },
+  "required": ["t"],
+  "$defs": {
+    "Moment": {
+      "anyOf": [{"type": "integer"}, {"type": "string"}],
+      "description": "A moment: microseconds since 1970 (UTC), as programs write it, or a text like \"2026-12-26T09:12:03.25Z\"."
+    },
+    "Change": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string", "description": "The thing, by its id. Without it, the file as a whole."},
+        "was": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "The keys that changed, with what they were. null: it wasn't there."
+        },
+        "now": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "The same keys, with what they are now. null: it isn't there any more."
+        },
+        "added": {"description": "The thing is new: all of it."},
+        "removed": {"description": "The thing is gone: all that it was."},
+        "line": {
+          "type": "integer",
+          "description": "For a box: the lines after its own that changed, counted from 0.",
+          "minimum": 0
+        },
+        "lines-were": {"type": "array", "items": true, "description": "Those lines before."},
+        "lines": {"type": "array", "items": true, "description": "Those lines now."}
+      },
+      "description": "A change of one thing in a file: an object, a box, a clip, or the file itself."
+    }
+  }
+}

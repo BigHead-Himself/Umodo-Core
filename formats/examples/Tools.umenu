@@ -1,0 +1,23 @@
+{
+  "umodo": "menu/1",
+  "title": "Tools",
+  "type": "rings",
+  "center": {"button": "Close", "icon": "x", "does": "umodo:close"},
+  "center-size": 48,
+  "rings": [
+    {
+      "curves": [
+        {"curve": [{"button": "Draw", "icon": "pencil", "does": "drawdoo:draw"}]},
+        {"curve": [{"button": "Pictures", "icon": "image"}]},
+        {"curve": [{"button": "Text", "icon": "type"}]}
+      ],
+      "height": 70
+    },
+    {"curves": [{"curve": [{"auto": "pictures"}], "arc": [0.333, 0.667]}]}
+  ],
+  "slices": [{"arc": [0.333, 0.667], "ring": 0, "most": 3}],
+  "autos": [
+    {"auto": "pictures", "runs": {"seek": "@picture dm:today"}, "most": 24, "does": {"open": "{file}"}}
+  ],
+  "place": {"at": "mouse"}
+}

@@ -110,6 +110,8 @@ pub const FUNCTIONS: &[(&str, usize, usize, &str)] = &[
     ("date", 1, 1, "a text read as a time"),
     ("now", 0, 0, "this moment"),
     ("today", 0, 0, "the start of this day"),
+    ("age", 1, 1, "how long ago a time was"),
+    ("format", 2, 2, "format(time, \"yyyy-MM-dd HH:mm\")"),
     ("year", 1, 1, "the year of a time"),
     ("month", 1, 1, "the month, 1 to 12"),
     ("day", 1, 1, "the day of the month"),
@@ -641,6 +643,11 @@ fn call(name: &str, a: &[V], now: &Now) -> V {
         "date" => as_time(&a[0], now).map_or(V::Nothing, V::Time),
         "now" => V::Time(now.at),
         "today" => crate::time::read_when("today", now).map_or(V::Nothing, |s: Span| V::Time(s.from)),
+        "age" => as_time(&a[0], now).map_or(V::Nothing, |t| V::Duration(now.at - t)),
+        "format" => match (as_time(&a[0], now), text(1)) {
+            (Some(t), Some(how)) => V::Text(crate::time::format(t, &how, &now.zone)),
+            _ => V::Nothing,
+        },
         "year" => date(|d| f64::from(d.year())),
         "month" => date(|d| f64::from(d.month())),
         "day" => date(|d| f64::from(d.day())),
@@ -667,6 +674,13 @@ fn as_time(v: &V, now: &Now) -> Option<i64> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn times_as_text() {
+        assert_eq!(run("format(created, \"EEEE, d MMMM yyyy 'at' h:mm a\")"), "Thursday, 1 January 2026 at 12:00 AM");
+        assert_eq!(run("format(modified, 'yy/MM/dd HH:mm:ss')"), "26/01/10 12:00:00");
+        assert_eq!(run("format('no time', 'yyyy')"), "");
+    }
 
     fn run(f: &str) -> String {
         let data = json!({

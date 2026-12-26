@@ -1,0 +1,19 @@
+{
+  "umodo": "auto/1",
+  "found": [
+    "C:/Work/Report/Report.stak",
+    {
+      "title": "Budget",
+      "file": "C:/Work/Report/budget.xlsx",
+      "icon": "table",
+      "category": "Report",
+      "infos": {"used": "2026-12-26T08:50:00Z"}
+    },
+    {
+      "title": "Undo the last one",
+      "does": "umodo:undo",
+      "size": 0.5,
+      "keys": [{"hotkey": "RMouse", "does": "umodo:undo-list"}]
+    }
+  ]
+}

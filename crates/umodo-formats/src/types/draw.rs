@@ -1,0 +1,259 @@
+//! Drawdoos (`.draw`): objects made of points.
+
+use super::common::{Color, Head, Link, Things, form, words};
+use super::text::Rich;
+use crate::schema::{Grade, Problem};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+form! {
+    /// A drawdoo. It holds all that is needed to draw it, but the pictures and videos that it shows.
+    Drawing {
+        #[serde(flatten)]
+        head: Head,
+        /// What the coordinates mean.
+        space: Space,
+        /// From the back to the front.
+        objects: Things<Object>,
+        ;
+        made: Option<String>,
+        changed: Option<String>,
+        /// The number of its last change in its history.
+        seq: Option<u64>,
+    }
+
+    /// What the coordinates are on. They go to the right and down, in pixels of the screen, the picture or the video, or
+    /// in points of the canvas.
+    Space {
+        on: On,
+        ;
+        /// The picture or the video that is drawn on.
+        file: Option<Link>,
+        /// The size of the picture, the video or the whole desktop.
+        size: Option<[f64; 2]>,
+        /// Where the desktop begins, if some monitor lies left of or above the main one.
+        origin: Option<[f64; 2]>,
+        monitors: Vec<Monitor>,
+    }
+
+    Monitor {
+        /// Left, top, width, height.
+        area: [f64; 4],
+        ;
+        /// The same without the taskbar.
+        free: Option<[f64; 4]>,
+        /// How large things are shown: 1.5 is 150 %.
+        scale: Option<f64>,
+        /// The main one.
+        main: bool,
+    }
+
+    /// An object: its points, joined in their order.
+    Object {
+        /// What it was drawn as.
+        object: Kind,
+        /// Its name in the files, four or more small letters and digits. It never changes.
+        id: String,
+        /// Its points, joined in this order: [x, y], or an object that says more about the point.
+        points: Vec<Point>,
+        ;
+        /// Its name for people, like "circle-4".
+        name: Option<String>,
+        /// The user chose that name.
+        named: bool,
+        /// The last point is joined to the first.
+        closed: bool,
+        /// It has a head at its last point.
+        arrow: bool,
+        /// The color of its line.
+        color: Option<Color>,
+        /// The color inside. Without it, nothing.
+        fill: Option<Color>,
+        /// How thick its line is. Points can have their own.
+        width: Option<f64>,
+        /// How smoothly its line goes through the points: 0 is a corner, 1 is round, -1 bends the other way. Points can
+        /// have their own.
+        curve: Option<f64>,
+        made: Option<String>,
+        changed: Option<String>,
+        /// The object that it moves, turns and grows with.
+        r#in: Option<String>,
+        /// New objects drawn on it go into it.
+        takes_in: bool,
+        /// What can't be changed about it.
+        locks: Vec<Lock>,
+        /// Clicks go through it.
+        untouchable: bool,
+        /// The picture or video that fills it.
+        media: Option<Media>,
+        /// Text that flows inside it.
+        text: Option<Rich>,
+        comments: Vec<String>,
+        /// What it points at on the screen, found when it was drawn.
+        points_at: Vec<PointsAt>,
+        /// What it was when it was made, for putting single settings back.
+        first: Option<Box<First>>,
+        /// What it looks like, in words and numbers, for readers that can't draw. Written by Umodo; nothing depends on
+        /// it.
+        looks: Option<LooksLike>,
+    }
+
+    /// What a point has of its own.
+    PointMore {
+        at: [f64; 2],
+        ;
+        width: Option<f64>,
+        curve: Option<f64>,
+        /// How far its rounded corner reaches along the line before it and after it.
+        round: Option<[f64; 2]>,
+        /// Both sides of the rounded corner reach as far.
+        even: bool,
+        /// How far the line's direction before and after the point is turned from what follows by itself, in degrees.
+        turn: Option<[f64; 2]>,
+        /// How far those directions reach: 1 is as in a circle.
+        reach: Option<[f64; 2]>,
+        /// For a picture that goes with its points: the pixel of the picture that is here.
+        pixel: Option<[f64; 2]>,
+        /// Its name, if something else speaks of it.
+        id: Option<String>,
+    }
+
+    /// A picture or a video in an object.
+    Media {
+        file: Link,
+        ;
+        /// Its size in pixels.
+        size: Option<[f64; 2]>,
+        fill: Option<Fill>,
+        /// For "mirror" and "edge": where its left upper corner is, and how it goes from there to the right and down.
+        frame: Option<[[f64; 2]; 3]>,
+        /// Changes its colors: the hue turned by degrees, saturation and lightness times this. [0, 1, 1] changes nothing.
+        tune: Option<[f64; 3]>,
+        /// How solid it is, from 0 to 1.
+        solid: Option<f64>,
+        /// Where it came from: a path, or an address on the web.
+        source: Option<String>,
+        /// For a video: from where to where it is played, in seconds.
+        play: Option<[f64; 2]>,
+    }
+
+    /// Something on the screen that an object points at.
+    PointsAt {
+        /// Which of its ends: "start" or "end", or "inside" for what a closed one goes around.
+        by: String,
+        at: [f64; 2],
+        ;
+        /// The title of the window there.
+        window: Option<String>,
+        /// Its program.
+        program: Option<String>,
+        /// The button, field or text there.
+        element: Option<String>,
+        /// What that is: "button", "edit".
+        r#type: Option<String>,
+        /// Where it is: left, top, width, height.
+        area: Option<[f64; 4]>,
+        /// The object of this drawdoo that is there.
+        object: Option<String>,
+    }
+
+    First {
+        ;
+        color: Option<Color>,
+        fill: Option<Color>,
+        width: Option<f64>,
+        curve: Option<f64>,
+        points: Vec<Point>,
+    }
+
+    LooksLike {
+        ;
+        /// "a red arrow from the lower left to the upper right".
+        like: Option<String>,
+        /// Left, top, width, height.
+        area: Option<[f64; 4]>,
+        /// The length of its line.
+        length: Option<f64>,
+        /// The picture that it was drawn on, by its object's id, and where on it, in pixels of the picture: left, top,
+        /// width, height.
+        on: Option<String>,
+        on_area: Option<[f64; 4]>,
+    }
+}
+
+/// A point of an object.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Point {
+    At([f64; 2]),
+    More(Box<PointMore>),
+}
+
+impl Default for Point {
+    fn default() -> Self {
+        Point::At([0.0; 2])
+    }
+}
+
+impl Point {
+    pub fn at(&self) -> [f64; 2] {
+        match self {
+            Point::At(p) => *p,
+            Point::More(m) => m.at,
+        }
+    }
+}
+
+words! {
+    On { Screen, Picture, Video, Canvas }
+    Kind { Free, Point, Line, Arrow, Rectangle, Square, Ellipse, Circle, Triangle, Pentagon, Hexagon, Polygon, Shape, Picture }
+    Lock {
+        /// Its height stays in proportion to its width.
+        Proportions,
+        Size, Place, Turn,
+    }
+    Fill {
+        /// It goes with the points: moving one of them bends it.
+        Stretch,
+        /// It stays where it is, repeated as in a mirror outside of its edges.
+        Mirror,
+        /// It stays where it is, with the color of its edge outside of them.
+        Edge,
+    }
+}
+
+impl Drawing {
+    pub fn check(&self, out: &mut Vec<Problem>) {
+        let mut ids = HashSet::new();
+        for (i, o) in self.objects.each() {
+            if !ids.insert(o.id.as_str()) {
+                out.push(Problem { grade: Grade::Wrong, at: format!("/objects/{i}/id"), say: format!("another object is called \"{}\" too", o.id) });
+            }
+            if o.points.is_empty() {
+                out.push(Problem { grade: Grade::Wrong, at: format!("/objects/{i}/points"), say: "an object needs a point at the least".into() });
+            }
+            if o.closed && o.points.len() < 3 {
+                out.push(Problem { grade: Grade::Odd, at: format!("/objects/{i}/closed"), say: "it takes three points to close an object; it is drawn open".into() });
+            }
+        }
+        for (i, o) in self.objects.each() {
+            let Some(p) = o.r#in.as_deref() else { continue };
+            if !ids.contains(p) {
+                out.push(Problem { grade: Grade::Odd, at: format!("/objects/{i}/in"), say: format!("no object is called \"{p}\"") });
+            }
+            // Something can't be inside of itself, however long the way.
+            let (mut at, mut steps) = (p, 0);
+            while let Some(next) = self.objects.good().find(|x| x.id == at).and_then(|x| x.r#in.as_deref()) {
+                steps += 1;
+                if at == o.id || steps > self.objects.len() {
+                    break;
+                }
+                at = next;
+            }
+            if at == o.id {
+                out.push(Problem { grade: Grade::Wrong, at: format!("/objects/{i}/in"), say: "it is inside of itself".into() });
+            }
+        }
+    }
+}

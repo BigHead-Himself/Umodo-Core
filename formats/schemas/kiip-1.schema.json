@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://umodo.org/formats/kiip-1.schema.json",
+  "title": "Kiips",
+  "description": "Parts of videos, music and podcasts that somebody picked, to be played one after the other. Others find the media through their ids on platforms and catalogs.",
+  "type": "object",
+  "properties": {
+    "umodo": {
+      "const": "kiip/1",
+      "description": "The type of the file and the version of its meaning. Always the first key."
+    },
+    "title": {"type": "string", "description": "The name that people see. Without it, the file's own name."},
+    "about": {
+      "type": "string",
+      "description": "A sentence or two for whoever reads the file, person or AI: what it is for, what to watch out for."
+    },
+    "needs": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "What a program must know of to change this file without breaking it. One that doesn't know all of it only\nshows the file."
+    },
+    "icon": {
+      "type": "string",
+      "description": "An emoji, the name of one of Umodo's icons (\"star\"), or a picture file."
+    },
+    "tags": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Tags, without the #. \"work/2026\" is also found as \"work\"."
+    },
+    "infos": {"$ref": "#/$defs/Infos", "description": "Infos of the file, written as in a jinfo."},
+    "share": {
+      "description": "Who made it and what others may do with it, for files that are passed on.",
+      "$ref": "#/$defs/Share"
+    },
+    "media": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/Medium"},
+      "description": "The media, each under a name that is used below."
+    },
+    "play": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/Kiip"},
+      "description": "What is played, in this order."
+    },
+    "skip": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/Kiip"},
+      "description": "Parts that are left out whenever these media play."
+    },
+    "shuffle": {"type": "boolean"},
+    "repeat": {"type": "boolean"},
+    "between": {
+      "type": "number",
+      "description": "The seconds of silence, or of overlap if less than 0, between two of them."
+    }
+  },
+  "required": ["umodo", "media", "play"],
+  "$defs": {
+    "Infos": {
+      "type": "object",
+      "description": "Infos: a key, and one value or a list of them. A value is a text, a number, true or false, a time (\"2026-07-15\"), a color (\"#ff8800\"), or an object whose first key says what it is: {\"file\": \"../Album/a.png\"}, {\"item\": \"0193…\"}, {\"amount\": 1250, \"unit\": \"EUR\"}, {\"from\": \"2026-07-15\", \"to\": \"2026-07-20\"}, {\"duration\": \"1h30m\"}. {\"value\": 4, \"by\": \"me\", \"infos\": {…}} says more about a value.",
+      "additionalProperties": true,
+      "examples": [
+        {
+          "rating": 4,
+          "city": ["Rome", "Florence"],
+          "date": "2026-07-15",
+          "thumbnail": {"file": "../Album/pic23.png"}
+        }
+      ]
+    },
+    "Share": {
+      "type": "object",
+      "properties": {
+        "by": {"type": "string", "description": "Who made it."},
+        "version": {
+          "type": "string",
+          "description": "The version of the content, like \"1.4.0\" (not of the format)."
+        },
+        "license": {
+          "type": "string",
+          "description": "The license, by its short SPDX name, like \"MIT\" or \"CC-BY-4.0\"."
+        },
+        "web": {"type": "string", "description": "Where it comes from, and where newer versions are."},
+        "from": {"type": "string", "description": "What it was made from."}
+      },
+      "description": "For files that are passed on."
+    },
+    "Medium": {
+      "type": "object",
+      "properties": {
+        "title": {"type": "string"},
+        "by": {"type": "string", "description": "Who made it: the band, the channel, the author."},
+        "length": {"type": "number", "description": "How long this version is, in seconds."},
+        "ids": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Its ids on platforms and in catalogs: \"youtube:dQw4w9WgXcQ\", \"spotify:track:4uLU6…\", \"isrc:USRC17607839\",\n\"musicbrainz:recording:…\", \"imdb:tt0111161\"."
+        },
+        "web": {"type": "array", "items": {"type": "string"}},
+        "sounds-like": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Fingerprints of the sound, like \"chromaprint:AQADtN…\"."
+        },
+        "file": {
+          "description": "The user's own file. Umodo leaves it out when the kiip is passed on.",
+          "$ref": "#/$defs/Link"
+        },
+        "item": {"type": "string"}
+      },
+      "description": "A medium, and how anybody finds the same one: in their files, or on a platform that they use."
+    },
+    "Link": {
+      "anyOf": [{"type": "string"}, {"$ref": "#/$defs/Target"}],
+      "description": "A file, a folder, a page on the web or an item: its address, or an object with the address and what helps to find\nit again when it has been moved. Paths are written with /, from the folder of the file that says them."
+    },
+    "Target": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The path of the file, from the folder of the file that says it."
+        },
+        "folder": {"type": "string", "description": "The path of the folder, if it is a folder."},
+        "item": {"type": "string", "description": "Its item in Umodex."},
+        "part": {
+          "type": "string",
+          "description": "Which part of it is meant: \"page=3\", \"heading=Costs\", \"t=10,20\" (seconds), \"xywh=percent:10,10,50,50\",\n\"sheet=Costs\", \"box=c7k2\"."
+        },
+        "title": {"type": "string", "description": "The name to show."},
+        "paths": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Where it was last found on each device: the device's name and the whole path."
+        },
+        "idek": {
+          "type": "string",
+          "description": "The idek that the path starts from, by its id, for files that are passed from one idek to another."
+        },
+        "ids": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "The numbers that disks gave it: \"ntfs:9C336BBD:0005000000012AB4\"."
+        },
+        "size": {"type": "integer", "description": "Bytes.", "minimum": 0},
+        "changed": {"type": "string", "description": "When it was last changed."},
+        "quick": {
+          "type": "string",
+          "description": "A fast fingerprint: of the size and of the beginning, the middle and the end."
+        },
+        "hash": {
+          "type": "string",
+          "description": "The fingerprint of the whole content, like \"blake3:af13…\"."
+        },
+        "names": {"type": "array", "items": {"type": "string"}, "description": "Names that it had before."},
+        "web": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Where it is on the web, or where it came from."
+        },
+        "seen": {"type": "string", "description": "When it was last found."}
+      },
+      "description": "What a link points to, and every way to find it again. They are tried from the cheapest to the dearest: the path,\nthe paths on this device, the number that the disk gave the file, a file of the same name and size, the same\ncontent. Whoever finds it writes down where, so that the next time takes one try."
+    },
+    "Kiip": {
+      "type": "object",
+      "properties": {
+        "of": {"type": "string", "description": "The medium, by its name in `media`."},
+        "from": {
+          "type": "number",
+          "description": "Seconds from the beginning of the medium. Without it, from the beginning."
+        },
+        "to": {"type": "number", "description": "Without it, to the end."},
+        "title": {"type": "string"},
+        "about": {"type": "string"},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "infos": {"$ref": "#/$defs/Infos"},
+        "area": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "For videos: which part of the picture: left, top, width, height, as shares from 0 to 1."
+        },
+        "speed": {"type": "number"},
+        "outline": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Point"},
+          "description": "The line that a drawdoo makes around something in the picture."
+        },
+        "id": {"type": "string"}
+      },
+      "required": ["of"],
+      "description": "A part of a medium."
+    },
+    "Point": {
+      "anyOf": [
+        {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+        {"$ref": "#/$defs/PointMore"}
+      ],
+      "description": "A point of an object."
+    },
+    "PointMore": {
+      "type": "object",
+      "properties": {
+        "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+        "width": {"type": "number"},
+        "curve": {"type": "number"},
+        "round": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "How far its rounded corner reaches along the line before it and after it."
+        },
+        "even": {"type": "boolean", "description": "Both sides of the rounded corner reach as far."},
+        "turn": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "How far the line's direction before and after the point is turned from what follows by itself, in degrees."
+        },
+        "reach": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "How far those directions reach: 1 is as in a circle."
+        },
+        "pixel": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "For a picture that goes with its points: the pixel of the picture that is here."
+        },
+        "id": {"type": "string", "description": "Its name, if something else speaks of it."}
+      },
+      "required": ["at"],
+      "description": "What a point has of its own."
+    }
+  }
+}
