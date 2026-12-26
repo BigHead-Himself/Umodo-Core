@@ -113,14 +113,30 @@ pub struct Looks {
     pub area: [f64; 4],
     /// The length of its line.
     pub length: Option<f64>,
-    /// The picture that it was drawn on, and where on it, in pixels of the picture: left, top, width, height.
-    pub on: Option<(Id, [f64; 4])>,
+    pub on: Option<OnPicture>,
+}
+
+/// The picture that an object was drawn on, and where on it, in pixels of the picture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OnPicture {
+    pub picture: Id,
+    /// Left, top, width, height.
+    pub area: [f64; 4],
+    pub points: Vec<[f64; 2]>,
 }
 
 pub fn put_looks(l: &Looks, name: impl Fn(Id) -> Option<String>) -> f::LooksLike {
     let area = |a: [f64; 4]| a.map(|x| round(x, 1));
-    let on = l.on.and_then(|(id, a)| Some((name(id)?, area(a))));
-    f::LooksLike { like: Some(l.like.clone()).filter(|l| !l.is_empty()), area: Some(area(l.area)), length: l.length.map(|x| round(x, 1)), on_area: on.as_ref().map(|o| o.1), on: on.map(|o| o.0) }
+    let on = l.on.as_ref().and_then(|o| Some((name(o.picture)?, o)));
+    f::LooksLike {
+        like: Some(l.like.clone()).filter(|l| !l.is_empty()),
+        area: Some(area(l.area)),
+        length: l.length.map(|x| round(x, 1)),
+        on_area: on.as_ref().map(|o| area(o.1.area)),
+        // Those of a free-hand line say no more than the area.
+        on_points: on.as_ref().filter(|o| o.1.points.len() <= 8).map_or(vec![], |o| o.1.points.iter().map(|p| pair(*p, 1)).collect()),
+        on: on.map(|o| o.0),
+    }
 }
 
 // --------------------------------------------------------------------------------------------------------- names
@@ -450,8 +466,10 @@ pub fn put_object(o: &Object, old: Option<&f::Object>, names: &mut Names, link: 
 /// What is written about a file that an object shows: where it is from the drawdoo's folder, the idek that this path starts
 /// from, and a fingerprint, so that it is still found when the drawdoo is moved into another idek.
 pub fn link_to(address: &str, old: Option<&Link>, idek: Option<&str>, print: impl Fn(&str) -> Option<String>) -> Link {
-    if let Some(l @ Link::More(_)) = old.filter(|l| l.address() == Some(address)) {
-        return l.clone();
+    if let Some(l @ Link::More(t)) = old.filter(|l| l.address() == Some(address)) {
+        // The drawdoo is in another idek now. If the file came along, it is the one there that is meant.
+        let came = t.idek.as_deref() != idek && t.hash.is_some() && idek.is_some() && print(address) == t.hash;
+        return if came { Link::More(Box::new(Target { idek: idek.map(Into::into), ..(**t).clone() })) } else { l.clone() };
     }
     match print(address) {
         None => Link::At(address.into()),
@@ -462,6 +480,18 @@ pub fn link_to(address: &str, old: Option<&Link>, idek: Option<&str>, print: imp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_that_came_along_is_the_one_that_is_meant() {
+        let here = |a: &str| (a == "pictures/a.png").then(|| "blake3:1".to_string());
+        let l = link_to("pictures/a.png", None, Some("one"), here);
+        let idek = |l: &Link| if let Link::More(t) = l { t.idek.clone() } else { None };
+        assert_eq!(idek(&l), Some("one".into()));
+        assert_eq!(idek(&link_to("pictures/a.png", Some(&l), Some("two"), here)), Some("two".into()));
+        // It is still in the other one, or another picture is called like it here.
+        assert_eq!(idek(&link_to("pictures/a.png", Some(&l), Some("two"), |_| None)), Some("one".into()));
+        assert_eq!(idek(&link_to("pictures/a.png", Some(&l), Some("two"), |_| Some("blake3:2".into()))), Some("one".into()));
+    }
 
     #[test]
     fn colours_come_back() {

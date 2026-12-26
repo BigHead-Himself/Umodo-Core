@@ -4,7 +4,7 @@
 //! also tells what was taken back. Drawdoo keeps the undo and redo stacks; an app that changes a drawdoo notes its change
 //! with `record`. In the file (`file`), a step holds only what is different.
 
-use crate::model::{Doc, Id, Object};
+use crate::model::{Doc, Id, Ids, Object};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,7 +24,7 @@ pub struct Op {
     /// Drawdoo's: drew, extended, inserted, moved, deleted-points, deleted-segments, curvature, thickness,
     /// rotated, scaled, colour, layer, renamed, arrow, closed, joined, pasted, aligned, copied-curvature,
     /// copied-thickness, copied-colour; undo, redo; targets (what an object points at, found after it was
-    /// drawn); file (renamed). Another app's change: a word of its own (e.g. "added").
+    /// drawn); file (renamed); found (what was there before the history began). Another app's change: a word of its own (e.g. "added").
     pub action: String,
     /// In words, for a reader: "drew circle-4".
     pub note: String,
@@ -43,7 +43,7 @@ pub struct Op {
 impl Op {
     /// Whether it changed the drawing by itself (not an undo, a redo, a lookup or a file event).
     pub fn is_edit(&self) -> bool {
-        !matches!(self.action.as_str(), "undo" | "redo" | "targets" | "file") && (!self.changes.is_empty() || self.order.is_some())
+        !matches!(self.action.as_str(), "undo" | "redo" | "targets" | "file" | "found") && (!self.changes.is_empty() || self.order.is_some())
     }
 
     /// The same step backwards.
@@ -143,6 +143,74 @@ pub fn rewind(doc: &mut Doc, ops: &[Op], until: i64) -> usize {
     n
 }
 
+/// For a program that went on while its drawdoo was being saved, if somebody else had changed that too. `doc` and `steps` are
+/// what the files say now. Does `mine` from the step `from` on once more on top of that: of an object, only what the step
+/// changed. `free`: the numbers for new objects and points that were free before those steps.
+pub fn again(doc: &mut Doc, steps: &[Op], mine: &[Op], from: usize, free: Ids) -> Vec<Op> {
+    // What is new in them gets numbers that the others' new things don't have.
+    let (objects, points) = (doc.ids.next_object.saturating_sub(free.next_object), doc.ids.next_point.saturating_sub(free.next_point));
+    let number = |id: Id| if id >= free.next_object { id + objects } else { id };
+    let object = |o: &Option<Object>| {
+        let mut o = o.clone()?;
+        (o.id, o.parent) = (number(o.id), o.parent.map(number));
+        let born = o.born.iter_mut().flat_map(|b| &mut b.points);
+        o.points.iter_mut().chain(born).filter(|p| p.id >= free.next_point).for_each(|p| p.id += points);
+        Some(o)
+    };
+    let mut out: Vec<Op> = vec![];
+    for op in mine.iter().skip(from) {
+        let before = doc.objects.clone();
+        for c in &op.changes {
+            let (id, was, is) = (number(c.id), object(&c.before), object(&c.after));
+            for o in [&was, &is].into_iter().flatten() {
+                doc.ids.next_object = doc.ids.next_object.max(o.id + 1);
+                doc.ids.next_point = o.points.iter().map(|p| p.id + 1).fold(doc.ids.next_point, Id::max);
+            }
+            let now = doc.get(id).cloned();
+            let is = match (&now, was, is) {
+                (Some(now), Some(was), Some(is)) => Some(merged(now, &was, is)),
+                // The others have deleted it.
+                (None, Some(_), _) => None,
+                (_, _, is) => is,
+            };
+            doc.apply(&[(id, is)], None);
+        }
+        if let Some([_, order]) = &op.order {
+            // What the others have added stays above what it was above.
+            let at: HashMap<Id, usize> = order.iter().enumerate().map(|(i, id)| (number(*id), i + 1)).collect();
+            let mut place = 0;
+            let mut keyed: Vec<(usize, Object)> = std::mem::take(&mut doc.objects)
+                .into_iter()
+                .map(|o| {
+                    place = at.get(&o.id).copied().unwrap_or(place);
+                    (place, o)
+                })
+                .collect();
+            keyed.sort_by_key(|k| k.0);
+            doc.objects = keyed.into_iter().map(|k| k.1).collect();
+        }
+        let (changes, order) = diff(&before, &doc.objects);
+        // The step that it took back or did again can have another number now.
+        let of = op.of.and_then(|n| {
+            let i = mine.iter().position(|o| o.seq == n)?;
+            let its = |o: &&Op| o.t == mine[i].t && o.action == mine[i].action;
+            if i >= from { out.get(i - from) } else { steps.iter().find(its) }.map(|o| o.seq)
+        });
+        doc.last_seq += 1;
+        doc.modified = op.t;
+        out.push(Op { seq: doc.last_seq, changes, order, of, ..op.clone() });
+    }
+    out
+}
+
+/// The object as it is now, with what was changed from `was` to `is`.
+fn merged(now: &Object, was: &Object, is: Object) -> Object {
+    macro_rules! each {
+        ($($f:ident),*) => { Object { id: now.id, $($f: if was.$f == is.$f { now.$f.clone() } else { is.$f }),* } };
+    }
+    each!(name, renamed, kind, closed, arrow, color, fill, created, modified, points, parent, picture, born, comments, points_at, parent_here, lock_aspect, sticky)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +265,51 @@ mod tests {
             assert_eq!(d.objects, doc.objects);
         }
         assert!((500..4000).contains(&told), "{told}");
+    }
+
+    #[test]
+    fn steps_done_while_somebody_else_changed_it() {
+        fn line(doc: &mut Doc, name: &str) {
+            let mut o = Object::new(doc.ids.object(), Kind::Line, 1);
+            o.name = name.into();
+            o.points = (0..2).map(|i| Point::new(doc.ids.point(), i as f64, 0.0, 2.0, 0.0, 1)).collect();
+            doc.objects.push(o);
+        }
+        let mut doc = Doc::new("a".into(), 0, Space::default());
+        line(&mut doc, "one");
+        line(&mut doc, "two");
+        let mut steps = vec![record(&mut doc, &[], "user", "drew", "", 1).unwrap()];
+        let free = doc.ids;
+        // The others give the first one a colour, delete the second one and draw a third one.
+        let mut theirs = doc.clone();
+        let was = theirs.objects.clone();
+        theirs.objects[0].color[0] = 99.0;
+        theirs.objects.remove(1);
+        line(&mut theirs, "their three");
+        steps.push(record(&mut theirs, &was, "agent:x", "changed", "", 2).unwrap());
+        // The program moves the first one, colours the second one, draws one, puts that at the bottom, and takes the move back.
+        let mut mine = steps[..1].to_vec();
+        let does: [fn(&mut Doc); 4] = [|d| d.objects[0].points[0].y = 7.0, |d| d.objects[1].color[0] = 50.0, |d| line(d, "my three"), |d| d.objects.rotate_right(1)];
+        for (i, f) in does.into_iter().enumerate() {
+            let was = doc.objects.clone();
+            f(&mut doc);
+            mine.push(record(&mut doc, &was, "user", "changed", "", 10 + i as i64).unwrap());
+        }
+        let (changes, order) = mine[1].back();
+        mine.push(Op { seq: 9, action: "undo".into(), t: 20, of: Some(2), changes, order, ..Op::default() });
+        assert_eq!(doc.objects[0].id, theirs.objects[1].id, "both have the same number");
+        let mut now = theirs.clone();
+        let done = again(&mut now, &steps, &mine, 1, free);
+        assert_eq!(now.objects.iter().map(|o| (o.name.as_str(), o.color[0], o.points[0].y)).collect::<Vec<_>>(), [("my three", 0.0, 0.0), ("one", 99.0, 0.0), ("their three", 0.0, 0.0)]);
+        let ids: std::collections::HashSet<Id> = now.objects.iter().map(|o| o.id).collect();
+        let points: std::collections::HashSet<Id> = now.objects.iter().flat_map(|o| &o.points).map(|p| p.id).collect();
+        assert_eq!((ids.len(), points.len()), (3, 6));
+        assert!(now.ids.next_object > *ids.iter().max().unwrap() && now.ids.next_point > *points.iter().max().unwrap());
+        assert_eq!(done.iter().map(|o| (o.seq, o.changes.len(), o.of)).collect::<Vec<_>>(), [(3, 1, None), (4, 0, None), (5, 1, None), (6, 0, None), (7, 1, Some(3))]);
+        // All of it can be taken back.
+        let mut then = now.clone();
+        rewind(&mut then, &done, 5);
+        assert_eq!(then.objects, theirs.objects);
     }
 
     #[test]

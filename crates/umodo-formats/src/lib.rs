@@ -20,5 +20,6 @@ pub mod query;
 pub mod registry;
 pub mod schema;
 pub mod time;
+pub mod tracks;
 pub mod types;
 pub mod value;

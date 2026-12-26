@@ -124,8 +124,11 @@ impl Open {
             let missing = history.steps.iter().filter(|s| s.seq.is_some_and(|n| n > have));
             missing.for_each(|s| drop(history::apply(&mut now, &s.changes)));
         }
-        let mut open = Open { noted: last(&history), file, history, now, ..Open::new() };
+        let mut open = Open { file, history, now, ..Open::new() };
         let doc = open.take_in(name_of(path).unwrap_or_default());
+        // Somebody may have changed it by hand since.
+        open.history.catch_up(path, &open.now);
+        open.noted = last(&open.history);
         // Objects that are gone keep their numbers too.
         for c in open.history.steps.iter().flat_map(|s| &s.changes) {
             if let (Some(id), Some(v)) = (&c.id, c.added.as_ref().or(c.removed.as_ref())) {
@@ -134,8 +137,8 @@ impl Open {
                 }
             }
         }
-        let ids = open.ids;
-        Ok((open, Doc { ids, ..doc }))
+        let (ids, last_seq) = (open.ids, open.noted);
+        Ok((open, Doc { ids, last_seq, ..doc }))
     }
 
     /// The objects of the file, after it was read or joined.
@@ -156,6 +159,12 @@ impl Open {
         let like = std::mem::take(&mut self.shown);
         let doc = read(&self.now, name, last(&self.history), &mut self.names, &mut self.ids, &like);
         self.shown = doc.objects.iter().map(|o| (o.id, o.clone())).collect();
+        // One without a name is called the same everywhere from now on.
+        for v in self.now["objects"].as_array_mut().into_iter().flatten().filter(|v| v["name"].as_str().is_none_or(str::is_empty)) {
+            if let Some(o) = v["id"].as_str().and_then(|n| self.names.id(n)).and_then(|id| self.shown.get(&id)) {
+                v["name"] = o.name.as_str().into();
+            }
+        }
         doc
     }
 
@@ -185,6 +194,11 @@ impl Open {
 
     pub fn id(&self, name: &str) -> Option<Id> {
         self.names.id(name)
+    }
+
+    /// The same as `name`, also for a new object that isn't saved yet.
+    pub fn give_name(&mut self, id: Id) -> &str {
+        self.names.give(id)
     }
 
     /// The text of the file, as it was read or saved last.
@@ -269,16 +283,48 @@ impl Open {
 
     /// The drawdoo as it was at this time (Unix ms), and how many steps were done since.
     pub fn at(&self, name: &str, until: i64) -> (Doc, usize) {
+        let (v, n) = self.back_to(until);
+        (self.read(&v, name), n)
+    }
+
+    /// The same as the text of a file, to be kept somewhere else: its pictures are named by their whole paths. `folder`: that of
+    /// the drawdoo.
+    pub fn text_at(&self, name: &str, until: i64, folder: &Path, looks: impl Fn(&Object, &Doc) -> Option<Looks>) -> String {
+        let (mut v, _) = self.back_to(until);
+        let doc = self.read(&v, name);
+        let home = home(&folder.join("x"));
+        for v in v["objects"].as_array_mut().into_iter().flatten() {
+            for at in ["/media/file/file", "/media/file"] {
+                if let Some(f) = v.pointer_mut(at).filter(|f| f.is_string()) {
+                    *f = home.folder.join(f.as_str().unwrap_or_default()).to_string_lossy().replace('\\', "/").into();
+                }
+            }
+            let Some(o) = v["id"].as_str().and_then(|n| self.names.id(n)).and_then(|id| doc.get(id)) else { continue };
+            if let Some(l) = looks(o, &doc) {
+                v["looks"] = json(&form::put_looks(&l, |id| self.names.name(id).map(Into::into)));
+            }
+        }
+        umodo_formats::json::print(&v)
+    }
+
+    fn back_to(&self, until: i64) -> (Value, usize) {
         let mut past = Past::new(bare(&self.now));
         let mut n = 0;
-        let mut seq = last(&self.history);
-        for s in self.history.steps.iter().rev().take_while(|s| ms(s) > until) {
+        let later = self.history.steps.iter().rev().take_while(|s| ms(s) > until);
+        for s in later.clone() {
             past.back(s);
             n += usize::from(!s.changes.is_empty());
-            seq = s.seq.unwrap_or(1).saturating_sub(1);
         }
+        let mut v = past.file().clone();
+        let of = self.history.steps.iter().rev().nth(later.count());
+        v["changed"] = of.map(ms).or_else(|| form::read_time(v["made"].as_str()?)).map(form::time_text).into();
+        v["seq"] = of.and_then(|s| s.seq).unwrap_or(0).into();
+        (v, n)
+    }
+
+    fn read(&self, v: &Value, name: &str) -> Doc {
         let (mut names, mut ids) = (self.names.clone(), self.ids);
-        (Doc { on_disk: true, ..read(past.file(), name, seq, &mut names, &mut ids, &self.shown) }, n)
+        read(v, name, v["seq"].as_u64().unwrap_or(0), &mut names, &mut ids, &self.shown)
     }
 
     /// Writes the drawdoo and its new steps down. Steps that are written down already are skipped, and changes that no step
@@ -287,34 +333,76 @@ impl Open {
         if let Some(why) = self.only_look() {
             return Err(why.into());
         }
+        let since = self.history.last_time();
         self.history.renamed(&path.to_string_lossy());
-        let renumbered = self.put(doc, steps, &home(path), looks);
+        let (renumbered, changed) = self.put(doc, steps, &home(path));
+        self.describe(&looks, &changed);
         let mut done = Saved { joined: renumbered, copy: None };
-        let others = self.history.save(path)?;
-        self.now["seq"] = last(&self.history).into();
-        if !self.file.put(self.now.clone()) {
-            return Err(format!("{}: this can't be written as a drawdoo", path.display()));
-        }
-        let saved = self.file.save(path)?;
-        done.copy = saved.copy;
-        if saved.joined {
-            let ours = bare(&self.now);
-            self.now = self.file.json();
-            self.take_in(&doc.name);
-            // Whoever changed it left no steps.
-            if !others && self.history.note(&ours, &bare(&self.now), "unknown", "changed", "changed by another program").is_some() {
-                self.history.save(path)?;
+        // The drawdoo with what others have done to it is in `file` already.
+        let mut theirs = false;
+        // Their steps that weren't looked at yet.
+        let mut others: Vec<Record> = vec![];
+        loop {
+            // They write the history first, and the drawdoo after it. This looks the other way round, so that no step is missing.
+            let written = history::written(path).unwrap_or(i64::MAX);
+            if !theirs {
+                self.hand_over(path)?;
+                theirs = self.file.look(path)?.joined;
+            }
+            others.extend(self.history.look(path)?);
+            if theirs || !others.is_empty() {
+                let mut told = bare(&self.now);
+                if theirs {
+                    self.now = self.file.json();
+                }
+                // Somebody is just saving: the last steps are there, but not yet in the drawdoo.
+                let have = self.file.on_disk()["seq"].as_u64().unwrap_or(0);
+                for s in &others {
+                    history::apply(&mut told, &s.changes);
+                    if s.seq.is_some_and(|n| n > have) {
+                        history::apply(&mut self.now, &s.changes);
+                    }
+                }
+                if !others.is_empty() {
+                    // Where there are new ones of both, the steps say which is above which.
+                    let order: HashMap<&str, usize> = list(&told).iter().filter_map(|v| v["id"].as_str()).zip(1..).collect();
+                    if let Value::Array(l) = self.now["objects"].take() {
+                        self.now["objects"] = sorted_by(l, |v| v["id"].as_str().and_then(|id| order.get(id)).copied()).into();
+                    }
+                }
+                self.take_in(&doc.name);
+                self.describe(&looks, &HashSet::new());
+                // Whoever changed it may have left no step.
+                self.history.missed(&told, &bare(&self.now), written, since);
+                done.joined = true;
+            }
+            others = self.history.save(path)?;
+            if !others.is_empty() {
+                theirs = false;
+                continue;
+            }
+            self.now["seq"] = last(&self.history).into();
+            self.hand_over(path)?;
+            let saved = self.file.save(path)?;
+            done.copy = saved.copy.or(done.copy);
+            theirs = saved.joined;
+            if !theirs {
+                break;
             }
         }
-        done.joined |= others || saved.joined;
         self.noted = last(&self.history);
         Ok(done)
+    }
+
+    fn hand_over(&mut self, path: &Path) -> Result<(), String> {
+        if self.file.put(self.now.clone()) { Ok(()) } else { Err(format!("{}: this can't be written as a drawdoo", path.display())) }
     }
 
     /// The drawdoo as text, for a program that passes it on without a file: to the clipboard, to another program.
     pub fn text_of(doc: &Doc, folder: &Path, looks: impl Fn(&Object) -> Option<Looks>) -> String {
         let mut open = Open::new();
-        open.put(doc, &[], &home(&folder.join("x")), looks);
+        let (_, changed) = open.put(doc, &[], &home(&folder.join("x")));
+        open.describe(&looks, &changed);
         open.now.as_object_mut().map(|m| m.shift_remove("seq"));
         open.text()
     }
@@ -326,9 +414,9 @@ impl Open {
         Ok(Doc { on_disk: false, ..open.take_in(name) })
     }
 
-    /// Takes the drawdoo of the program and its new steps into `now`, `state` and the history. True: a step has another
-    /// number than in the program.
-    fn put(&mut self, doc: &Doc, steps: &[Op], home: &Home, looks: impl Fn(&Object) -> Option<Looks>) -> bool {
+    /// Takes the drawdoo of the program and its new steps into `now`, `shown` and the history. Returns whether a step has
+    /// another number than in the program, and which objects have changed.
+    fn put(&mut self, doc: &Doc, steps: &[Op], home: &Home) -> (bool, HashSet<Id>) {
         if self.now["made"].is_null() {
             self.now["made"] = form::time_text(doc.created).into();
         }
@@ -360,6 +448,11 @@ impl Open {
         self.noted = self.noted.max(steps.iter().map(|s| s.seq).max().unwrap_or(0));
         self.now["changed"] = form::time_text(doc.modified).into();
         self.now["seq"] = last(&self.history).into();
+        (renumbered, changed)
+    }
+
+    /// Writes down what the objects look like. Of those that have changed, an old description goes if there is no new one.
+    fn describe(&mut self, looks: impl Fn(&Object) -> Option<Looks>, changed: &HashSet<Id>) {
         for v in self.now["objects"].as_array_mut().into_iter().flatten() {
             let Some(o) = v["id"].as_str().and_then(|n| self.names.id(n)).and_then(|id| self.shown.get(&id)) else { continue };
             match looks(o) {
@@ -372,7 +465,6 @@ impl Open {
                 None => {}
             }
         }
-        renumbered
     }
 
     /// Notes one step. Returns its number.
@@ -489,12 +581,17 @@ fn in_order_after(now: &Value, names: &Names, shown: &HashMap<Id, Object>) -> Ve
 /// Puts the objects in this order. What isn't shown, because it couldn't be read, stays behind what it was behind.
 fn in_this_order(all: Vec<(usize, Value)>, order: &[Id], names: &Names) -> Vec<(usize, Value)> {
     let at: HashMap<Id, usize> = order.iter().enumerate().map(|(i, id)| (*id, i + 1)).collect();
-    let mut place = 0;
-    let mut keyed: Vec<(usize, (usize, Value))> = all
+    sorted_by(all, |v| v.1["id"].as_str().and_then(|n| names.id(n)).and_then(|id| at.get(&id)).copied())
+}
+
+/// Sorted by their places. What has none stays behind what it was behind.
+fn sorted_by<T>(all: Vec<T>, place: impl Fn(&T) -> Option<usize>) -> Vec<T> {
+    let mut last = 0;
+    let mut keyed: Vec<(usize, T)> = all
         .into_iter()
         .map(|v| {
-            place = v.1["id"].as_str().and_then(|n| names.id(n)).and_then(|id| at.get(&id)).copied().unwrap_or(place);
-            (place, v)
+            last = place(&v).unwrap_or(last);
+            (last, v)
         })
         .collect();
     keyed.sort_by_key(|x| x.0);

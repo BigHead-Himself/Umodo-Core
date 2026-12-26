@@ -209,8 +209,8 @@ impl<T: Format> File<T> {
         let mut v = if now == *before && before.as_object().is_some_and(|m| !m.is_empty()) { raw.clone() } else { merge::patch(raw, before, &now) };
         // The type stands first, also in a file that was made without it.
         if let Value::Object(m) = &mut v {
-            if m.keys().next().is_some_and(|k| k != "umodo") {
-                let t = m.shift_remove("umodo").unwrap_or_else(|| format!("{}/{}", T::TYPE, T::VERSION).into());
+            if m.iter().next().is_none_or(|(k, t)| k != "umodo" || t == "") {
+                let t = m.shift_remove("umodo").filter(|t| t != "").unwrap_or_else(|| format!("{}/{}", T::TYPE, T::VERSION).into());
                 m.shift_insert(0, "umodo".into(), t);
             }
         }
@@ -219,6 +219,11 @@ impl<T: Format> File<T> {
 
     pub fn text(&self) -> String {
         json::print(&self.json())
+    }
+
+    /// The whole file as it was read or saved last.
+    pub fn on_disk(&self) -> &Value {
+        &self.raw
     }
 
     /// Takes this for the whole file, as it is to be saved. For programs that work on its JSON, so that nothing in it gets
@@ -245,42 +250,52 @@ impl<T: Format> File<T> {
         Self::read(&crate::disk::read(path).map_err(NotRead::Disk)?)
     }
 
+    /// Takes in what somebody else has saved since, beside what was changed here. Nothing is written.
+    pub fn look(&mut self, path: &Path) -> Result<Saved, String> {
+        let mut done = Saved::default();
+        self.join(path, &mut done)?;
+        Ok(done)
+    }
+
+    /// Returns what the disk says.
+    fn join(&mut self, path: &Path, done: &mut Saved) -> Result<Option<String>, String> {
+        let disk = path.exists().then(|| crate::disk::read(path)).transpose()?;
+        let Some(theirs) = disk.as_deref().filter(|d| *d != self.seen && !self.seen.is_empty()) else { return Ok(disk) };
+        // A file that was broken meanwhile is replaced by a good one; one of another type isn't.
+        let Ok((mut t, _)) = json::read(theirs) else { return Ok(disk) };
+        let o = open::<T>(&t).map_err(|e| e.to_string())?;
+        if let Access::Look(why) = o.access {
+            return Err(why);
+        }
+        for n in o.old.unwrap_or(T::VERSION)..T::VERSION {
+            T::migrate(n, &mut t);
+        }
+        let (v, conflicts) = merge::merge(&self.raw, &self.json(), &t, Prefer::Ours);
+        let cant = || format!("{}: somebody else has changed it, and both can't be put together", path.display());
+        // From now on, theirs is what the file was before the changes made here.
+        let before = value(&salvage_file::<T>(&t, &mut vec![]).ok_or_else(cant)?);
+        if !self.put(v) {
+            return Err(cant());
+        }
+        (self.raw, self.before, self.seen, self.old) = (t, before, theirs.into(), o.old);
+        (done.conflicts, done.joined) = (conflicts, true);
+        Ok(disk)
+    }
+
     pub fn save(&mut self, path: &Path) -> Result<Saved, String> {
         if let Access::Look(why) = &self.access {
             return Err(why.clone());
         }
         let mut done = Saved::default();
-        let disk = path.exists().then(|| crate::disk::read(path)).transpose()?;
-        let mut v = self.json();
-        if let Some(theirs) = disk.as_deref().filter(|d| *d != self.seen && !self.seen.is_empty()) {
-            // A file that was broken meanwhile is replaced by a good one; one of another type isn't.
-            match json::read(theirs) {
-                Ok((mut t, _)) => {
-                    let o = open::<T>(&t).map_err(|e| e.to_string())?;
-                    if let Access::Look(why) = o.access {
-                        return Err(why);
-                    }
-                    for n in o.old.unwrap_or(T::VERSION)..T::VERSION {
-                        T::migrate(n, &mut t);
-                    }
-                    let (joined, conflicts) = merge::merge(&self.raw, &v, &t, Prefer::Ours);
-                    (v, done.conflicts, done.joined) = (joined, conflicts, true);
-                }
-                Err(_) => done.joined = false,
-            }
-        }
+        let disk = self.join(path, &mut done)?;
+        let v = self.json();
         let text = json::print(&v);
-        if disk.as_deref() == Some(text.as_str()) || (!self.changed() && !done.joined && self.old.is_none() && disk.is_some()) {
+        if disk.as_deref() == Some(text.as_str()) || (!self.changed() && self.old.is_none() && disk.is_some()) {
             done.same = true;
             return Ok(done);
         }
         done.copy = keep_old(path, T::TYPE, self.old, &self.seen)?;
         crate::disk::write(path, &text)?;
-        if done.joined {
-            if let Some(data) = salvage_file(&v, &mut vec![]) {
-                self.data = data;
-            }
-        }
         self.before = value(&self.data);
         (self.raw, self.seen, self.old, self.put) = (v, text, None, None);
         Ok(done)
@@ -373,6 +388,14 @@ pub struct Lines<H: Lined> {
 
 impl<H: Lined> Lines<H> {
     pub fn new(head: H, lines: Vec<H::Line>) -> Lines<H> {
+        let mut v = value(&head);
+        let head = match v["umodo"].as_str() {
+            Some("") | None => {
+                v["umodo"] = format!("{}/{}", H::TYPE, H::VERSION).into();
+                serde_json::from_value(v).unwrap_or(head)
+            }
+            _ => head,
+        };
         Lines { head: Row::new(head), rows: lines.into_iter().map(Row::new).collect(), access: Access::Full, notes: vec![], seen: String::new(), old: None }
     }
 

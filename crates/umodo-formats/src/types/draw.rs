@@ -188,6 +188,8 @@ form! {
         /// width, height.
         on: Option<String>,
         on_area: Option<[f64; 4]>,
+        /// Its points there, if they are few: where an arrow in a screenshot begins, and where it points.
+        on_points: Vec<[f64; 2]>,
     }
 }
 

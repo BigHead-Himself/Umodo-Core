@@ -1,7 +1,7 @@
 //! Drawdoos in their files: there and back, their history, and several programs at once.
 
 use draw_core::file::{self, Open, Saved};
-use draw_core::form::{self, Looks};
+use draw_core::form::{self, Looks, OnPicture};
 use draw_core::model::*;
 use draw_core::ops::{self, Op, record, stacks};
 use fastrand::Rng;
@@ -425,6 +425,162 @@ fn two_programs() {
     fs::remove_dir_all(&d).unwrap();
 }
 
+fn written(p: &Path, seconds_ago: u64) {
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds_ago);
+    fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+}
+
+fn told(ops: &[Op]) -> Vec<(u64, Option<&str>, &str, usize)> {
+    ops.iter().map(|o| (o.seq, o.by.as_deref(), o.action.as_str(), o.changes.len())).collect()
+}
+
+/// Somebody with an editor for text, or an AI, changes the file by hand, and leaves the history alone.
+#[test]
+fn by_hand() {
+    let d = folder("hand");
+    let path = file::path_of(&d, "a");
+    let beside = umodo_formats::history::History::beside(&path);
+    let now = umodo_formats::time::now() / 1000;
+    let (mut open, mut doc) = (Open::new(), Doc::new("a".into(), now - 90_000, Space::default()));
+    let mut all = act(&mut doc, now - 80_000, "drew", |d| (0..2).for_each(|_| line(d, now - 80_000)));
+    open.save(&path, &doc, &all, none).unwrap();
+
+    // While it is open, and before the program does something itself: that is what is taken back first.
+    change_file(&path, |v| v["objects"][0]["color"] = json!("#ff8800"));
+    written(&path, 60);
+    all.extend(act(&mut doc, now - 50_000, "drew", |d| line(d, now - 50_000)));
+    assert!(open.save(&path, &doc, &all, none).unwrap().joined);
+    doc = open.doc("a");
+    all = open.ops(&mut doc);
+    assert_eq!(told(&all), [(1, None, "drew", 2), (2, Some("unknown"), "changed", 1), (3, None, "drew", 1)]);
+    assert_eq!((all[1].t / 1000 - now / 1000 + 60).abs() / 3, 0);
+    again(&mut doc, &mut all, false, now - 40_000);
+    assert_eq!((doc.objects.len(), doc.objects[0].color[0].round()), (2, 32.0));
+    assert_eq!(open.save(&path, &doc, &all, none).unwrap(), Saved::default());
+
+    // While nobody has it open.
+    change_file(&path, |v| {
+        v["objects"][1]["points"][0] = json!([-7, 7]);
+        v["objects"].as_array_mut().unwrap().remove(0);
+        v["objects"].as_array_mut().unwrap().push(json!({"object": "circle", "points": [[0, 0], [9, 9], [0, 18]], "closed": true}));
+    });
+    written(&beside, 30);
+    written(&path, 20);
+    for _ in 0..2 {
+        (open, doc) = Open::load(&path).unwrap();
+        all = open.ops(&mut doc);
+        assert_eq!((told(&all[4..]), doc.last_seq), (vec![(5, Some("unknown"), "changed", 3)], 5));
+    }
+    let mut then = doc.clone();
+    again(&mut then, &mut all.clone(), false, now);
+    assert_eq!((then.objects.len(), then.objects[0].color[0].round(), then.objects[1].points[0].x), (2, 32.0, 0.0));
+    all.extend(act(&mut doc, now, "comment", |d| d.objects[0].comments.push("ok".into())));
+    assert_eq!(open.save(&path, &doc, &all, none).unwrap(), Saved::default());
+    // It is noted once, also if somebody only touches the file.
+    written(&beside, 30);
+    let (mut open, mut doc) = Open::load(&path).unwrap();
+    assert_eq!(told(&open.ops(&mut doc)[4..]), [(5, Some("unknown"), "changed", 3), (6, None, "comment", 1)]);
+
+    // A drawdoo that an AI made. What it holds is told by a first step, which can't be taken back.
+    let path = file::path_of(&d, "b");
+    fs::write(&path, r#"{"umodo": "draw/1", "made": "2026-12-01T10:00:00Z", "objects": [{"object": "line", "points": [[0, 0], [5, 5]]}, {"object": "point", "points": [[1, 1]]}]}"#).unwrap();
+    let (mut open, mut doc) = Open::load(&path).unwrap();
+    let mut all = open.ops(&mut doc);
+    assert_eq!((told(&all), doc.last_seq, all[0].t), (vec![(1, Some("unknown"), "found", 2)], 1, form::read_time("2026-12-01T10:00:00Z").unwrap()));
+    assert_eq!((stacks(&all), open.at("b", all[0].t - 1).0.objects.len()), ((vec![], vec![]), 0));
+    all.extend(act(&mut doc, now, "moved", |d| d.objects[1].points[0].x = 3.0));
+    assert_eq!(open.save(&path, &doc, &all, none).unwrap(), Saved::default());
+    let (mut open, mut doc) = Open::load(&path).unwrap();
+    assert_eq!(told(&open.ops(&mut doc)), [(1, Some("unknown"), "found", 2), (2, None, "moved", 1)]);
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// Three programs have the same drawdoo open, and somebody changes it by hand as well. In the end all have the same, and the
+/// steps tell all of it.
+#[test]
+fn many_at_once() {
+    let rounds: u64 = std::env::var("ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(24);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get() as u64 / 2).max(1);
+    std::thread::scope(|s| {
+        for n in 0..threads {
+            s.spawn(move || (n * rounds / threads..(n + 1) * rounds / threads).for_each(together));
+        }
+    });
+}
+
+fn together(seed: u64) {
+    let rng = &mut Rng::with_seed(seed);
+    let d = folder(&format!("many-{seed}"));
+    let path = file::path_of(&d, "a");
+    let now = || umodo_formats::time::now() / 1000;
+    let (mut open, mut doc) = (Open::new(), Doc::new("a".into(), now(), Space::default()));
+    let all = act(&mut doc, now(), "drew", |d| (0..3).for_each(|_| line(d, 1)));
+    open.save(&path, &doc, &all, none).unwrap();
+    let mut programs: Vec<(Open, Doc, Vec<Op>)> = (0..3)
+        .map(|_| {
+            let (mut open, mut doc) = Open::load(&path).unwrap();
+            let ops = open.ops(&mut doc);
+            (open, doc, ops)
+        })
+        .collect();
+    let mut by_hand = 0;
+    let save = |(open, doc, all): &mut (Open, Doc, Vec<Op>)| {
+        let joined = open.save(&path, doc, all, none).unwrap().joined;
+        if joined {
+            *doc = open.doc("a");
+            *all = open.ops(doc);
+        }
+        joined
+    };
+    for _ in 0..80 {
+        let who = rng.usize(..programs.len());
+        match rng.u8(..10) {
+            0 => {
+                change_file(&path, |v| {
+                    let l = v["objects"].as_array_mut().unwrap();
+                    match rng.u8(..4) {
+                        0 if !l.is_empty() => drop(l.remove(rng.usize(..l.len()))),
+                        1 => l.push(json!({"object": "point", "points": [[rng.i32(..99), 9]]})),
+                        2 => rng.shuffle(l),
+                        _ => l.iter_mut().for_each(|o| o["width"] = json!(rng.u8(1..9))),
+                    }
+                });
+                by_hand += 1;
+            }
+            1 => {
+                let (_, doc, all) = &mut programs[who];
+                again(doc, all, rng.bool(), now());
+            }
+            2..=5 => drop(save(&mut programs[who])),
+            _ => {
+                let (_, doc, all) = &mut programs[who];
+                let before = doc.objects.clone();
+                let what = edit(rng, doc, now());
+                all.extend(record(doc, &before, ["user", "agent:x", "app:y"][who], what, what, now()));
+            }
+        }
+    }
+    // Everybody saves until there is nothing new for anybody.
+    let mut n = 0;
+    while programs.iter_mut().map(&save).filter(|j| *j).count() > 0 {
+        n += 1;
+        assert!(n < 9, "seed {seed}: it never ends");
+    }
+    let (first, others) = programs.split_first().unwrap();
+    for (i, p) in others.iter().enumerate() {
+        assert_same(&called(&p.1.objects, &p.0), &called(&first.1.objects, &first.0), format_args!("seed {seed}, program {}", i + 2));
+        assert_eq!(told(&p.2), told(&first.2), "seed {seed}");
+    }
+    let unknown = first.2.iter().filter(|o| o.by.as_deref() == Some("unknown")).count();
+    assert!(unknown <= by_hand, "seed {seed}: {unknown} steps for {by_hand} changes by hand: {:#?}", told(&first.2));
+    // The steps lead to what is there.
+    written(&umodo_formats::history::History::beside(&path), 60);
+    let (mut open, mut doc) = Open::load(&path).unwrap();
+    let ops = open.ops(&mut doc);
+    assert_eq!(told(&ops), told(&first.2), "seed {seed}");
+    fs::remove_dir_all(&d).unwrap();
+}
+
 /// The history is written before the drawdoo. If the program dies in between, nothing is lost.
 #[test]
 fn a_crash_between_both() {
@@ -512,18 +668,25 @@ fn ideks_pictures_and_names() {
         line(d, 2000);
         d.objects[1].parent = Some(1);
     });
-    let looks = |o: &Object| Some(Looks { like: format!("a {}", o.kind.word()), area: [0.0, 0.0, 9.0, 9.0], length: None, on: (o.id == 2).then_some((1, [1.0, 2.0, 3.04, 4.0])) });
+    let looks = |o: &Object| Some(Looks { like: format!("a {}", o.kind.word()), area: [0.0, 0.0, 9.0, 9.0], length: None, on: (o.id == 2).then(|| OnPicture { picture: 1, area: [1.0, 2.0, 3.04, 4.0], points: vec![[1.0, 2.0], [4.04, 6.0]] }) });
     open.save(&path, &doc, &all, looks).unwrap();
     let v = read(&path);
     let (pic, on) = (&v["objects"][0], &v["objects"][1]);
     assert_eq!((&pic["media"]["file"]["file"], &pic["media"]["file"]["idek"]), (&json!("pictures/a.png"), &json!(made.id)));
     assert_eq!(pic["media"]["file"]["hash"], json!(format!("blake3:{}", blake3::hash(b"not really a picture").to_hex())));
-    assert_eq!((&on["in"], &on["looks"]["on"], &on["looks"]["on-area"]), (&pic["id"], &pic["id"], &json!([1, 2, 3, 4])));
+    assert_eq!((&on["in"], &on["looks"]["on"], &on["looks"]["on-area"], &on["looks"]["on-points"]), (&pic["id"], &pic["id"], &json!([1, 2, 3, 4]), &json!([[1, 2], [4, 6]])));
     // What it looks like isn't part of its history, and goes when it is no longer true.
     assert!(!fs::read_to_string(umodo_formats::history::History::beside(&path)).unwrap().contains("looks"));
     all.extend(act(&mut doc, 3000, "moved", |d| d.objects[1].points[0].x = 30.0));
     open.save(&path, &doc, &all, none).unwrap();
     assert!(read(&path)["objects"][1].get("looks").is_none() && read(&path)["objects"][0].get("looks").is_some());
+    // As it was before that, to be kept somewhere else.
+    let then: Value = serde_json::from_str(&open.text_at("a", 2500, path.parent().unwrap(), |o, doc| looks(o).filter(|_| doc.objects.len() == 2))).unwrap();
+    assert_eq!((&then["umodo"], &then["seq"], &then["changed"]), (&json!("draw/1"), &json!(1), &json!("1970-01-01T00:00:02Z")));
+    assert_eq!((&then["objects"][1]["points"][0], &then["objects"][1]["id"], &then["objects"][1]["looks"]["like"]), (&json!([0, 5]), &v["objects"][1]["id"], &json!("a line")));
+    assert_eq!(then["objects"][0]["media"]["file"]["file"], idek.join("pictures/a.png").to_string_lossy().replace('\\', "/"));
+    let none_yet: Value = serde_json::from_str(&open.text_at("a", 500, path.parent().unwrap(), |_, _| None)).unwrap();
+    assert_eq!((&none_yet["seq"], &none_yet["objects"]), (&json!(0), &json!([])));
 
     let to = path.with_file_name("the plan.draw");
     fs::write(path.with_file_name("a.draw.jinfo"), "{}").unwrap();
