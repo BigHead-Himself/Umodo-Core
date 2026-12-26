@@ -149,10 +149,12 @@ fn follow(k: &Kept, w: &dyn Way, ear: &Ear, some: &Stop) -> Result<(), String> {
     let early = ["fuse", "sdcardfs", "nfs", "cifs", "smb3", "9p", "virtiofs"].iter().any(|s| k.disk().about.system.starts_with(s));
     let mut r = Round::new(k, How { numbers: true, early, each: &each, watched: &watched, ..Default::default() })?;
     r.miss(&found.missed, |_| None);
-    let (mut last, mut more, mut ready) = (Instant::now(), false, false);
+    let (mut last, mut more, mut ready, mut around) = (Instant::now(), false, false, 0);
+    // So often the folders without a watch are looked at. Tests can't wait that long.
+    let often = Duration::from_millis(std::env::var("SEEKORE_LOOK").ok().and_then(|m| m.parse().ok()).unwrap_or(30_000));
     loop {
         // What was reported while the disk was read is taken in at once.
-        let most = if !ready { 0 } else if more || r.waits() { 50 } else { 2000 };
+        let most = if !ready { 0 } else if more { 50 } else { r.pause(often.min(Duration::from_secs(2))).as_millis() as u64 };
         let quiet = match wait(&[k.stop.0.as_raw_fd(), some.0.as_raw_fd()], Duration::from_millis(most)) {
             Some(0) => {
                 k.stop.quiet();
@@ -165,13 +167,14 @@ fn follow(k: &Kept, w: &dyn Way, ear: &Ear, some: &Stop) -> Result<(), String> {
             }
             None => ready && !more && !r.waits(),
         };
-        if ear.lost.load(Relaxed) || k.again.load(Relaxed) || w.over() {
+        if ear.lost.load(Relaxed) || k.again.load(Relaxed) || w.over() || r.gone() {
             return Ok(());
         }
         let l = std::mem::take(&mut *ear.heard.lock().unwrap_or_else(|e| e.into_inner()));
-        if last.elapsed() > Duration::from_secs(30) {
+        if last.elapsed() >= often {
+            around += 1;
+            look_around(&mut r, w.blind(), around % 20 == 0);
             last = Instant::now();
-            look_around(&mut r, w.blind());
         }
         more = w.take(&mut r, l);
         r.finish();
@@ -184,33 +187,26 @@ fn follow(k: &Kept, w: &dyn Way, ear: &Ear, some: &Stop) -> Result<(), String> {
     }
 }
 
-/// Folders that nobody reports about: their time says whether something came or went.
-fn look_around(r: &mut Round, folders: Vec<u32>) {
+/// Folders that nobody reports about: their time says whether something came or went. If only the contents of a file have
+/// changed, it doesn't, so now and then all files in them are looked at.
+fn look_around(r: &mut Round, folders: Vec<u32>, all: bool) {
+    // Times count in seconds: what changed in the same one could have been missed.
+    let long_ago = crate::scan::now() / 1_000_000 - 60;
     for id in folders {
-        let l: Vec<(Vec<u8>, u32, Vec<Vec<u8>>)> = {
+        let l: Vec<(Vec<u8>, u32)> = {
             let d = r.kept.disk();
-            r.places(&d, id).into_iter().map(|(n, p)| (p, d.meta_but_id(d.dirs[n as usize]).time, vec![])).collect()
+            r.places(&d, id).into_iter().map(|(n, p)| (p, d.meta_but_id(d.dirs[n as usize]).time)).collect()
         };
-        for (path, time, _) in l {
+        for (path, time) in l {
             let Look::There(m) = look(&path) else { continue };
-            // Times count in seconds: what changed in the same one could have been missed.
-            if m.id != id || m.time == time && (m.time as i64) < crate::scan::now() / 1_000_000 - 60 {
+            if m.id != id || !all && m.time == time && (m.time as i64) < long_ago {
                 continue;
             }
-            let Ok(dir) = r.opener.open(&path, id) else { continue };
-            crate::scan::listing(&dir).0.iter().for_each(|x| r.look(id, &x.0));
-            let old: Vec<Vec<u8>> = {
-                let d = r.kept.disk();
-                r.find(&d, id).into_iter().flat_map(|n| d.kids(d.dirs[n as usize])).map(|e| d.name_bytes(e).into_owned()).collect()
-            };
-            old.iter().for_each(|x| r.look(id, x));
+            r.list(id);
             // The folder's own time, by which it is known the next time.
-            let (up, name) = {
-                let i = path.iter().rposition(|c| *c == b'/').unwrap_or(0);
-                (path[..i.max(1)].to_vec(), path[i + 1..].to_vec())
-            };
-            if let Look::There(u) = look(&up) {
-                r.look(u.id, &name);
+            let i = path.iter().rposition(|c| *c == b'/').unwrap_or(0);
+            if let Look::There(u) = look(&path[..i.max(1)]) {
+                r.look(u.id, &path[i + 1..]);
             }
         }
     }
@@ -325,6 +321,8 @@ impl Way for Watches {
                 if of.forget(wd) == Some(self.root) && !of.on.contains_key(&self.root) {
                     self.over.store(true, Relaxed);
                 }
+                // So there is one to be had again.
+                of.full = false;
                 continue;
             }
             // Without a name it is about the folder itself; the one that it is in says so too.

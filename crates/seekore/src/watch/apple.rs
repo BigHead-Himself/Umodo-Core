@@ -154,9 +154,9 @@ mod told {
         let mut ready = false;
         loop {
             // Both wake the same one, so that there is only one to wait for.
-            let most = if !ready { 0 } else if r.waits() { 50 } else { 500 };
+            let most = if !ready { 0 } else { r.pause(Duration::from_millis(500)).as_millis() as u64 };
             ear.some.as_ref().unwrap().wait(Duration::from_millis(most));
-            if k.stopping() || k.again.load(Relaxed) || ear.lost.load(Relaxed) {
+            if k.stopping() || k.again.load(Relaxed) || ear.lost.load(Relaxed) || r.gone() {
                 return Ok(());
             }
             let l = std::mem::take(&mut *ear.heard.lock().unwrap_or_else(|e| e.into_inner()));

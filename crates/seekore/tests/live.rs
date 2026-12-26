@@ -363,6 +363,48 @@ fn while_it_was_off() {
     }
 }
 
+/// On Windows, a folder can't be moved for the moment in which anybody has something in it open.
+fn moved(from: &Path, to: &Path) {
+    let start = Instant::now();
+    while let Err(e) = std::fs::rename(from, to) {
+        assert!(start.elapsed() < Duration::from_secs(5), "{from:?} can't be moved: {e}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The whole folder goes away and comes back, like a disk that is pulled out and put in again.
+#[test]
+fn gone_and_back() {
+    let p = Place::new("back");
+    let mut rng = fastrand::Rng::with_seed(3);
+    (0..60).for_each(|_| drop(step(&p, &mut rng)));
+    let k = Keeper::start(&p.root(), Options::default(), None, |_, _| {}).unwrap();
+    for _ in 0..2 {
+        assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
+        agree(&k, &p, &[]);
+        let n = k.kept.disk().count();
+        let away = p.all.join("away");
+        moved(&p.root, &away);
+        let start = Instant::now();
+        while !matches!(k.kept.state(), State::Away(_)) {
+            assert!(start.elapsed() < Duration::from_secs(20), "it doesn't notice that the folder is gone");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        println!("{}: missed after {} ms", k.kept.root, start.elapsed().as_millis());
+        // What was there can still be found.
+        assert_eq!(k.kept.disk().count(), n);
+        moved(&away, &p.root);
+        (0..5).for_each(|_| drop(step(&p, &mut rng)));
+        let start = Instant::now();
+        while k.kept.state() != State::Ready {
+            assert!(start.elapsed() < Duration::from_secs(20), "it doesn't notice that the folder is back");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        println!("{}: back after {} ms", k.kept.root, start.elapsed().as_millis());
+        (0..20).for_each(|_| drop(step(&p, &mut rng)));
+    }
+}
+
 /// Folders that are left out, also when something is moved into them and out again.
 #[test]
 fn what_is_left_out() {

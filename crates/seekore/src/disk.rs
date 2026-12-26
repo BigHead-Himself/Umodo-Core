@@ -229,7 +229,8 @@ impl Disk {
     }
 
     pub fn folders(&self) -> usize {
-        self.dirs.iter().filter(|e| **e != NONE).count()
+        // Those above the root have a place too, but aren't part of it.
+        self.dirs.iter().filter(|e| **e != NONE && self.is_there(**e)).count()
     }
 
     #[inline]

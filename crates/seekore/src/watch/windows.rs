@@ -1,7 +1,7 @@
 //! Windows: on NTFS the disk's own journal says which files have changed, also while nobody was watching. On other
 //! disks Windows tells it, as long as somebody listens.
 
-use super::{Changed, How, Kept, Round, State, poll};
+use super::{Changed, How, Kept, Round, State, is_still, poll};
 use crate::disk::{Disk, Ids, Journal, Meta, NONE, attr};
 use crate::ntfs::{self, Now, READ_JOURNAL, READ_JOURNAL_WITHOUT_NAMES, ROOT, Table};
 use crate::sys::{Handle, Look, NtfsFile, by_number, last_error, look, open, u32_at};
@@ -65,11 +65,17 @@ impl Ask {
         &mut *self.o
     }
 
-    /// Waits for the answer: how many bytes came. None: it was told to stop.
-    fn answer(&mut self, h: &Handle, stop: &Stop) -> Result<Option<usize>, u32> {
+    /// Waits for the answer: how many bytes came. None: it was told to stop, or `gone` says that there is no more to come.
+    fn answer(&mut self, h: &Handle, stop: &Stop, gone: &mut dyn FnMut() -> bool) -> Result<Option<usize>, u32> {
         unsafe {
             let two = [self.event.0, stop.0.0];
-            let stopped = WaitForMultipleObjects(2, two.as_ptr(), 0, u32::MAX) != 0;
+            let stopped = loop {
+                match WaitForMultipleObjects(2, two.as_ptr(), 0, 1000) {
+                    0 => break false,
+                    258 if !gone() => {}
+                    _ => break true,
+                }
+            };
             if stopped {
                 CancelIoEx(h.0, &*self.o);
             }
@@ -159,7 +165,7 @@ impl Source {
     }
 
     /// Reads what the journal has. `wait`: until there is something. None: told to stop.
-    fn read(&self, j: Journal, wait: bool, buf: &mut [u64], ask: &mut Ask, stop: &Stop) -> Result<Option<usize>, u32> {
+    fn read(&self, j: Journal, wait: bool, buf: &mut [u64], ask: &mut Ask, stop: &Stop, gone: &mut dyn FnMut() -> bool) -> Result<Option<usize>, u32> {
         let mut q = ntfs::question(j, wait);
         q[8..12].copy_from_slice(&REASONS.to_le_bytes());
         let code = if self.table.is_some() { READ_JOURNAL } else { READ_JOURNAL_WITHOUT_NAMES };
@@ -167,7 +173,7 @@ impl Source {
         if ok == 0 && last_error() != 997 {
             return Err(last_error());
         }
-        ask.answer(&self.journal, stop)
+        ask.answer(&self.journal, stop, gone)
     }
 
     fn keep(&self, k: &Kept) -> Result<(), String> {
@@ -177,7 +183,7 @@ impl Source {
         let mut at = {
             let d = k.disk();
             let now = ntfs::journal_of(&self.root).map_err(|e| format!("the journal of {} can't be read (error {e})", self.letter))?;
-            d.about.journal.filter(|j| j.id == now.0.id && j.next >= now.1 && j.next <= now.0.next && matches!(d.ids, Ids::ByRecord { .. }) && !k.again.load(Relaxed))
+            d.about.journal.filter(|j| j.id == now.0.id && j.next >= now.1 && j.next <= now.0.next && matches!(d.ids, Ids::ByRecord { .. }) && !k.again.load(Relaxed)).filter(|_| k.same_root())
         };
         if at.is_none() {
             let mut d = k.read_best()?;
@@ -195,7 +201,7 @@ impl Source {
             let mut files: Vec<ntfs::Entry> = vec![];
             let mut place: FxHashMap<u32, usize> = FxHashMap::default();
             loop {
-                let n = match self.read(at, false, &mut buf, &mut ask, &k.stop) {
+                let n = match self.read(at, false, &mut buf, &mut ask, &k.stop, &mut || false) {
                     Ok(Some(n)) => n,
                     Ok(None) => return Ok(()),
                     // The journal was made anew, or has forgotten what comes next: from the start.
@@ -222,10 +228,12 @@ impl Source {
                     break;
                 }
             }
-            if k.stopping() || k.again.load(Relaxed) {
+            if k.stopping() || k.again.load(Relaxed) || round.gone() {
                 return Ok(());
             }
-            self.settle(&mut round, &files, at);
+            if !self.settle(&mut round, &files, at) {
+                return Ok(());
+            }
             if !ready && files.len() < 1000 {
                 ready = true;
                 k.set_state(State::Ready);
@@ -234,7 +242,7 @@ impl Source {
             if round.waits() {
                 std::thread::sleep(Duration::from_millis(50));
             } else if files.len() < 1000 {
-                match self.read(at, true, &mut buf, &mut ask, &k.stop) {
+                match self.read(at, true, &mut buf, &mut ask, &k.stop, &mut || round.gone()) {
                     Ok(Some(_)) => std::thread::sleep(Duration::from_millis(30)),
                     Ok(None) => return Ok(()),
                     Err(e) => return if e == 1179 || e == 1181 { Ok(()) } else { Err(format!("the journal of {} can't be read (error {e})", self.letter)) },
@@ -267,13 +275,14 @@ impl Source {
     }
 
     /// Makes the index say about these files what the disk says.
-    fn settle(&self, r: &mut Round, files: &[ntfs::Entry], at: Journal) {
-        let k = r.kept;
+    /// Returns whether the root was at its place all the time.
+    fn settle(&self, r: &mut Round, files: &[ntfs::Entry], at: Journal) -> bool {
+        let (k, mut away) = (r.kept, false);
         for files in files.chunks(2000) {
             let now: Vec<State2> = files.iter().map(|f| self.now(f.file)).collect();
             let (mut lists, mut moved, mut lost) = (vec![], vec![], false);
             let mut d = k.change();
-            let mut p = Pass { s: self, k, d: &mut d, out: std::mem::take(&mut r.out), fresh: vec![], outside: Default::default() };
+            let mut p = Pass { s: self, k, d: &mut d, out: std::mem::take(&mut r.out), fresh: vec![], outside: Default::default(), away: false };
             for (f, s) in files.iter().zip(now) {
                 match s {
                     State2::There(m, names) => {
@@ -294,6 +303,7 @@ impl Source {
             // nowhere: then what is in the moved folder is compared once more.
             if lost {
                 self.lost.set(Some(Instant::now()));
+                away |= p.away || !is_still(&k.root, p.d.id(p.d.root()));
             }
             if self.lost.get().is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
                 for e in moved.into_iter().flat_map(|n| p.d.by_id(n)) {
@@ -308,9 +318,11 @@ impl Source {
             lists.dedup();
             lists.into_iter().for_each(|n| r.list(n));
         }
-        // Kept with the entries, so that both are saved together.
-        k.change().about.journal = Some(at);
+        // Kept with the entries, so that both are saved together. What was reported while the root was elsewhere couldn't be
+        // told from things that have nothing to do with it, so then all has to be read again.
+        k.change().about.journal = Some(at).filter(|_| !away);
         r.finish();
+        !away
     }
 }
 
@@ -324,6 +336,8 @@ struct Pass<'a> {
     fresh: Vec<u32>,
     /// Folders that don't belong to the index, by their records.
     outside: rustc_hash::FxHashSet<u32>,
+    /// The root itself isn't at its place: nothing can be said about what is in it.
+    away: bool,
 }
 
 impl Pass<'_> {
@@ -346,6 +360,10 @@ impl Pass<'_> {
         let there = !want.is_empty();
         let d = &mut *self.d;
         let mut old = d.by_id(number);
+        if !there && !old.is_empty() && !old.contains(&root) && (self.away || !is_still(&self.k.root, d.id(root))) {
+            self.away = true;
+            return false;
+        }
         if old.contains(&root) {
             d.change(root, m, &mut self.out);
             return true;
@@ -468,7 +486,7 @@ fn listen(k: &Kept) -> Result<(), String> {
                 if unsafe { ReadDirectoryChangesW(h.0, buf.as_mut_ptr() as *mut c_void, size as u32, 1, WHAT, null_mut(), ask.ready(), None) } == 0 {
                     break Err(format!("{} can't be watched (error {})", k.root, last_error()));
                 }
-                let n = match ask.answer(&h, &end) {
+                let n = match ask.answer(&h, &end, &mut || false) {
                     Ok(Some(n)) => n,
                     Ok(None) => break Ok(()),
                     // Too much at once.
@@ -522,8 +540,11 @@ fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some:
                 return Ok(());
             }
             ResetEvent(some.0.0);
+            if r.gone() {
+                return Ok(());
+            }
             if quiet == 258 && !r.waits() {
-                k.tidy(true, |_| {});
+                k.tidy(true, |to| r.renumber(to));
                 continue;
             }
         }

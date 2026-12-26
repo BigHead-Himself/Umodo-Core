@@ -118,6 +118,15 @@ impl Drop for Keeper {
     }
 }
 
+/// Is this folder still the one with this number?
+fn is_still(root: &str, id: u32) -> bool {
+    match look(root.as_bytes()) {
+        Look::There(m) => m.attr & attr::FOLDER != 0 && (m.id == id || id == 0 || m.id == 0),
+        Look::Gone => false,
+        Look::Closed => true,
+    }
+}
+
 /// An index with nothing but its root.
 fn nothing(root: &str) -> Disk {
     crate::build::build(crate::disk::About { root: root.into(), ..Default::default() }, 1, Meta { attr: attr::FOLDER, ..Default::default() }, crate::build::Numbers::Any, vec![])
@@ -179,6 +188,25 @@ impl Kept {
         }
     }
 
+    /// Is it still the folder that was read?
+    fn same_root(&self) -> bool {
+        let id = {
+            let d = self.disk();
+            d.id(d.root())
+        };
+        is_still(&self.root, id)
+    }
+
+    /// Is there something to read? If another disk is in the place of the one that is known, it isn't: what was known would
+    /// be lost, and it may come back.
+    fn there(&self) -> Result<(), String> {
+        if !matches!(look(self.root.as_bytes()), Look::There(m) if m.attr & attr::FOLDER != 0) {
+            return Err(format!("{} isn't there", self.root));
+        }
+        let (was, now) = (self.disk().about.number.clone(), crate::sys::about(&self.root).number);
+        if was.is_empty() || now.is_empty() || was == now { Ok(()) } else { Err(format!("another disk is at {}", self.root)) }
+    }
+
     fn run(&self) {
         // What was known the last time can be searched at once.
         if let Some(d) = self.file.as_ref().and_then(|f| Disk::load(f).ok()).filter(|d| d.about.root == self.root) {
@@ -189,12 +217,12 @@ impl Kept {
             self.set_state(State::Reading);
             self.again.store(false, Relaxed);
             // Comes back when it has to stop, when too much has happened at once, or when the disk is gone.
-            if let Err(e) = here::keep(self) {
+            if let Err(e) = self.there().and_then(|_| here::keep(self)) {
                 if self.stopping() {
                     break;
                 }
                 self.set_state(State::Away(e));
-                self.stop.wait(Duration::from_secs(5));
+                self.stop.wait(Duration::from_secs(2));
             }
         }
         if self.state() == State::Ready || self.disk().untidy() > 0 {
@@ -248,8 +276,10 @@ struct Round<'a> {
     known: FxHashSet<(u32, Vec<u8>)>,
     /// What has to wait: a name in a folder, or a whole folder that has to be read.
     later: Vec<(u32, Option<Vec<u8>>, Instant)>,
-    /// What will be looked at a second time, and when.
-    twice: Vec<(u32, Vec<u8>, Instant)>,
+    /// What will be looked at once more: when, and how many times it was so far.
+    twice: FxHashMap<(u32, Vec<u8>), (Instant, usize)>,
+    /// When the folder itself was last looked for.
+    there: Instant,
     out: Changed,
     how: How<'a>,
     /// Files with several names, by their numbers: if one changes, nobody says so for the others.
@@ -267,7 +297,7 @@ struct How<'a> {
     any_case: bool,
     /// What a folder says about its files can be old: ask them.
     exact: bool,
-    /// A change can be reported before it can be seen: everything is looked at twice.
+    /// A change can be reported before it can be seen: everything is looked at a few times.
     early: bool,
     /// Called for each folder that comes new, before it is read.
     each: &'a (dyn Fn(&Dir) + Sync),
@@ -324,10 +354,14 @@ impl Folders {
 /// So long something may wait before everything is read again.
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// Where a change can be reported before it can be seen, everything is looked at again after so many milliseconds. Mostly
+/// the first time is enough, but a phone with much to do can take seconds until a deleted file is gone.
+const AGAIN: [u64; 4] = [300, 1000, 3000, 8000];
+
 impl<'a> Round<'a> {
     fn new(kept: &'a Kept, how: How<'a>) -> Result<Round<'a>, String> {
         let opener = Dir::open(kept.root.as_bytes()).map_err(|_| format!("{} isn't there", kept.root))?.opener();
-        let mut r = Round { kept, opener, folders: Default::default(), looks: vec![], known: Default::default(), later: vec![], twice: vec![], out: Default::default(), how, twins: Default::default(), asked: Default::default() };
+        let mut r = Round { kept, opener, folders: Default::default(), looks: vec![], known: Default::default(), later: vec![], twice: Default::default(), there: Instant::now(), out: Default::default(), how, twins: Default::default(), asked: Default::default() };
         r.renumber(&[]);
         Ok(r)
     }
@@ -442,13 +476,14 @@ impl<'a> Round<'a> {
             }
         }
         let now = Instant::now();
-        let due: Vec<_> = self.twice.extract_if(.., |t| t.2 <= now).collect();
+        let due: Vec<_> = self.twice.extract_if(|_, t| t.0 <= now).collect();
         if !due.is_empty() {
-            let first = self.twice.len();
-            due.iter().for_each(|t| self.look(t.0, &t.1));
+            let rest = std::mem::take(&mut self.twice);
+            due.iter().for_each(|((who, name), _)| self.look(*who, name));
             self.flush();
-            // Once more is enough.
-            self.twice.truncate(first);
+            self.twice = due.into_iter().filter_map(|(l, (_, n))| Some((l, (Instant::now() + Duration::from_millis(*AGAIN.get(n)?), n + 1)))).collect();
+            // What has been reported anew meanwhile counts from there.
+            self.twice.extend(rest);
         }
         if !self.out.is_empty() {
             self.kept.say(std::mem::take(&mut self.out));
@@ -467,8 +502,8 @@ impl<'a> Round<'a> {
             let asked = std::mem::take(&mut self.asked);
             self.known.clear();
             if self.how.early {
-                let at = Instant::now() + Duration::from_millis(300);
-                self.twice.extend(self.looks.iter().map(|l| (l.0, l.1.clone(), at)));
+                let at = Instant::now() + Duration::from_millis(AGAIN[0]);
+                self.twice.extend(self.looks.iter().map(|l| (l.clone(), (at, 1))));
             }
             let mut by: FxHashMap<u32, Vec<Vec<u8>>> = FxHashMap::default();
             std::mem::take(&mut self.looks).into_iter().for_each(|(who, name)| by.entry(who).or_default().push(name));
@@ -621,6 +656,8 @@ impl<'a> Round<'a> {
             self.places(&d, who)
         };
         let Some((n, dir)) = places.into_iter().find_map(|(n, path)| Some((n, self.opener.open(&path, self.id(who)).ok()?))) else { return };
+        // It may not have been watched so far.
+        (self.how.each)(&dir);
         let (l, ok) = crate::scan::listing(&dir);
         let mut d = self.kept.change();
         let e = d.dirs[n as usize];
@@ -682,6 +719,24 @@ impl<'a> Round<'a> {
     /// Something waits.
     fn waits(&self) -> bool {
         !self.later.is_empty() || !self.twice.is_empty()
+    }
+
+    /// How long nothing has to be done if nothing is reported, but `most` at most.
+    #[allow(dead_code)]
+    fn pause(&self, most: Duration) -> Duration {
+        let now = Instant::now();
+        let next = self.twice.values().map(|t| t.0.saturating_duration_since(now)).min().unwrap_or(most);
+        if self.later.is_empty() { next.min(most) } else { Duration::from_millis(50) }
+    }
+
+    /// Has the folder itself gone, or is another one in its place? Nobody says so, because its name is in a folder that
+    /// isn't in the index.
+    fn gone(&mut self) -> bool {
+        if self.there.elapsed() < Duration::from_secs(1) {
+            return false;
+        }
+        self.there = Instant::now();
+        !self.kept.same_root()
     }
 
     /// All folders have new numbers in the index.
