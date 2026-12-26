@@ -6,3 +6,6 @@ pub mod address;
 pub mod fold;
 pub mod json;
 pub mod merge;
+pub mod query;
+pub mod time;
+pub mod value;

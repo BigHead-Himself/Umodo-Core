@@ -11,6 +11,7 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 schemars = { version = "1.2", features = ["preserve_order"] }
 jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-concatenated", "tzdb-bundle-platform"] }
 regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode"] }
+memchr = "2.8"
 unicode-normalization = "0.1"
 
 [dev-dependencies]
