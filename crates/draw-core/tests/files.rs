@@ -493,6 +493,10 @@ fn by_hand() {
     assert_eq!(open.save(&path, &doc, &all, none).unwrap(), Saved::default());
     let (mut open, mut doc) = Open::load(&path).unwrap();
     assert_eq!(told(&open.ops(&mut doc)), [(1, Some("unknown"), "found", 2), (2, None, "moved", 1)]);
+    // Right after it was saved.
+    change_file(&path, |v| v["objects"][0]["width"] = json!(9));
+    let (mut open, mut doc) = Open::load(&path).unwrap();
+    assert_eq!(told(&open.ops(&mut doc)[2..]), [(3, Some("unknown"), "changed", 1)]);
     fs::remove_dir_all(&d).unwrap();
 }
 

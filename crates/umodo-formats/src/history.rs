@@ -465,6 +465,9 @@ fn by_things(before: &Value, after: &Value) -> (Vec<Change>, Value) {
     (out, t.v)
 }
 
+/// A history of up to this many bytes is compared with its file whenever it is opened.
+const QUICK: u64 = 1 << 20;
+
 /// How long a file is, and when it was written last.
 fn size(p: &Path) -> Option<(u64, i64)> {
     std::fs::metadata(p).ok().map(|m| (m.len(), written(p).unwrap_or(0)))
@@ -894,8 +897,12 @@ impl History {
             }
             return !self.steps.is_empty();
         }
-        // Whoever saves writes the history first, and the file right after it.
-        if written(&Self::beside(file)).is_none_or(|h| t < h + 2_000_000) || self.steps[0].seq != Some(1) {
+        if self.steps[0].seq != Some(1) {
+            return false;
+        }
+        // Whoever saves writes the history first, and the file right after it. To do all steps again takes about as long as
+        // it took to read them; with a long history, only if the times say that somebody else was there.
+        if self.seen.0 > QUICK && written(&Self::beside(file)).is_none_or(|h| t < h + 2_000_000) {
             return false;
         }
         // What the steps lead to. (What was changed beside the things of the file can't be known.)
