@@ -80,7 +80,13 @@ impl Merger {
             return ours.cloned();
         }
         if same_opt(base, ours) {
-            return theirs.cloned();
+            // The keys stay in the order in which the file has them.
+            let v = match (base, ours, theirs) {
+                (Some(Value::Object(b)), Some(Value::Object(o)), Some(Value::Object(t))) if self.saving => Some(Value::Object(self.object(b, o, t, at))),
+                (Some(Value::Array(b)), Some(Value::Array(o)), Some(Value::Array(t))) if self.saving => self.array(b, o, t, at),
+                _ => None,
+            };
+            return v.filter(|v| theirs.is_some_and(|t| same(v, t))).or_else(|| theirs.cloned());
         }
         match (base, ours, theirs) {
             (b, Some(Value::Object(o)), Some(Value::Object(t))) => {
@@ -343,6 +349,15 @@ fn matches(base: &[Value], other: &[Value]) -> Vec<Option<usize>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_stay_in_their_order() {
+        let v = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+        let raw = v(r#"{"b": 1, "a": {"y": 1, "x": [1, 2]}, "l": [{"id": "q", "z": 1, "c": 1}, {"id": "p"}]}"#);
+        let before = v(r#"{"a": {"x": [1, 2], "y": 1}, "b": 1, "l": [{"c": 1, "id": "q", "z": 1}, {"id": "p"}]}"#);
+        let after = v(r#"{"a": {"x": [1, 3], "y": 1}, "b": 1, "l": [{"id": "n"}, {"c": 2, "id": "q", "k": 5, "z": 1}, {"id": "p"}]}"#);
+        assert_eq!(patch(&raw, &before, &after).to_string(), r#"{"b":1,"a":{"y":1,"x":[1,3]},"l":[{"id":"n"},{"id":"q","k":5,"z":1,"c":2},{"id":"p"}]}"#);
+    }
     use serde_json::json;
 
     #[test]

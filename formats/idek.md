@@ -30,4 +30,4 @@ Says that the folder above is an idek, and which one.
 | `made` | text |  |
 | `was` | list of text | The ids of ideks that became part of it. Links that were made there still work. |
 | `copy-of` | text | It was copied from this idek. |
-| `draw` | text | Its drawdoo. |
+| `draw` | text | The drawdoo that opens with it: its path from the folder of the idek. |

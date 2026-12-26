@@ -37,7 +37,10 @@
       "type": "string",
       "description": "For a track of a device: the device, what recorded it, and what it is: \"pc-main/core/app.focus\"."
     },
-    "item": {"type": "string", "description": "For a history: the file that it belongs to."},
+    "item": {
+      "type": "string",
+      "description": "For a history: the file that it belongs to. If the history lies beside a file that is called otherwise, it belongs\nto that one."
+    },
     "kind": {
       "type": "string",
       "description": "What the values are, and the version of their meaning: \"app.focus/1\"."

@@ -9,6 +9,7 @@
 //!   around the whole) and says what it had to repair. Nothing is guessed silently.
 
 use serde_json::{Map, Number, Value};
+use std::fmt::Write;
 
 /// How wide a line may get before it is broken up.
 const WIDTH: usize = 110;
@@ -33,19 +34,30 @@ fn number(n: &Number, out: &mut String) {
     if n.is_f64() {
         let f = n.as_f64().unwrap_or(0.0);
         if f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 {
-            out.push_str(&(f as i64).to_string());
+            let _ = write!(out, "{}", f as i64);
             return;
         }
     }
-    out.push_str(&n.to_string());
+    let _ = write!(out, "{n}");
 }
 
 fn string(s: &str, out: &mut String) {
+    if s.bytes().all(|b| b >= b' ' && b != b'"' && b != b'\\') {
+        out.push('"');
+        out.push_str(s);
+        out.push('"');
+        return;
+    }
     // serde_json escapes only what JSON requires, and leaves é or 日本 readable.
     out.push_str(&serde_json::to_string(s).expect("a string is always JSON"));
 }
 
 fn flat(v: &Value, spaced: bool, out: &mut String) {
+    flat_to(v, spaced, out, usize::MAX);
+}
+
+/// On one line, unless `out` gets longer than `end`. Then it stops, and says false.
+fn flat_to(v: &Value, spaced: bool, out: &mut String, end: usize) -> bool {
     match v {
         Value::Number(n) => number(n, out),
         Value::String(s) => string(s, out),
@@ -55,7 +67,9 @@ fn flat(v: &Value, spaced: bool, out: &mut String) {
                 if i > 0 {
                     out.push_str(if spaced { ", " } else { "," });
                 }
-                flat(x, spaced, out);
+                if !flat_to(x, spaced, out, end) {
+                    return false;
+                }
             }
             out.push(']');
         }
@@ -67,12 +81,16 @@ fn flat(v: &Value, spaced: bool, out: &mut String) {
                 }
                 string(k, out);
                 out.push_str(if spaced { ": " } else { ":" });
-                flat(x, spaced, out);
+                if !flat_to(x, spaced, out, end) {
+                    return false;
+                }
             }
             out.push('}');
         }
-        other => out.push_str(&other.to_string()),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Null => out.push_str("null"),
     }
+    out.len() <= end
 }
 
 fn put(v: &Value, indent: usize, used: usize, top: bool, out: &mut String) {
@@ -85,12 +103,12 @@ fn put(v: &Value, indent: usize, used: usize, top: bool, out: &mut String) {
         return flat(v, true, out);
     }
     if !top {
-        let mut one = String::new();
-        flat(v, true, &mut one);
-        if indent + used + one.chars().count() < WIDTH {
-            out.push_str(&one);
+        let start = out.len();
+        // A sign takes four bytes at the most.
+        if flat_to(v, true, out, start + 4 * WIDTH) && indent + used + out[start..].chars().count() < WIDTH {
             return;
         }
+        out.truncate(start);
     }
     let pad = " ".repeat(indent + 2);
     match v {
@@ -105,8 +123,9 @@ fn put(v: &Value, indent: usize, used: usize, top: bool, out: &mut String) {
             out.push_str("[\n");
             if short {
                 let mut col = 0;
+                let mut one = String::new();
                 for (i, x) in a.iter().enumerate() {
-                    let mut one = String::new();
+                    one.clear();
                     flat(x, true, &mut one);
                     if i + 1 < a.len() {
                         one.push(',');
@@ -141,11 +160,10 @@ fn put(v: &Value, indent: usize, used: usize, top: bool, out: &mut String) {
             out.push_str("{\n");
             for (i, (k, x)) in m.iter().enumerate() {
                 out.push_str(&pad);
-                let mut key = String::new();
-                string(k, &mut key);
-                key.push_str(": ");
-                out.push_str(&key);
-                put(x, indent + 2, key.chars().count() + 1, false, out);
+                let start = out.len();
+                string(k, out);
+                out.push_str(": ");
+                put(x, indent + 2, out[start..].chars().count() + 1, false, out);
                 out.push_str(if i + 1 < m.len() { ",\n" } else { "\n" });
             }
             out.push_str(&" ".repeat(indent));

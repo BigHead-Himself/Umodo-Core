@@ -44,7 +44,10 @@
       "description": "The ids of ideks that became part of it. Links that were made there still work."
     },
     "copy-of": {"type": "string", "description": "It was copied from this idek."},
-    "draw": {"type": "string", "description": "Its drawdoo."}
+    "draw": {
+      "type": "string",
+      "description": "The drawdoo that opens with it: its path from the folder of the idek."
+    }
   },
   "required": ["umodo", "id"],
   "$defs": {

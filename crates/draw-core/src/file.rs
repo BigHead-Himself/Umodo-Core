@@ -1,236 +1,715 @@
-//! Drawdoos on disk. They live in idexes: an idex is a folder holding the files of one piece of work, its
-//! drawdoos and its pictures (`pictures\`), with `idex.json` naming the drawdoo open in it. A drawdoo is two
-//! files:
-//! - `<name>.json`, the snapshot: the drawdoo now (`Doc`). Drawdoo adds what each object looks like, in words,
-//!   for an AI reading it (`layer`, `derived`); readers here ignore those, and a snapshot written here has none
-//!   until Drawdoo saves it again.
-//! - `<name>.ops.jsonl`, the log: every operation, append-only, one JSON object a line (`ops::Op`).
+//! Drawdoos on disk, in Umodo's file formats (`umodo_formats`, and the pages in the folder `formats`):
+//! - `<name>.draw`, the drawdoo as it is now (`draw/1`): JSON that says what is there in words an AI understands too.
+//! - `<name>.draw.tcore`, its history (`track/1`): one line per step, with who did it and only what is different, so that
+//!   every step can be taken back.
+//! - `_idek/id.json` in the folder of the piece of work that it belongs to (an idek): which one that is.
 //!
-//! Nothing is kept open: a snapshot is written to a temporary file and moved over the old one (other programs
-//! can read it at any time; if one holds it open so it cannot be replaced, it is written in place), and the log
-//! is opened, appended to and closed.
+//! [`Open`] is a drawdoo that a program has open. Nothing on disk is kept open or locked: whoever saves takes in what others
+//! have changed meanwhile. What this crate doesn't know (keys of a newer version, or of a plugin) stays in the file.
 //!
-//! Numbering (drawdoo-#####, idex-#####), where the drawdoos folder is and when Drawdoo was active are
+//! Numbering (drawdoo-#####, idek-#####), where the drawdoos folder is and when Drawdoo was active are
 //! Drawdoo's business, not the format's.
 
-use crate::model::Doc;
-use crate::ops::Op;
+use crate::form::{self, Looks, Names};
+use crate::model::{Doc, Id, Ids, Object, Point};
+use crate::ops::{self, Change, Op};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::fs;
-use std::io::Write;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::{fs, io};
+use umodo_formats::doc::{Access, File, NotRead};
+use umodo_formats::history::{self, History, Past, bare};
+use umodo_formats::merge::patch;
+use umodo_formats::schema::Problem;
+use umodo_formats::types::draw::{self as f, Drawing};
+use umodo_formats::types::own::Idek;
+use umodo_formats::types::track::{Moment, Record};
+use umodo_formats::{ids, time};
 
-/// The snapshot format this crate writes (`Doc::format`) and the newest it reads. It goes up when the meaning
-/// of existing data changes (old data would read or draw differently), not when a field is added that older
-/// readers can skip.
-pub const FORMAT: u32 = 1;
+/// How the name of a drawdoo's file ends.
+pub const ENDING: &str = ".draw";
+/// What its steps are called in a track that holds other things too.
+pub const STEP: &str = "draw.op";
 
-/// The format of `idex.json`.
-pub const IDEX_FORMAT: u32 = 1;
-
-/// `<idex>\<name>.json`
-pub fn snapshot_path(idex: &Path, name: &str) -> PathBuf {
-    idex.join(format!("{name}.json"))
+/// `<folder>/<name>.draw`
+pub fn path_of(folder: &Path, name: &str) -> PathBuf {
+    folder.join(format!("{name}{ENDING}"))
 }
 
-/// `<idex>\<name>.ops.jsonl`
-pub fn log_path(idex: &Path, name: &str) -> PathBuf {
-    idex.join(format!("{name}.ops.jsonl"))
+/// The name of a drawdoo's file without its ending. None: it isn't one.
+pub fn name_of(path: &Path) -> Option<&str> {
+    path.file_name()?.to_str()?.strip_suffix(ENDING).filter(|n| !n.is_empty())
 }
 
-/// Whether a file name is a drawdoo's snapshot (not its log, not a manifest or state file).
-pub fn is_snapshot(file_name: &str) -> bool {
-    file_name.ends_with(".json") && !file_name.ends_with(".ops.json") && file_name != "state.json" && file_name != "idex.json"
+/// What came of saving.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Saved {
+    /// Another program had changed the drawdoo meanwhile, and what it did is in it now: take [`Open::doc`] and [`Open::ops`]
+    /// anew.
+    pub joined: bool,
+    /// The file was of an older version. This is a copy of it.
+    pub copy: Option<PathBuf>,
 }
 
-/// A snapshot. Refused when it was written in a newer format than this crate knows.
-pub fn read(path: &Path) -> Result<Doc, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let doc: Doc = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    if doc.format > FORMAT {
-        return Err(format!("{}: format {} is newer than this draw-core reads ({FORMAT}); update draw-core", path.display(), doc.format));
+/// A drawdoo that a program has open: what its files say, and which of the objects there is which one in the program.
+pub struct Open {
+    file: File<Drawing>,
+    history: History,
+    names: Names,
+    ids: Ids,
+    /// The file as it is to be saved, with everything in it.
+    now: Value,
+    /// What the history says about the file itself (`history::bare`), without its objects.
+    head: Value,
+    /// The objects as `now` says them.
+    shown: HashMap<Id, Object>,
+    /// The number of the last step of the program that is written down.
+    noted: u64,
+}
+
+fn typed(v: &Value) -> Option<f::Object> {
+    f::Object::deserialize(v).ok().filter(|o| !o.points.is_empty())
+}
+
+fn json<T: Serialize>(t: &T) -> Value {
+    serde_json::to_value(t).unwrap_or_default()
+}
+
+fn list(v: &Value) -> &[Value] {
+    v["objects"].as_array().map_or(&[], |l| l)
+}
+
+/// The file without its objects, as the history has it.
+fn head(now: &Value) -> Value {
+    let keys = now.as_object().into_iter().flatten().filter(|(k, _)| *k != "objects");
+    bare(&Value::Object(keys.map(|(k, v)| (k.clone(), v.clone())).collect()))
+}
+
+fn last(h: &History) -> u64 {
+    h.steps.last().and_then(|s| s.seq).unwrap_or(0)
+}
+
+fn ms(s: &Record) -> i64 {
+    s.t.micros().unwrap_or(0).div_euclid(1000)
+}
+
+impl Default for Open {
+    fn default() -> Open {
+        Open::new()
     }
-    Ok(doc)
 }
 
-/// A log: its operations, in order (lines that don't read are skipped). No file: none.
-pub fn read_log(path: &Path) -> Vec<Op> {
-    let Ok(text) = fs::read_to_string(path) else { return Vec::new() };
-    text.lines().filter_map(|l| serde_json::from_str::<Op>(l).ok()).collect()
+impl Open {
+    /// For a drawdoo that has no file yet.
+    pub fn new() -> Open {
+        let now = json!({"umodo": "draw/1", "made": null, "changed": null, "seq": 0, "space": {"on": "screen"}, "objects": []});
+        let (file, history) = (File::new(Drawing::default()), History::new("", Some(STEP)));
+        Open { file, history, names: Names::default(), ids: Ids::default(), head: head(&now), now, shown: HashMap::new(), noted: 0 }
+    }
+
+    /// Reads a drawdoo. Objects that can't be read are left out, and stay in the file as they are.
+    pub fn load(path: &Path) -> Result<(Open, Doc), String> {
+        let say = |e: NotRead| format!("{}: {e}", path.display());
+        let mut file = File::<Drawing>::load(path).map_err(say)?;
+        let history = History::load(path, Some(STEP)).unwrap_or_else(|e| {
+            if file.access == Access::Full {
+                file.access = Access::Look(format!("Its history can't be read, so nothing can be added to it. {e}"));
+            }
+            History::new(&path.to_string_lossy(), Some(STEP))
+        });
+        let mut now = file.json();
+        // The history is written first. If a crash came before the drawing, its last steps are missing there.
+        if let Some(have) = now["seq"].as_u64().filter(|n| *n < last(&history) && !later(path, &History::beside(path))) {
+            let missing = history.steps.iter().filter(|s| s.seq.is_some_and(|n| n > have));
+            missing.for_each(|s| drop(history::apply(&mut now, &s.changes)));
+        }
+        let mut open = Open { noted: last(&history), file, history, now, ..Open::new() };
+        let doc = open.take_in(name_of(path).unwrap_or_default());
+        // Objects that are gone keep their numbers too.
+        for c in open.history.steps.iter().flat_map(|s| &s.changes) {
+            if let (Some(id), Some(v)) = (&c.id, c.added.as_ref().or(c.removed.as_ref())) {
+                if v.get("object").is_some() {
+                    open.names.enter(id, v["name"].as_str(), &mut open.ids);
+                }
+            }
+        }
+        let ids = open.ids;
+        Ok((open, Doc { ids, ..doc }))
+    }
+
+    /// The objects of the file, after it was read or joined.
+    fn take_in(&mut self, name: &str) -> Doc {
+        // One that has no id, or that of another, gets one.
+        let mut have: HashSet<String> = list(&self.now).iter().filter_map(|v| v["id"].as_str()).map(Into::into).collect();
+        let (n, mut seen) = (have.len(), HashSet::new());
+        for v in self.now["objects"].as_array_mut().into_iter().flatten().filter(|v| typed(v).is_some()) {
+            let id = v["id"].as_str().unwrap_or("");
+            if id.is_empty() || !seen.insert(id.to_string()) {
+                let new = ids::short(n, |x| have.contains(x));
+                have.insert(new.clone());
+                seen.insert(new.clone());
+                v["id"] = new.into();
+            }
+        }
+        self.head = head(&self.now);
+        let like = std::mem::take(&mut self.shown);
+        let doc = read(&self.now, name, last(&self.history), &mut self.names, &mut self.ids, &like);
+        self.shown = doc.objects.iter().map(|o| (o.id, o.clone())).collect();
+        doc
+    }
+
+    /// The drawdoo as its files say it. An object keeps its number for as long as it is open.
+    pub fn doc(&mut self, name: &str) -> Doc {
+        let mut names = self.names.clone();
+        Doc { on_disk: true, ..read(&self.now, name, last(&self.history), &mut names, &mut self.ids, &self.shown) }
+    }
+
+    /// Why it can't be saved: a newer version of Umodo wrote it. None: it can.
+    pub fn only_look(&self) -> Option<&str> {
+        match &self.file.access {
+            Access::Full => None,
+            Access::Look(why) => Some(why),
+        }
+    }
+
+    /// What is wrong or odd in the file.
+    pub fn problems(&self) -> Vec<Problem> {
+        self.file.problems()
+    }
+
+    /// What an object is called in the files.
+    pub fn name(&self, id: Id) -> Option<&str> {
+        self.names.name(id)
+    }
+
+    pub fn id(&self, name: &str) -> Option<Id> {
+        self.names.id(name)
+    }
+
+    /// The text of the file, as it was read or saved last.
+    pub fn text(&self) -> String {
+        umodo_formats::json::print(&self.now)
+    }
+
+    /// The steps of its history, as programs work with them. The points of earlier states get numbers too, so those that `doc`
+    /// gives out next come after them.
+    pub fn ops(&mut self, doc: &mut Doc) -> Vec<Op> {
+        self.ids = most(self.ids, doc.ids);
+        let mut past = Past::new(bare(&self.now));
+        let mut is: HashMap<Id, Object> = self.shown.clone();
+        let mut order: Option<Vec<Id>> = None;
+        let made = self.now["made"].as_str().and_then(form::read_time).unwrap_or(0);
+        let in_order = |past: &Past, names: &Names, is: &HashMap<Id, Object>| -> Vec<Id> { list(past.file()).iter().filter_map(|v| names.id(v["id"].as_str()?)).filter(|id| is.contains_key(id)).collect() };
+        let mut out: Vec<Op> = Vec::with_capacity(self.history.steps.len());
+        for s in self.history.steps.iter().rev() {
+            past.back(s);
+            // Which objects it was about. A change of something within one says only what that is called.
+            let mut about: Vec<Id> = vec![];
+            let mut all = false;
+            for id in s.changes.iter().filter_map(|c| c.id.as_deref()) {
+                match self.names.id(id) {
+                    Some(n) if !about.contains(&n) => about.push(n),
+                    Some(_) => {}
+                    None => all = true,
+                }
+            }
+            if all {
+                about = is.keys().copied().chain(list(past.file()).iter().filter_map(|v| self.names.id(v["id"].as_str()?))).collect::<HashSet<_>>().into_iter().collect();
+                about.sort();
+            }
+            let mut changes = vec![];
+            for id in about {
+                let name = self.names.name(id).unwrap_or_default().to_string();
+                let after = is.get(&id).cloned();
+                let before = past.thing(&name).and_then(typed).map(|o| {
+                    let mut b = form::read_object(&o, &name, &mut self.names, &mut self.ids, made);
+                    b.parent = o.r#in.as_deref().and_then(|p| self.names.id(p)).filter(|p| *p != id);
+                    if let Some(a) = &after {
+                        same_points(&mut b, a, &mut self.ids);
+                        // The history doesn't say when an object was changed, for that is when the step was.
+                        b.modified = b.modified.max(b.created);
+                    }
+                    b
+                });
+                match &before {
+                    Some(b) => is.insert(id, b.clone()),
+                    None => is.remove(&id),
+                };
+                if before.is_some() || after.is_some() {
+                    changes.push(Change { id, before, after });
+                }
+            }
+            let mut places = None;
+            if all || s.changes.iter().any(|c| c.place.is_some() || c.from.is_some() || c.added.is_some() || c.removed.is_some()) {
+                let after = order.take().unwrap_or_else(|| in_order_after(&self.now, &self.names, &self.shown));
+                let before = in_order(&past, &self.names, &is);
+                places = ops::order(before.clone(), after);
+                order = Some(before);
+            }
+            out.push(op(s, changes, places));
+        }
+        out.reverse();
+        // When an object was changed last, as far as the steps tell.
+        let mut at: HashMap<Id, i64> = HashMap::new();
+        for op in &mut out {
+            for c in &mut op.changes {
+                if let Some(b) = c.before.as_mut() {
+                    b.modified = at.get(&c.id).copied().unwrap_or(b.created);
+                }
+                if let Some(a) = c.after.as_mut() {
+                    a.modified = op.t;
+                }
+                at.insert(c.id, op.t);
+            }
+        }
+        doc.ids = self.ids;
+        out
+    }
+
+    /// The drawdoo as it was at this time (Unix ms), and how many steps were done since.
+    pub fn at(&self, name: &str, until: i64) -> (Doc, usize) {
+        let mut past = Past::new(bare(&self.now));
+        let mut n = 0;
+        let mut seq = last(&self.history);
+        for s in self.history.steps.iter().rev().take_while(|s| ms(s) > until) {
+            past.back(s);
+            n += usize::from(!s.changes.is_empty());
+            seq = s.seq.unwrap_or(1).saturating_sub(1);
+        }
+        let (mut names, mut ids) = (self.names.clone(), self.ids);
+        (Doc { on_disk: true, ..read(past.file(), name, seq, &mut names, &mut ids, &self.shown) }, n)
+    }
+
+    /// Writes the drawdoo and its new steps down. Steps that are written down already are skipped, and changes that no step
+    /// speaks of get one of their own. `looks`: what an object looks like, for readers that can't draw; None: unknown.
+    pub fn save(&mut self, path: &Path, doc: &Doc, steps: &[Op], looks: impl Fn(&Object) -> Option<Looks>) -> Result<Saved, String> {
+        if let Some(why) = self.only_look() {
+            return Err(why.into());
+        }
+        self.history.renamed(&path.to_string_lossy());
+        let renumbered = self.put(doc, steps, &home(path), looks);
+        let mut done = Saved { joined: renumbered, copy: None };
+        let others = self.history.save(path)?;
+        self.now["seq"] = last(&self.history).into();
+        if !self.file.put(self.now.clone()) {
+            return Err(format!("{}: this can't be written as a drawdoo", path.display()));
+        }
+        let saved = self.file.save(path)?;
+        done.copy = saved.copy;
+        if saved.joined {
+            let ours = bare(&self.now);
+            self.now = self.file.json();
+            self.take_in(&doc.name);
+            // Whoever changed it left no steps.
+            if !others && self.history.note(&ours, &bare(&self.now), "unknown", "changed", "changed by another program").is_some() {
+                self.history.save(path)?;
+            }
+        }
+        done.joined |= others || saved.joined;
+        self.noted = last(&self.history);
+        Ok(done)
+    }
+
+    /// The drawdoo as text, for a program that passes it on without a file: to the clipboard, to another program.
+    pub fn text_of(doc: &Doc, folder: &Path, looks: impl Fn(&Object) -> Option<Looks>) -> String {
+        let mut open = Open::new();
+        open.put(doc, &[], &home(&folder.join("x")), looks);
+        open.now.as_object_mut().map(|m| m.shift_remove("seq"));
+        open.text()
+    }
+
+    /// The drawdoo in such a text.
+    pub fn read_text(text: &str, name: &str) -> Result<Doc, String> {
+        let file = File::<Drawing>::read(text).map_err(|e| e.to_string())?;
+        let mut open = Open { now: file.json(), file, ..Open::new() };
+        Ok(Doc { on_disk: false, ..open.take_in(name) })
+    }
+
+    /// Takes the drawdoo of the program and its new steps into `now`, `state` and the history. True: a step has another
+    /// number than in the program.
+    fn put(&mut self, doc: &Doc, steps: &[Op], home: &Home, looks: impl Fn(&Object) -> Option<Looks>) -> bool {
+        if self.now["made"].is_null() {
+            self.now["made"] = form::time_text(doc.created).into();
+        }
+        let was = f::Space::deserialize(&self.now["space"]).unwrap_or_default();
+        let space = form::put_space(&was, &doc.space);
+        if space != was {
+            self.now["space"] = patch(&self.now["space"], &json(&was), &json(&space));
+        }
+        if self.history.steps.is_empty() && list(&self.now).is_empty() {
+            self.head = head(&self.now);
+        }
+        self.ids = most(self.ids, doc.ids);
+        let mut changed: HashSet<Id> = HashSet::new();
+        let mut renumbered = false;
+        let noted = self.noted;
+        for op in steps.iter().filter(|op| op.seq == 0 || op.seq > noted) {
+            renumbered |= self.step(op, home) != op.seq;
+            changed.extend(op.changes.iter().map(|c| c.id));
+        }
+        // What no step speaks of.
+        let was = in_order_after(&self.now, &self.names, &self.shown);
+        if was.len() != doc.objects.len() || was.iter().zip(&doc.objects).any(|(id, o)| *id != o.id || self.shown[id] != *o) {
+            let before: Vec<Object> = was.iter().map(|id| self.shown[id].clone()).collect();
+            let (changes, order) = ops::diff(&before, &doc.objects);
+            renumbered |= !steps.is_empty();
+            changed.extend(changes.iter().map(|c| c.id));
+            self.step(&Op { t: doc.modified, action: "changed".into(), changes, order, ..Op::default() }, home);
+        }
+        self.noted = self.noted.max(steps.iter().map(|s| s.seq).max().unwrap_or(0));
+        self.now["changed"] = form::time_text(doc.modified).into();
+        self.now["seq"] = last(&self.history).into();
+        for v in self.now["objects"].as_array_mut().into_iter().flatten() {
+            let Some(o) = v["id"].as_str().and_then(|n| self.names.id(n)).and_then(|id| self.shown.get(&id)) else { continue };
+            match looks(o) {
+                Some(l) => {
+                    let was = f::LooksLike::deserialize(&v["looks"]).unwrap_or_default();
+                    let new = json(&form::put_looks(&l, |id| self.names.name(id).map(Into::into)));
+                    v["looks"] = if v.get("looks").is_some() { patch(&v["looks"], &json(&was), &new) } else { new };
+                }
+                None if changed.contains(&o.id) => drop(v.as_object_mut().map(|m| m.shift_remove("looks"))),
+                None => {}
+            }
+        }
+        renumbered
+    }
+
+    /// Notes one step. Returns its number.
+    fn step(&mut self, op: &Op, home: &Home) -> u64 {
+        let mut all: Vec<Value> = match self.now["objects"].take() {
+            Value::Array(l) => l,
+            _ => vec![],
+        };
+        let n = all.len();
+        // The history only needs to see what is different, and what lies beside something that comes or goes.
+        let mut seen: HashSet<usize> = if op.order.is_some() { (0..n).collect() } else { HashSet::new() };
+        let mut before: Vec<(usize, Value)> = vec![];
+        let mut at: HashMap<String, usize> = HashMap::new();
+        if op.changes.len() > 20 {
+            at = all.iter().enumerate().filter_map(|(i, v)| Some((v["id"].as_str()?.to_string(), i))).collect();
+        }
+        let mut gone = HashSet::new();
+        for c in &op.changes {
+            let i = self.names.name(c.id).and_then(|n| if op.changes.len() > 20 { at.get(n).copied() } else { all.iter().position(|v| v["id"] == n) });
+            if let Some(i) = i.filter(|i| *i < n && !before.iter().any(|b| b.0 == *i)) {
+                before.push((i, all[i].clone()));
+            }
+            let Some(o) = &c.after else {
+                self.shown.remove(&c.id);
+                if let Some(i) = i {
+                    gone.insert(i);
+                    seen.extend([i.saturating_sub(1), i + 1]);
+                }
+                continue;
+            };
+            let old = match i {
+                Some(i) => Some(all[i].clone()),
+                // It was there once: what this crate doesn't know about it comes back with it.
+                None => self.names.name(c.id).and_then(|n| self.history.steps.iter().rev().flat_map(|s| &s.changes).find(|c| c.id.as_deref() == Some(n) && c.removed.is_some())).and_then(|c| c.removed.clone()),
+            };
+            let was = old.as_ref().and_then(typed);
+            let new = json(&form::put_object(o, was.as_ref(), &mut self.names, |a, old| home.link(a, old)));
+            let new = match (&old, &was) {
+                (Some(old), Some(was)) => patch(old, &json(was), &new),
+                _ => new,
+            };
+            match i {
+                Some(i) => {
+                    gone.remove(&i);
+                    all[i] = new;
+                }
+                None => {
+                    at.insert(new["id"].as_str().unwrap_or_default().into(), all.len());
+                    seen.insert(n.saturating_sub(1));
+                    all.push(new);
+                }
+            }
+            self.shown.insert(c.id, o.clone());
+        }
+        let changed: HashSet<usize> = before.iter().map(|b| b.0).collect();
+        // Of what stays as it is, the history only sees that it is there.
+        let sign = |v: &Value| if v["id"].is_string() { json!({"id": v["id"]}) } else { v.clone() };
+        before.extend(seen.iter().filter(|i| **i < n && !changed.contains(i)).map(|i| (*i, sign(&all[*i]))));
+        before.sort_by_key(|b| b.0);
+        // What lies beside something that is gone was only looked at, unless it is gone too.
+        let mut i = 0;
+        let mut kept = vec![];
+        all.retain(|_| {
+            i += 1;
+            let stays = !gone.contains(&(i - 1));
+            kept.extend(stays.then_some(i - 1));
+            stays
+        });
+        let mut marked: Vec<(usize, Value)> = kept.into_iter().zip(all).collect();
+        if let Some([_, after]) = &op.order {
+            marked = in_this_order(marked, after, &self.names);
+        }
+        let after: Vec<Value> = marked.iter().filter_map(|(i, v)| if *i >= n || changed.contains(i) { Some(v.clone()) } else { seen.contains(i).then(|| sign(v)) }).collect();
+        self.now["objects"] = marked.into_iter().map(|m| m.1).collect();
+        let whole = |head: &Value, objects: Vec<Value>| {
+            let mut v = head.clone();
+            v["objects"] = objects.into();
+            bare(&v)
+        };
+        let head = head(&self.now);
+        let changes = history::diff(&whole(&self.head, before.into_iter().map(|b| b.1).collect()), &whole(&head, after));
+        self.head = head;
+        let (action, note) = match op.action.as_str() {
+            "undo" => ("took back", op.note.strip_prefix("undid: ")),
+            "redo" => ("did again", op.note.strip_prefix("redid: ")),
+            a => (a, None),
+        };
+        let end = op.path.last().map_or(0.0, |p| p[2]);
+        let step = Record {
+            t: Moment::Micros(op.t * 1000),
+            by: Some(op.by.clone().unwrap_or("user".into())),
+            did: Some(action.into()),
+            note: Some(note.unwrap_or(&op.note).to_string()).filter(|n| !n.is_empty()),
+            changes,
+            path: op.path.iter().map(|p| [(p[0] * 100.0).round() / 100.0, (p[1] * 100.0).round() / 100.0, (p[2] - end).round()]).collect(),
+            undoes: op.of.filter(|_| op.action == "undo"),
+            redoes: op.of.filter(|_| op.action == "redo"),
+            v: op.data.clone(),
+            ..Record::default()
+        };
+        self.history.add(step).seq.unwrap_or(0)
+    }
 }
 
-/// A drawdoo and its log (`<name>.ops.jsonl` beside the snapshot).
-pub fn load(snapshot: &Path) -> Result<(Doc, Vec<Op>), String> {
-    let doc = read(snapshot)?;
-    let folder = snapshot.parent().unwrap_or(Path::new("."));
-    let ops = read_log(&log_path(folder, &doc.name));
-    Ok((doc, ops))
+fn most(a: Ids, b: Ids) -> Ids {
+    Ids { next_object: a.next_object.max(b.next_object), next_point: a.next_point.max(b.next_point) }
 }
 
-/// Writes a snapshot of `doc` (plain: no derived fields).
-pub fn write(path: &Path, doc: &Doc) -> Result<(), String> {
-    write_json(path, &serde_json::to_value(doc).map_err(|e| e.to_string())?)
+/// The shown objects of the file, from the back to the front.
+fn in_order_after(now: &Value, names: &Names, shown: &HashMap<Id, Object>) -> Vec<Id> {
+    list(now).iter().filter_map(|v| names.id(v["id"].as_str()?)).filter(|id| shown.contains_key(id)).collect()
 }
 
-/// Writes a snapshot given as JSON (a `Doc` with fields of the host's own added, as Drawdoo's `derived`):
-/// to a temporary file moved over the old one, or in place when another program holds the old one open.
-pub fn write_json(path: &Path, snapshot: &Value) -> Result<(), String> {
-    let text = serde_json::to_string_pretty(snapshot).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, &text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        fs::write(path, &text).map_err(|e2| format!("{}: {e}; {e2}", path.display()))?;
+/// Puts the objects in this order. What isn't shown, because it couldn't be read, stays behind what it was behind.
+fn in_this_order(all: Vec<(usize, Value)>, order: &[Id], names: &Names) -> Vec<(usize, Value)> {
+    let at: HashMap<Id, usize> = order.iter().enumerate().map(|(i, id)| (*id, i + 1)).collect();
+    let mut place = 0;
+    let mut keyed: Vec<(usize, (usize, Value))> = all
+        .into_iter()
+        .map(|v| {
+            place = v.1["id"].as_str().and_then(|n| names.id(n)).and_then(|id| at.get(&id)).copied().unwrap_or(place);
+            (place, v)
+        })
+        .collect();
+    keyed.sort_by_key(|x| x.0);
+    keyed.into_iter().map(|x| x.1).collect()
+}
+
+/// A step as programs work with it.
+fn op(s: &Record, changes: Vec<Change>, order: Option<[Vec<Id>; 2]>) -> Op {
+    let note = s.note.clone().unwrap_or_default();
+    let (action, note, of) = match (s.undoes, s.redoes) {
+        (Some(n), _) => ("undo", format!("undid: {note}"), Some(n)),
+        (_, Some(n)) => ("redo", format!("redid: {note}"), Some(n)),
+        _ => (s.did.as_deref().unwrap_or("changed"), note, None),
+    };
+    let start = s.path.first().map_or(0.0, |p| p[2]);
+    Op {
+        seq: s.seq.unwrap_or(0),
+        t: ms(s),
+        by: s.by.clone().filter(|b| b != "user"),
+        action: action.into(),
+        note,
+        changes,
+        order,
+        path: s.path.iter().map(|p| [p[0], p[1], p[2] - start]).collect(),
+        of,
+        data: s.v.clone(),
+    }
+}
+
+/// Points have no names in the file. Those that are at the same place in the line as in a later state of the object are the
+/// same.
+fn same_points(o: &mut Object, like: &Object, ids: &mut Ids) {
+    fn give(ps: &mut [Point], like: &[Point], ids: &mut Ids) {
+        let (n, m) = (ps.len(), like.len());
+        let same = |a: &Point, b: &Point| (a.x - b.x).abs() < 0.006 && (a.y - b.y).abs() < 0.006;
+        let front = if n == m { n } else { ps.iter().zip(like).take_while(|(a, b)| same(a, b)).count() };
+        let back = if n == m { 0 } else { ps[front..].iter().rev().zip(like[front..].iter().rev()).take_while(|(a, b)| same(a, b)).count() };
+        for (i, p) in ps.iter_mut().enumerate() {
+            let twin = if i < front { like.get(i) } else if i >= n - back { like.get(i + m - n) } else { None };
+            match twin {
+                Some(t) => (p.id, p.created, p.modified) = (t.id, t.created, t.modified),
+                None => p.id = ids.point(),
+            }
+        }
+    }
+    give(&mut o.points, &like.points, ids);
+    if let (Some(b), Some(l)) = (&mut o.born, &like.born) {
+        give(&mut b.points, &l.points, ids);
+    }
+}
+
+/// What the JSON of a drawdoo says. `like`: objects as the program knows them already.
+fn read(v: &Value, name: &str, last_seq: u64, names: &mut Names, ids: &mut Ids, like: &HashMap<Id, Object>) -> Doc {
+    let time = |k: &str| v[k].as_str().and_then(form::read_time);
+    let created = time("made").unwrap_or(0);
+    let space = f::Space::deserialize(&v["space"]).unwrap_or_default();
+    let mut objects: Vec<Object> = vec![];
+    let mut parents = vec![];
+    for v in list(v) {
+        let Some(o) = typed(v) else { continue };
+        let Some(called) = o.id.as_deref().filter(|n| !n.is_empty()) else { continue };
+        let mut n = form::read_object(&o, called, names, ids, created);
+        if let Some(l) = like.get(&n.id) {
+            same_points(&mut n, l, ids);
+        }
+        names.saw_points(&n);
+        parents.push(o.r#in);
+        objects.push(n);
+    }
+    let there: HashMap<Id, usize> = objects.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
+    for (i, p) in parents.into_iter().enumerate() {
+        let Some(p) = p.and_then(|p| names.id(&p)).filter(|p| there.contains_key(p)) else { continue };
+        // Something can't be inside of itself, however long the way.
+        let mut up = Some(p);
+        while let Some(x) = up.filter(|x| *x != objects[i].id) {
+            up = objects[there[&x]].parent;
+        }
+        if up.is_none() {
+            objects[i].parent = Some(p);
+        }
+    }
+    let modified = time("changed").unwrap_or_else(|| objects.iter().map(|o| o.modified).max().unwrap_or(created));
+    Doc { name: name.into(), on_disk: true, created, modified, space: form::read_space(&space), ids: *ids, last_seq, objects }
+}
+
+/// Was the first file changed after the second one?
+fn later(a: &Path, b: &Path) -> bool {
+    let at = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    at(a) > at(b)
+}
+
+/// Gives a drawdoo another name, together with everything that lies beside it and is called like it, such as its history.
+pub fn rename(from: &Path, to: &Path) -> Result<(), String> {
+    let (Some(old), Some(new), Some(folder)) = (from.file_name().and_then(|n| n.to_str()), to.file_name().and_then(|n| n.to_str()), from.parent()) else {
+        return Err(format!("{} can't be renamed to {}", from.display(), to.display()));
+    };
+    let mut all = vec![(from.to_path_buf(), to.to_path_buf())];
+    for e in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if let Some(rest) = e.file_name().to_str().and_then(|n| n.strip_prefix(old)).filter(|r| r.starts_with('.')) {
+            all.push((e.path(), to.with_file_name(format!("{new}{rest}"))));
+        }
+    }
+    if let Some(there) = all.iter().find(|(a, b)| b.exists() && !same_file(a, b)) {
+        return Err(format!("{} is there already", there.1.display()));
+    }
+    for i in 0..all.len() {
+        if let Err(e) = fs::rename(&all[i].0, &all[i].1) {
+            // All of them, or none.
+            all[..i].iter().for_each(|(a, b)| drop(fs::rename(b, a)));
+            return Err(format!("{}: {e}", all[i].0.display()));
+        }
     }
     Ok(())
 }
 
-/// Appends operations to a log (made if missing).
-pub fn append_log(path: &Path, ops: &[Op]) -> Result<(), String> {
-    if ops.is_empty() {
-        return Ok(());
-    }
-    let mut buf = String::new();
-    for op in ops {
-        buf.push_str(&serde_json::to_string(op).map_err(|e| e.to_string())?);
-        buf.push('\n');
-    }
-    let mut f = fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    f.write_all(buf.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
+/// The same file called otherwise, as when only capital letters are changed.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let real = |p: &Path| -> io::Result<PathBuf> { fs::canonicalize(p) };
+    matches!((real(a), real(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// A drawdoo found in an idex.
+// --------------------------------------------------------------------------------------------------------- ideks
+
+/// The folder that the paths of pictures start from, and the idek that it is.
+struct Home {
+    folder: PathBuf,
+    idek: Option<String>,
+}
+
+/// Of the idek that the drawdoo is in, or its own folder if it is in none.
+fn home(drawdoo: &Path) -> Home {
+    match idek_of(drawdoo) {
+        Some((folder, idek)) => Home { folder, idek: Some(idek.id) },
+        None => Home { folder: drawdoo.parent().unwrap_or(Path::new(".")).into(), idek: None },
+    }
+}
+
+impl Home {
+    fn link(&self, address: &str, old: Option<&umodo_formats::types::common::Link>) -> umodo_formats::types::common::Link {
+        form::link_to(address, old, self.idek.as_deref(), |a| {
+            let mut h = blake3::Hasher::new();
+            io::copy(&mut fs::File::open(self.folder.join(a)).ok()?, &mut h).ok()?;
+            Some(format!("blake3:{}", h.finalize().to_hex()))
+        })
+    }
+}
+
+/// The file that says that a folder is an idek, and which one.
+pub fn idek_file(folder: &Path) -> PathBuf {
+    folder.join("_idek").join("id.json")
+}
+
+/// The idek that this file is in: its folder, and what its `_idek/id.json` says.
+pub fn idek_of(path: &Path) -> Option<(PathBuf, Idek)> {
+    path.ancestors().skip(1).find_map(|f| Some((f.to_path_buf(), read_idek(f)?)))
+}
+
+pub fn read_idek(folder: &Path) -> Option<Idek> {
+    File::<Idek>::load(&idek_file(folder)).ok().map(|f| f.data).filter(|i| !i.id.is_empty())
+}
+
+/// Says that a folder is an idek, if it isn't one yet, and which drawdoo opens with it. `copy_of`: the idek that it was
+/// copied from.
+pub fn write_idek(folder: &Path, drawdoo: Option<&str>, copy_of: Option<&str>) -> Result<Idek, String> {
+    let at = idek_file(folder);
+    let mut file = match File::<Idek>::load(&at) {
+        Ok(f) => f,
+        Err(_) if !at.exists() => File::new(Idek::default()),
+        Err(e) => return Err(format!("{}: {e}", at.display())),
+    };
+    if file.data.id.is_empty() || copy_of.is_some() {
+        file.data.id = ids::long();
+        file.data.made = Some(time::utc_text(time::now()));
+        file.data.copy_of = copy_of.map(Into::into);
+    }
+    if let Some(d) = drawdoo {
+        file.data.draw = Some(format!("{d}{ENDING}"));
+    }
+    file.save(&at)?;
+    Ok(file.data)
+}
+
+/// A drawdoo found in a folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
-    pub number: u64,
     pub name: String,
     pub path: PathBuf,
+    /// Unix ms.
+    pub made: i64,
 }
 
-/// The drawdoos in an idex, in the order they were made.
-pub fn drawdoos(idex: &Path) -> Vec<Found> {
-    let mut out = Vec::new();
-    let Ok(rd) = fs::read_dir(idex) else { return out };
-    for e in rd.flatten() {
-        let p = e.path();
-        let Some(fname) = p.file_name().and_then(|n| n.to_str()) else { continue };
-        if !is_snapshot(fname) {
-            continue;
-        }
-        let Ok(text) = fs::read_to_string(&p) else { continue };
-        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
-        if let (Some(number), Some(name)) = (v.get("number").and_then(|n| n.as_u64()), v.get("name").and_then(|n| n.as_str())) {
-            out.push(Found { number, name: name.to_string(), path: p });
-        }
-    }
-    out.sort_by_key(|e| e.number);
+/// The drawdoos in a folder, in the order they were made.
+pub fn drawdoos(folder: &Path) -> Vec<Found> {
+    let mut out: Vec<Found> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let name = name_of(&path)?.to_string();
+            let file = File::<Drawing>::load(&path).ok()?;
+            let made = file.data.made.as_deref().and_then(form::read_time);
+            let on_disk = || e.metadata().and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as i64);
+            Some(Found { made: made.or_else(on_disk).unwrap_or(0), name, path })
+        })
+        .collect();
+    out.sort_by(|a, b| (a.made, &a.name).cmp(&(b.made, &b.name)));
     out
 }
 
-/// The drawdoo an idex has open: the one its manifest names, else the one changed last.
-pub fn current(idex: &Path) -> Option<PathBuf> {
-    if let Some(p) = read_idex(idex).map(|m| snapshot_path(idex, &m.drawdoo)).filter(|p| p.exists()) {
+/// The drawdoo that opens with an idek: the one it names, else the one changed last.
+pub fn current(folder: &Path) -> Option<PathBuf> {
+    if let Some(p) = read_idek(folder).and_then(|i| i.draw).map(|d| folder.join(d)).filter(|p| p.exists()) {
         return Some(p);
     }
-    drawdoos(idex).into_iter().max_by_key(|e| fs::metadata(&e.path).and_then(|m| m.modified()).ok()).map(|e| e.path)
-}
-
-/// `idex.json`: the idex's name, when it was made (Unix ms), the drawdoo open in it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Idex {
-    pub format: u32,
-    pub name: String,
-    pub created: i64,
-    pub drawdoo: String,
-}
-
-pub fn read_idex(idex: &Path) -> Option<Idex> {
-    fs::read_to_string(idex.join("idex.json")).ok().and_then(|t| serde_json::from_str(&t).ok())
-}
-
-pub fn write_idex(idex: &Path, manifest: &Idex) -> Result<(), String> {
-    let path = idex.join("idex.json");
-    fs::write(&path, serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::{Kind, Object, Picture, Point, Space};
-    use crate::ops::record;
-
-    #[test]
-    fn a_drawdoo_written_here_reads_back_with_its_log() {
-        let dir = std::env::temp_dir().join(format!("draw-core-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let mut doc = Doc::new(7, "drawdoo-00007".into(), 1, Space::default());
-        let before = doc.objects.clone();
-        let mut o = Object::new(doc.ids.object(), Kind::Rectangle, 2);
-        o.closed = true;
-        o.points = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (0.0, 20.0)].iter().map(|&(x, y)| Point::new(doc.ids.point(), x, y, 3.0, 0.0, 2)).collect();
-        doc.objects.push(o);
-        let op = record(&mut doc, &before, "added", "added rectangle-1", 2).unwrap();
-        append_log(&log_path(&dir, &doc.name), &[op]).unwrap();
-        write(&snapshot_path(&dir, &doc.name), &doc).unwrap();
-        write_idex(&dir, &Idex { format: IDEX_FORMAT, name: "test".into(), created: 1, drawdoo: doc.name.clone() }).unwrap();
-
-        let (back, ops) = load(&current(&dir).unwrap()).unwrap();
-        assert_eq!(back, doc);
-        assert_eq!((ops.len(), ops[0].seq), (1, 1));
-        assert_eq!(drawdoos(&dir).iter().map(|f| f.number).collect::<Vec<_>>(), vec![7]);
-
-        let mut newer = serde_json::to_value(&doc).unwrap();
-        newer["format"] = (FORMAT + 1).into();
-        write_json(&snapshot_path(&dir, "newer"), &newer).unwrap();
-        assert!(read(&snapshot_path(&dir, "newer")).unwrap_err().contains("newer"));
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn drawdoos_snapshot_fields_are_skipped() {
-        // An object as Drawdoo writes it, with its layer and what it derives for readers.
-        let o: Object = serde_json::from_str(include_str!("../tests/pinched_polygon.json")).unwrap();
-        assert_eq!((o.kind, o.closed, o.name.as_str()), (Kind::Polygon, true, "polygon-6"));
-        // A file older than 0.2.0: no "Parent new objects here", no padlock.
-        assert!(!o.parent_here && !o.lock_aspect);
-    }
-
-    #[test]
-    fn an_objects_options_and_a_pinned_picture_read_back_and_are_left_out_when_off() {
-        let mut o = Object::new(3, Kind::Square, 0);
-        let plain = serde_json::to_string(&o).unwrap();
-        assert!(!plain.contains("parent_here") && !plain.contains("lock_aspect"));
-        o.parent_here = true;
-        o.lock_aspect = true;
-        let mut pic = Picture::new("pictures/a.png".into(), 10, 10);
-        pic.pinned = true;
-        o.picture = Some(pic);
-        let back: Object = serde_json::from_str(&serde_json::to_string(&o).unwrap()).unwrap();
-        assert!(back.parent_here && back.lock_aspect && back.picture.unwrap().pinned);
-        let old: Picture = serde_json::from_str(r#"{"file": "pictures/a.png", "w": 10, "h": 10}"#).unwrap();
-        assert!(!old.pinned && old.lock_aspect);
-    }
-
-    #[test]
-    fn sticky_is_any_objects_and_pinned_pictures_read_as_sticky() {
-        let mut o = Object::new(4, Kind::Line, 0);
-        assert!(!o.is_sticky() && !serde_json::to_string(&o).unwrap().contains("sticky"));
-        o.set_sticky(true);
-        let back: Object = serde_json::from_str(&serde_json::to_string(&o).unwrap()).unwrap();
-        assert!(back.sticky && back.is_sticky());
-        // A pinned picture of an older file is sticky; turned off, `pinned` goes too and is no longer written.
-        let mut pin = Object::new(5, Kind::Picture, 0);
-        let mut pic = Picture::new("pictures/snip.png".into(), 10, 10);
-        pic.pinned = true;
-        pin.picture = Some(pic);
-        let read: Object = serde_json::from_str(&serde_json::to_string(&pin).unwrap()).unwrap();
-        assert!(read.is_sticky() && !read.sticky);
-        let mut off = read.clone();
-        off.set_sticky(false);
-        assert!(!off.is_sticky());
-        let text = serde_json::to_string(&off).unwrap();
-        assert!(!text.contains("pinned") && !text.contains("sticky"));
-    }
+    let changed = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+    fs::read_dir(folder).ok()?.flatten().map(|e| e.path()).filter(|p| name_of(p).is_some()).max_by_key(|p| changed(p))
 }

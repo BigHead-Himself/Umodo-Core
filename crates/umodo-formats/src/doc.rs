@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// What a type of file is made of. For JSONL files, this is the first line.
-pub trait Format: Serialize + DeserializeOwned + JsonSchema + PartialEq {
+pub trait Format: Serialize + DeserializeOwned + JsonSchema + PartialEq + Default {
     /// "menu" in "menu/1".
     const TYPE: &'static str;
     /// Goes up when files of the version before would mean something else.
@@ -113,6 +113,21 @@ fn open<T: Format>(v: &Value) -> Result<Opened, NotRead> {
     Ok(o)
 }
 
+/// The same for a whole file. One without some of its main keys is read as if there were nothing in them.
+fn salvage_file<T: Format>(v: &Value, notes: &mut Vec<Problem>) -> Option<T> {
+    if let Ok(t) = T::deserialize(v) {
+        return Some(t);
+    }
+    let (needs, empty, mut all) = (schemars::schema_for!(T).to_value(), value(&T::default()), v.clone());
+    for k in needs["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if let Some(e) = empty.get(k).filter(|_| all.get(k).is_none()) {
+            all[k] = e.clone();
+            notes.push(Problem { grade: Grade::Wrong, at: String::new(), say: format!("\"{k}\" is missing") });
+        }
+    }
+    salvage(&all, notes)
+}
+
 /// Reads what can be read. What can't be is taken out one by one, the smallest part that is wrong each time.
 fn salvage<T: DeserializeOwned + JsonSchema>(v: &Value, notes: &mut Vec<Problem>) -> Option<T> {
     if let Ok(t) = T::deserialize(v) {
@@ -157,6 +172,8 @@ pub struct File<T> {
     before: Value,
     seen: String,
     old: Option<u32>,
+    /// The whole file as `put` was given it, and what `data` was then.
+    put: Option<(Value, Value)>,
 }
 
 fn value<T: Serialize>(t: &T) -> Value {
@@ -165,7 +182,7 @@ fn value<T: Serialize>(t: &T) -> Value {
 
 impl<T: Format> File<T> {
     pub fn new(data: T) -> File<T> {
-        File { data, access: Access::Full, notes: vec![], raw: Value::Object(Default::default()), before: Value::Object(Default::default()), seen: String::new(), old: None }
+        File { data, access: Access::Full, notes: vec![], raw: Value::Object(Default::default()), before: Value::Object(Default::default()), seen: String::new(), old: None, put: None }
     }
 
     pub fn read(text: &str) -> Result<File<T>, NotRead> {
@@ -180,14 +197,16 @@ impl<T: Format> File<T> {
             T::migrate(v, &mut raw);
         }
         raw["umodo"] = raw.get("umodo").filter(|_| matches!(o.access, Access::Look(_))).cloned().unwrap_or_else(|| format!("{}/{}", T::TYPE, T::VERSION).into());
-        let data: T = salvage(&raw, &mut notes).ok_or_else(|| NotRead::Other(format!("this can't be read as a {} file", T::TYPE)))?;
+        let data: T = salvage_file(&raw, &mut notes).ok_or_else(|| NotRead::Other(format!("this can't be read as a {} file", T::TYPE)))?;
         let before = value(&data);
-        Ok(File { data, access: o.access, notes, raw, before, seen: text.into(), old: o.old })
+        Ok(File { data, access: o.access, notes, raw, before, seen: text.into(), old: o.old, put: None })
     }
 
     /// The whole file, with the changes in it and everything else as it was.
     pub fn json(&self) -> Value {
-        let mut v = merge::patch(&self.raw, &self.before, &value(&self.data));
+        let (raw, before) = self.put.as_ref().map_or((&self.raw, &self.before), |p| (&p.0, &p.1));
+        let now = value(&self.data);
+        let mut v = if now == *before && before.as_object().is_some_and(|m| !m.is_empty()) { raw.clone() } else { merge::patch(raw, before, &now) };
         // The type stands first, also in a file that was made without it.
         if let Value::Object(m) = &mut v {
             if m.keys().next().is_some_and(|k| k != "umodo") {
@@ -202,8 +221,17 @@ impl<T: Format> File<T> {
         json::print(&self.json())
     }
 
+    /// Takes this for the whole file, as it is to be saved. For programs that work on its JSON, so that nothing in it gets
+    /// lost that `T` doesn't know. False: it isn't such a file, and nothing was done.
+    pub fn put(&mut self, v: Value) -> bool {
+        let Some(data) = salvage_file(&v, &mut vec![]) else { return false };
+        self.data = data;
+        self.put = Some((v, value(&self.data)));
+        true
+    }
+
     pub fn changed(&self) -> bool {
-        self.seen.is_empty() || value(&self.data) != self.before
+        self.seen.is_empty() || self.put.is_some() || value(&self.data) != self.before
     }
 
     /// Everything that is wrong or odd in it.
@@ -248,12 +276,13 @@ impl<T: Format> File<T> {
         }
         done.copy = keep_old(path, T::TYPE, self.old, &self.seen)?;
         crate::disk::write(path, &text)?;
-        let mut notes = vec![];
-        if let Some(data) = salvage(&v, &mut notes) {
-            self.data = data;
+        if done.joined {
+            if let Some(data) = salvage_file(&v, &mut vec![]) {
+                self.data = data;
+            }
         }
         self.before = value(&self.data);
-        (self.raw, self.seen, self.old) = (v, text, None);
+        (self.raw, self.seen, self.old, self.put) = (v, text, None, None);
         Ok(done)
     }
 }

@@ -605,13 +605,15 @@ Something on the screen that an object points at.
 
 ### First
 
+How an object was when it was made.
+
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `color` | [Color](#color) |  |
 | `fill` | [Color](#color) |  |
 | `width` | number |  |
 | `curve` | number |  |
-| `points` | list of [Point](#point) |  |
+| `points` | list of [Point](#point) | Without them, they are the same as now, with their widths and curves. |
 
 ### LooksLike
 

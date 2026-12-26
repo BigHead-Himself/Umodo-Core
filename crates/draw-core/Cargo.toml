@@ -1,11 +1,16 @@
 [package]
 name = "draw-core"
-description = "Drawdoos as data, a Umodo core service: the model, the log of changes and the files, the minimum for any app to read and write drawdoos programmatically. No operating-system code, no drawing."
+description = "Drawdoos as data, a Umodo core service: the model, the steps of its history and the files (draw/1, track/1), the minimum for any app to read and write drawdoos programmatically. No operating-system code, no drawing."
 # Its own version, not the workspace's: apps pin it (git tag draw-core-v<version>). See README.md.
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+umodo-formats.workspace = true
+blake3 = { version = "1.8", default-features = false, features = ["std"] }
 serde.workspace = true
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+
+[dev-dependencies]
+fastrand.workspace = true

@@ -105,7 +105,7 @@ form! {
         was: Vec<String>,
         /// It was copied from this idek.
         copy_of: Option<String>,
-        /// Its drawdoo.
+        /// The drawdoo that opens with it: its path from the folder of the idek.
         draw: Option<String>,
     }
 

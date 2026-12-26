@@ -4,7 +4,8 @@ use super::common::{Color, Head, Link, Things, form, words};
 use super::text::Rich;
 use crate::schema::{Grade, Problem};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 
 form! {
@@ -164,12 +165,14 @@ form! {
         object: Option<String>,
     }
 
+    /// How an object was when it was made.
     First {
         ;
         color: Option<Color>,
         fill: Option<Color>,
         width: Option<f64>,
         curve: Option<f64>,
+        /// Without them, they are the same as now, with their widths and curves.
         points: Vec<Point>,
     }
 
@@ -189,11 +192,36 @@ form! {
 }
 
 /// A point of an object.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum Point {
     At([f64; 2]),
     More(Box<PointMore>),
+}
+
+/// By hand, because a drawing can have tens of thousands of them, and this is ten times as fast.
+impl<'de> Deserialize<'de> for Point {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Point, D::Error> {
+        struct Either;
+        impl<'de> Visitor<'de> for Either {
+            type Value = Point;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a point: [x, y], or an object with \"at\": [x, y]")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut s: A) -> Result<Point, A::Error> {
+                let mut next = |i| s.next_element::<f64>()?.ok_or_else(|| serde::de::Error::invalid_length(i, &self));
+                let at = [next(0)?, next(1)?];
+                match s.next_element::<IgnoredAny>()? {
+                    Some(_) => Err(serde::de::Error::invalid_length(3, &self)),
+                    None => Ok(Point::At(at)),
+                }
+            }
+            fn visit_map<A: MapAccess<'de>>(self, m: A) -> Result<Point, A::Error> {
+                PointMore::deserialize(MapAccessDeserializer::new(m)).map(|m| Point::More(Box::new(m)))
+            }
+        }
+        d.deserialize_any(Either)
+    }
 }
 
 impl Default for Point {

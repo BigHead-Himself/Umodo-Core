@@ -37,7 +37,8 @@ form! {
         ;
         /// For a track of a device: the device, what recorded it, and what it is: "pc-main/core/app.focus".
         track: Option<String>,
-        /// For a history: the file that it belongs to.
+        /// For a history: the file that it belongs to. If the history lies beside a file that is called otherwise, it belongs
+        /// to that one.
         item: Option<String>,
         /// What the values are, and the version of their meaning: "app.focus/1".
         kind: Option<String>,

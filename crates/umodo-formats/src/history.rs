@@ -619,6 +619,11 @@ impl History {
         History { item: file.rsplit(['/', '\\']).next().unwrap_or(file).into(), kind: kind.map(Into::into), saved: Some(0), ..Default::default() }
     }
 
+    /// The file has another name now.
+    pub fn renamed(&mut self, file: &str) {
+        self.item = file.rsplit(['/', '\\']).next().unwrap_or(file).into();
+    }
+
     /// `plan.stak` has its history in `plan.stak.tcore`.
     pub fn beside(file: &Path) -> PathBuf {
         let mut n = file.file_name().unwrap_or_default().to_os_string();

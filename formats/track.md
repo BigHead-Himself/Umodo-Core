@@ -32,7 +32,7 @@ What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the h
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `track` | text | For a track of a device: the device, what recorded it, and what it is: "pc-main/core/app.focus". |
-| `item` | text | For a history: the file that it belongs to. |
+| `item` | text | For a history: the file that it belongs to. If the history lies beside a file that is called otherwise, it belongs to that one. |
 | `kind` | text | What the values are, and the version of their meaning: "app.focus/1". |
 | `kinds` | object | The same for a file with several kinds: {"draw.op": 1}. |
 | `shape` | [Shape](#shape) |  |

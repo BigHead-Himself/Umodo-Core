@@ -1046,8 +1046,13 @@
         "fill": {"$ref": "#/$defs/Color"},
         "width": {"type": "number"},
         "curve": {"type": "number"},
-        "points": {"type": "array", "items": {"$ref": "#/$defs/Point"}}
-      }
+        "points": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Point"},
+          "description": "Without them, they are the same as now, with their widths and curves."
+        }
+      },
+      "description": "How an object was when it was made."
     },
     "LooksLike": {
       "type": "object",
