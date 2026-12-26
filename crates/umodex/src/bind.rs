@@ -147,6 +147,7 @@ impl State {
             !l.is_empty()
         });
         self.find(items, disks);
+        self.adopt(items);
     }
 
     fn find(&mut self, items: &[u32], disks: &[&Disk]) {

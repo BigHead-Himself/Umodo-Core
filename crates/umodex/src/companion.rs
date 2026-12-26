@@ -394,6 +394,30 @@ impl State {
         }
     }
 
+    /// Something was written down about a file that only companions had spoken of so far: what they say belongs to the new
+    /// item from now on.
+    pub(crate) fn adopt(&mut self, items: &[u32]) {
+        for n in items {
+            let p = self.place[*n as usize];
+            if p.stamp == 0 || self.is_made(*n) {
+                continue;
+            }
+            let made: Vec<u32> = self.on.iter().find(|o| o.stamp == p.stamp).and_then(|o| o.items.get(&p.entry)).into_iter().flatten().copied().filter(|m| self.is_made(*m) && self.companions.layers.contains_key(m)).collect();
+            for m in made {
+                let said = std::mem::take(&mut self.companions.layers.get_mut(&m).unwrap().said);
+                for (c, ..) in &said {
+                    if let Some(g) = self.companions.given.get_mut(c) {
+                        g.1.iter_mut().filter(|x| **x == m).for_each(|x| *x = *n);
+                    }
+                }
+                let bare = &self.items.list[*n as usize];
+                self.companions.layers.entry(*n).or_insert_with(|| Layer { bare: bare.clone(), said: vec![] }).said.extend(said);
+                self.layer(m);
+                self.layer(*n);
+            }
+        }
+    }
+
     /// Was it only made for a companion, and never written down?
     pub fn is_made(&self, n: u32) -> bool {
         self.items.list[n as usize].id >> 76 & 0xf == 8
