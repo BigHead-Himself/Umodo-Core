@@ -265,3 +265,59 @@ fn in_plain_words() {
         println!("{s}\n    {}", e(s));
     }
 }
+
+/// The stretches that an index works with say the same as trying every value.
+#[test]
+fn stretches_of_numbers_and_times() {
+    use crate::time::{Now, Time};
+    use crate::value::Value;
+    let now = Now::fixed("2026-12-26T12:00:00Z");
+    let mut n = 0;
+    for t in ["1kb", "=1kb", ">1kb", "<1.5kb", ">=0", "<=1536", "<=1536.5", "=1536.5", "1kb..2kb", "0", "=0", ">-5", "<-5", "<=-5", "=-5", "*", "\"\"", "empty", "tiny", "1536", "1.5kb", ">1.5mb", "5..3"] {
+        let s = parse(&format!("size:{t}"));
+        let Query::Key { tests, .. } = &s.query else { panic!("{t}: {:?}", s.query) };
+        let m = Matcher::new(&tests[0], &now);
+        let r = m.whole_numbers().unwrap_or_else(|| panic!("size:{t} isn't about numbers"));
+        for x in (0..40).chain(1000..2100).chain([10239, 10240, 1048575, 1048576, 1572863, 1572864, 1572865, 1677721, 1677722, 1 << 40]) {
+            assert_eq!(r.contains(&x), m.matches(&Value::Number(x as f64)), "size:{t} with {x}: {r:?}");
+            n += 1;
+        }
+    }
+    let day = 86_400_000_000i64;
+    for t in ["today", "yesterday", "last-week", "last7days", "<2h", ">2h", "2026", "2026-12", "=2026-12", ">2026-12-24", "<2026-12-24", ">=2026-12-24", "<=2026-12-24", "2026-12-20..2026-12-24", ">1y", "<=3d", "*", "2026-12-26T11:59"] {
+        let s = parse(&format!("dm:{t}"));
+        let Query::Key { tests, .. } = &s.query else { panic!("{t}") };
+        let m = Matcher::new(&tests[0], &now);
+        let r = m.moments().unwrap_or_else(|| panic!("dm:{t} isn't about times"));
+        let mut rng = fastrand::Rng::with_seed(3);
+        for i in 0..600 {
+            let x = if i < 60 { now.at - i * day / 2 } else { now.at + day - rng.i64(0..400 * day) };
+            let text = crate::time::utc_text(x);
+            let v = Value::Time(Time::read(&text).unwrap(), text.clone());
+            assert_eq!(r.contains(&x), m.matches(&v), "dm:{t} with {text}: {r:?}");
+            n += 1;
+        }
+    }
+    assert!(n > 20_000);
+    let s = parse("size:big");
+    let Query::Key { tests, .. } = &s.query else { panic!() };
+    assert_eq!(Matcher::new(&tests[0], &now).whole_numbers(), None);
+}
+
+#[test]
+fn stars_across_folders() {
+    let fits = |p: &str, t: &str| match parse(p).query {
+        Query::Text(p) => TextMatcher::new(&p).matches(t),
+        q => panic!("{q:?}"),
+    };
+    for (p, yes, no) in [
+        ("a/**/b", vec!["a/b", "a/x/b", "a/x/y/b"], vec!["a/xb", "ab", "x/a/b"]),
+        ("**/b", vec!["b", "a/b", "a/x/b"], vec!["ab", "a/xb"]),
+        ("a/**", vec!["a/", "a/b", "a/b/c"], vec!["a", "b/a/c"]),
+        ("a**b", vec!["ab", "a/x/b", "axb"], vec!["ba"]),
+        ("a/*/b", vec!["a/x/b", "a//b"], vec!["a/b", "a/x/y/b"]),
+    ] {
+        yes.iter().for_each(|t| assert!(fits(p, t), "{p} and {t}"));
+        no.iter().for_each(|t| assert!(!fits(p, t), "{p} and not {t}"));
+    }
+}

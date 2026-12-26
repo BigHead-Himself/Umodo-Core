@@ -75,10 +75,10 @@ pub fn append(path: &Path, lines: &str) -> Result<(), String> {
 /// Reads a text file: UTF-8, with or without a mark at its beginning, or UTF-16 as Windows' Notepad once wrote it.
 pub fn read(path: &Path) -> Result<String, String> {
     let b = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    decode(b).map_err(|e| format!("{}: {e}", path.display()))
+    decode(&b).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-pub fn decode(b: Vec<u8>) -> Result<String, String> {
+pub fn decode(b: &[u8]) -> Result<String, String> {
     let wide = |le: bool| {
         let u: Vec<u16> = b[2..].chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
         String::from_utf16(&u).map_err(|_| "isn't text".to_string())

@@ -74,6 +74,11 @@ impl TextMatcher {
     pub fn exact(&self) -> Exact {
         self.exact
     }
+
+    /// A regular expression is tried on the text as it is, never on a folded one.
+    pub fn is_regex(&self) -> bool {
+        matches!(self.how, How::Regex(_))
+    }
 }
 
 /// Wildcards as a regular expression over folded text, with `/` for separators.
@@ -82,13 +87,26 @@ fn wild(p: &Pattern) -> String {
     if matches!(p.fit, Fit::End) {
         re.push_str(".*");
     }
-    for x in &p.pieces {
+    // `a/**/b` is also a/b: between two separators, ** stands for any number of folders, or for none.
+    let (mut after, mut skip) = (!matches!(p.fit, Fit::End), false);
+    for (i, x) in p.pieces.iter().enumerate() {
         match x {
-            Piece::Text(s) => re.push_str(&regex::escape(&fold_as(s, p.exact))),
+            Piece::Text(s) => {
+                let s = if std::mem::take(&mut skip) { &s[1..] } else { s };
+                re.push_str(&regex::escape(&fold_as(s, p.exact)));
+                after = if s.is_empty() { after } else { s.ends_with(['/', '\\']) };
+                continue;
+            }
+            Piece::Any if after && matches!(p.pieces.get(i + 1), Some(Piece::Text(s)) if s.starts_with(['/', '\\'])) => {
+                re.push_str(r"(?:.*[/\\])?");
+                skip = true;
+                continue;
+            }
             Piece::Some => re.push_str(r"[^/\\]*"),
             Piece::Any => re.push_str(".*"),
             Piece::One => re.push_str(r"[^/\\]"),
         }
+        after = false;
     }
     if !matches!(p.fit, Fit::Start) {
         re.push('$');
@@ -175,6 +193,75 @@ impl Matcher {
             }
             What::Compare(op, r, s) => self.compare(v, *op, r, s),
             What::Between(a, b, sa, sb) => self.compare(v, Op::MoreOrSame, a, sa) && self.compare(v, Op::LessOrSame, b, sb),
+        }
+    }
+
+    /// The whole numbers that fit, from and up to but not including, if the test is about nothing but numbers. An index
+    /// can go through millions of sizes with it. None: every value has to be tried.
+    pub fn whole_numbers(&self) -> Option<std::ops::Range<u64>> {
+        let at = |x: f64| if x <= 0.0 { 0 } else { x.min(1.8e19) as u64 };
+        let from = |x: f64| at(x.ceil());
+        let one = |op: Op, r: &Reading| {
+            let a = r.number.filter(|_| !has_unit(r)).or(r.size)?.0;
+            Some(match op {
+                Op::Less => 0..from(a),
+                Op::LessOrSame if a < 0.0 => 0..0,
+                Op::LessOrSame => 0..at(a.floor()) + 1,
+                Op::More if a < 0.0 => 0..u64::MAX,
+                Op::More => at(a.floor()) + 1..u64::MAX,
+                Op::MoreOrSame => from(a)..u64::MAX,
+                Op::Same if a < 0.0 || a.fract() != 0.0 => 0..0,
+                Op::Same => at(a)..at(a) + 1,
+            })
+        };
+        match &self.what {
+            What::Has => Some(0..u64::MAX),
+            What::Empty => Some(0..0),
+            What::Like(_, r, true) => {
+                if r.number.is_some() && !has_unit(r) {
+                    return one(Op::Same, r);
+                }
+                r.size.map(|(a, b)| from(a)..from(b))
+            }
+            What::Like(..) => None,
+            What::Compare(op, r, _) => one(*op, r),
+            What::Between(a, b, ..) => {
+                let (a, b) = (one(Op::MoreOrSame, a)?, one(Op::LessOrSame, b)?);
+                Some(a.start.max(b.start)..a.end.min(b.end))
+            }
+        }
+    }
+
+    /// The same for moments, in microseconds.
+    pub fn moments(&self) -> Option<std::ops::Range<i64>> {
+        const NEVER: std::ops::Range<i64> = 0..0;
+        let one = |op: Op, r: &Reading| {
+            if let Some(w) = r.time {
+                return Some(match op {
+                    Op::Less => i64::MIN..w.from,
+                    Op::More => w.to..i64::MAX,
+                    Op::LessOrSame => i64::MIN..w.to,
+                    Op::MoreOrSame => w.from..i64::MAX,
+                    Op::Same => w.from..w.to,
+                });
+            }
+            let a = r.age?;
+            Some(match op {
+                Op::More | Op::MoreOrSame => i64::MIN..a,
+                Op::Less | Op::LessOrSame => a..self.now.at + 1,
+                Op::Same => a..a + 1,
+            })
+        };
+        match &self.what {
+            What::Has => Some(i64::MIN..i64::MAX),
+            What::Empty => Some(NEVER),
+            What::Like(_, r, true) => r.time.map(|t| t.from..t.to).or(r.age.map(|a| a..self.now.at + 1)),
+            What::Like(..) => None,
+            What::Compare(op, r, _) => one(*op, r),
+            What::Between(a, b, ..) => {
+                let (a, b) = (one(Op::MoreOrSame, a)?, one(Op::LessOrSame, b)?);
+                Some(a.start.max(b.start)..a.end.min(b.end))
+            }
         }
     }
 
