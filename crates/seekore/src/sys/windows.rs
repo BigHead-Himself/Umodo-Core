@@ -202,7 +202,7 @@ const ONLY_LOOK: u32 = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
 pub fn look(path: &[u8]) -> Look {
     let w = wide(path);
     match open(&w, FILE_READ_ATTRIBUTES, ONLY_LOOK) {
-        Ok(h) => by_handle(&h).map_or(Look::Closed, |x| Look::There(x.0)),
+        Ok(h) => by_handle(&h).map_or(Look::Closed, |x| Look::There(x.0, x.1 > 1)),
         Err(2 | 3 | 123 | 161 | 267) => Look::Gone,
         // Some files let nobody near them, like the page file; their folder still knows them.
         Err(_) => unsafe {
@@ -213,7 +213,7 @@ pub fn look(path: &[u8]) -> Look {
             }
             FindClose(h);
             let t = |f: windows_sys::Win32::Foundation::FILETIME| secs((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64);
-            Look::There(Meta { size: (d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64, time: t(d.ftLastWriteTime), made: t(d.ftCreationTime), attr: what(d.dwFileAttributes, d.dwReserved0), id: 0 })
+            Look::There(Meta { size: (d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64, time: t(d.ftLastWriteTime), made: t(d.ftCreationTime), attr: what(d.dwFileAttributes, d.dwReserved0), id: 0 }, false)
         },
     }
 }

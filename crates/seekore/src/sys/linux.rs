@@ -56,6 +56,7 @@ struct Stat {
     dev: (u32, u32),
     top: bool,
     ino: u64,
+    links: u64,
 }
 
 fn what(mode: u32, name: &[u8]) -> u16 {
@@ -92,6 +93,7 @@ fn stat(fd: i32, path: &std::ffi::CStr, name: &[u8]) -> Result<Stat, Fail> {
             dev: (s.stx_dev_major, s.stx_dev_minor),
             top: s.stx_attributes & libc::STATX_ATTR_MOUNT_ROOT as u64 != 0,
             ino: s.stx_ino,
+            links: s.stx_nlink as u64,
         })
     }
 }
@@ -116,6 +118,7 @@ fn stat_old(fd: i32, path: &std::ffi::CStr, name: &[u8]) -> Result<Stat, Fail> {
             dev: (libc::major(dev) as u32, libc::minor(dev) as u32),
             top: false,
             ino: s.st_ino as u64,
+            links: s.st_nlink as u64,
         })
     }
 }
@@ -215,7 +218,7 @@ impl Dir {
 pub fn look(path: &[u8]) -> Look {
     let name = path.rsplit(|c| *c == b'/').next().unwrap_or(b"");
     match stat(libc::AT_FDCWD, &c(path), name) {
-        Ok(s) => Look::There(s.meta),
+        Ok(s) => Look::There(s.meta, s.links > 1),
         Err(Fail::Gone) => Look::Gone,
         Err(Fail::Closed) => Look::Closed,
     }

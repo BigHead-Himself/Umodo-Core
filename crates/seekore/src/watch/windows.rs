@@ -186,6 +186,8 @@ impl Source {
         }
         let Some(mut at) = at else { return Err(format!("{} has no journal", self.letter)) };
         let mut ready = false;
+        let mut round = Round::new(k, &|_, _| {});
+        round.exact = true;
         loop {
             // Everything that there is already, then wait for more. What comes in a burst is taken together.
             let mut files: Vec<ntfs::Entry> = vec![];
@@ -221,13 +223,15 @@ impl Source {
             if k.stopping() || k.again.load(Relaxed) {
                 return Ok(());
             }
-            self.settle(k, &files, at);
+            self.settle(&mut round, &files, at);
             if !ready && files.len() < 1000 {
                 ready = true;
                 k.set_state(State::Ready);
             }
-            k.tidy(files.is_empty(), |_| {});
-            if files.len() < 1000 {
+            k.tidy(files.is_empty(), |to| round.renumber(to));
+            if round.waits() {
+                std::thread::sleep(Duration::from_millis(50));
+            } else if files.len() < 1000 {
                 match self.read(at, true, &mut buf, &mut ask, &k.stop) {
                     Ok(Some(_)) => std::thread::sleep(Duration::from_millis(30)),
                     Ok(None) => return Ok(()),
@@ -261,13 +265,13 @@ impl Source {
     }
 
     /// Makes the index say about these files what the disk says.
-    fn settle(&self, k: &Kept, files: &[ntfs::Entry], at: Journal) {
-        let mut out = Changed::default();
+    fn settle(&self, r: &mut Round, files: &[ntfs::Entry], at: Journal) {
+        let k = r.kept;
         for files in files.chunks(2000) {
             let now: Vec<State2> = files.iter().map(|f| self.now(f.file)).collect();
             let (mut lists, mut moved, mut lost) = (vec![], vec![], false);
             let mut d = k.change();
-            let mut p = Pass { s: self, k, d: &mut d, out: std::mem::take(&mut out), fresh: vec![], outside: Default::default() };
+            let mut p = Pass { s: self, k, d: &mut d, out: std::mem::take(&mut r.out), fresh: vec![], outside: Default::default() };
             for (f, s) in files.iter().zip(now) {
                 match s {
                     State2::There(m, names) => {
@@ -291,25 +295,20 @@ impl Source {
             }
             if self.lost.get().is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
                 for e in moved.into_iter().flat_map(|n| p.d.by_id(n)) {
-                    p.fresh.push((p.d.folder(e).unwrap_or(NONE), p.d.path_bytes(e)));
+                    p.fresh.push(p.d.folder(e).unwrap_or(NONE));
                 }
             }
             let Pass { out: o, fresh, .. } = p;
             drop(d);
-            let mut r = Round::new(k, &|_, _| {});
             r.out = o;
-            r.exact = true;
-            for (n, p) in fresh {
-                r.read(n, &p);
-            }
+            fresh.into_iter().for_each(|n| r.read(n));
             lists.sort_unstable();
             lists.dedup();
-            lists.into_iter().for_each(|n| list_again(&mut r, n));
-            out = std::mem::take(&mut r.out);
+            lists.into_iter().for_each(|n| list_again(r, n));
         }
         // Kept with the entries, so that both are saved together.
         k.change().about.journal = Some(at);
-        k.say(out);
+        r.finish();
     }
 }
 
@@ -319,8 +318,8 @@ struct Pass<'a> {
     k: &'a Kept,
     d: &'a mut Disk,
     out: Changed,
-    /// New folders whose contents have to be read, by their numbers and paths.
-    fresh: Vec<(u32, Vec<u8>)>,
+    /// New folders whose contents have to be read, by their numbers.
+    fresh: Vec<u32>,
     /// Folders that don't belong to the index, by their records.
     outside: rustc_hash::FxHashSet<u32>,
 }
@@ -373,7 +372,7 @@ impl Pass<'_> {
             }
             if let Some(e) = d.put(f, &name, m, &mut self.out) {
                 if moved && m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER {
-                    self.fresh.push((d.folder(e).unwrap_or(NONE), d.path_bytes(e)));
+                    self.fresh.push(d.folder(e).unwrap_or(NONE));
                 }
             }
         }
@@ -415,7 +414,7 @@ impl Pass<'_> {
             }
             // The first one that is missing. It can be known under another name.
             let end = whole[at + 1..].iter().position(|c| *c == b'/').map_or(whole.len(), |i| at + 1 + i);
-            let Look::There(m) = look(&whole[..end]) else { return None };
+            let Look::There(m, _) = look(&whole[..end]) else { return None };
             if m.attr & (attr::FOLDER | attr::LINK) != attr::FOLDER || self.outside.contains(&m.id) {
                 return None;
             }
@@ -440,7 +439,7 @@ fn same_file(d: &mut Disk) {
     };
     let odd: Vec<Vec<u32>> = more.iter().map(|(r, l)| [&[first[*r as usize]], &l[..]].concat()).filter(|l| l.iter().any(|e| what(*e) != what(l[0]))).collect();
     for l in odd {
-        if let Look::There(m) = look(&d.path_bytes(l[0])) {
+        if let Look::There(m, _) = look(&d.path_bytes(l[0])) {
             l.iter().for_each(|e| d.change(*e, m, &mut Changed::default()));
         }
     }
@@ -468,7 +467,7 @@ fn list_again(r: &mut Round, folder: u32) {
         if let Some(x) = d.put(e, &name, m, &mut r.out) {
             old.remove(&x);
             if enter && !known {
-                fresh.push((d.folder(x).unwrap_or(NONE), crate::join(&path, &name)));
+                fresh.push(d.folder(x).unwrap_or(NONE));
             }
         }
     }
@@ -476,7 +475,7 @@ fn list_again(r: &mut Round, folder: u32) {
         old.into_iter().for_each(|x| d.remove(x, &mut r.out));
     }
     drop(d);
-    fresh.into_iter().for_each(|(n, p)| r.read(n, &p));
+    fresh.into_iter().for_each(|n| r.read(n));
 }
 
 /// Disks without a journal: Windows says which paths have changed.
@@ -540,19 +539,23 @@ fn listen(k: &Kept) -> Result<(), String> {
 
 /// Reads the disk, and then takes over what was heard.
 fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some: &Stop) -> Result<(), String> {
-    let (d, _) = k.read_all(&|_, _| {})?;
-    k.put(d);
+    let w = k.read_all(&|_, _| {})?;
+    let mut r = Round::new(k, &|_, _| {});
+    r.any_case = true;
+    r.folders = w.numbers.iter().enumerate().map(|(a, b)| (a as u32, *b)).collect();
+    r.miss(&w.missed, 0);
+    k.put(w.disk);
     k.set_state(State::Ready);
     loop {
         unsafe {
             let two = [some.0.0, k.stop.0.0];
-            let quiet = WaitForMultipleObjects(2, two.as_ptr(), 0, 2000);
+            let quiet = WaitForMultipleObjects(2, two.as_ptr(), 0, if r.waits() { 50 } else { 2000 });
             if quiet == 1 {
                 ResetEvent(k.stop.0.0);
                 return Ok(());
             }
             ResetEvent(some.0.0);
-            if quiet == 258 {
+            if quiet == 258 && !r.waits() {
                 k.tidy(true, |_| {});
                 continue;
             }
@@ -563,8 +566,7 @@ fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some:
             return Ok(());
         }
         let l = std::mem::take(&mut *heard.lock().unwrap_or_else(|e| e.into_inner()));
-        let mut r = Round::new(k, &|_, _| {});
-        r.any_case = true;
+        r.folders.clear();
         let mut from: Option<(u32, Vec<u8>)> = None;
         for (what, path) in l {
             let Some((folder, name)) = place(&mut r, &path) else { continue };
@@ -577,8 +579,8 @@ fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some:
                 _ => r.look(folder, &name),
             }
         }
-        r.flush();
-        k.tidy(false, |_| {});
+        r.finish();
+        k.tidy(false, |to| r.renumber(to));
     }
 }
 

@@ -17,7 +17,8 @@ pub(crate) use here::{Handle, NtfsFile, by_number, ioctl, last_error, open, read
 /// What came out of looking at one file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Look {
-    There(Meta),
+    /// Also says whether the file has other names too.
+    There(Meta, bool),
     Gone,
     /// Nobody can say: it isn't allowed, or the disk doesn't answer.
     Closed,

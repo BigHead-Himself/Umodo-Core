@@ -134,14 +134,18 @@ fn with(k: &Kept, fd: i32, w: &dyn Way, parse: fn(&[u8], &Ear, &mut Vec<Heard>))
 }
 
 fn follow(k: &Kept, w: &dyn Way, ear: &Ear, some: &Stop) -> Result<(), String> {
-    let (d, numbers) = k.read_all(&|d, n| w.folder(d, n))?;
-    w.numbers(&mut numbers.iter().enumerate().filter(|x| *x.1 != NONE).map(|(a, b)| (a as u32, *b)));
-    k.put(d);
-    k.set_state(State::Ready);
+    let found = k.read_all(&|d, n| w.folder(d, n))?;
     let each = |d: &Dir, n: u32| w.folder(d, n);
+    let mut r = Round::new(k, &each);
+    r.folders = found.numbers.iter().enumerate().filter(|x| *x.1 != NONE).map(|(a, b)| (a as u32, *b)).collect();
+    r.miss(&found.missed, 0);
+    w.numbers(&mut r.folders.drain(..));
+    k.put(found.disk);
+    k.set_state(State::Ready);
     let mut last = Instant::now();
     loop {
-        let quiet = match wait(&[some.0.as_raw_fd(), k.stop.0.as_raw_fd()], Duration::from_secs(2)) {
+        let most = Duration::from_millis(if r.waits() { 50 } else { 2000 });
+        let quiet = match wait(&[some.0.as_raw_fd(), k.stop.0.as_raw_fd()], most) {
             Some(1) => {
                 k.stop.quiet();
                 return Ok(());
@@ -151,26 +155,24 @@ fn follow(k: &Kept, w: &dyn Way, ear: &Ear, some: &Stop) -> Result<(), String> {
                 std::thread::sleep(Duration::from_millis(30));
                 false
             }
-            None => true,
+            None => !r.waits(),
         };
         if ear.lost.load(Relaxed) || k.again.load(Relaxed) {
             return Ok(());
         }
         let l = std::mem::take(&mut *ear.heard.lock().unwrap_or_else(|e| e.into_inner()));
-        let mut r = Round::new(k, &each);
         if quiet && last.elapsed() > Duration::from_secs(30) {
             last = Instant::now();
             look_around(&mut r, w.blind(k));
         }
-        if !l.is_empty() {
-            // Both ends of a move come together, but can come in two readings.
-            w.take(&mut r, l);
-        }
-        r.flush();
-        let folders = std::mem::take(&mut r.folders);
-        w.numbers(&mut folders.into_iter());
+        w.take(&mut r, l);
+        r.finish();
+        w.numbers(&mut r.folders.drain(..));
         w.gone(k);
-        k.tidy(quiet, |to| w.renumber(to));
+        k.tidy(quiet, |to| {
+            w.renumber(to);
+            r.renumber(to);
+        });
     }
 }
 
@@ -184,7 +186,7 @@ fn look_around(r: &mut Round, folders: Vec<u32>) {
                 _ => continue,
             }
         };
-        let Look::There(m) = look(&path) else { continue };
+        let Look::There(m, _) = look(&path) else { continue };
         // Times count in seconds: what changed in the same one could have been missed.
         if m.time == time && (m.time as u64) < crate::scan::now() as u64 / 1_000_000 - 60 {
             continue;
@@ -305,8 +307,7 @@ impl Way for Watches {
                 None => {
                     // A folder that is new itself: what is known of it so far has to go into the index first.
                     r.flush();
-                    let f = std::mem::take(&mut r.folders);
-                    self.numbers(&mut f.into_iter());
+                    self.numbers(&mut r.folders.drain(..));
                     match self.of.lock().unwrap_or_else(|e| e.into_inner()).1.get(&wd) {
                         Some(n) => *n,
                         None => continue,
@@ -371,15 +372,17 @@ impl Whole {
         Some(Whole { fd, root, known: Default::default() })
     }
 
-    /// Where a folder is now, from how the report calls it.
-    fn path(&self, folder: &[u8]) -> Option<Vec<u8>> {
+    /// Where a folder is now, and the number that it has on the disk, from how the report calls it.
+    fn path(&self, folder: &[u8]) -> Option<(Vec<u8>, u32)> {
         // The number of the disk (8 bytes), then what the system calls a handle: its length, its kind, its bytes.
         let mut h: Vec<u32> = folder[8..].chunks(4).map(|c| c.iter().rev().fold(0, |n, b| n << 8 | *b as u32)).collect();
         h.resize(h.len() + 2, 0);
         let fd = own(unsafe { libc::syscall(libc::SYS_open_by_handle_at, self.root.as_raw_fd(), h.as_mut_ptr(), libc::O_PATH | libc::O_CLOEXEC) } as i32).ok()?;
         use std::os::unix::ffi::OsStringExt;
         let p = std::fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd())).ok()?.into_os_string().into_vec();
-        (p.starts_with(b"/") && !p.ends_with(b" (deleted)")).then_some(p)
+        let mut s: libc::stat64 = unsafe { std::mem::zeroed() };
+        let ok = unsafe { libc::fstat64(fd.as_raw_fd(), &mut s) } == 0;
+        (ok && p.starts_with(b"/") && !p.ends_with(b" (deleted)")).then_some((p, s.st_ino as u32))
     }
 
     /// The number of the folder in the index.
@@ -395,9 +398,18 @@ impl Whole {
                 // It may be new itself, and only be reported so far.
                 r.flush();
             }
-            let path = self.path(folder)?;
+            // Its path can be further on than the index, its number can't.
+            let (path, id) = self.path(folder)?;
             let d = r.kept.disk();
-            if let Some(n) = d.find_exact(&path).filter(|x| x.1 == path.len()).and_then(|x| d.folder(x.0)) {
+            let crate::disk::Ids::ByEntry(ids) = &d.ids else { return None };
+            let mut l = d.dirs.iter().enumerate().filter(|x| *x.1 != NONE && ids[*x.1 as usize] == id);
+            let n = match (l.next(), l.next()) {
+                (Some(x), None) => Some(x.0 as u32),
+                // Several disks can use the same numbers.
+                (Some(_), Some(_)) => d.find_exact(&path).filter(|x| x.1 == path.len()).and_then(|x| d.folder(x.0)),
+                _ => None,
+            };
+            if let Some(n) = n {
                 self.known.lock().unwrap_or_else(|e| e.into_inner()).insert(folder.to_vec(), n);
                 return Some(n);
             }

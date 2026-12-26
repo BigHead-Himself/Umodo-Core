@@ -52,12 +52,21 @@ pub fn scan(root: &str, o: &Options, p: &Progress) -> Result<Disk, String> {
             Err(crate::ntfs::No::Broken(e)) => return Err(e),
         }
     }
-    by_folders(root, o, p, &|_, _| {}).map(|x| x.0)
+    by_folders(root, o, p, &|_, _| {}).map(|x| x.disk)
 }
 
-/// Goes through all folders. `each` is called for every folder before it is read, with the number that it has during
-/// the scan; the list that comes back says which number each has in the index.
-pub(crate) fn by_folders(root: &str, o: &Options, p: &Progress, each: &(dyn Fn(&Dir, u32) + Sync)) -> Result<(Disk, Vec<u32>), String> {
+/// What came out of going through all folders.
+pub(crate) struct Walked {
+    pub disk: Disk,
+    /// Which number each folder has in the index, by the number that it had in the walk.
+    pub numbers: Vec<u32>,
+    /// Folders that weren't there any more when their turn came, by their numbers in the walk.
+    pub missed: Vec<u32>,
+}
+
+/// Goes through all folders. `each` is called for every folder before it is read, with the number that it has in the
+/// walk.
+pub(crate) fn by_folders(root: &str, o: &Options, p: &Progress, each: &(dyn Fn(&Dir, u32) + Sync)) -> Result<Walked, String> {
     let mut a = about(root);
     a.how = "folders".into();
     a.read = now();
@@ -68,14 +77,15 @@ pub(crate) fn by_folders(root: &str, o: &Options, p: &Progress, each: &(dyn Fn(&
     }
     let top = Dir::open(root.as_bytes()).map_err(|f| if f == Fail::Gone { format!("{root} isn't there") } else { format!("{root} can't be read") })?;
     let meta = top.meta();
-    let batches = walk(top, 1, o, p, each);
+    let (batches, missed) = walk(top, 1, o, p, each);
     if p.stop.load(Relaxed) {
         return Err("stopped".into());
     }
     a.closed = p.closed.load(Relaxed);
     // On NTFS changes are told by the number of the file.
     let numbers = if a.journal.is_some() { Numbers::Records } else { Numbers::Any };
-    Ok(build_numbered(a, 1, meta, numbers, batches))
+    let (disk, numbers) = build_numbered(a, 1, meta, numbers, batches);
+    Ok(Walked { disk, numbers, missed })
 }
 
 pub(crate) fn now() -> i64 {
@@ -89,24 +99,26 @@ struct Walk<'a> {
     next: AtomicU32,
     /// One for each thread.
     out: Vec<Mutex<Vec<Batch>>>,
+    missed: Mutex<Vec<u32>>,
 }
 
 /// Entries in one batch.
 const BATCH: usize = 1 << 16;
 
-/// Reads the folder and everything below it, many folders at a time. `first` is the number of the folder itself.
-pub(crate) fn walk(top: Dir, first: u32, o: &Options, p: &Progress, each: &(dyn Fn(&Dir, u32) + Sync)) -> Vec<Batch> {
+/// Reads the folder and everything below it, many folders at a time. `first` is the number of the folder itself. Also
+/// returns the folders that weren't there any more when their turn came.
+pub(crate) fn walk(top: Dir, first: u32, o: &Options, p: &Progress, each: &(dyn Fn(&Dir, u32) + Sync)) -> (Vec<Batch>, Vec<u32>) {
     // Reading folders is mostly waiting, so more of them at a time than there are processors.
     let threads = if o.threads > 0 { o.threads } else { std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 16) };
-    let w = Walk { o, p, each, next: AtomicU32::new(first + 1), out: (0..threads).map(|_| Default::default()).collect() };
+    let w = Walk { o, p, each, next: AtomicU32::new(first + 1), out: (0..threads).map(|_| Default::default()).collect(), missed: Default::default() };
     // One that needs no other threads: small folders come up all the time while watching.
     let pool = match rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|i| format!("seekore-scan-{i}")).build() {
         Ok(p) => p,
-        Err(_) => return vec![],
+        Err(_) => return (vec![], vec![first]),
     };
     pool.scope(|s| w.folder(s, &top, first));
     drop(pool);
-    w.out.into_iter().flat_map(|m| m.into_inner().unwrap_or_default()).collect()
+    (w.out.into_iter().flat_map(|m| m.into_inner().unwrap_or_default()).collect(), w.missed.into_inner().unwrap_or_default())
 }
 
 impl Walk<'_> {
@@ -137,8 +149,10 @@ impl Walk<'_> {
         });
         self.p.entries.fetch_add(b.len() - from, Relaxed);
         drop(out);
-        if r == Err(Fail::Closed) {
-            self.p.closed.fetch_add(1, Relaxed);
+        match r {
+            Err(Fail::Closed) => drop(self.p.closed.fetch_add(1, Relaxed)),
+            Err(Fail::Gone) => self.missed.lock().unwrap_or_else(|e| e.into_inner()).push(number),
+            Ok(()) => {}
         }
         for (name, own) in below {
             // Opened only when its turn comes, so that there are never many open at a time.
@@ -148,7 +162,7 @@ impl Walk<'_> {
                 Err(Fail::Closed) => {
                     self.p.closed.fetch_add(1, Relaxed);
                 }
-                Err(Fail::Gone) => {}
+                Err(Fail::Gone) => self.missed.lock().unwrap_or_else(|e| e.into_inner()).push(own),
             });
         }
     }

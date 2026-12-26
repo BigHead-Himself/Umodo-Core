@@ -8,7 +8,7 @@
 use crate::build::Batch;
 use crate::disk::{Disk, Meta, NONE, attr};
 use crate::live::Changed;
-use crate::scan::{Options, Progress, by_folders, scan, walk};
+use crate::scan::{Options, Progress, Walked, by_folders, scan, walk};
 use crate::sys::{Dir, Look, look};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
@@ -187,7 +187,8 @@ impl Kept {
     }
 
     /// Reads all of it, with `each` called for every folder before it is read.
-    fn read_all(&self, each: &(dyn Fn(&Dir, u32) + Sync)) -> Result<(Disk, Vec<u32>), String> {
+    #[allow(dead_code)]
+    fn read_all(&self, each: &(dyn Fn(&Dir, u32) + Sync)) -> Result<Walked, String> {
         self.progress.entries.store(0, Relaxed);
         self.progress.closed.store(0, Relaxed);
         by_folders(&self.root, &self.options, &self.progress, each)
@@ -217,26 +218,36 @@ impl Kept {
     }
 }
 
-/// Reports that came together, on their way into the index.
+/// Reports on their way into the index.
+///
+/// By the time that a report is read, the disk may be further on: the folder that it is about can have another name
+/// already, which will only be reported next. So for each folder it is checked that it is still where the index has it.
+/// If it isn't, the report waits until the index has caught up.
 struct Round<'a> {
     kept: &'a Kept,
     looks: Vec<(u32, Vec<u8>)>,
     known: FxHashSet<(u32, Vec<u8>)>,
+    /// What has to wait: a name in a folder, or a whole folder that has to be read.
+    later: Vec<(u32, Option<Vec<u8>>, Instant)>,
     out: Changed,
-    /// Called for each folder that comes new, before it is read, with its number in the index; and before that with
-    /// the number that it has in the walk.
+    /// Called for each folder that comes new, before it is read, with the number that it has in the walk.
     each: &'a (dyn Fn(&Dir, u32) + Sync),
-    /// What `each` was told, as the numbers of the index.
+    /// What `each` was told, with the numbers of the index.
     folders: Vec<(u32, u32)>,
     /// Names can come with other capitals than on the disk.
     any_case: bool,
     /// What a folder says about its files can be old: ask them.
     exact: bool,
+    /// Files are known by their numbers on this disk.
+    numbers: bool,
 }
+
+/// So long something may wait before everything is read again.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 impl<'a> Round<'a> {
     fn new(kept: &'a Kept, each: &'a (dyn Fn(&Dir, u32) + Sync)) -> Round<'a> {
-        Round { kept, looks: vec![], known: Default::default(), out: Default::default(), each, folders: vec![], any_case: false, exact: false }
+        Round { kept, looks: vec![], known: Default::default(), later: vec![], out: Default::default(), each, folders: vec![], any_case: false, exact: false, numbers: cfg!(unix) }
     }
 
     /// Something about this name may be different. `folder` is the folder's number.
@@ -260,53 +271,23 @@ impl<'a> Round<'a> {
         self.look(to.0, to.1);
     }
 
-    /// Looks at everything that was reported.
-    fn flush(&mut self) {
-        for _ in 0..50 {
-            if self.looks.is_empty() || self.kept.stopping() {
-                break;
+    /// Looks at everything that was reported, also at what had to wait, and tells what is different.
+    fn finish(&mut self) {
+        let old: FxHashMap<(u32, Option<Vec<u8>>), Instant> = std::mem::take(&mut self.later).into_iter().map(|(n, name, since)| ((n, name), since)).collect();
+        if old.values().any(|t| t.elapsed() > PATIENCE) {
+            // Nobody has reported what became of a folder.
+            self.kept.again.store(true, Relaxed);
+        }
+        for (n, name) in old.keys() {
+            match name {
+                Some(name) => self.look(*n, name),
+                None => self.read(*n),
             }
-            self.known.clear();
-            let looks = std::mem::take(&mut self.looks);
-            let paths: Vec<Option<Vec<u8>>> = {
-                let d = self.kept.disk();
-                looks.iter().map(|(n, name)| d.dirs.get(*n as usize).filter(|e| **e != NONE).map(|e| crate::join(&d.path_bytes(*e), name))).collect()
-            };
-            let seen: Vec<Option<Look>> = paths.iter().map(|p| p.as_ref().map(|p| look(p))).collect();
-            let mut fresh: Vec<(u32, Vec<u8>)> = vec![];
-            let mut d = self.kept.change();
-            for (((n, name), p), l) in looks.into_iter().zip(paths).zip(seen) {
-                let (Some(p), Some(l)) = (p, l) else { continue };
-                let e = d.dirs[n as usize];
-                if e == NONE {
-                    continue;
-                }
-                let old = d.kid(n, &name).or_else(|| if self.any_case { d.other_case(n, &name) } else { None });
-                match l {
-                    Look::There(m) if m.attr & attr::FOLDER == 0 || !self.kept.options.skips(&p) => {
-                        let same = old.filter(|o| d.is_folder(*o) == (m.attr & attr::FOLDER != 0));
-                        if let Some(o) = same {
-                            d.change(o, m, &mut self.out);
-                            continue;
-                        }
-                        if let Some(e) = d.put(e, &name, m, &mut self.out) {
-                            if m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER {
-                                fresh.push((d.folder(e).unwrap_or(NONE), p));
-                            }
-                        }
-                    }
-                    Look::There(_) | Look::Gone => {
-                        if let Some(o) = old {
-                            d.remove(o, &mut self.out);
-                        }
-                    }
-                    Look::Closed => {}
-                }
-            }
-            drop(d);
-            // What was put into a new folder before anybody watched it.
-            for (n, p) in fresh {
-                self.read(n, &p);
+        }
+        self.flush();
+        for l in &mut self.later {
+            if let Some(t) = old.get(&(l.0, l.1.clone())) {
+                l.2 = *t;
             }
         }
         if !self.out.is_empty() {
@@ -314,14 +295,112 @@ impl<'a> Round<'a> {
         }
     }
 
+    /// Looks at what was reported so far.
+    fn flush(&mut self) {
+        for _ in 0..50 {
+            if self.looks.is_empty() || self.kept.stopping() {
+                break;
+            }
+            self.known.clear();
+            let looks = std::mem::take(&mut self.looks);
+            // Where the folders are, as far as is known, and their numbers on the disk.
+            let mut at: FxHashMap<u32, (Vec<u8>, u32, bool)> = FxHashMap::default();
+            {
+                let d = self.kept.disk();
+                for (n, _) in &looks {
+                    if let Some(e) = d.dirs.get(*n as usize).filter(|e| **e != NONE && !at.contains_key(n)) {
+                        at.insert(*n, (d.path_bytes(*e), if self.numbers { d.id(*e) } else { 0 }, false));
+                    }
+                }
+            }
+            let seen: Vec<Option<Look>> = looks.iter().map(|(n, name)| at.get(n).map(|f| look(&crate::join(&f.0, name)))).collect();
+            // Was that really there?
+            for f in at.values_mut() {
+                f.2 = match look(&f.0) {
+                    Look::There(m, _) => m.attr & attr::FOLDER != 0 && (f.1 == 0 || m.id == f.1),
+                    Look::Closed => true,
+                    Look::Gone => false,
+                };
+            }
+            let (mut fresh, mut twins) = (vec![], FxHashSet::default());
+            let mut d = self.kept.change();
+            for ((n, name), l) in looks.into_iter().zip(seen) {
+                let (Some(l), Some(f)) = (l, at.get(&n)) else { continue };
+                let e = d.dirs[n as usize];
+                if e == NONE {
+                    continue;
+                }
+                if !f.2 {
+                    self.later.push((n, Some(name), Instant::now()));
+                    continue;
+                }
+                let old = d.kid(n, &name).or_else(|| if self.any_case { d.other_case(n, &name) } else { None });
+                match l {
+                    Look::There(m, more) if m.attr & attr::FOLDER == 0 || !self.kept.options.skips(&crate::join(&f.0, &name)) => {
+                        let same = old.filter(|o| d.is_folder(*o) == (m.attr & attr::FOLDER != 0) && !(self.numbers && d.is_folder(*o) && d.id(*o) != m.id));
+                        if let Some(o) = same {
+                            d.change(o, m, &mut self.out);
+                            if self.numbers {
+                                d.set_id(o, m.id);
+                            }
+                        } else {
+                            // Also if another folder has taken its place.
+                            if let Some(o) = old {
+                                d.remove(o, &mut self.out);
+                            }
+                            if let Some(e) = d.put(e, &name, m, &mut self.out) {
+                                if m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER {
+                                    fresh.push(d.folder(e).unwrap_or(NONE));
+                                }
+                            }
+                        }
+                        if more && m.attr & attr::FOLDER == 0 {
+                            twins.insert(m.id);
+                        }
+                    }
+                    Look::There(..) | Look::Gone => {
+                        if let Some(o) = old {
+                            d.remove(o, &mut self.out);
+                        }
+                    }
+                    Look::Closed => {}
+                }
+            }
+            // The other names of a file have changed with it, and nobody says so.
+            let others = if twins.is_empty() || !self.numbers { vec![] } else { d.named(&twins) };
+            drop(d);
+            let now: Vec<(u32, Look)> = others.into_iter().map(|(e, p)| (e, look(&p))).collect();
+            if !now.is_empty() {
+                let mut d = self.kept.change();
+                now.into_iter().for_each(|(e, l)| if let Look::There(m, _) = l { d.change(e, m, &mut self.out) });
+            }
+            // What was put into a new folder before anybody watched it.
+            fresh.into_iter().for_each(|n| self.read(n));
+        }
+    }
+
     /// Reads a folder with everything below it, and puts what is different into the index.
-    fn read(&mut self, folder: u32, path: &[u8]) {
-        let Ok(dir) = Dir::open(path) else { return };
-        let batches = walk(dir, 1, &self.kept.options, &Progress::default(), self.each);
+    fn read(&mut self, folder: u32) {
+        let at = |k: &Kept| {
+            let d = k.disk();
+            d.dirs.get(folder as usize).copied().filter(|e| *e != NONE).map(|e| (d.path_bytes(e), if self.numbers { d.id(e) } else { 0 }))
+        };
+        // It is gone, with everything that was in it.
+        let Some((path, id)) = at(self.kept) else { return };
+        let dir = match Dir::open(&path) {
+            Ok(d) if id == 0 || d.meta().id == id => d,
+            Err(crate::sys::Fail::Closed) => return,
+            _ => {
+                self.later.push((folder, None, Instant::now()));
+                return;
+            }
+        };
+        let (batches, missed) = walk(dir, 1, &self.kept.options, &Progress::default(), self.each);
         let mut d = self.kept.change();
         let Some(e) = d.dirs.get(folder as usize).copied().filter(|e| *e != NONE) else { return };
-        let from = (self.out.came.len(), self.out.other.len());
+        let from = (self.out.came.len(), self.out.other.len(), self.folders.len());
         d.merge(e, 1, &batches, &mut self.out, &mut self.folders);
+        self.miss(&missed, from.2);
         if self.exact {
             drop(d);
             let d = self.kept.disk();
@@ -331,12 +410,33 @@ impl<'a> Round<'a> {
                 let now: Vec<Look> = l.iter().map(|x| look(&x.1)).collect();
                 let mut d = self.kept.change();
                 for (x, n) in l.iter().zip(now) {
-                    if let Look::There(m) = n {
+                    if let Look::There(m, _) = n {
                         d.change(x.0, m, &mut self.out);
                     }
                 }
             }
         }
+    }
+
+    /// Folders that weren't where they should be when their turn came: they are gone, or something above them was
+    /// moved. `from`: their numbers stand in `folders` from there on.
+    fn miss(&mut self, missed: &[u32], from: usize) {
+        if missed.is_empty() {
+            return;
+        }
+        let of: FxHashMap<u32, u32> = self.folders[from..].iter().copied().collect();
+        self.later.extend(missed.iter().filter_map(|m| of.get(m)).map(|n| (*n, None, Instant::now())));
+    }
+
+    /// Something waits.
+    fn waits(&self) -> bool {
+        !self.later.is_empty()
+    }
+
+    /// All folders have new numbers.
+    fn renumber(&mut self, to: &[u32]) {
+        self.later.iter_mut().for_each(|l| l.0 = to.get(l.0 as usize).copied().unwrap_or(NONE));
+        self.later.retain(|l| l.0 != NONE);
     }
 }
 
@@ -346,6 +446,20 @@ impl Disk {
         let mut one = crate::names::Names::new();
         one.push(name);
         self.kids_of(folder).find(|e| self.folded(*e) == one.folded(0))
+    }
+
+    /// All entries that are one of these files, with their paths.
+    fn named(&self, ids: &FxHashSet<u32>) -> Vec<(u32, Vec<u8>)> {
+        match &self.ids {
+            crate::disk::Ids::ByEntry(v) => v.iter().enumerate().filter(|(e, i)| ids.contains(i) && self.is_there(*e as u32) && !self.is_folder(*e as u32)).map(|(e, _)| (e as u32, self.path_bytes(e as u32))).collect(),
+            _ => ids.iter().flat_map(|i| self.by_id(*i)).map(|e| (e, self.path_bytes(e))).collect(),
+        }
+    }
+
+    fn set_id(&mut self, e: u32, id: u32) {
+        if let crate::disk::Ids::ByEntry(v) = &mut self.ids {
+            v[e as usize] = id;
+        }
     }
 
     /// Makes what is below a folder the same as what a walk has found. `first` is the number that the folder had in the
@@ -374,10 +488,4 @@ impl Disk {
             old.into_iter().for_each(|x| self.remove(x, out));
         }
     }
-}
-
-/// Waits a moment for more reports of the same kind, but not for ever.
-#[allow(dead_code)]
-fn soon(since: Instant, most: Duration) -> Duration {
-    most.saturating_sub(since.elapsed())
 }
