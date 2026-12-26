@@ -596,7 +596,7 @@ Something on the screen that an object points at.
 | `by` (needed) | text | Which part of it points there: the "start", the "middle" or the "end" of its line, or "inside" for what a closed one goes around. |
 | `at` (needed) | 2 × number |  |
 | `window` | text | The title of the window there. |
-| `program` | text | Its program. |
+| `app` | text | Its program: "blender.exe". |
 | `element` | text | The button, field or text there. |
 | `type` | text | What that is: "button", "edit". |
 | `within` | text | What it is in, if it has no name itself: "Toolbar". |

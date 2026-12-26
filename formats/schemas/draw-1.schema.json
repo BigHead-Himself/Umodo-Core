@@ -1023,7 +1023,7 @@
         },
         "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
         "window": {"type": "string", "description": "The title of the window there."},
-        "program": {"type": "string", "description": "Its program."},
+        "app": {"type": "string", "description": "Its program: \"blender.exe\"."},
         "element": {"type": "string", "description": "The button, field or text there."},
         "type": {"type": "string", "description": "What that is: \"button\", \"edit\"."},
         "within": {"type": "string", "description": "What it is in, if it has no name itself: \"Toolbar\"."},

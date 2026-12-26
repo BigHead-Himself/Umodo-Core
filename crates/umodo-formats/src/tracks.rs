@@ -30,7 +30,7 @@ pub fn device() -> String {
 impl Tracks {
     /// `folder`: the one called `tracks`.
     pub fn new(folder: &Path, device: &str, program: &str) -> Tracks {
-        let source = [("program".to_string(), Value::from(program))].into_iter().collect();
+        let source = [("app".to_string(), Value::from(program))].into_iter().collect();
         Tracks { folder: folder.into(), device: device.into(), program: program.into(), source }
     }
 
@@ -148,7 +148,7 @@ mod tests {
         say("2027-01-01T00:00:00Z", Value::Null);
         let text = std::fs::read_to_string(d.join("pc-main/drawdoo/draw.view/2026-12.jsonl")).unwrap();
         let first = text.lines().next().unwrap();
-        assert_eq!(first, r#"{"umodo":"track/1","track":"pc-main/drawdoo/draw.view","kind":"draw.view/1","shape":"state","source":{"program":"drawdoo","version":"1.2.0"}}"#);
+        assert_eq!(first, r#"{"umodo":"track/1","track":"pc-main/drawdoo/draw.view","kind":"draw.view/1","shape":"state","source":{"app":"drawdoo","version":"1.2.0"}}"#);
         assert_eq!(text.lines().count(), 3);
         // Nothing is a value too: it ended.
         assert_eq!(t.last("draw.view").unwrap().t.micros(), Some(at("2027-01-01T00:00:00Z")));

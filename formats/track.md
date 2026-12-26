@@ -13,7 +13,7 @@ What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the h
 [`2026-12.jsonl`](examples/2026-12.jsonl)
 
 ```json
-{"umodo":"track/1","track":"pc-main/core/app.focus","kind":"app.focus/1","shape":"state","precision-us":1000,"source":{"program":"umodo","version":"1.5.0"}}
+{"umodo":"track/1","track":"pc-main/core/app.focus","kind":"app.focus/1","shape":"state","precision-us":1000,"source":{"app":"umodo","version":"1.5.0"}}
 {"t":1798276323000000,"v":{"app":"blender.exe","title":"scene.blend"}}
 {"t":1798276391250000,"v":{"app":"chrome.exe","title":"Porto - Maps","url":"https://example.org/maps"}}
 {"t":1798276800000000,"v":null}
@@ -38,7 +38,7 @@ What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the h
 | `shape` | [Shape](#shape) |  |
 | `precision-us` | whole number | How exact the times are, in microseconds. |
 | `unit` | text | The unit of the values, as UCUM writes it: "/min", "kg", "By/s". |
-| `source` | object | What measured it: its maker, its model, its program. |
+| `source` | object | What measured it: its `app` with its `version`, or its `maker` and `model`. |
 | `pinned-by` | list of text | Why these records are kept: "recodoo-00012". |
 
 ### Shape

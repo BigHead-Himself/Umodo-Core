@@ -135,6 +135,13 @@ impl Head {
 #[serde(transparent)]
 pub struct Infos(pub Map<String, Value>);
 
+impl Infos {
+    /// Puts a value in the place of what the key had, for programs that say something: `infos.put("rating", 5)`.
+    pub fn put(&mut self, key: &str, value: impl Into<Value>) {
+        self.0.insert(key.into(), value.into());
+    }
+}
+
 impl Empty for Infos {
     fn empty(&self) -> bool {
         self.0.is_empty()

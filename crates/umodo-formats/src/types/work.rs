@@ -42,8 +42,8 @@ form! {
         tab: Option<u32>,
         /// What it shows, if it has no tabs.
         tiles: Option<Tiles<Area>>,
-        /// For the window of another program: which one, and what is open in it.
-        program: Option<String>,
+        /// For the window of another program: which one ("zotero.exe"), and what is open in it.
+        app: Option<String>,
         opens: Option<Link>,
     }
 

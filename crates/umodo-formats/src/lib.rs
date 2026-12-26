@@ -23,3 +23,8 @@ pub mod time;
 pub mod tracks;
 pub mod types;
 pub mod value;
+
+/// The examples in the README are compiled with the tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

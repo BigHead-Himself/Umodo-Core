@@ -136,10 +136,10 @@ fn made_id(text: &str) -> Id {
 fn act(kind: &Option<String>, title: &Option<String>, infos: &Infos, tags: &[String]) -> Act {
     let mut a = Act { by: Some("file".into()), r#is: kind.clone(), set: infos.clone(), ..Default::default() };
     if let Some(t) = title {
-        a.set.0.insert("title".into(), Json::String(t.clone()));
+        a.set.put("title", t.clone());
     }
     if !tags.is_empty() {
-        a.add.0.insert("tag".into(), Json::Array(tags.iter().map(|t| Json::String(t.clone())).collect()));
+        a.add.put("tag", tags);
     }
     a
 }

@@ -49,7 +49,7 @@ form! {
         precision_us: Option<i64>,
         /// The unit of the values, as UCUM writes it: "/min", "kg", "By/s".
         unit: Option<String>,
-        /// What measured it: its maker, its model, its program.
+        /// What measured it: its `app` with its `version`, or its `maker` and `model`.
         source: Map<String, Value>,
         /// Why these records are kept: "recodoo-00012".
         pinned_by: Vec<String>,

@@ -151,8 +151,8 @@ form! {
         ;
         /// The title of the window there.
         window: Option<String>,
-        /// Its program.
-        program: Option<String>,
+        /// Its program: "blender.exe".
+        app: Option<String>,
         /// The button, field or text there.
         element: Option<String>,
         /// What that is: "button", "edit".

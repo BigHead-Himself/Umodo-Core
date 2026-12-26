@@ -118,7 +118,15 @@ A file that must be found again after it was moved is written as an object with 
 
 ## Hotkeys
 
-`Ctrl+Shift+G`, `CapsLock+D`, `LAlt+LMouse`: the keys that are held, then the one that is pressed. Any key can be held. A letter is the key that types it; `[KeyG]` is the key in that place, whatever is printed on it. All names are in [`keys.rs`](../crates/umodo-formats/src/keys.rs).
+`Ctrl+Shift+G`, `CapsLock+D`, `LAlt+LMouse`: the keys that are held, then the one that is pressed. Any key can be held. A letter is the key that types it; `[KeyG]` is the key in that place, whatever is printed on it. All other keys have names:
+
+- `Ctrl`, `Shift`, `Alt`, `Win` (on a Mac: Option is `Alt`, Command is `Win`), or only the left or the right one: `LCtrl`, `RCtrl`, `LShift`, `RShift`, `LAlt`, `RAlt`, `LWin`, `RWin`; `Fn`
+- `Space`, `Enter`, `Esc`, `Tab`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Up`, `Down`, `Left`, `Right`
+- `CapsLock`, `NumLock`, `ScrollLock`, `PrintScreen`, `Pause`, `Menu`, `F1` to `F24`, `Plus` (the sign +)
+- The number block: `Num0` to `Num9`, `NumAdd`, `NumSubtract`, `NumMultiply`, `NumDivide`, `NumDot`, `NumEnter`
+- The mouse: `LMouse`, `RMouse`, `MMouse`, `Mouse4`, `Mouse5`, `WheelUp`, `WheelDown`, `WheelLeft`, `WheelRight`
+- `VolumeUp`, `VolumeDown`, `Mute`, `PlayPause`, `NextTrack`, `PreviousTrack`, `StopTrack`, `BrowserBack`, `BrowserForward`, `BrightnessUp`, `BrightnessDown`
+- Places: `[KeyA]` to `[KeyZ]`, `[Digit0]` to `[Digit9]`, `[Backquote]`, `[Minus]`, `[Equal]`, `[BracketLeft]`, `[BracketRight]`, `[Backslash]`, `[Semicolon]`, `[Quote]`, `[Comma]`, `[Period]`, `[Slash]`, `[IntlBackslash]`, `[IntlRo]`, `[IntlYen]`, `[KanaMode]`, `[Convert]`, `[NonConvert]`
 
 ## How things lie
 

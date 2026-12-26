@@ -49,7 +49,7 @@ How windows, areas or panels are arranged, and what is open in them.
         }
       ]
     },
-    {"monitor": "2", "at": [0, 0], "size": [0.5, 1], "program": "zotero.exe"}
+    {"monitor": "2", "at": [0, 0], "size": [0.5, 1], "app": "zotero.exe"}
   ]
 }
 ```
@@ -78,7 +78,7 @@ A window.
 | `tabs` | list of [Tab](#tab) | Its tabs, from left to right. |
 | `tab` | whole number | Which tab is open, from 0. |
 | `tiles` | [TilesOfArea](#tilesofarea) | What it shows, if it has no tabs. |
-| `program` | text | For the window of another program: which one, and what is open in it. |
+| `app` | text | For the window of another program: which one ("zotero.exe"), and what is open in it. |
 | `opens` | [Link](#link) |  |
 
 ### WindowState

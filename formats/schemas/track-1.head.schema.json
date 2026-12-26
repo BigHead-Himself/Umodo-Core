@@ -59,7 +59,7 @@
     "source": {
       "type": "object",
       "additionalProperties": true,
-      "description": "What measured it: its maker, its model, its program."
+      "description": "What measured it: its `app` with its `version`, or its `maker` and `model`."
     },
     "pinned-by": {
       "type": "array",

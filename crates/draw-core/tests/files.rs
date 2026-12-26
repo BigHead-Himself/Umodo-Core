@@ -627,7 +627,8 @@ fn a_crash_between_both() {
 #[test]
 fn written_by_others() {
     let d = folder("others");
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formats/examples");
+    // On another device, `UMODO_FORMATS` says where a copy of the folder lies.
+    let examples = std::env::var_os("UMODO_FORMATS").map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formats"), Into::into).join("examples");
     let path = d.join("Timeline.draw");
     for n in ["Timeline.draw", "Timeline.draw.tcore"] {
         fs::copy(examples.join(n), d.join(n)).unwrap();

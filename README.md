@@ -10,7 +10,8 @@ This repository is **Umodo Core**: the core, the core apps (they run as threads 
 
 | Folder | What |
 |---|---|
-| `crates/` | The Rust workspace of the core prototype (`umodo-layout`, `umodo-shell`, `umodo-sdk`, `umodo-daemon`, `umodo-mock-app`) and the core services: **draw-core** (`crates/draw-core`), drawdoos as data for any app to read and write (versioned on its own, tags `draw-core-v<version>`; see its README). `STATUS.md`: the prototype's status. |
+| `crates/` | The Rust workspace of the core prototype (`umodo-layout`, `umodo-shell`, `umodo-sdk`, `umodo-daemon`, `umodo-mock-app`) and the core services: **umodo-formats** (`crates/umodo-formats`), every file format of Umodo and the text of its searches: reading, checking, writing, histories; **seekore** (`crates/seekore`), an index of all files that finds them by name while one types, on Windows, Linux, Android, macOS and iOS; **umodex** (`crates/umodex`), items, what is said about them, links, and searches over all of it; **draw-core** (`crates/draw-core`), drawdoos as data for any app to read and write (versioned on its own, tags `draw-core-v<version>`). `STATUS.md`: the prototype's status. |
+| `formats/` | The file formats: a page, a JSON Schema and examples for each. Start with its [README](formats/README.md). |
 | `config/`, `doos/` | The prototype's settings (apps, keys, menu style, theme) and sample doos. |
 | `tools/` | Explorations, benchmarks and research tests. |
 

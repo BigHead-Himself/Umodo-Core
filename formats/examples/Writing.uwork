@@ -34,6 +34,6 @@
         }
       ]
     },
-    {"monitor": "2", "at": [0, 0], "size": [0.5, 1], "program": "zotero.exe"}
+    {"monitor": "2", "at": [0, 0], "size": [0.5, 1], "app": "zotero.exe"}
   ]
 }

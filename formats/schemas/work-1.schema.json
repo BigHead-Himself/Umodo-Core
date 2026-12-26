@@ -104,9 +104,9 @@
         },
         "tab": {"type": "integer", "description": "Which tab is open, from 0.", "minimum": 0},
         "tiles": {"description": "What it shows, if it has no tabs.", "$ref": "#/$defs/TilesOfArea"},
-        "program": {
+        "app": {
           "type": "string",
-          "description": "For the window of another program: which one, and what is open in it."
+          "description": "For the window of another program: which one (\"zotero.exe\"), and what is open in it."
         },
         "opens": {"$ref": "#/$defs/Link"}
       },

@@ -23,7 +23,6 @@ umodo-sdk = { path = "crates/umodo-sdk" }
 umodo-mock-app = { path = "crates/umodo-mock-app" }
 umodo-formats = { path = "crates/umodo-formats" }
 seekore = { path = "crates/seekore" }
-umodex = { path = "crates/umodex" }
 
 # Debug builds: light optimisation for our code, full for dependencies,
 # so the interface stays smooth while compile times stay short.

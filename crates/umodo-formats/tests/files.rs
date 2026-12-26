@@ -8,8 +8,9 @@ use umodo_formats::types::common::{Head, Thing};
 use umodo_formats::types::{doo::Keys, menu::Menu, text::Stak};
 use umodo_formats::{docs, json as j, schema};
 
+/// The folder `formats` of the repository. On another device, `UMODO_FORMATS` says where a copy of it lies.
 fn formats() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formats")
+    std::env::var_os("UMODO_FORMATS").map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formats"), PathBuf::from)
 }
 
 fn examples() -> Vec<(String, String)> {
@@ -40,6 +41,14 @@ fn the_pages_say_what_the_code_does() {
         let there = std::fs::read_to_string(formats().join(&name)).unwrap_or_default();
         assert_eq!(there, text, "formats/{name} is out of date: cargo run -p umodo-formats --example formats -- docs");
     }
+}
+
+#[test]
+fn the_readme_names_every_key() {
+    let page = std::fs::read_to_string(formats().join("README.md")).unwrap();
+    let named = |n: &str| page.contains(&format!("`{n}`"));
+    let missing: Vec<&str> = umodo_formats::keys::NAMES.iter().map(|n| n.0).filter(|n| !named(n) && !(n[1..].parse::<u32>().is_ok() && n.starts_with('F')) && !n.strip_prefix("Num").is_some_and(|d| d.parse::<u32>().is_ok())).collect();
+    assert!(missing.is_empty(), "formats/README.md doesn't name {missing:?}");
 }
 
 /// Whatever this version doesn't know is still there after a file was read, changed and written.

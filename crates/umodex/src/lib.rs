@@ -555,3 +555,7 @@ pub fn id(text: &str) -> Option<Id> {
     read_id(text)
 }
 
+/// The examples in the README are compiled with the tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
