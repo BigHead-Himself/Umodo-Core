@@ -10,6 +10,23 @@ fn chance() -> u64 {
 /// An id for a thing in a file, like "k3f9x": small letters and digits, so many that two devices that add things to the same
 /// file don't come up with the same one. `count`: how many things it has already.
 pub fn short(count: usize, taken: impl Fn(&str) -> bool) -> String {
+    spell(count, taken, chance)
+}
+
+/// The same, but always the same one for the same text. For things that were written by hand without an id: whoever reads
+/// them calls them the same.
+pub fn of(text: &str, count: usize, taken: impl Fn(&str) -> bool) -> String {
+    let mut n = text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |n, b| (n ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    spell(count, taken, move || {
+        // (splitmix64)
+        n = n.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let x = (n ^ (n >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^ (x >> 31)
+    })
+}
+
+fn spell(count: usize, taken: impl Fn(&str) -> bool, mut chance: impl FnMut() -> u64) -> String {
     const ALL: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
     // If both add as many again as there are, that goes wrong once in ten thousand times.
     let need = 1e4 * (count as f64 + 50.0).powi(2);

@@ -549,7 +549,9 @@ fn together(seed: u64) {
             }
             1 => {
                 let (_, doc, all) = &mut programs[who];
+                let n = all.len();
                 again(doc, all, rng.bool(), now());
+                all[n..].iter_mut().for_each(|o| o.by = [None, Some("agent:x"), Some("app:y")][who].map(Into::into));
             }
             2..=5 => drop(save(&mut programs[who])),
             _ => {
@@ -569,7 +571,7 @@ fn together(seed: u64) {
     let (first, others) = programs.split_first().unwrap();
     for (i, p) in others.iter().enumerate() {
         assert_same(&called(&p.1.objects, &p.0), &called(&first.1.objects, &first.0), format_args!("seed {seed}, program {}", i + 2));
-        assert_eq!(told(&p.2), told(&first.2), "seed {seed}");
+        assert_same(&told(&p.2), &told(&first.2), format_args!("seed {seed}, program {}", i + 2));
     }
     let unknown = first.2.iter().filter(|o| o.by.as_deref() == Some("unknown")).count();
     assert!(unknown <= by_hand, "seed {seed}: {unknown} steps for {by_hand} changes by hand: {:#?}", told(&first.2));
@@ -577,7 +579,7 @@ fn together(seed: u64) {
     written(&umodo_formats::history::History::beside(&path), 60);
     let (mut open, mut doc) = Open::load(&path).unwrap();
     let ops = open.ops(&mut doc);
-    assert_eq!(told(&ops), told(&first.2), "seed {seed}");
+    assert_same(&told(&ops), &told(&first.2), format_args!("seed {seed}, opened again"));
     fs::remove_dir_all(&d).unwrap();
 }
 

@@ -146,11 +146,13 @@ struct Tree {
     v: Value,
     /// None: it has to be looked through again.
     at: Option<HashMap<String, Home>>,
+    /// Changes are made also if the same was changed since.
+    force: bool,
 }
 
 impl Tree {
     fn new(v: Value) -> Tree {
-        Tree { v, at: None }
+        Tree { v, at: None, force: false }
     }
 
     fn enter(v: &Value, owner: Option<&str>, out: &mut HashMap<String, Home>) {
@@ -272,7 +274,7 @@ impl Tree {
         }
         if let (Some(from), Some(to), Some(id)) = (&c.from, &c.place, c.id.as_deref()) {
             match self.spot(id) {
-                Some((s, _)) if (&s.r#in, &s.list) == (&from.r#in, &from.list) => {
+                Some((s, _)) if self.force || (&s.r#in, &s.list) == (&from.r#in, &from.list) => {
                     let v = self.take(id).unwrap().0;
                     // It never ends up inside of itself: then what it should go into isn't found.
                     if !self.insert(v.clone(), to) {
@@ -283,6 +285,7 @@ impl Tree {
                 _ => left(format!("{id} was moved somewhere else since")),
             }
         }
+        let force = self.force;
         let Some(thing) = self.thing(c.id.as_deref()) else { return };
         let mut moved = false;
         // What isn't there any more goes first. What a thing is stands in its first key; so what comes in the place of that
@@ -295,7 +298,7 @@ impl Tree {
                 if is.as_ref().is_some_and(|is| same(is, now)) || is.is_none() && gone {
                     continue;
                 }
-                if !is.as_ref().is_some_and(|is| same(is, c.was.get(path).unwrap_or(&Value::Null))) {
+                if !is.as_ref().is_some_and(|is| force || same(is, c.was.get(path).unwrap_or(&Value::Null))) {
                     left(format!("{path} of {name} was changed since"));
                     continue;
                 }
@@ -587,6 +590,48 @@ pub fn page_lines(tree: &Value) -> Vec<Value> {
     out
 }
 
+/// Puts the keys in the order that they have in the other one, so that two programs that have the same also write the same.
+pub fn order_like(v: &mut Value, other: &Value) {
+    match (v, other) {
+        (Value::Object(m), Value::Object(o)) => {
+            if !m.keys().eq(o.keys()) {
+                let mut was = std::mem::take(m);
+                for k in o.keys() {
+                    if let Some(x) = was.shift_remove(k) {
+                        m.insert(k.clone(), x);
+                    }
+                }
+                m.extend(was);
+            }
+            m.iter_mut().for_each(|(k, x)| o.get(k).into_iter().for_each(|y| order_like(x, y)));
+        }
+        (Value::Array(l), Value::Array(o)) => {
+            let at: HashMap<&str, &Value> = o.iter().filter_map(|x| Some((id_of(x)?, x))).collect();
+            for (i, x) in l.iter_mut().enumerate() {
+                if let Some(y) = if at.is_empty() { o.get(i) } else { id_of(x).and_then(|id| at.get(id)).copied() } {
+                    order_like(x, y);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What makes two steps the same one, and which one of several comes first.
+fn key(r: &Record) -> (i64, &str, &str, &str) {
+    let [by, did, note] = [&r.by, &r.did, &r.note].map(|s| s.as_deref().unwrap_or(""));
+    (r.t.micros().unwrap_or(0), by, did, note)
+}
+
+/// The numbers of steps that aren't in this history yet begin here.
+const STRANGE: u64 = 1 << 40;
+
+/// What was changed by somebody who left no step, such as an AI that changed the file by hand. `t`: when.
+pub fn by_hand(changes: Vec<Change>, t: i64) -> Record {
+    let text = |s: &str| Some(s.to_string());
+    Record { t: Moment::Micros(t.min(crate::time::now())), by: text("unknown"), did: text("changed"), note: text("changed by another program"), changes, seq: Some(STRANGE), ..Default::default() }
+}
+
 /// What came of taking a step back or doing it again.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Done {
@@ -667,20 +712,35 @@ impl History {
         Ok(Lines::<TrackHead>::read(text)?.rows.into_iter().filter_map(|r| r.data).filter(|r| r.seq.is_some()).collect())
     }
 
-    /// Takes in the steps that somebody else has saved since, and returns them, with the numbers that they have in the file.
-    /// In `steps`, those that came after them have other numbers now.
-    pub fn look(&mut self, file: &Path) -> Result<Vec<Record>, String> {
+    /// All steps in the file, if somebody else has written there since.
+    pub fn reread(&mut self, file: &Path) -> Result<Option<Vec<Record>>, String> {
         let at = Self::beside(file);
-        let Some(now) = size(&at).filter(|n| *n != self.size) else { return Ok(vec![]) };
-        let theirs = Self::read(&crate::disk::read(&at)?).map_err(|e| e.to_string())?;
-        let new = self.join(&theirs);
+        let Some(now) = size(&at).filter(|n| *n != self.size) else { return Ok(None) };
+        let all = Self::read(&crate::disk::read(&at)?).map_err(|e| e.to_string())?;
         self.size = now;
+        // If they were written anew with other numbers, or there are others between them, all of it has to be written again.
+        let same = self.steps.len() >= all.len() && self.steps.iter().zip(&all).all(|(a, b)| key(a) == key(b) && a.seq == b.seq);
+        self.saved = same.then_some(all.len());
+        Ok(Some(all))
+    }
+
+    /// Writes the new steps down. Returns those that somebody else had saved meanwhile. They are among the others now, and
+    /// the numbers of those that came after them have changed.
+    pub fn save(&mut self, file: &Path) -> Result<Vec<Record>, String> {
+        let new = self.reread(file)?.map(|all| self.join(&all)).unwrap_or_default();
+        self.write(file)?;
         Ok(new)
     }
 
-    /// Writes the new steps down. Returns those that somebody else had saved meanwhile, as `look` does.
-    pub fn save(&mut self, file: &Path) -> Result<Vec<Record>, String> {
-        let joined = self.look(file)?;
+    /// Writes the new steps down, but not if somebody else has written there since. Then it returns false.
+    pub fn save_alone(&mut self, file: &Path) -> Result<bool, String> {
+        if size(&Self::beside(file)).is_some_and(|n| n != self.size) {
+            return Ok(false);
+        }
+        self.write(file).map(|()| true)
+    }
+
+    fn write(&mut self, file: &Path) -> Result<(), String> {
         let at = Self::beside(file);
         let now = size(&at);
         let have = self.saved.filter(|_| now.is_some());
@@ -691,14 +751,21 @@ impl History {
         for s in &self.steps[have.unwrap_or(0)..] {
             text += &(crate::json::line(&serde_json::to_value(s).map_err(|e| e.to_string())?) + "\n");
         }
-        match have {
-            Some(n) if n == self.steps.len() => {}
-            Some(_) => crate::disk::append(&at, &text)?,
-            None if self.steps.is_empty() && now.is_none() => {}
-            None => crate::disk::write(&at, &text)?,
-        }
-        (self.saved, self.size) = (Some(self.steps.len()), size(&at).unwrap_or(0));
-        Ok(joined)
+        // (Not how long it is now: somebody may have added something at the same moment.)
+        self.size = match have {
+            Some(n) if n == self.steps.len() => self.size,
+            Some(_) => {
+                crate::disk::append(&at, &text)?;
+                now.unwrap_or(0) + text.len() as u64
+            }
+            None if self.steps.is_empty() && now.is_none() => 0,
+            None => {
+                crate::disk::write(&at, &text)?;
+                text.len() as u64
+            }
+        };
+        self.saved = Some(self.steps.len());
+        Ok(())
     }
 
     fn head(&self) -> Value {
@@ -720,33 +787,67 @@ impl History {
     /// Takes in the steps of another history: that of the same file on another device, or of a drawing that was put into
     /// this one. What both have stays once, and all get new numbers in the order of their times. Returns what is new.
     pub fn join(&mut self, other: &[Record]) -> Vec<Record> {
-        let when = |r: &Record| (r.t.micros().unwrap_or(0), r.by.clone());
-        let mine: HashSet<_> = self.steps.iter().map(when).collect();
-        let first = self.steps.first().or(other.first()).and_then(|s| s.seq).unwrap_or(1);
-        let mut all: Vec<(bool, Record)> = std::mem::take(&mut self.steps).into_iter().map(|r| (true, r)).collect();
-        // The numbers of the steps that both have are those of this history.
-        let mut same: HashMap<u64, u64> = HashMap::new();
-        let mut new = vec![];
-        for r in other {
-            match all.iter().find(|x| x.0 && mine.contains(&when(r)) && when(&x.1) == when(r)) {
-                Some((_, m)) => drop(same.insert(r.seq.unwrap_or(0), m.seq.unwrap_or(0))),
-                None => {
-                    all.push((false, r.clone()));
-                    new.push(r.clone());
-                }
-            }
-        }
-        all.sort_by(|a, b| when(&a.1).cmp(&when(&b.1)));
-        let numbers: HashMap<(bool, u64), u64> = all.iter().zip(first..).map(|((m, r), n)| ((*m, r.seq.unwrap_or(0)), n)).collect();
-        self.steps = all
-            .into_iter()
-            .map(|(m, r)| {
-                let to = |n: Option<u64>| n.and_then(|n| numbers.get(&(m, n)).or_else(|| numbers.get(&(true, *same.get(&n)?))).copied());
-                Record { seq: to(r.seq), undoes: to(r.undoes), redoes: to(r.redoes), k: self.kind.clone().or(r.k), ..r }
-            })
-            .collect();
-        self.saved = None;
+        let new = self.new_in(other);
+        self.take_in(None, new.clone());
         new
+    }
+
+    /// Those of these steps that aren't in this history yet. Their numbers are none that it has.
+    pub fn new_in(&self, all: &[Record]) -> Vec<Record> {
+        let mine: HashMap<_, u64> = self.steps.iter().map(|s| (key(s), s.seq.unwrap_or(0))).collect();
+        let numbers: HashMap<u64, u64> = all.iter().filter_map(|r| Some((r.seq?, *mine.get(&key(r)).unwrap_or(&(STRANGE + r.seq?))))).collect();
+        let to = |n: Option<u64>| n.and_then(|n| numbers.get(&n)).copied();
+        all.iter().filter(|r| !mine.contains_key(&key(r))).map(|r| Record { seq: to(r.seq), undoes: to(r.undoes), redoes: to(r.redoes), ..r.clone() }).collect()
+    }
+
+    /// Takes in steps from `new_in` and `by_hand`. `file` becomes what it is if all was done one after the other, in the order
+    /// of the times; so everybody who has the same steps has the same file. `file` is as it was after all steps so far.
+    pub fn take_in(&mut self, file: Option<&mut Value>, new: Vec<Record>) {
+        let Some(first) = new.iter().map(key).min() else { return };
+        let from = self.steps.partition_point(|s| key(s) < first);
+        let before = self.steps.first().and_then(|s| s.seq).unwrap_or(1) + from as u64;
+        let mut all = self.steps.split_off(from);
+        let mut now = file.as_ref().map(|f| {
+            let mut t = Tree::new((**f).clone());
+            all.iter().rev().flat_map(|s| back(&s.changes)).for_each(|c| t.change(&c, &mut vec![]));
+            t.v
+        });
+        all.extend(new);
+        all.sort_by(|a, b| key(a).cmp(&key(b)));
+        let numbers: HashMap<u64, u64> = all.iter().zip(before..).filter_map(|(r, n)| Some((r.seq?, n))).collect();
+        let to = |n: Option<u64>| n.map(|n| numbers.get(&n).copied().unwrap_or(n)).filter(|n| *n < STRANGE);
+        for mut r in all {
+            (r.seq, r.undoes, r.redoes, r.k) = (to(r.seq), to(r.undoes), to(r.redoes), self.kind.clone().or(r.k));
+            if let Some(v) = &mut now {
+                let was = v.clone();
+                let meant = std::mem::take(if r.meant.is_empty() { &mut r.changes } else { &mut r.meant });
+                if !apply(v, &meant).is_empty() {
+                    // Of two who have changed the same, the later one counts.
+                    let mut t = Tree { force: true, ..Tree::new(was.clone()) };
+                    meant.iter().for_each(|c| t.change(c, &mut vec![]));
+                    *v = t.v;
+                }
+                // What is noted is what really came of it; and what was meant, for the case that a step that was done before
+                // it arrives even later.
+                r.changes = diff(&was, v);
+                let json = |c: &Vec<Change>| serde_json::to_value(c).unwrap_or_default();
+                r.meant = if same(&json(&r.changes), &json(&meant)) { vec![] } else { meant };
+            }
+            self.steps.push(r);
+        }
+        if let (Some(f), Some(v)) = (file, now) {
+            *f = v;
+        }
+        self.saved = None;
+    }
+
+    /// Without the last ones.
+    pub fn first(&self, n: usize) -> History {
+        History { steps: self.steps[..n].to_vec(), ..self.clone_empty() }
+    }
+
+    fn clone_empty(&self) -> History {
+        History { steps: vec![], saved: None, size: 0, item: self.item.clone(), kind: self.kind.clone() }
     }
 
     /// Adds a step. Its number and its kind are filled in, and if it has no time yet, now.
@@ -767,19 +868,6 @@ impl History {
             return None;
         }
         Some(self.add(Record { by: Some(by.into()), did: Some(did.into()), note: Some(note.into()).filter(|n: &String| !n.is_empty()), changes, ..Default::default() }))
-    }
-
-    /// Notes what somebody did who left no step, such as an AI that changed the file by hand: at this time, but after `since`.
-    /// False: nothing is different.
-    pub fn missed(&mut self, before: &Value, after: &Value, t: i64, since: i64) -> bool {
-        let changes = diff(before, after);
-        if changes.is_empty() {
-            return false;
-        }
-        let t = Moment::Micros(t.min(crate::time::now()).max(since + 1));
-        let text = |s: &str| Some(s.to_string());
-        self.join(&[Record { t, by: text("unknown"), did: text("changed"), note: text("changed by another program"), changes, seq: Some(0), ..Default::default() }]);
-        true
     }
 
     /// Looks whether somebody changed the file without a step while nobody had it open, and notes that. `now`: the file as it
@@ -808,7 +896,12 @@ impl History {
         let mut told = self.at(&now, 0).0;
         empty(&mut told);
         apply_all(&mut told, self.steps.iter().map(|s| Cow::Borrowed(&s.changes[..])));
-        self.missed(&told, &now, t, self.last_time())
+        let changes = diff(&told, &now);
+        if changes.is_empty() {
+            return false;
+        }
+        self.add(by_hand(changes, t));
+        true
     }
 
     /// When the last step was done.

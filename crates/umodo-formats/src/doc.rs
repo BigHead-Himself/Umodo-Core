@@ -250,44 +250,62 @@ impl<T: Format> File<T> {
         Self::read(&crate::disk::read(path).map_err(NotRead::Disk)?)
     }
 
-    /// Takes in what somebody else has saved since, beside what was changed here. Nothing is written.
-    pub fn look(&mut self, path: &Path) -> Result<Saved, String> {
-        let mut done = Saved::default();
-        self.join(path, &mut done)?;
-        Ok(done)
-    }
-
-    /// Returns what the disk says.
-    fn join(&mut self, path: &Path, done: &mut Saved) -> Result<Option<String>, String> {
-        let disk = path.exists().then(|| crate::disk::read(path)).transpose()?;
-        let Some(theirs) = disk.as_deref().filter(|d| *d != self.seen && !self.seen.is_empty()) else { return Ok(disk) };
-        // A file that was broken meanwhile is replaced by a good one; one of another type isn't.
-        let Ok((mut t, _)) = json::read(theirs) else { return Ok(disk) };
-        let o = open::<T>(&t).map_err(|e| e.to_string())?;
+    /// Reads what somebody else has saved since. None: nobody has, or it can't be read. Then the good one replaces it.
+    fn theirs(&self, disk: Option<&str>) -> Result<Option<(Value, Option<u32>)>, String> {
+        let Some(text) = disk.filter(|d| *d != self.seen && !self.seen.is_empty()) else { return Ok(None) };
+        let Ok((mut v, _)) = json::read(text) else { return Ok(None) };
+        // One of another type isn't replaced.
+        let o = open::<T>(&v).map_err(|e| e.to_string())?;
         if let Access::Look(why) = o.access {
             return Err(why);
         }
         for n in o.old.unwrap_or(T::VERSION)..T::VERSION {
-            T::migrate(n, &mut t);
+            T::migrate(n, &mut v);
         }
-        let (v, conflicts) = merge::merge(&self.raw, &self.json(), &t, Prefer::Ours);
-        let cant = || format!("{}: somebody else has changed it, and both can't be put together", path.display());
-        // From now on, theirs is what the file was before the changes made here.
-        let before = value(&salvage_file::<T>(&t, &mut vec![]).ok_or_else(cant)?);
-        if !self.put(v) {
-            return Err(cant());
-        }
-        (self.raw, self.before, self.seen, self.old) = (t, before, theirs.into(), o.old);
-        (done.conflicts, done.joined) = (conflicts, true);
-        Ok(disk)
+        Ok(Some((v, o.old)))
     }
 
+    /// For programs that know better than `save` how to bring both together: if somebody else has saved the file since, it is
+    /// `on_disk` now, and what that was before is returned. What is to be saved then comes with `put`.
+    pub fn reread(&mut self, path: &Path) -> Result<Option<Value>, String> {
+        let disk = path.exists().then(|| crate::disk::read(path)).transpose()?;
+        let theirs = self.theirs(disk.as_deref())?;
+        if let Some(disk) = disk.filter(|_| !self.seen.is_empty()) {
+            self.seen = disk;
+        }
+        Ok(theirs.map(|(v, old)| {
+            self.old = old;
+            std::mem::replace(&mut self.raw, v)
+        }))
+    }
+
+    /// Saves it, but not if somebody else has done so since. Then it returns None.
+    pub fn save_alone(&mut self, path: &Path) -> Result<Option<Saved>, String> {
+        let disk = path.exists().then(|| crate::disk::read(path)).transpose()?;
+        if !self.seen.is_empty() && disk.as_ref().is_some_and(|d| *d != self.seen) {
+            return Ok(None);
+        }
+        self.write(path, disk, Saved::default()).map(Some)
+    }
+
+    /// Saves it. If somebody else has done so since, both changes are in it then.
     pub fn save(&mut self, path: &Path) -> Result<Saved, String> {
+        let mut done = Saved::default();
+        let disk = path.exists().then(|| crate::disk::read(path)).transpose()?;
+        if let Some((theirs, _)) = self.theirs(disk.as_deref())? {
+            let (v, conflicts) = merge::merge(&self.raw, &self.json(), &theirs, Prefer::Ours);
+            if !self.put(v) {
+                return Err(format!("{}: somebody else has changed it, and both can't be put together", path.display()));
+            }
+            (done.conflicts, done.joined) = (conflicts, true);
+        }
+        self.write(path, disk, done)
+    }
+
+    fn write(&mut self, path: &Path, disk: Option<String>, mut done: Saved) -> Result<Saved, String> {
         if let Access::Look(why) = &self.access {
             return Err(why.clone());
         }
-        let mut done = Saved::default();
-        let disk = self.join(path, &mut done)?;
         let v = self.json();
         let text = json::print(&v);
         if disk.as_deref() == Some(text.as_str()) || (!self.changed() && self.old.is_none() && disk.is_some()) {

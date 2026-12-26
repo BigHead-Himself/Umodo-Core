@@ -189,7 +189,7 @@ impl Names {
 
 // ------------------------------------------------------------------------------------------------- from the file
 
-fn kind(k: f::Kind) -> Kind {
+pub fn kind(k: f::Kind) -> Kind {
     match k {
         f::Kind::Free => Kind::Free,
         f::Kind::Point => Kind::Point,

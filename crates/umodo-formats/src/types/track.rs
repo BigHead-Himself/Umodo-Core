@@ -85,6 +85,8 @@ form! {
         note: Option<String>,
         /// Histories: what changed in the file.
         changes: Vec<Change>,
+        /// Histories: the changes as they were meant, if they came out otherwise, because somebody else had changed the same.
+        meant: Vec<Change>,
         /// Histories: the path of the pointer that led to it: x, y, and how many milliseconds before `t` that was, as a
         /// number below 0. `t` is when it was done.
         path: Vec<[f64; 3]>,
