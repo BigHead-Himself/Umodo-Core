@@ -2,7 +2,7 @@
 //! number of folders that the system sets. Whoever is root can ask for a whole disk at once (fanotify), which costs
 //! nothing per folder.
 
-use super::{How, Kept, Round, State};
+use super::{How, Kept, Round, State, poll};
 use crate::disk::NONE;
 use crate::sys::{Dir, Look, look};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -73,6 +73,9 @@ struct Ear {
 
 /// Reads the disk and keeps up with it, until it is told to stop or has to start again.
 pub(super) fn keep(k: &Kept) -> Result<(), String> {
+    if k.options.poll.is_some() {
+        return poll(k);
+    }
     match Whole::new(&k.root) {
         Some(w) => with(k, w.fd.as_raw_fd(), &w, parse_whole),
         None => {

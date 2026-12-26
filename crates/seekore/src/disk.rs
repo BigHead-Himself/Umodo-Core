@@ -442,7 +442,6 @@ impl Disk {
 
     /// Follows a path letter by letter as far as it is known. Returns the entry where that ends, and up to which byte of
     /// the path it goes. None: the path doesn't even begin like the root.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn find_exact(&self, path: &[u8]) -> Option<(u32, usize)> {
         let root = self.about.root.trim_end_matches(['/', '\\']).as_bytes();
         let mut at = root.len();

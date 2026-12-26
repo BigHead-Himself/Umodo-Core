@@ -92,6 +92,17 @@ fn main() {
             let l: Vec<&Disk> = l.iter().collect();
             texts.iter().for_each(|t| drop(find(&l, t, if texts.len() == 1 { 20 } else { 100 })));
         }
+        // Everything in an index, as `find <root> -printf '%p\t%s\t%T@\n'` would say it, but folders without a size.
+        ["list", file] => {
+            use std::io::Write;
+            let d = Disk::load(file.as_ref()).unwrap();
+            let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+            for e in (0..d.len() as u32).filter(|e| d.is_there(*e) && *e != d.root()) {
+                let m = d.meta(e);
+                let _ = out.write_all(&d.path_bytes(e));
+                let _ = writeln!(out, "\t{}\t{}", if d.is_folder(e) { 0 } else { m.size }, m.time);
+            }
+        }
         // Says what changes, for so many seconds.
         ["watch", root, secs] => {
             let start = Instant::now();
@@ -114,7 +125,7 @@ fn main() {
             let (a, b) = (read(root, &o), read(root, &Options { by_folders: true, ..o.clone() }));
             compare(&a, &b);
         }
-        _ => println!("seek disks | scan <root> [<index file>] | find <index files> <searches…> | same <root> | watch <root> <seconds>\n  --folders --threads=<n> --skip=<folder>"),
+        _ => println!("seek disks | scan <root> [<index file>] | find <index files> <searches…> | list <index file> | same <root> | watch <root> <seconds>\n  --folders --threads=<n> --skip=<folder>"),
     }
 }
 

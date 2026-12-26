@@ -242,6 +242,9 @@ fn agree(k: &Keeper, p: &Place, what: &[String]) -> Duration {
         let d: Said = d.into_iter().map(|(x, y)| (format!("{}{}", k.kept.root, &x[p.root.to_string_lossy().len()..]), y)).collect();
         if i == d && numbers(&k.kept.disk()) {
             let t = start.elapsed();
+            if t > Duration::from_secs(1) {
+                println!("{}: {} files took {} ms", k.kept.root, i.len(), t.as_millis());
+            }
             check(&k.kept.disk());
             return t;
         }
@@ -286,7 +289,17 @@ fn more() -> usize {
 
 #[test]
 fn files_come_and_go() {
-    let work: Vec<_> = (0..4u64)
+    come_and_go(0..4, None);
+}
+
+/// Disks on other computers, and systems that say nothing: everything is compared again and again.
+#[test]
+fn nobody_tells() {
+    come_and_go(4..6, Some(Duration::from_millis(100)));
+}
+
+fn come_and_go(which: std::ops::Range<u64>, poll: Option<Duration>) {
+    let work: Vec<_> = which
         .map(|n| {
             std::thread::spawn(move || {
                 let p = Place::new(&format!("go{n}"));
@@ -294,7 +307,7 @@ fn files_come_and_go() {
                 (0..20).for_each(|_| drop(step(&p, &mut rng)));
                 let told = Arc::new(AtomicUsize::new(0));
                 let t = told.clone();
-                let k = Keeper::start(&p.root(), Options::default(), None, move |_, n| {
+                let k = Keeper::start(&p.root(), Options { poll, ..Default::default() }, None, move |_, n| {
                     if matches!(n, News::Changed(_)) {
                         t.fetch_add(1, Relaxed);
                     }

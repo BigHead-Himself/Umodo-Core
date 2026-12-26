@@ -1,5 +1,8 @@
 //! Finds files by their names while one types, on every system that Umodo runs on.
 
+// Each system needs only some of the ways to find out what has changed.
+#![cfg_attr(not(any(windows, target_os = "linux", target_os = "android")), allow(dead_code))]
+
 pub mod bits;
 pub mod build;
 pub mod disk;

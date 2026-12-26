@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 #[cfg_attr(any(target_os = "macos", target_os = "ios"), path = "apple.rs")]
 #[cfg_attr(not(any(windows, target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios")), path = "other.rs")]
 mod here;
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+mod stop;
 
 /// What has happened to an index.
 #[derive(Clone, Debug)]
@@ -611,6 +613,65 @@ impl<'a> Round<'a> {
         }
     }
 
+    /// Compares one folder with the index, without going into those below.
+    #[allow(dead_code)]
+    fn list(&mut self, who: u32) {
+        let places = {
+            let d = self.kept.disk();
+            self.places(&d, who)
+        };
+        let Some((n, dir)) = places.into_iter().find_map(|(n, path)| Some((n, self.opener.open(&path, self.id(who)).ok()?))) else { return };
+        let (l, ok) = crate::scan::listing(&dir);
+        let mut d = self.kept.change();
+        let e = d.dirs[n as usize];
+        let mut old: FxHashSet<u32> = d.kids(e).into_iter().collect();
+        let mut fresh = vec![];
+        for (name, m, enter) in l {
+            let known = d.kid(n, &name).is_some();
+            if m.attr & attr::FOLDER != 0 && self.kept.options.skips(&crate::join(&dir.path, &name)) {
+                continue;
+            }
+            if let Some(x) = d.put(e, &name, m, &mut self.out) {
+                old.remove(&x);
+                if enter && !known {
+                    fresh.push(self.who(&d, x));
+                }
+            }
+        }
+        if ok.is_ok() {
+            old.into_iter().for_each(|x| d.remove(x, &mut self.out));
+        }
+        drop(d);
+        fresh.into_iter().for_each(|who| self.read(who));
+    }
+
+    /// The folder, and the name in it, of a path below the root.
+    #[allow(dead_code)]
+    fn place(&mut self, path: &[u8]) -> Option<(u32, Vec<u8>)> {
+        let (up, name) = match path.iter().rposition(|c| *c == b'/') {
+            Some(i) => (&path[..i], &path[i + 1..]),
+            None => (&b""[..], path),
+        };
+        for again in [false, true] {
+            if again {
+                // The folder may be new itself, and only be reported so far.
+                self.flush();
+            }
+            let d = self.kept.disk();
+            let root = d.path_bytes(d.root());
+            let e = if up.is_empty() {
+                Some(d.root())
+            } else {
+                let whole = crate::join(&root, up);
+                d.find_exact(&whole).filter(|x| x.1 == whole.len()).map(|x| x.0).or_else(|| d.find_path(&String::from_utf8_lossy(&whole)))
+            };
+            if let Some(e) = e.filter(|e| d.is_folder(*e)) {
+                return Some((self.who(&d, e), name.to_vec()));
+            }
+        }
+        None
+    }
+
     /// Folders that weren't where they should be when their turn came: they are gone, or something above them was
     /// moved. `at` says which number in the index one has by the number that it had in the walk.
     fn miss(&mut self, missed: &[Missed], at: impl Fn(u32) -> Option<u32>) {
@@ -632,6 +693,35 @@ impl<'a> Round<'a> {
             self.later.iter_mut().for_each(|l| l.0 = to.get(l.0 as usize).copied().unwrap_or(NONE));
             self.later.retain(|l| l.0 != NONE);
         }
+    }
+}
+
+/// For disks that nobody tells of changes on: compares everything again and again, the less often the longer it takes.
+#[allow(dead_code)]
+fn poll(k: &Kept) -> Result<(), String> {
+    let start = Instant::now();
+    let w = k.read_all(&|_| {})?;
+    k.put(w.disk);
+    let mut r = Round::new(k, How { numbers: cfg!(unix), ..Default::default() })?;
+    k.set_state(State::Ready);
+    let mut took = start.elapsed();
+    loop {
+        k.stop.wait(k.options.poll.unwrap_or((took * 30).clamp(Duration::from_secs(2), Duration::from_secs(600))));
+        if k.stopping() || k.again.load(Relaxed) {
+            return Ok(());
+        }
+        let start = Instant::now();
+        if Dir::open(k.root.as_bytes()).is_err() {
+            return Err(format!("{} isn't there any more", k.root));
+        }
+        let root = {
+            let d = k.disk();
+            r.who(&d, d.root())
+        };
+        r.read(root);
+        r.finish();
+        k.tidy(true, |to| r.renumber(to));
+        took = start.elapsed();
     }
 }
 

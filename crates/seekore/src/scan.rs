@@ -17,6 +17,9 @@ pub struct Options {
     pub by_folders: bool,
     /// How many folders are read at the same time; 0: as many as is good.
     pub threads: usize,
+    /// Don't rely on being told of changes, but compare everything again after so long. For disks on other computers that
+    /// don't tell.
+    pub poll: Option<std::time::Duration>,
 }
 
 impl Options {

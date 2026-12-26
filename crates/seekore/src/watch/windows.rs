@@ -1,10 +1,10 @@
 //! Windows: on NTFS the disk's own journal says which files have changed, also while nobody was watching. On other
 //! disks Windows tells it, as long as somebody listens.
 
-use super::{Changed, How, Kept, Round, State};
+use super::{Changed, How, Kept, Round, State, poll};
 use crate::disk::{Disk, Ids, Journal, Meta, NONE, attr};
 use crate::ntfs::{self, Now, READ_JOURNAL, READ_JOURNAL_WITHOUT_NAMES, ROOT, Table};
-use crate::sys::{Dir, Handle, Look, NtfsFile, by_number, last_error, look, open, u32_at};
+use crate::sys::{Handle, Look, NtfsFile, by_number, last_error, look, open, u32_at};
 use rustc_hash::FxHashMap;
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -91,6 +91,9 @@ fn wide(s: &str) -> Vec<u16> {
 
 /// Reads the disk and keeps up with it, until it is told to stop or has to start again.
 pub(super) fn keep(k: &Kept) -> Result<(), String> {
+    if k.options.poll.is_some() {
+        return poll(k);
+    }
     let letter = k.root.get(..2).filter(|l| l.ends_with(':')).unwrap_or("");
     let system = crate::sys::about(&k.root).system;
     if system.is_empty() {
@@ -303,7 +306,7 @@ impl Source {
             fresh.into_iter().for_each(|n| r.read(n));
             lists.sort_unstable();
             lists.dedup();
-            lists.into_iter().for_each(|n| list_again(r, n));
+            lists.into_iter().for_each(|n| r.list(n));
         }
         // Kept with the entries, so that both are saved together.
         k.change().about.journal = Some(at);
@@ -444,39 +447,6 @@ fn same_file(d: &mut Disk) {
     }
 }
 
-/// Compares one folder with the index, without going into those below.
-fn list_again(r: &mut Round, folder: u32) {
-    let (e, path) = {
-        let d = r.kept.disk();
-        match d.dirs.get(folder as usize) {
-            Some(e) if *e != NONE => (*e, d.path_bytes(*e)),
-            _ => return,
-        }
-    };
-    let Ok(dir) = Dir::open(&path) else { return };
-    let (l, ok) = crate::scan::listing(&dir);
-    let mut d = r.kept.change();
-    let mut old: rustc_hash::FxHashSet<u32> = d.kids(e).into_iter().collect();
-    let mut fresh = vec![];
-    for (name, m, enter) in l {
-        let known = d.kid(folder, &name).is_some();
-        if m.attr & attr::FOLDER != 0 && r.kept.options.skips(&crate::join(&path, &name)) {
-            continue;
-        }
-        if let Some(x) = d.put(e, &name, m, &mut r.out) {
-            old.remove(&x);
-            if enter && !known {
-                fresh.push(d.folder(x).unwrap_or(NONE));
-            }
-        }
-    }
-    if ok.is_ok() {
-        old.into_iter().for_each(|x| d.remove(x, &mut r.out));
-    }
-    drop(d);
-    fresh.into_iter().for_each(|n| r.read(n));
-}
-
 /// Disks without a journal: Windows says which paths have changed.
 fn listen(k: &Kept) -> Result<(), String> {
     let far = k.root.starts_with("//") || k.root.starts_with("\\\\") || unsafe { GetDriveTypeW(wide(&format!("{}\\", &k.root[..2.min(k.root.len())])).as_ptr()) } == 4;
@@ -565,7 +535,7 @@ fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some:
         let l = std::mem::take(&mut *heard.lock().unwrap_or_else(|e| e.into_inner()));
         let mut from: Option<(u32, Vec<u8>)> = None;
         for (what, path) in l {
-            let Some((folder, name)) = place(&mut r, &path) else { continue };
+            let Some((folder, name)) = r.place(&path) else { continue };
             match what {
                 4 => from = Some((folder, name)),
                 5 => match from.take() {
@@ -578,25 +548,4 @@ fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some:
         r.finish();
         k.tidy(false, |to| r.renumber(to));
     }
-}
-
-/// The number of the folder, and the name in it, of a path below the root.
-fn place(r: &mut Round, path: &[u8]) -> Option<(u32, Vec<u8>)> {
-    let (up, name) = match path.iter().rposition(|c| *c == b'/') {
-        Some(i) => (&path[..i], &path[i + 1..]),
-        None => (&b""[..], path),
-    };
-    for again in [false, true] {
-        if again {
-            // The folder may be new itself, and only be reported so far.
-            r.flush();
-        }
-        let d = r.kept.disk();
-        let whole = if up.is_empty() { d.path_bytes(d.root()) } else { crate::join(&d.path_bytes(d.root()), up) };
-        let e = if up.is_empty() { Some(d.root()) } else { d.find_exact(&whole).filter(|x| x.1 == whole.len()).map(|x| x.0).or_else(|| d.find_path(&String::from_utf8_lossy(&whole))) };
-        if let Some(n) = e.and_then(|e| d.folder(e)) {
-            return Some((n, name.to_vec()));
-        }
-    }
-    None
 }

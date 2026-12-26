@@ -10,7 +10,7 @@ use crate::find::Others;
 use crate::names::order;
 use crate::plan::{Key, Plan};
 use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::FxHashMap;
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -425,11 +425,37 @@ fn merged(disks: &[&Disk], rows: &[Row], r: Range<usize>, down: bool, out: &mut 
     }
 }
 
+/// Makes a number of what two entries have in common. It has 64 bits on every machine: with 32, some of a few hundred
+/// thousand different names would get the same one.
+struct Same(u64);
+
+impl Same {
+    fn add(&mut self, x: u64) {
+        let m = (x ^ 0x9E37_79B9_7F4A_7C15) as u128 * (self.0 ^ 0xE703_7ED1_A0B4_28DB) as u128;
+        self.0 = m as u64 ^ (m >> 64) as u64;
+    }
+}
+
+impl Hasher for Same {
+    fn write(&mut self, b: &[u8]) {
+        for c in b.chunks(8) {
+            let mut x = [0; 8];
+            x[..c.len()].copy_from_slice(c);
+            self.add(u64::from_le_bytes(x));
+        }
+        self.add(b.len() as u64);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
 /// Keeps only hits that share these things with another one, or only those that don't, or one of each.
 fn twins(disks: &[&Disk], on: &mut [Bits], t: Twins, keys: &[Key]) {
     let at = offsets(disks);
     let code = |d: &Disk, e: u32| {
-        let mut h = FxHasher::default();
+        let mut h = Same(0);
         for k in keys {
             match k {
                 Key::Size => d.size(e).hash(&mut h),
