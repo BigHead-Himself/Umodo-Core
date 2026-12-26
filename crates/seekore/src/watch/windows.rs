@@ -6,7 +6,7 @@ use crate::disk::{Disk, Ids, Journal, Meta, NONE, attr};
 use crate::ntfs::{self, Now, READ_JOURNAL, READ_JOURNAL_WITHOUT_NAMES, ROOT, Table};
 use crate::sys::{Handle, Look, NtfsFile, by_number, last_error, look, open, u32_at};
 use rustc_hash::FxHashMap;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
@@ -123,23 +123,30 @@ struct Source {
     journal: Handle,
     /// When a file was last found in no place that is known.
     lost: Cell<Option<Instant>>,
+    /// Files that weren't as reported: when each is asked for once more, and how many times it was so far.
+    doubt: RefCell<Vec<(ntfs::Entry, Instant, usize)>>,
 }
 
-/// Is this path of the disk in the indexed folder?
-fn below(root: &str, letter: &str, path: &[u8]) -> bool {
+/// A report can be there a moment before what it says is true: a deleted file may still be seen, or not say anything about
+/// itself. So long after, in milliseconds, it is asked again.
+const AGAIN: [u64; 4] = [60, 300, 1000, 3000];
+
+/// Is this folder of the disk the indexed one, or in it?
+fn within(root: &str, letter: &str, path: &[u8]) -> bool {
     let r = &root.as_bytes()[letter.len()..];
     let r = r.strip_suffix(b"/").unwrap_or(r);
-    path.len() > r.len() && path[..r.len()].eq_ignore_ascii_case(r) && path[r.len()] == b'/'
+    path.len() >= r.len() && path[..r.len()].eq_ignore_ascii_case(r) && path.get(r.len()).is_none_or(|c| *c == b'/')
 }
 
 /// Only changes that an index would show: contents, names, attributes, links. And that a file was closed, because its
 /// size is often only right then.
 const REASONS: u32 = 0x7 | 0x100 | 0x200 | 0x3000 | 0x8000 | 0x10000 | 0x60000 | 0x100000 | 0x8000_0000;
 const CREATED: u32 = 0x100;
+const DELETED: u32 = 0x200;
 const MOVED: u32 = 0x3000;
 
-/// What a file is like now, wherever that was asked.
-enum State2 {
+/// What a file is like now, whoever was asked.
+enum Found {
     /// With its names, each in a folder that is known by its number or by its path.
     There(Meta, Vec<(In, Vec<u8>)>),
     Gone,
@@ -149,6 +156,16 @@ enum State2 {
 enum In {
     Number(u32),
     Path(Vec<u8>),
+    /// The number counts; the path can be older or newer, but says whether it can be below the root at all.
+    Both(u64, Vec<u8>),
+}
+
+/// Where that is in the index.
+enum Spot {
+    In(u32),
+    Outside,
+    /// It is being moved: this can only be said later.
+    Moving,
 }
 
 impl Source {
@@ -161,7 +178,7 @@ impl Source {
             None => open(&wide(&format!("{letter}\\")), FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED),
         }
         .ok()?;
-        Some(Source { letter: letter.into(), table, root, journal, lost: Cell::new(None) })
+        Some(Source { letter: letter.into(), table, root, journal, lost: Cell::new(None), doubt: Default::default() })
     }
 
     /// Reads what the journal has. `wait`: until there is something. None: told to stop.
@@ -179,6 +196,7 @@ impl Source {
     fn keep(&self, k: &Kept) -> Result<(), String> {
         let mut ask = Ask::new()?;
         let mut buf = vec![0u64; 1 << 17];
+        let mut missed = (vec![], vec![]);
         // Is what was kept from the last time good enough to go on from?
         let mut at = {
             let d = k.disk();
@@ -186,16 +204,21 @@ impl Source {
             d.about.journal.filter(|j| j.id == now.0.id && j.next >= now.1 && j.next <= now.0.next && matches!(d.ids, Ids::ByRecord { .. }) && !k.again.load(Relaxed)).filter(|_| k.same_root())
         };
         if at.is_none() {
-            let mut d = k.read_best()?;
-            at = d.about.journal;
-            if self.table.is_none() {
-                same_file(&mut d);
+            let mut w = k.read_best()?;
+            at = w.disk.about.journal;
+            // (The table knows each file only once.)
+            if w.disk.about.how != "file table" {
+                same_file(&mut w.disk);
             }
-            k.put(d);
+            // As long as something is missing, the next start can't go on from here.
+            w.disk.about.journal = at.filter(|_| w.missed.is_empty());
+            k.put(w.disk);
+            missed = (w.missed, w.numbers);
         }
         let Some(mut at) = at else { return Err(format!("{} has no journal", self.letter)) };
         let mut ready = false;
         let mut round = Round::new(k, How { exact: true, ..Default::default() })?;
+        round.miss(&missed.0, |n| missed.1.get(n as usize).copied());
         loop {
             // Everything that there is already, then wait for more. What comes in a burst is taken together.
             let mut files: Vec<ntfs::Entry> = vec![];
@@ -231,7 +254,19 @@ impl Source {
             if k.stopping() || k.again.load(Relaxed) || round.gone() {
                 return Ok(());
             }
-            if !self.settle(&mut round, &files, at) {
+            let then = Instant::now();
+            let mut asked: FxHashMap<u32, usize> = FxHashMap::default();
+            {
+                let mut doubt = self.doubt.borrow_mut();
+                // What is reported now counts, also because it can be another file: numbers are used again.
+                doubt.retain(|d| !place.contains_key(&(d.0.file as u32)));
+                for (f, _, n) in doubt.extract_if(.., |d| d.1 <= then) {
+                    asked.insert(f.file as u32, n);
+                    // What is in it has to be read if it only comes in now.
+                    files.push(ntfs::Entry { reason: f.reason | MOVED, ..f });
+                }
+            }
+            if !self.settle(&mut round, &files, &asked, at) {
                 return Ok(());
             }
             if !ready && files.len() < 1000 {
@@ -239,9 +274,10 @@ impl Source {
                 k.set_state(State::Ready);
             }
             k.tidy(files.is_empty(), |to| round.renumber(to));
-            if round.waits() {
+            if round.waits() || !self.doubt.borrow().is_empty() {
                 std::thread::sleep(Duration::from_millis(50));
             } else if files.len() < 1000 {
+                k.has_nothing_to_do();
                 match self.read(at, true, &mut buf, &mut ask, &k.stop, &mut || round.gone()) {
                     Ok(Some(_)) => std::thread::sleep(Duration::from_millis(30)),
                     Ok(None) => return Ok(()),
@@ -251,57 +287,85 @@ impl Source {
         }
     }
 
-    fn now(&self, file: u64) -> State2 {
+    fn now(&self, file: u64) -> Found {
         if let Some(t) = &self.table {
             return match t.now(file as u32) {
-                Now::There(m, names) => State2::There(m, names.into_iter().map(|(d, n)| (In::Number(d), n)).collect()),
-                Now::Gone => State2::Gone,
+                Now::There(m, names) => Found::There(m, names.into_iter().map(|(d, n)| (In::Number(d), n)).collect()),
+                Now::Gone => Found::Gone,
             };
         }
         match by_number(&self.root, &self.letter, file) {
-            NtfsFile::There(m, paths) => State2::There(
-                m,
-                paths
+            NtfsFile::There(m, paths, one) => {
+                let mut l: Vec<(In, Vec<u8>)> = paths
                     .into_iter()
                     .filter_map(|p| {
                         let i = p.iter().rposition(|c| *c == b'/')?;
                         Some((In::Path(p[..i].to_vec()), p[i + 1..].to_vec()))
                     })
-                    .collect(),
-            ),
-            NtfsFile::Gone => State2::Gone,
-            NtfsFile::Closed => State2::Closed,
+                    .collect();
+                if let (Some((folder, name)), Some((place, n))) = (one, l.first_mut()) {
+                    if let In::Path(p) = place {
+                        (*place, *n) = (In::Both(folder, std::mem::take(p)), name);
+                    }
+                }
+                Found::There(m, l)
+            }
+            NtfsFile::Gone => Found::Gone,
+            NtfsFile::Closed => Found::Closed,
         }
     }
 
-    /// Makes the index say about these files what the disk says.
+    /// Makes the index say about these files what the disk says. `asked`: how many times some were asked for already.
     /// Returns whether the root was at its place all the time.
-    fn settle(&self, r: &mut Round, files: &[ntfs::Entry], at: Journal) -> bool {
+    fn settle(&self, r: &mut Round, files: &[ntfs::Entry], asked: &FxHashMap<u32, usize>, at: Journal) -> bool {
         let (k, mut away) = (r.kept, false);
         for files in files.chunks(2000) {
-            let now: Vec<State2> = files.iter().map(|f| self.now(f.file)).collect();
-            let (mut lists, mut moved, mut lost) = (vec![], vec![], false);
+            let now: Vec<Found> = files.iter().map(|f| self.now(f.file)).collect();
+            for (f, s) in files.iter().zip(&now) {
+                let n = asked.get(&(f.file as u32)).copied().unwrap_or(0);
+                let most = match s {
+                    Found::Closed => AGAIN.len(),
+                    Found::There(..) => usize::from(f.reason & DELETED != 0),
+                    Found::Gone => usize::from(f.reason & DELETED == 0),
+                };
+                if n < most {
+                    self.doubt.borrow_mut().push((*f, Instant::now() + Duration::from_millis(AGAIN[n]), n + 1));
+                }
+            }
+            let (mut lists, mut moved, mut new, mut lost) = (vec![], vec![], vec![], false);
             let mut d = k.change();
-            let mut p = Pass { s: self, k, d: &mut d, out: std::mem::take(&mut r.out), fresh: vec![], outside: Default::default(), away: false };
+            let mut p = Pass { s: self, k, d: &mut d, out: std::mem::take(&mut r.out), fresh: vec![], outside: Default::default(), away: false, again: vec![], last: false };
             for (f, s) in files.iter().zip(now) {
+                let n = asked.get(&(f.file as u32)).copied().unwrap_or(0);
+                p.last = n >= AGAIN.len();
                 match s {
-                    State2::There(m, names) => {
-                        let mine = names.iter().any(|n| matches!(&n.0, In::Path(p) if below(&k.root, &self.letter, p))) || !p.d.by_id(f.folder).is_empty() || !p.d.by_id(f.file as u32).is_empty();
-                        // A new folder is empty, unless it was moved already.
+                    Found::There(m, names) => {
+                        let mine = names.iter().any(|n| matches!(&n.0, In::Path(p) | In::Both(_, p) if within(&k.root, &self.letter, p))) || !p.d.by_id(f.folder).is_empty() || !p.d.by_id(f.file as u32).is_empty();
+                        // A new folder is empty, or what is in it will be reported too, unless it was moved already.
                         let there = p.there(f.file as u32, m, names, f.reason & (CREATED | MOVED) != CREATED, 0);
                         lost |= mine && !there;
-                        if there && f.reason & MOVED != 0 && m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER {
-                            moved.push(f.file as u32);
+                        if there && m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER {
+                            if f.reason & MOVED != 0 {
+                                moved.push(f.file as u32);
+                            } else if f.reason & CREATED != 0 {
+                                new.push(f.file as u32);
+                            }
                         }
                     }
-                    State2::Gone => p.d.by_id(f.file as u32).into_iter().for_each(|e| p.d.remove(e, &mut p.out)),
+                    Found::Gone => p.d.by_id(f.file as u32).into_iter().for_each(|e| p.d.remove(e, &mut p.out)),
                     // Its folder may still tell what it is like.
-                    State2::Closed => lists.extend(p.d.by_id(f.folder).first().map(|e| p.d.folder(*e).unwrap_or(NONE))),
+                    Found::Closed => lists.extend(p.d.by_id(f.folder).first().map(|e| p.d.folder(*e).unwrap_or(NONE))),
+                }
+                if !std::mem::take(&mut p.again).is_empty() {
+                    let mut doubt = self.doubt.borrow_mut();
+                    doubt.retain(|d| d.0.file as u32 != f.file as u32);
+                    doubt.push((*f, Instant::now() + Duration::from_millis(AGAIN[n]), n + 1));
                 }
             }
             // The files are asked one after the other where they are. If a folder is moved in between, some seem to be
             // nowhere: then what is in the moved folder is compared once more.
             if lost {
+                moved.append(&mut new);
                 self.lost.set(Some(Instant::now()));
                 away |= p.away || !is_still(&k.root, p.d.id(p.d.root()));
             }
@@ -318,10 +382,11 @@ impl Source {
             lists.dedup();
             lists.into_iter().for_each(|n| r.list(n));
         }
-        // Kept with the entries, so that both are saved together. What was reported while the root was elsewhere couldn't be
-        // told from things that have nothing to do with it, so then all has to be read again.
-        k.change().about.journal = Some(at).filter(|_| !away);
         r.finish();
+        // Kept with the entries, so that both are saved together. What was reported while the root was elsewhere couldn't be
+        // told from things that have nothing to do with it, so then all has to be read again; also if it ends here while
+        // folders still wait to be read.
+        k.change().about.journal = Some(at).filter(|_| !away && r.later.is_empty());
         !away
     }
 }
@@ -338,6 +403,10 @@ struct Pass<'a> {
     outside: rustc_hash::FxHashSet<u32>,
     /// The root itself isn't at its place: nothing can be said about what is in it.
     away: bool,
+    /// Files that were being moved while they were asked for.
+    again: Vec<u32>,
+    /// This one isn't asked for again.
+    last: bool,
 }
 
 impl Pass<'_> {
@@ -345,18 +414,21 @@ impl Pass<'_> {
     /// it has a place in the index.
     fn there(&mut self, number: u32, m: Meta, names: Vec<(In, Vec<u8>)>, moved: bool, deep: u32) -> bool {
         let root = self.d.root();
-        let mut want: Vec<(u32, Vec<u8>)> = vec![];
+        let mut want: Vec<(u32, Vec<u8>, In)> = vec![];
+        let mut moving = false;
         for (place, name) in names {
-            let folder = match &place {
-                In::Number(n) => self.folder(*n, deep),
-                In::Path(p) => self.folder_at(p, deep),
-            };
-            if let Some(f) = folder {
-                if m.attr & attr::FOLDER == 0 || !self.k.options.skips(&crate::join(&self.d.path_bytes(f), &name)) {
-                    want.push((f, name));
-                }
+            match self.spot(&place, &name, number, deep) {
+                Spot::In(f) if m.attr & attr::FOLDER != 0 && self.k.options.skips(&crate::join(&self.d.path_bytes(f), &name)) => {}
+                Spot::In(f) => want.push((f, name, place)),
+                Spot::Outside => {}
+                Spot::Moving => moving = !self.last,
             }
         }
+        if moving {
+            self.again.push(number);
+        }
+        // Finding one can have taken away another that had its place.
+        want.retain(|w| self.d.is_there(w.0));
         let there = !want.is_empty();
         let d = &mut *self.d;
         let mut old = d.by_id(number);
@@ -372,7 +444,7 @@ impl Pass<'_> {
         let folder = m.attr & attr::FOLDER != 0;
         old.retain(|e| {
             let here = (d.parent(*e).unwrap_or(NONE), d.name_bytes(*e).into_owned());
-            match want.iter().position(|w| *w == here).filter(|_| d.is_folder(*e) == folder) {
+            match want.iter().position(|w| w.0 == here.0 && w.1 == here.1).filter(|_| d.is_folder(*e) == folder) {
                 Some(i) => {
                     want.swap_remove(i);
                     d.change(*e, m, &mut self.out);
@@ -381,7 +453,8 @@ impl Pass<'_> {
                 None => true,
             }
         });
-        for (f, name) in want {
+        for (mut f, name, place) in want {
+            let (d, mut read) = (&mut *self.d, moved);
             // One name less and one more: it was renamed.
             if let Some(i) = old.iter().position(|e| d.is_there(*e) && d.is_folder(*e) == folder) {
                 let e = old.swap_remove(i);
@@ -389,63 +462,114 @@ impl Pass<'_> {
                     d.change(e, m, &mut self.out);
                     continue;
                 }
+                // The index still has the new place below the old one: that was moved out before. Both are read anew.
+                d.remove(e, &mut self.out);
+                read = true;
             }
-            if let Some(e) = d.put(f, &name, m, &mut self.out) {
-                if moved && m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER {
-                    self.fresh.push(d.folder(e).unwrap_or(NONE));
+            if !d.is_there(f) {
+                let Spot::In(now) = self.spot(&place, &name, number, deep) else { continue };
+                f = now;
+            }
+            if let Some(e) = self.d.put(f, &name, m, &mut self.out) {
+                if read && m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER {
+                    self.fresh.push(self.d.folder(e).unwrap_or(NONE));
                 }
             }
         }
-        old.into_iter().for_each(|e| d.remove(e, &mut self.out));
+        // A name whose folder was moved just now is still there.
+        if moving {
+            return there;
+        }
+        // If the folder was moved while everything was read, the index can have it in two places, and what came into it
+        // since then in the wrong one.
+        let mixed = old.iter().any(|e| self.d.is_there(*e) && self.d.is_folder(*e) && !self.d.kids(*e).is_empty());
+        old.into_iter().for_each(|e| self.d.remove(e, &mut self.out));
+        if let Some(e) = self.known(number).filter(|_| mixed) {
+            self.fresh.push(self.d.folder(e).unwrap_or(NONE));
+        }
         there
     }
 
-    /// The entry of a folder, which is brought in if it isn't known yet.
-    fn folder(&mut self, number: u32, deep: u32) -> Option<u32> {
-        if let Some(e) = self.d.by_id(number).into_iter().find(|e| self.d.is_folder(*e)) {
+    /// The entry of the folder with this number. A file that had the number before doesn't count.
+    fn known(&self, number: u32) -> Option<u32> {
+        self.d.by_id(number).into_iter().find(|e| self.d.is_folder(*e))
+    }
+
+    /// Where `name` of the file with this number belongs.
+    fn spot(&mut self, place: &In, name: &[u8], number: u32, deep: u32) -> Spot {
+        let inside = |p: &[u8]| within(&self.k.root, &self.s.letter, p);
+        let e = match place {
+            In::Number(n) => self.folder(*n as u64, deep),
+            In::Both(n, p) => match self.known(*n as u32) {
+                None if inside(p) => self.folder(*n, deep),
+                e => e,
+            },
+            In::Path(p) if !inside(p) => None,
+            In::Path(p) => {
+                // The folder is asked after the file, and then the file once more: both have to be what they were.
+                let e = self.folder_at(p, deep);
+                let still = |l: Look| matches!(l, Look::There(m) if m.id == number) || matches!(l, Look::Closed);
+                match e.filter(|_| still(look(&crate::join(&[self.s.letter.as_bytes(), p].concat(), name)))) {
+                    None => return Spot::Moving,
+                    e => e,
+                }
+            }
+        };
+        e.map_or(Spot::Outside, Spot::In)
+    }
+
+    /// The entry of a folder, which is brought in if it isn't known yet. (The upper 16 bits of its number say how many
+    /// times the number was used before, if that is known.)
+    fn folder(&mut self, whole: u64, deep: u32) -> Option<u32> {
+        let number = whole as u32;
+        if let Some(e) = self.known(number) {
             return Some(e);
         }
         // Above the root, there is nothing to look for.
         if number == ROOT || deep > 200 || self.outside.contains(&number) {
             return None;
         }
-        if let State2::There(m, names) = self.s.now(number as u64) {
+        if let Found::There(m, names) = self.s.now(whole) {
             if m.attr & attr::FOLDER != 0 {
                 self.there(number, m, names, true, deep + 1);
             }
         }
-        let e = self.d.by_id(number).into_iter().find(|e| self.d.is_folder(*e));
+        let e = self.known(number);
         if e.is_none() {
             self.outside.insert(number);
         }
         e
     }
 
+    /// The entry of the folder that has this path now. The index can have another one there, or this one elsewhere, until
+    /// it has caught up; so it is asked for by its number.
     fn folder_at(&mut self, path: &[u8], deep: u32) -> Option<u32> {
         let whole = [self.s.letter.as_bytes(), path].concat();
-        for _ in 0..200 {
-            // None: only what is below the root is wanted.
-            let (e, at) = self.d.find_exact(&whole)?;
-            if at == whole.len() {
-                return self.d.is_folder(e).then_some(e);
-            }
-            if deep > 200 {
-                return None;
-            }
-            // The first one that is missing. It can be known under another name.
-            let end = whole[at + 1..].iter().position(|c| *c == b'/').map_or(whole.len(), |i| at + 1 + i);
-            let Look::There(m) = look(&whole[..end]) else { return None };
-            if m.attr & (attr::FOLDER | attr::LINK) != attr::FOLDER || self.outside.contains(&m.id) {
-                return None;
-            }
-            let (up, name) = (whole[self.s.letter.len()..at].to_vec(), whole[at + 1..end].to_vec());
-            self.there(m.id, m, vec![(In::Path(up), name)], true, deep + 1);
-            if self.d.find_exact(&whole)?.1 <= at {
-                self.outside.insert(m.id);
-                return None;
-            }
+        // None: only what is below the root is wanted.
+        let (e, at) = self.d.find_exact(&whole)?;
+        let there = at == whole.len() && self.d.is_folder(e);
+        if there && e == self.d.root() {
+            return Some(e);
         }
-        None
+        let m = match look(&whole) {
+            Look::There(m) if m.id != 0 => m,
+            Look::Gone => return None,
+            // One that says nothing about itself is where it was, for all that is known.
+            _ => return there.then_some(e),
+        };
+        if m.attr & (attr::FOLDER | attr::LINK) != attr::FOLDER || self.outside.contains(&m.id) || deep > 200 {
+            return None;
+        }
+        if let Some(e) = self.known(m.id) {
+            return Some(e);
+        }
+        let i = path.iter().rposition(|c| *c == b'/')?;
+        self.there(m.id, m, vec![(In::Path(path[..i].to_vec()), path[i + 1..].to_vec())], true, deep + 1);
+        let e = self.known(m.id);
+        if e.is_none() {
+            self.outside.insert(m.id);
+        }
+        e
     }
 }
 
@@ -476,9 +600,11 @@ fn listen(k: &Kept) -> Result<(), String> {
     let lost = AtomicBool::new(false);
     let some = Stop::new()?;
     let end = Stop::new()?;
+    let (h, heard, lost, some, end) = (&h, &heard, &lost, &some, &end);
+    let (hears, begun) = std::sync::mpsc::channel();
     std::thread::scope(|s| {
         // One thread does nothing but listen, from before the first folder is read until the end.
-        let ear = s.spawn(|| -> Result<(), String> {
+        let ear = s.spawn(move || -> Result<(), String> {
             let mut buf = vec![0u32; size / 4];
             let mut ask = Ask::new()?;
             const WHAT: u32 = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_CREATION;
@@ -486,7 +612,8 @@ fn listen(k: &Kept) -> Result<(), String> {
                 if unsafe { ReadDirectoryChangesW(h.0, buf.as_mut_ptr() as *mut c_void, size as u32, 1, WHAT, null_mut(), ask.ready(), None) } == 0 {
                     break Err(format!("{} can't be watched (error {})", k.root, last_error()));
                 }
-                let n = match ask.answer(&h, &end, &mut || false) {
+                let _ = hears.send(());
+                let n = match ask.answer(h, end, &mut || false) {
                     Ok(Some(n)) => n,
                     Ok(None) => break Ok(()),
                     // Too much at once.
@@ -517,7 +644,9 @@ fn listen(k: &Kept) -> Result<(), String> {
             some.wake();
             r
         });
-        let r = follow(k, &heard, &lost, &some);
+        // What changes before the first question to Windows is never told. (If there is none, the listener has ended.)
+        let _ = begun.recv();
+        let r = follow(k, heard, lost, some);
         end.now();
         let ear = ear.join().unwrap_or_else(|_| Err("the listener has failed".into()));
         r.and(ear)
@@ -528,9 +657,11 @@ fn listen(k: &Kept) -> Result<(), String> {
 fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some: &Stop) -> Result<(), String> {
     let w = k.read_all(&|_| {})?;
     k.put(w.disk);
-    let mut r = Round::new(k, How { any_case: true, ..Default::default() })?;
+    let mut r = Round::new(k, How { any_case: true, blind: true, ..Default::default() })?;
     r.miss(&w.missed, |n| w.numbers.get(n as usize).copied());
     k.set_state(State::Ready);
+    // A folder that was renamed, but nobody has said yet how.
+    let mut from: Option<(u32, Vec<u8>)> = None;
     loop {
         unsafe {
             let two = [some.0.0, k.stop.0.0];
@@ -544,6 +675,9 @@ fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some:
                 return Ok(());
             }
             if quiet == 258 && !r.waits() {
+                k.has_nothing_to_do();
+                r.known_until(Instant::now());
+                from = None;
                 k.tidy(true, |to| r.renumber(to));
                 continue;
             }
@@ -554,19 +688,28 @@ fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some:
             return Ok(());
         }
         let l = std::mem::take(&mut *heard.lock().unwrap_or_else(|e| e.into_inner()));
-        let mut from: Option<(u32, Vec<u8>)> = None;
+        let then = Instant::now();
         for (what, path) in l {
+            let old = from.take();
             let Some((folder, name)) = r.place(&path) else { continue };
-            match what {
-                4 => from = Some((folder, name)),
-                5 => match from.take() {
-                    Some(f) => r.moved((f.0, &f.1), (folder, &name)),
-                    None => r.look(folder, &name),
-                },
-                _ => r.look(folder, &name),
+            r.look(folder, &name);
+            // 1: it came, 2: it went, 4 and 5: it was renamed, from and to. The rest are changes of the file itself.
+            match (what, old) {
+                (5, Some(f)) => r.moved((f.0, &f.1), (folder, &name)),
+                (1 | 5, _) => r.turn(folder, &name, true),
+                (2, _) => r.turn(folder, &name, false),
+                (4, _) => {
+                    r.turn(folder, &name, false);
+                    from = Some((folder, name));
+                }
+                _ => {}
             }
         }
         r.finish();
-        k.tidy(false, |to| r.renumber(to));
+        r.known_until(then);
+        k.tidy(false, |to| {
+            from = None;
+            r.renumber(to)
+        });
     }
 }

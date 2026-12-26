@@ -167,6 +167,9 @@ fn follow(k: &Kept, w: &dyn Way, ear: &Ear, some: &Stop) -> Result<(), String> {
             }
             None => ready && !more && !r.waits(),
         };
+        if quiet {
+            k.has_nothing_to_do();
+        }
         if ear.lost.load(Relaxed) || k.again.load(Relaxed) || w.over() || r.gone() {
             return Ok(());
         }

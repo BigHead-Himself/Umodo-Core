@@ -6,9 +6,9 @@
 //! all its contents would have to be read again otherwise.
 
 use crate::build::Batch;
-use crate::disk::{Disk, Meta, NONE, attr};
+use crate::disk::{Disk, Ids, Meta, NONE, attr};
 use crate::live::Changed;
-use crate::scan::{Missed, Options, Progress, Walked, by_folders, scan, walk};
+use crate::scan::{Missed, Options, Progress, Walked, best, by_folders, walk};
 use crate::sys::{At, Dir, Fail, Look, Opener, look};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
@@ -48,6 +48,9 @@ pub enum State {
 
 type Tell = dyn Fn(&Kept, &News) + Send + Sync;
 
+/// Why a disk is away that was let go.
+const LET_GO: &str = "it was let go, so that it can be taken out";
+
 /// An index that is kept up to date by a thread of its own.
 pub struct Kept {
     pub root: String,
@@ -60,10 +63,12 @@ pub struct Kept {
     disk: RwLock<Disk>,
     state: Mutex<State>,
     news: Condvar,
-    /// How many times a look at all changes was finished.
-    round: AtomicU64,
+    /// How many times it had nothing to do.
+    idle: AtomicU64,
     /// Read everything again.
     again: AtomicBool,
+    /// It was let go.
+    rest: AtomicBool,
     stop: here::Stop,
     tell: Box<Tell>,
 }
@@ -89,8 +94,9 @@ impl Keeper {
             disk: RwLock::new(nothing(root)),
             state: Mutex::new(State::Reading),
             news: Condvar::new(),
-            round: AtomicU64::new(0),
+            idle: AtomicU64::new(0),
             again: AtomicBool::new(false),
+            rest: AtomicBool::new(false),
             stop: here::Stop::new().map_err(|e| format!("{root} can't be watched: {e}"))?,
             tell: Box::new(tell),
         });
@@ -173,6 +179,33 @@ impl Kept {
         self.stop.wake();
     }
 
+    /// Lets go of the disk, so that it can be taken out: nothing on it stays open. What is known of it can still be
+    /// searched. Once it has been gone and is back, it is watched again. Returns whether it was let go in this time.
+    pub fn let_go(&self, most: Duration) -> bool {
+        self.rest.store(true, Relaxed);
+        self.read_again();
+        let away = |s: &State| matches!(s, State::Away(e) if e == LET_GO);
+        let l = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let l = self.news.wait_timeout_while(l, most, |s| !away(s)).unwrap_or_else(|e| e.into_inner()).0;
+        away(&l)
+    }
+
+    /// The disk stays after all.
+    pub fn take_up(&self) {
+        self.rest.store(false, Relaxed);
+        self.stop.wake();
+    }
+
+    /// How many times everything that was reported had been taken in, and it had to wait for more. If the number grows,
+    /// what happened before is in the index.
+    pub fn idle(&self) -> u64 {
+        self.idle.load(Relaxed)
+    }
+
+    fn has_nothing_to_do(&self) {
+        self.idle.fetch_add(1, Relaxed);
+    }
+
     fn stopping(&self) -> bool {
         self.progress.stop.load(Relaxed)
     }
@@ -207,7 +240,6 @@ impl Kept {
     }
 
     fn say(&self, c: Changed) {
-        self.round.fetch_add(1, Relaxed);
         if !c.is_empty() {
             (self.tell)(self, &News::Changed(Arc::new(c)));
         }
@@ -239,6 +271,17 @@ impl Kept {
             (self.tell)(self, &News::Again);
         }
         while !self.stopping() {
+            if self.rest.load(Relaxed) {
+                if self.state() != State::Away(LET_GO.into()) {
+                    self.save();
+                    self.set_state(State::Away(LET_GO.into()));
+                }
+                self.stop.wait(Duration::from_secs(1));
+                if self.there().is_err() {
+                    self.rest.store(false, Relaxed);
+                }
+                continue;
+            }
             self.set_state(State::Reading);
             self.again.store(false, Relaxed);
             // Comes back when it has to stop, when too much has happened at once, or when the disk is gone.
@@ -264,10 +307,10 @@ impl Kept {
     }
 
     #[allow(dead_code)]
-    fn read_best(&self) -> Result<Disk, String> {
+    fn read_best(&self) -> Result<Walked, String> {
         self.progress.entries.store(0, Relaxed);
         self.progress.closed.store(0, Relaxed);
-        scan(&self.root, &self.options, &self.progress)
+        best(&self.root, &self.options, &self.progress)
     }
 
     /// Sorts the changes in, if there are many. `numbers` holds folder numbers, which change with it.
@@ -292,7 +335,8 @@ impl Kept {
 /// By the time that a report is read, the disk may be further on: the folder that it is about can have another name
 /// already, which will only be reported next. So where files have numbers, a report calls the folder by its number, and
 /// names in it are only looked at if that folder really is where the index has it. If it isn't, the report waits until
-/// the index has caught up. On other disks, folders are called by their number in the index.
+/// the index has caught up. On other disks, folders are called by their number in the index, and what is found by a path
+/// can belong to another folder: once it is reported that folders were moved, those are read again.
 struct Round<'a> {
     kept: &'a Kept,
     opener: Opener,
@@ -311,7 +355,26 @@ struct Round<'a> {
     twins: FxHashSet<u32>,
     /// Names that are only looked at because another name of the file was.
     asked: FxHashSet<(u32, Vec<u8>)>,
+    /// For disks without numbers.
+    blind: Blind,
 }
+
+/// What was looked at by path, where nobody can say whether that was the right folder. Noted until all is known that had
+/// happened by then.
+#[derive(Default)]
+struct Blind {
+    /// When all was read.
+    all: Option<Instant>,
+    /// When something in a folder was looked at last, by the number that the folder has in the index.
+    seen: FxHashMap<u32, Instant>,
+    /// Names, in small letters, that were given up. Another folder can have come in the place of the old one.
+    left: FxHashMap<(u32, String), Instant>,
+    /// Folders that came in such a place.
+    came: Vec<(u32, Vec<u8>)>,
+}
+
+/// So long it takes at most until the system reports something.
+const REPORTED: Duration = Duration::from_secs(5);
 
 /// What is special about the reports of a system.
 #[derive(Clone, Copy)]
@@ -324,6 +387,8 @@ struct How<'a> {
     exact: bool,
     /// A change can be reported before it can be seen: everything is looked at a few times.
     early: bool,
+    /// The files have no numbers, or nobody asks for them.
+    blind: bool,
     /// Called for each folder that comes new, before it is read.
     each: &'a (dyn Fn(&Dir) + Sync),
     /// Will changes in this folder be reported? If not, it has to be read again, with `each`.
@@ -332,7 +397,7 @@ struct How<'a> {
 
 impl Default for How<'_> {
     fn default() -> Self {
-        How { numbers: false, any_case: false, exact: false, early: false, each: &|_| {}, watched: &|_| true }
+        How { numbers: false, any_case: false, exact: false, early: false, blind: false, each: &|_| {}, watched: &|_| true }
     }
 }
 
@@ -386,7 +451,8 @@ const AGAIN: [u64; 4] = [300, 1000, 3000, 8000];
 impl<'a> Round<'a> {
     fn new(kept: &'a Kept, how: How<'a>) -> Result<Round<'a>, String> {
         let opener = Dir::open(kept.root.as_bytes()).map_err(|_| format!("{} isn't there", kept.root))?.opener();
-        let mut r = Round { kept, opener, folders: Default::default(), looks: vec![], known: Default::default(), later: vec![], twice: Default::default(), there: Instant::now(), out: Default::default(), how, twins: Default::default(), asked: Default::default() };
+        let mut r = Round { kept, opener, folders: Default::default(), looks: vec![], known: Default::default(), later: vec![], twice: Default::default(), there: Instant::now(), out: Default::default(), how, twins: Default::default(), asked: Default::default(), blind: Default::default() };
+        r.blind.all = Some(Instant::now());
         r.renumber(&[]);
         Ok(r)
     }
@@ -432,7 +498,10 @@ impl<'a> Round<'a> {
                     d.remove(e, &mut self.out);
                 } else {
                     let t = d.dirs[b as usize];
-                    d.rename(e, t, to.1, &mut self.out);
+                    let e = d.rename(e, t, to.1, &mut self.out);
+                    if let Some(n) = e.and_then(|e| d.folder(e)).filter(|n| self.unsure(&d, *n)) {
+                        self.later.push((n, None, Instant::now()));
+                    }
                 }
             }
             let went = self.out.went[went..].to_vec();
@@ -441,6 +510,33 @@ impl<'a> Round<'a> {
         drop(d);
         self.look(from.0, from.1);
         self.look(to.0, to.1);
+    }
+
+    /// Can the index have something in this folder that was found in another one?
+    fn unsure(&self, d: &Disk, n: u32) -> bool {
+        let up = |t: &u32| std::iter::successors(d.dirs.get(*t as usize).copied().filter(|e| *e != NONE), |e| d.parent(*e)).any(|e| e == d.dirs[n as usize]);
+        self.how.blind && (self.blind.all.is_some() || self.blind.seen.keys().any(up))
+    }
+
+    /// It was reported that a name isn't used any more, or that something has come under this name. If both, a folder can
+    /// be another one than the one that the index has there.
+    #[allow(dead_code)]
+    fn turn(&mut self, folder: u32, name: &[u8], came: bool) {
+        let low = (folder, umodo_formats::fold::fold(&String::from_utf8_lossy(name)));
+        if !came {
+            self.blind.left.insert(low, Instant::now());
+        } else if self.blind.left.contains_key(&low) {
+            self.blind.came.push((folder, name.to_vec()));
+        }
+    }
+
+    /// All that was reported until then has been taken in.
+    #[allow(dead_code)]
+    fn known_until(&mut self, then: Instant) {
+        let over = |t: &Instant| *t + REPORTED < then;
+        self.blind.all = self.blind.all.filter(|t| !over(t));
+        self.blind.seen.retain(|_, t| !over(t));
+        self.blind.left.retain(|_, t| !over(t));
     }
 
     /// Notes which of these entries are only one name of a file.
@@ -495,6 +591,15 @@ impl<'a> Round<'a> {
             }
         }
         self.flush();
+        for (folder, name) in std::mem::take(&mut self.blind.came) {
+            let n = {
+                let d = self.kept.disk();
+                d.kid(folder, &name).or_else(|| d.other_case(folder, &name)).filter(|e| d.attr(*e) & (attr::FOLDER | attr::LINK) == attr::FOLDER).and_then(|e| d.folder(e))
+            };
+            if let Some(n) = n {
+                self.read(n);
+            }
+        }
         for l in &mut self.later {
             if let Some(t) = old.get(&(l.0, l.1.clone())) {
                 l.2 = *t;
@@ -565,6 +670,7 @@ impl<'a> Round<'a> {
             }
             let mut fresh = vec![];
             let went = self.out.went.len();
+            let looked: Vec<u32> = seen.iter().map(|s| s.1).collect();
             let mut d = self.kept.change();
             for (who, n, path, names) in seen {
                 for (name, l) in names {
@@ -616,6 +722,10 @@ impl<'a> Round<'a> {
             let went = self.out.went[went..].to_vec();
             self.twins(&d, &went);
             drop(d);
+            if self.how.blind {
+                let now = Instant::now();
+                self.blind.seen.extend(looked.into_iter().map(|n| (n, now)));
+            }
             // What was put into a new folder before anybody watched it.
             fresh.into_iter().for_each(|who| self.read(who));
         }
@@ -630,7 +740,7 @@ impl<'a> Round<'a> {
         // Otherwise it is gone, with everything that was in it.
         let mut wait = false;
         for (n, path) in places {
-            match self.opener.open(&path, self.id(who)) {
+            match self.opener.open(&path, self.id(who)).and_then(|dir| if self.is_it(n, &dir) { Ok(dir) } else { Err(Fail::Gone) }) {
                 Ok(dir) => match self.opener.belongs(&path) {
                     Some(true) => return self.take_in(n, dir),
                     Some(false) => return,
@@ -645,6 +755,17 @@ impl<'a> Round<'a> {
         }
     }
 
+    /// Is this the folder that has this number in the index, and not one that is in its place by now?
+    fn is_it(&self, n: u32, dir: &Dir) -> bool {
+        let d = self.kept.disk();
+        if !matches!(d.ids, Ids::ByRecord { .. }) {
+            // The one who opened it has compared the numbers, if there are any.
+            return true;
+        }
+        let id = dir.meta().id;
+        id == 0 || d.dirs.get(n as usize).is_some_and(|e| d.by_id(id).contains(e))
+    }
+
     /// `n`: the number in the index of the folder that was opened.
     fn take_in(&mut self, n: u32, dir: Dir) {
         let (batches, missed) = walk(dir, 1, &self.kept.options, &Progress::default(), self.how.each);
@@ -652,10 +773,14 @@ impl<'a> Round<'a> {
         let Some(e) = d.dirs.get(n as usize).copied().filter(|e| *e != NONE) else { return };
         let (from, went) = ((self.out.came.len(), self.out.other.len()), self.out.went.len());
         let mut numbers = vec![];
-        d.merge(e, 1, &batches, &mut self.out, &mut numbers);
+        d.merge(e, 1, &batches, &missed, &mut self.out, &mut numbers);
         let l = [&self.out.went[went..], &self.out.came[from.0..], &self.out.other[from.1..]].concat();
         self.twins(&d, &l);
         drop(d);
+        if self.how.blind {
+            let now = Instant::now();
+            self.blind.seen.extend(numbers.iter().map(|x| (x.1, now)));
+        }
         self.miss(&missed, |n| numbers.iter().find(|x| x.0 == n).map(|x| x.1));
         if self.how.exact {
             let d = self.kept.disk();
@@ -680,7 +805,7 @@ impl<'a> Round<'a> {
             let d = self.kept.disk();
             self.places(&d, who)
         };
-        let Some((n, dir)) = places.into_iter().find_map(|(n, path)| Some((n, self.opener.open(&path, self.id(who)).ok()?))) else { return };
+        let Some((n, dir)) = places.into_iter().find_map(|(n, path)| Some((n, self.opener.open(&path, self.id(who)).ok()?))).filter(|x| self.is_it(x.0, &x.1)) else { return };
         // It may not have been watched so far.
         (self.how.each)(&dir);
         let (l, ok) = crate::scan::listing(&dir);
@@ -771,8 +896,11 @@ impl<'a> Round<'a> {
             let k = self.kept;
             self.folders.renew(&k.disk());
         } else {
-            self.later.iter_mut().for_each(|l| l.0 = to.get(l.0 as usize).copied().unwrap_or(NONE));
+            let to = |n: u32| to.get(n as usize).copied().unwrap_or(NONE);
+            self.later.iter_mut().for_each(|l| l.0 = to(l.0));
             self.later.retain(|l| l.0 != NONE);
+            self.blind.seen = self.blind.seen.drain().map(|(n, t)| (to(n), t)).collect();
+            self.blind.left = self.blind.left.drain().map(|((n, name), t)| ((to(n), name), t)).collect();
         }
     }
 }
@@ -787,6 +915,7 @@ fn poll(k: &Kept) -> Result<(), String> {
     k.set_state(State::Ready);
     let mut took = start.elapsed();
     loop {
+        k.has_nothing_to_do();
         k.stop.wait(k.options.poll.unwrap_or((took * 30).clamp(Duration::from_secs(2), Duration::from_secs(600))));
         if k.stopping() || k.again.load(Relaxed) {
             return Ok(());
@@ -829,8 +958,9 @@ impl Disk {
     }
 
     /// Makes what is below a folder the same as what a walk has found. `first` is the number that the folder had in the
-    /// walk. `numbers` gets the numbers of all folders, in the walk and in the index.
-    pub(crate) fn merge(&mut self, folder: u32, first: u32, found: &[Batch], out: &mut Changed, numbers: &mut Vec<(u32, u32)>) {
+    /// walk. Folders that were missed keep what was known of them. `numbers` gets the numbers of all folders, in the walk
+    /// and in the index.
+    pub(crate) fn merge(&mut self, folder: u32, first: u32, found: &[Batch], missed: &[Missed], out: &mut Changed, numbers: &mut Vec<(u32, u32)>) {
         let mut by: FxHashMap<u32, Vec<(usize, usize)>> = FxHashMap::default();
         for (b, l) in found.iter().enumerate() {
             for i in 0..l.len() {
@@ -851,7 +981,9 @@ impl Disk {
                     }
                 }
             }
-            old.into_iter().for_each(|x| self.remove(x, out));
+            if !missed.iter().any(|m| m.0 == key) {
+                old.into_iter().for_each(|x| self.remove(x, out));
+            }
         }
     }
 }

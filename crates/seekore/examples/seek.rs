@@ -105,8 +105,8 @@ fn main() {
                 let _ = writeln!(out, "\t{}\t{}", if d.is_folder(e) { 0 } else { m.size }, m.time);
             }
         }
-        // Says what changes, for so many seconds.
-        ["watch", root, secs] => {
+        // Says what changes, for so many seconds. After the second number of seconds, it lets go of the disk.
+        ["watch", root, secs, go @ ..] => {
             let start = Instant::now();
             let k = seekore::watch::Keeper::start(root, o, None, move |k, n| match n {
                 seekore::watch::News::Changed(c) => {
@@ -119,7 +119,13 @@ fn main() {
                 n => println!("{:>7} ms {n:?}", start.elapsed().as_millis()),
             })
             .unwrap();
-            std::thread::sleep(std::time::Duration::from_secs(secs.parse().unwrap()));
+            let secs: u64 = secs.parse().unwrap();
+            let go = go.first().map_or(secs, |g| g.parse().unwrap());
+            std::thread::sleep(std::time::Duration::from_secs(go));
+            if go < secs {
+                println!("let go: {}", k.kept.let_go(std::time::Duration::from_secs(5)));
+                std::thread::sleep(std::time::Duration::from_secs(secs - go));
+            }
             say(&k.kept.disk());
         }
         // Two ways to read the same disk must say the same.
@@ -127,7 +133,7 @@ fn main() {
             let (a, b) = (read(root, &o), read(root, &Options { by_folders: true, ..o.clone() }));
             compare(&a, &b);
         }
-        _ => println!("seek disks | scan <root> [<index file>] | find <index files> <searches…> | list <index file> | same <root> | watch <root> <seconds>\n  --folders --threads=<n> --skip=<folder>"),
+        _ => println!("seek disks | scan <root> [<index file>] | find <index files> <searches…> | list <index file> | same <root> | watch <root> <seconds> [<let go after>]\n  --folders --threads=<n> --skip=<folder>"),
     }
 }
 

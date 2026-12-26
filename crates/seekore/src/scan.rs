@@ -47,15 +47,19 @@ pub struct Progress {
 
 /// Reads everything below `root`, in whatever way is the quickest.
 pub fn scan(root: &str, o: &Options, p: &Progress) -> Result<Disk, String> {
+    best(root, o, p).map(|x| x.disk)
+}
+
+pub(crate) fn best(root: &str, o: &Options, p: &Progress) -> Result<Walked, String> {
     #[cfg(windows)]
     if !o.by_folders && o.skip.is_empty() {
         match crate::ntfs::scan(root, p) {
-            Ok(d) => return Ok(d),
+            Ok(disk) => return Ok(Walked { disk, numbers: vec![], missed: vec![] }),
             Err(crate::ntfs::No::NotHere) => {}
             Err(crate::ntfs::No::Broken(e)) => return Err(e),
         }
     }
-    by_folders(root, o, p, &|_| {}).map(|x| x.disk)
+    by_folders(root, o, p, &|_| {})
 }
 
 /// What came out of going through all folders.

@@ -24,7 +24,7 @@ const SEARCHES: &[&str] = &[
 #[test]
 fn open_searches() {
     let (p, q) = (Place::new("s1"), Place::new("s2"));
-    let mut rng = fastrand::Rng::with_seed(11 + more() as u64);
+    let mut rng = common::random(11);
     (0..60).for_each(|_| drop((step(&p, &mut rng), step(&q, &mut rng))));
     let dir = p.all.join("index");
     let s = Seeker::start(Setup { dir: Some(dir.clone()), roots: vec![p.root(), q.root()], ..Default::default() }, |_, _| {}).unwrap();

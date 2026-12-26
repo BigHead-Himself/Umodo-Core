@@ -1,10 +1,11 @@
 //! Files come, change, move and go, and a moment later the index has to say the same as the disk.
 //!
-//! `LIVE_DIR` is where this happens (the folder for temporary files if it isn't given), `MORE` how many times as much of it.
+//! `LIVE_DIR` is where this happens (the folder for temporary files if it isn't given), `MORE` how many times as much of
+//! it, `SEED` a number that makes other things happen.
 
 mod common;
 
-use common::{Place, agree, index, more, step};
+use common::{Place, agree, index, more, random, step};
 use seekore::scan::Options;
 use seekore::watch::{Keeper, News, State};
 use std::path::Path;
@@ -28,10 +29,11 @@ fn come_and_go(which: std::ops::Range<u64>, poll: Option<Duration>) {
         .map(|n| {
             std::thread::spawn(move || {
                 let p = Place::new(&format!("go{n}"));
-                let mut rng = fastrand::Rng::with_seed(n + 100 * more() as u64);
+                let mut rng = random(n);
                 (0..20).for_each(|_| drop(step(&p, &mut rng)));
                 let told = Arc::new(AtomicUsize::new(0));
                 let t = told.clone();
+                p.look_around();
                 let k = Keeper::start(&p.root(), Options { poll, ..Default::default() }, None, move |_, n| {
                     if matches!(n, News::Changed(_)) {
                         t.fetch_add(1, Relaxed);
@@ -61,16 +63,84 @@ fn come_and_go(which: std::ops::Range<u64>, poll: Option<Duration>) {
     work.into_iter().for_each(|w| w.join().unwrap());
 }
 
+/// Folders take each other's places, quicker than anybody can look: what is in one must never end up in another.
+#[test]
+fn taking_turns() {
+    let work: Vec<_> = (0..3u64)
+        .map(|n| {
+            std::thread::spawn(move || {
+                let p = Place::new(&format!("turns{n}"));
+                let mut rng = random(n);
+                std::fs::create_dir_all(p.root.join("c")).unwrap();
+                let places: Vec<_> = ["a", "b", "c/a", "c/b", "a/new 1/b", "b/a"].iter().map(|x| p.root.join(x)).chain((0..5).map(|i| p.out.join(i.to_string()))).collect();
+                for (i, d) in places.iter().take(6).enumerate() {
+                    std::fs::create_dir_all(d.join(format!("in {i}/deep"))).unwrap();
+                    std::fs::write(d.join(format!("in {i}/deep/{i}")), vec![7; i]).unwrap();
+                    std::fs::write(d.join(format!("own {i}")), b"x").unwrap();
+                }
+                p.look_around();
+                let k = Keeper::start(&p.root(), Options::default(), None, |_, _| {}).unwrap();
+                assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
+                for _ in 0..30 * more() {
+                    let what: Vec<String> = (0..rng.usize(1..60)).map(|_| turn(&places, &mut rng)).collect();
+                    agree(&k.kept, &p, &what);
+                }
+            })
+        })
+        .collect();
+    work.into_iter().for_each(|w| w.join().unwrap());
+}
+
+fn turn(places: &[std::path::PathBuf], rng: &mut fastrand::Rng) -> String {
+    if rng.u8(..10) == 0 {
+        std::thread::sleep(Duration::from_millis(rng.u64(..40)));
+    }
+    let a = rng.choice(places).unwrap();
+    // One that is taken already is refused.
+    let free: Vec<_> = places.iter().filter(|p| !p.exists()).collect();
+    let b = rng.choice(free).unwrap_or(a);
+    let new = a.join(format!("new {}", rng.u8(..5)));
+    match rng.u8(..8) {
+        0 => format!("write {new:?}: {}", std::fs::write(&new, b"new").is_ok()),
+        1 => format!("remove {new:?}: {}", std::fs::remove_file(&new).or_else(|_| std::fs::remove_dir_all(&new)).is_ok()),
+        2 => format!("mkdir {new:?}: {}", a.exists() && std::fs::create_dir_all(new.join("er")).is_ok()),
+        _ => format!("move {a:?} to {b:?}: {}", !b.exists() && std::fs::rename(a, b).is_ok()),
+    }
+}
+
+/// What changes while everything is read for the first time isn't lost either, nor what changes right after it.
+#[test]
+fn from_the_first_moment() {
+    let work: Vec<_> = (0..4u64)
+        .map(|n| {
+            std::thread::spawn(move || {
+                let p = Place::new(&format!("first{n}"));
+                let mut rng = random(10 + n);
+                (0..40).for_each(|_| drop(step(&p, &mut rng)));
+                for _ in 0..8 * more() {
+                    p.look_around();
+                    let k = Keeper::start(&p.root(), Options::default(), None, |_, _| {}).unwrap();
+                    std::thread::sleep(Duration::from_micros(rng.u64(..3000)));
+                    let what: Vec<String> = (0..rng.usize(1..30)).map(|_| step(&p, &mut rng)).collect();
+                    agree(&k.kept, &p, &what);
+                }
+            })
+        })
+        .collect();
+    work.into_iter().for_each(|w| w.join().unwrap());
+}
+
 /// What happens while nobody watches is found out the next time.
 #[test]
 fn while_it_was_off() {
     let p = Place::new("off");
-    let mut rng = fastrand::Rng::with_seed(7);
+    let mut rng = random(7);
     let file = p.all.join("kept.idx");
     (0..60).for_each(|_| drop(step(&p, &mut rng)));
     for round in 0..6 * more() {
         let how: Arc<Mutex<Vec<News>>> = Default::default();
         let h = how.clone();
+        p.look_around();
         let k = Keeper::start(&p.root(), Options::default(), Some(file.clone()), move |_, n| h.lock().unwrap().push(n.clone())).unwrap();
         assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
         agree(&k.kept, &p, &[format!("round {round}")]);
@@ -101,8 +171,9 @@ fn moved(from: &Path, to: &Path) {
 #[test]
 fn gone_and_back() {
     let p = Place::new("back");
-    let mut rng = fastrand::Rng::with_seed(3);
+    let mut rng = random(3);
     (0..60).for_each(|_| drop(step(&p, &mut rng)));
+    p.look_around();
     let k = Keeper::start(&p.root(), Options::default(), None, |_, _| {}).unwrap();
     for _ in 0..2 {
         assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
@@ -130,6 +201,59 @@ fn gone_and_back() {
     }
 }
 
+/// A disk that is about to be taken out: nothing on it is open any more. Once it was away, it is watched again.
+#[test]
+fn let_go() {
+    let p = Place::new("let-go");
+    let f = |a: &str| std::fs::write(p.root.join(a), b"x").unwrap();
+    f("1");
+    let file = p.all.join("kept.idx");
+    p.look_around();
+    let k = Keeper::start(&p.root(), Options::default(), Some(file.clone()), |_, _| {}).unwrap();
+    let names = || index(&k.kept.disk()).into_keys().map(|p| p[k.kept.root.len() + 1..].to_string()).collect::<Vec<_>>();
+    let soon = |want: &[&str]| {
+        let start = Instant::now();
+        while k.kept.state() != State::Ready || names() != want {
+            assert!(start.elapsed() < Duration::from_secs(20), "{:?} {:?} instead of {want:?}", k.kept.state(), names());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    soon(&["1"]);
+    for (i, now) in [["1", "2", "3"].as_slice(), &["1", "2", "3", "4", "5"]].into_iter().enumerate() {
+        assert!(k.kept.let_go(Duration::from_secs(20)));
+        assert!(matches!(k.kept.state(), State::Away(_)) && file.exists());
+        #[cfg(target_os = "linux")]
+        {
+            let open: Vec<_> = std::fs::read_dir("/proc/self/fd").unwrap().flatten().filter_map(|e| std::fs::read_link(e.path()).ok()).filter(|l| l.starts_with(p.root())).collect();
+            assert!(open.is_empty(), "still open: {open:?}");
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // For oneself alone (no sharing), which can't be had while anybody else has it open. A folder needs the second one.
+            let alone = || std::fs::OpenOptions::new().read(true).share_mode(0).custom_flags(0x0200_0000).open(&p.root);
+            // (Other programs look into new folders too, for a moment.)
+            let free = (0..100).any(|_| alone().is_ok() || { std::thread::sleep(Duration::from_millis(20)); false });
+            assert!(free, "{:?}", alone());
+        }
+        f(&format!("{}", 2 * i + 2));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(names().len(), now.len() - 2, "nobody looks there now");
+        if i == 0 {
+            // Taken out and put in again.
+            let away = p.all.join("away");
+            moved(&p.root, &away);
+            std::thread::sleep(Duration::from_millis(2500));
+            moved(&away, &p.root);
+        } else {
+            // Somebody has changed their mind.
+            k.kept.take_up();
+        }
+        f(&format!("{}", 2 * i + 3));
+        soon(now);
+    }
+}
+
 /// Folders that are left out, also when something is moved into them and out again.
 #[test]
 fn what_is_left_out() {
@@ -144,6 +268,7 @@ fn what_is_left_out() {
     w("this/not this");
     f("this/not this/4");
     let skip = vec!["node_modules".to_string(), format!("{}/Not This", p.root())];
+    p.look_around();
     let k = Keeper::start(&p.root(), Options { skip, ..Default::default() }, None, |_, _| {}).unwrap();
     assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
     let now = |want: &[&str]| {

@@ -261,8 +261,9 @@ pub fn look(path: &[u8]) -> Look {
 
 /// A file as it is now, found by the number that NTFS gave it.
 pub(crate) enum NtfsFile {
-    /// With all its paths, without the letter of the disk: `/Work/a.txt`.
-    There(Meta, Vec<Vec<u8>>),
+    /// With all its paths, without the letter of the disk: `/Work/a.txt`. If there is only one, also with the number of its
+    /// folder and its name there: these two are told at once, so they belong together even while folders are moved.
+    There(Meta, Vec<Vec<u8>>, Option<(u64, Vec<u8>)>),
     Gone,
     Closed,
 }
@@ -295,7 +296,7 @@ pub(crate) fn by_number(root: &Handle, letter: &str, number: u64) -> NtfsFile {
     };
     let first = path(w);
     if links < 2 {
-        return NtfsFile::There(meta, vec![first]);
+        return NtfsFile::There(meta, vec![first], in_folder(&h));
     }
     // All names of a file that has several.
     let mut all = vec![];
@@ -305,7 +306,8 @@ pub(crate) fn by_number(root: &Handle, letter: &str, number: u64) -> NtfsFile {
     unsafe {
         let f = FindFirstFileNameW(wide(&full).as_ptr(), 0, &mut n, name.as_mut_ptr());
         if f == INVALID_HANDLE_VALUE {
-            return NtfsFile::There(meta, vec![first]);
+            // It was moved just now, or it lets nobody near its names.
+            return NtfsFile::Closed;
         }
         loop {
             all.push(path(&name[..n.saturating_sub(1) as usize]));
@@ -316,7 +318,22 @@ pub(crate) fn by_number(root: &Handle, letter: &str, number: u64) -> NtfsFile {
         }
         FindClose(f);
     }
-    NtfsFile::There(meta, all)
+    NtfsFile::There(meta, all, None)
+}
+
+/// The number of the folder that an open file is in, and its name there. What the journal hides from normal users, a file
+/// says about itself to everybody who may open it.
+fn in_folder(h: &Handle) -> Option<(u64, Vec<u8>)> {
+    const READ_FILE_USN_DATA: u32 = 0x0009_00EB;
+    let mut b = [0u8; 1024];
+    let n = ioctl(h, READ_FILE_USN_DATA, &[], &mut b).ok()?;
+    let (len, at) = (u16_at(&b, 56) as usize, u16_at(&b, 58) as usize);
+    if u16_at(&b, 4) != 2 || at + len > n {
+        return None;
+    }
+    let mut name = vec![];
+    from_wide(b[at..at + len].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])), &mut name);
+    Some((u64_at(&b, 16), name))
 }
 
 /// The number that the disk gave a file, if it keeps it wherever the file is moved on the same disk.
@@ -344,7 +361,7 @@ pub fn path_of(root: &str, file: u64) -> Option<String> {
     let letter = root.get(..2).filter(|l| l.ends_with(':'))?;
     let h = open(&wide(format!("{letter}/").as_bytes()), FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS).ok()?;
     match by_number(&h, letter, file) {
-        NtfsFile::There(_, l) => Some(format!("{letter}{}", String::from_utf8_lossy(l.first()?))),
+        NtfsFile::There(_, l, _) => Some(format!("{letter}{}", String::from_utf8_lossy(l.first()?))),
         _ => None,
     }
 }

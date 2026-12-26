@@ -183,6 +183,9 @@ mod told {
                 ready = true;
                 k.set_state(State::Ready);
             }
+            if quiet && !r.waits() {
+                k.has_nothing_to_do();
+            }
             k.tidy(quiet, |to| r.renumber(to));
         }
     }

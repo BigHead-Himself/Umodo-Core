@@ -229,6 +229,14 @@ impl Seeker {
         }
     }
 
+    /// Lets go of the disk with this path, so that it can be taken out. See [`Kept::let_go`].
+    pub fn let_go(&self, path: &str, most: Duration) -> bool {
+        let path = self.real_path(path);
+        let all = self.disks();
+        let k = all.iter().filter(|k| below(&path, &k.root).is_some()).max_by_key(|k| k.root.trim_end_matches('/').len());
+        k.is_some_and(|k| k.let_go(most))
+    }
+
     /// Reads all disks again.
     pub fn read_again(&self) {
         self.disks().iter().for_each(|k| k.read_again());
@@ -294,7 +302,8 @@ fn begin(shared: &Arc<Shared>, keepers: &Mutex<Vec<Keeper>>) -> Result<usize, St
     Ok(keepers.len())
 }
 
-/// The index of a disk is found again by the disk's own number, whatever letter it has.
+/// Another disk that comes up under the same letter gets a file of its own. One that gets another letter is read again:
+/// that is rare, and all paths are different then.
 fn file_name(root: &str, number: &str) -> String {
     let clean = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect::<String>().trim_matches('-').to_string();
     let (r, n) = (clean(root), clean(number));

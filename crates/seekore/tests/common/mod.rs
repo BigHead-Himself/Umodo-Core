@@ -73,6 +73,13 @@ impl Place {
     pub fn root(&self) -> String {
         self.real.clone()
     }
+
+    /// Opens every file by each of its names. On Windows a folder only learns so that a file was changed by another name,
+    /// and that name may be outside by now: nobody could know then, who only reads the folders.
+    pub fn look_around(&self) {
+        #[cfg(windows)]
+        all(&self.root, false).iter().for_each(|f| drop(std::fs::File::open(f)));
+    }
 }
 
 impl Drop for Place {
@@ -229,9 +236,11 @@ pub fn step(p: &Place, rng: &mut fastrand::Rng) -> String {
     }
 }
 
-/// Waits until index and disk say the same. How long that took.
+/// Waits until index and disk say the same. How long that took. On a computer with much to do, it can take long until all
+/// reports were read; but after that the index has to be right soon.
 pub fn agree(k: &Kept, p: &Place, what: &[String]) -> Duration {
-    let start = Instant::now();
+    let (start, idle) = (Instant::now(), k.idle());
+    let mut read = None;
     loop {
         let (i, d) = (index(&k.disk()), disk(&p.root));
         // Paths of the disk begin as the test was given them.
@@ -244,10 +253,13 @@ pub fn agree(k: &Kept, p: &Place, what: &[String]) -> Duration {
             check(&k.disk());
             return t;
         }
-        if start.elapsed() > Duration::from_secs(12) {
+        if k.idle() > idle {
+            read.get_or_insert_with(Instant::now);
+        }
+        if read.is_some_and(|t| t.elapsed() > Duration::from_secs(12)) || start.elapsed() > Duration::from_secs(200) {
             let more: Vec<_> = i.iter().filter(|(p, m)| d.get(*p) != Some(m)).take(8).collect();
             let less: Vec<_> = d.iter().filter(|(p, m)| i.get(*p) != Some(m)).take(8).collect();
-            panic!("{} {} index {} disk {} state {:?}\nonly in the index: {more:#?}\nonly on the disk: {less:#?}\nafter:\n{}", p.real, k.root, i.len(), d.len(), k.state(), what.join("\n"));
+            panic!("{} {} index {} disk {} state {:?}, all was read after {:?} ms\nonly in the index: {more:#?}\nonly on the disk: {less:#?}\nafter:\n{}", p.real, k.root, i.len(), d.len(), k.state(), read.map(|t| (t - start).as_millis()), what.join("\n"));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -281,4 +293,10 @@ pub fn check(d: &Disk) {
 
 pub fn more() -> usize {
     std::env::var("MORE").ok().and_then(|m| m.parse().ok()).unwrap_or(1)
+}
+
+/// Random numbers, others for each `n` and for each `SEED` from outside.
+pub fn random(n: u64) -> fastrand::Rng {
+    let seed: u64 = std::env::var("SEED").ok().and_then(|m| m.parse().ok()).unwrap_or(0);
+    fastrand::Rng::with_seed(n + 1000 * seed + 100 * more() as u64)
 }

@@ -49,3 +49,8 @@ pub fn os_path(b: &[u8]) -> std::path::PathBuf {
 pub fn os_path(b: &[u8]) -> std::path::PathBuf {
     String::from_utf8_lossy(b).into_owned().into()
 }
+
+/// The examples in the README are compiled with the tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

@@ -73,7 +73,7 @@ impl Plain<'_> {
         if !p.has_wildcards() && p.fit == Fit::In && !folder {
             return regex::Regex::new(&text).unwrap().is_match(&path);
         }
-        let text = if folder { text.trim_end_matches('/') } else { &text };
+        let text = if folder { text.trim_end_matches('/') } else if p.fit == Fit::In { text.trim_start_matches('/') } else { &text };
         let rooted = text.starts_with('/') || text.get(1..2) == Some(":") || text.is_empty() || p.fit == Fit::Whole;
         regex::Regex::new(&format!("^{}{text}$", if rooted { "" } else { "(.*/)?" })).unwrap().is_match(&path)
     }
@@ -208,7 +208,7 @@ fn term(rng: &mut fastrand::Rng, deep: usize) -> String {
         5 => format!("*{word}"),
         6 => name.replacen(|c: char| c.is_ascii_alphabetic(), "?", 1),
         7 => format!("{}*{}", name.chars().take(1).collect::<String>(), name.chars().last().unwrap()),
-        8 => rng.choice(&["work/", "/work", "umodo/a", "work/umodo", "C:/Work", "c:\\work\\", "/home", "rk/um", "Work/*", "work/*.png", "**/work/*", "work/**/a*", "/home/*", "C:/*", "*/a", "src/?", "/", "w*/u*", "work/**", "a**b", "/home/**/x", "**/x"]).unwrap().to_string(),
+        8 => rng.choice(&["work/", "/work", "umodo/a", "work/umodo", "C:/Work", "c:\\work\\", "/home", "rk/um", "Work/*", "work/*.png", "**/work/*", "work/**/a*", "/home/*", "/work/*", "/*a/*", "C:/*", "*/a", "src/?", "/", "w*/u*", "work/**", "a**b", "/home/**/x", "**/x"]).unwrap().to_string(),
         9 => format!("size:{sizes}"),
         10 => format!("{}:{times}", rng.choice(&["dm", "dc", "modified"]).unwrap()),
         11 => format!("ext:{}", rng.choice(&["png", "png;jpg", ".md", "TXT", "p*", "*", "\"\"", ">m"]).unwrap()),

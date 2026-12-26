@@ -213,6 +213,16 @@ impl PathTest {
             }
         }
         let plain = !p.has_wildcards() && p.fit == Fit::In && !folder;
+        // `/work/*.png`: a folder that is called work, wherever it lies, as in `/work`. Whole paths of folders begin with a
+        // `/` too (`in:/etc`), and those are meant.
+        if !plain && !folder && p.fit == Fit::In {
+            if let Some(Piece::Text(s)) = p.pieces.first_mut() {
+                *s = s.trim_start_matches('/').to_string();
+                if s.is_empty() && p.pieces.len() > 1 {
+                    p.pieces.remove(0);
+                }
+            }
+        }
         let start = if let Some(Piece::Text(s)) = p.pieces.first() { s.as_str() } else { "" };
         let drive = start.len() >= 2 && start.as_bytes()[0].is_ascii_alphabetic() && start.as_bytes()[1] == b':' && start.as_bytes().get(2).is_none_or(|c| *c == b'/');
         let rooted = !plain && (start.starts_with('/') || drive || matches!(p.fit, Fit::Whole | Fit::Start)) || (folder && start.is_empty() && !p.has_wildcards());
