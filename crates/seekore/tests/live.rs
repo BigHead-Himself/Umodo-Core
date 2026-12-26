@@ -59,6 +59,8 @@ struct Place {
     root: PathBuf,
     /// Beside the root, where the index doesn't look.
     out: PathBuf,
+    /// The path of the root as the system says it.
+    real: String,
 }
 
 impl Place {
@@ -66,13 +68,14 @@ impl Place {
         let dir = std::env::var("LIVE_DIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir());
         let all = dir.join(format!("seekore-live-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&all);
-        let p = Place { root: all.join("root"), out: all.join("out"), all };
-        std::fs::create_dir_all(&p.root).unwrap();
-        std::fs::create_dir_all(&p.out).unwrap();
-        p
+        std::fs::create_dir_all(all.join("root")).unwrap();
+        std::fs::create_dir_all(all.join("out")).unwrap();
+        let real = std::fs::canonicalize(all.join("root")).unwrap().to_string_lossy().replace('\\', "/").trim_start_matches("//?/").to_string();
+        assert!(real.ends_with("/root"), "{real}");
+        Place { root: all.join("root"), out: all.join("out"), all, real }
     }
     fn root(&self) -> String {
-        std::fs::canonicalize(&self.root).unwrap().to_string_lossy().replace('\\', "/").trim_start_matches("//?/").to_string()
+        self.real.clone()
     }
 }
 
@@ -184,6 +187,10 @@ fn step(p: &Place, rng: &mut fastrand::Rng) -> String {
         26 => match any(rng, false) {
             Some(f) => {
                 let _ = hard_link(&f, &to);
+                // Linux reports a change only for the name through which it was made. If that name is new and gone again
+                // before anybody could look at it, nobody can know that the other names have changed.
+                #[cfg(unix)]
+                std::thread::sleep(Duration::from_millis(150));
                 format!("link {to:?} to {f:?}")
             }
             None => String::new(),
@@ -233,7 +240,7 @@ fn agree(k: &Keeper, p: &Place, what: &[String]) -> Duration {
         let (i, d) = (index(&k.kept.disk()), disk(&p.root));
         // Paths of the disk begin as the test was given them.
         let d: Said = d.into_iter().map(|(x, y)| (format!("{}{}", k.kept.root, &x[p.root.to_string_lossy().len()..]), y)).collect();
-        if i == d {
+        if i == d && numbers(&k.kept.disk()) {
             let t = start.elapsed();
             check(&k.kept.disk());
             return t;
@@ -241,19 +248,20 @@ fn agree(k: &Keeper, p: &Place, what: &[String]) -> Duration {
         if start.elapsed() > Duration::from_secs(12) {
             let more: Vec<_> = i.iter().filter(|(p, m)| d.get(*p) != Some(m)).take(8).collect();
             let less: Vec<_> = d.iter().filter(|(p, m)| i.get(*p) != Some(m)).take(8).collect();
-            panic!("index {} disk {} state {:?}\nonly in the index: {more:#?}\nonly on the disk: {less:#?}\nafter:\n{}", i.len(), d.len(), k.kept.state(), what.join("\n"));
+            panic!("{} {} index {} disk {} state {:?}\nonly in the index: {more:#?}\nonly on the disk: {less:#?}\nafter:\n{}", p.real, k.kept.root, i.len(), d.len(), k.kept.state(), what.join("\n"));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
-/// The sums that the index keeps are right, and the numbers of the files.
+/// The index knows the files by the right numbers.
+fn numbers(d: &Disk) -> bool {
+    use seekore::sys::{Look, look};
+    !cfg!(unix) || (0..d.len() as u32).filter(|e| d.is_there(*e)).all(|e| matches!(look(d.path(e).as_bytes()), Look::There(m) if d.meta(e).id == m.id))
+}
+
+/// The sums that the index keeps are right.
 fn check(d: &Disk) {
-    #[cfg(unix)]
-    for e in (0..d.len() as u32).filter(|e| d.is_there(*e)) {
-        let seekore::sys::Look::There(m) = seekore::sys::look(d.path(e).as_bytes()) else { panic!("{} isn't there", d.path(e)) };
-        assert_eq!(d.meta(e).id, m.id, "{}", d.path(e));
-    }
     let mut size: BTreeMap<u32, (u64, usize)> = BTreeMap::new();
     for e in (0..d.len() as u32).filter(|e| d.is_there(*e)) {
         if let Some(p) = d.parent(e) {

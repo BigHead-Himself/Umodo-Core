@@ -92,12 +92,29 @@ fn main() {
             let l: Vec<&Disk> = l.iter().collect();
             texts.iter().for_each(|t| drop(find(&l, t, if texts.len() == 1 { 20 } else { 100 })));
         }
+        // Says what changes, for so many seconds.
+        ["watch", root, secs] => {
+            let start = Instant::now();
+            let k = seekore::watch::Keeper::start(root, o, None, move |k, n| match n {
+                seekore::watch::News::Changed(c) => {
+                    let d = k.disk();
+                    // Gone ones still have their names, and the folder that they were in.
+                    for (what, l) in [("+", &c.came), ("-", &c.went), ("~", &c.other)] {
+                        l.iter().for_each(|e| println!("{:>7} ms {what} {} {}", start.elapsed().as_millis(), d.path(*e), d.size(*e)));
+                    }
+                }
+                n => println!("{:>7} ms {n:?}", start.elapsed().as_millis()),
+            })
+            .unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(secs.parse().unwrap()));
+            say(&k.kept.disk());
+        }
         // Two ways to read the same disk must say the same.
         ["same", root] => {
             let (a, b) = (read(root, &o), read(root, &Options { by_folders: true, ..o.clone() }));
             compare(&a, &b);
         }
-        _ => println!("seek disks | scan <root> [<index file>] | find <index files> <searches…> | same <root>\n  --folders --threads=<n> --skip=<folder>"),
+        _ => println!("seek disks | scan <root> [<index file>] | find <index files> <searches…> | same <root> | watch <root> <seconds>\n  --folders --threads=<n> --skip=<folder>"),
     }
 }
 

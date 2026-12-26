@@ -142,7 +142,9 @@ fn follow(k: &Kept, w: &dyn Way, ear: &Ear, some: &Stop) -> Result<(), String> {
     let found = k.read_all(&|d| w.folder(d))?;
     k.put(found.disk);
     let (each, watched) = (|d: &Dir| w.folder(d), |id| w.watched(id));
-    let mut r = Round::new(k, How { numbers: true, each: &each, watched: &watched, ..Default::default() })?;
+    // Behind these, another program does the work, and says so before the system has taken note.
+    let early = ["fuse", "sdcardfs", "nfs", "cifs", "smb3", "9p", "virtiofs"].iter().any(|s| k.disk().about.system.starts_with(s));
+    let mut r = Round::new(k, How { numbers: true, early, each: &each, watched: &watched, ..Default::default() })?;
     r.miss(&found.missed, |_| None);
     let (mut last, mut more, mut ready) = (Instant::now(), false, false);
     loop {
@@ -215,7 +217,7 @@ fn look_around(r: &mut Round, folders: Vec<u32>) {
 struct Watches {
     fd: i32,
     of: Mutex<Of>,
-    /// So many watches a user can have.
+    /// So many watches a user can have, if the system says it.
     most: usize,
     /// Below here, folders get the last watches.
     home: Vec<u8>,
@@ -257,7 +259,7 @@ fn parse_watches(b: &[u8], ear: &Ear, l: &mut Vec<Heard>) {
 impl Watches {
     fn new(fd: i32, root: &str) -> Result<Watches, String> {
         let root = Dir::open(root.as_bytes()).map_err(|_| format!("{root} isn't there"))?.id;
-        let most = std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches").ok().and_then(|s| s.trim().parse().ok()).unwrap_or(8192);
+        let most = std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches").ok().and_then(|s| s.trim().parse().ok()).unwrap_or(usize::MAX);
         let home = std::env::var("HOME").ok().filter(|h| h.len() > 1).unwrap_or_default().into_bytes();
         Ok(Watches { fd, of: Default::default(), most, home, root, over: AtomicBool::new(false) })
     }

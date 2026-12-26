@@ -73,9 +73,8 @@ pub struct Keeper {
 impl Keeper {
     /// Begins to index `root`, and to keep the index up to date.
     pub fn start(root: &str, options: Options, file: Option<PathBuf>, tell: impl Fn(&Kept, &News) + Send + Sync + 'static) -> Result<Keeper, String> {
-        // Behind a link, the folder itself: that is where changes are told.
         #[cfg(unix)]
-        let root = &std::fs::canonicalize(root).map_or(root.to_string(), |p| p.to_string_lossy().into_owned())[..];
+        let root = &behind(root)[..];
         let kept = Arc::new(Kept {
             root: root.into(),
             options,
@@ -92,6 +91,18 @@ impl Keeper {
         let k = kept.clone();
         let thread = std::thread::Builder::new().name("seekore-watch".into()).spawn(move || k.run()).map_err(|e| e.to_string())?;
         Ok(Keeper { kept, thread: Some(thread) })
+    }
+}
+
+/// If this is a link, the folder that it leads to: that is where changes are told.
+#[cfg(unix)]
+fn behind(root: &str) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let same = |p: &std::path::Path| std::fs::metadata(root).ok().zip(std::fs::metadata(p).ok()).is_some_and(|(a, b)| (a.dev(), a.ino()) == (b.dev(), b.ino()));
+    match std::fs::canonicalize(root) {
+        // Android's shared storage can say `/` for any folder whose name it has just forgotten.
+        Ok(p) if same(&p) => p.to_string_lossy().into_owned(),
+        _ => root.into(),
     }
 }
 
@@ -235,6 +246,8 @@ struct Round<'a> {
     known: FxHashSet<(u32, Vec<u8>)>,
     /// What has to wait: a name in a folder, or a whole folder that has to be read.
     later: Vec<(u32, Option<Vec<u8>>, Instant)>,
+    /// What will be looked at a second time, and when.
+    twice: Vec<(u32, Vec<u8>, Instant)>,
     out: Changed,
     how: How<'a>,
     /// Files with several names, by their numbers: if one changes, nobody says so for the others.
@@ -252,6 +265,8 @@ struct How<'a> {
     any_case: bool,
     /// What a folder says about its files can be old: ask them.
     exact: bool,
+    /// A change can be reported before it can be seen: everything is looked at twice.
+    early: bool,
     /// Called for each folder that comes new, before it is read.
     each: &'a (dyn Fn(&Dir) + Sync),
     /// Will changes in this folder be reported? If not, it has to be read again, with `each`.
@@ -260,7 +275,7 @@ struct How<'a> {
 
 impl Default for How<'_> {
     fn default() -> Self {
-        How { numbers: false, any_case: false, exact: false, each: &|_| {}, watched: &|_| true }
+        How { numbers: false, any_case: false, exact: false, early: false, each: &|_| {}, watched: &|_| true }
     }
 }
 
@@ -277,7 +292,8 @@ struct Folders {
 
 impl Folders {
     fn renew(&mut self, d: &Disk) {
-        self.first = d.dirs.iter().enumerate().filter(|x| *x.1 != NONE).map(|(n, e)| (d.id(*e) as u64) << 32 | n as u64).collect();
+        // The folders above the root have entries too, but don't belong to the index.
+        self.first = d.dirs.iter().enumerate().filter(|x| *x.1 != NONE && d.is_there(*x.1)).map(|(n, e)| (d.id(*e) as u64) << 32 | n as u64).collect();
         self.first.sort_unstable();
         self.more.clear();
         self.upto = d.len();
@@ -297,7 +313,7 @@ impl Folders {
         self.upto = d.len();
         let from = self.first.partition_point(|x| *x < (id as u64) << 32);
         let first = self.first[from..].iter().take_while(|x| (**x >> 32) as u32 == id).map(|x| *x as u32);
-        let mut l: Vec<u32> = first.chain(self.more.get(&id).into_iter().flatten().copied()).filter(|n| d.dirs[*n as usize] != NONE && d.id(d.dirs[*n as usize]) == id).collect();
+        let mut l: Vec<u32> = first.chain(self.more.get(&id).into_iter().flatten().copied()).filter(|n| d.dirs.get(*n as usize).is_some_and(|e| *e != NONE && d.is_there(*e) && d.id(*e) == id)).collect();
         l.dedup();
         l
     }
@@ -309,7 +325,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 impl<'a> Round<'a> {
     fn new(kept: &'a Kept, how: How<'a>) -> Result<Round<'a>, String> {
         let opener = Dir::open(kept.root.as_bytes()).map_err(|_| format!("{} isn't there", kept.root))?.opener();
-        let mut r = Round { kept, opener, folders: Default::default(), looks: vec![], known: Default::default(), later: vec![], out: Default::default(), how, twins: Default::default(), asked: Default::default() };
+        let mut r = Round { kept, opener, folders: Default::default(), looks: vec![], known: Default::default(), later: vec![], twice: vec![], out: Default::default(), how, twins: Default::default(), asked: Default::default() };
         r.renumber(&[]);
         Ok(r)
     }
@@ -402,7 +418,7 @@ impl<'a> Round<'a> {
                 let mut l = vec![];
                 for n in self.find(&d, who) {
                     let mut e = d.dirs[n as usize];
-                    while let Some(p) = d.parent(e) {
+                    while let Some(p) = d.parent(e).filter(|_| e != d.root()) {
                         l.push((self.who(&d, p), d.name_bytes(e).into_owned()));
                         e = p;
                     }
@@ -423,6 +439,15 @@ impl<'a> Round<'a> {
                 l.2 = *t;
             }
         }
+        let now = Instant::now();
+        let due: Vec<_> = self.twice.extract_if(.., |t| t.2 <= now).collect();
+        if !due.is_empty() {
+            let first = self.twice.len();
+            due.iter().for_each(|t| self.look(t.0, &t.1));
+            self.flush();
+            // Once more is enough.
+            self.twice.truncate(first);
+        }
         if !self.out.is_empty() {
             self.kept.say(std::mem::take(&mut self.out));
         }
@@ -439,6 +464,10 @@ impl<'a> Round<'a> {
             }
             let asked = std::mem::take(&mut self.asked);
             self.known.clear();
+            if self.how.early {
+                let at = Instant::now() + Duration::from_millis(300);
+                self.twice.extend(self.looks.iter().map(|l| (l.0, l.1.clone(), at)));
+            }
             let mut by: FxHashMap<u32, Vec<Vec<u8>>> = FxHashMap::default();
             std::mem::take(&mut self.looks).into_iter().for_each(|(who, name)| by.entry(who).or_default().push(name));
             let at: Vec<_> = {
@@ -489,10 +518,12 @@ impl<'a> Round<'a> {
                             let same = old.filter(|o| d.is_folder(*o) == folder && !(self.how.numbers && folder && d.id(*o) != m.id));
                             let mut new = None;
                             if let Some(o) = same {
-                                d.change(o, m, &mut self.out);
-                                if self.how.numbers {
+                                if self.how.numbers && !folder && d.id(o) != m.id {
+                                    // Another file has taken its place, as programs do when they save.
+                                    self.twins(&d, &[o]);
                                     d.set_id(o, m.id);
                                 }
+                                d.change(o, m, &mut self.out);
                                 // Another folder can have the name and the number of one that was deleted just now.
                                 if folder && !(self.how.watched)(m.id) {
                                     new = Some(o);
@@ -589,7 +620,7 @@ impl<'a> Round<'a> {
 
     /// Something waits.
     fn waits(&self) -> bool {
-        !self.later.is_empty()
+        !self.later.is_empty() || !self.twice.is_empty()
     }
 
     /// All folders have new numbers in the index.
