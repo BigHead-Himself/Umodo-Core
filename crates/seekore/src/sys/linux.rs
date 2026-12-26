@@ -71,6 +71,9 @@ impl Dir {
 
 /// Everything that is directly in a folder.
 pub(super) fn list(d: &Dir, each: &mut dyn FnMut(Item)) -> Result<(), Fail> {
+    // A folder on btrfs only tells of what was in it when it was opened, or gone back to its beginning. Between that and now,
+    // it began to be watched.
+    unsafe { libc::lseek(d.fd(), 0, libc::SEEK_SET) };
     thread_local!(static BUF: std::cell::RefCell<(Vec<u64>, Vec<u8>, Vec<(u64, u32)>)> = std::cell::RefCell::new((vec![0; 8192], vec![], vec![])));
     BUF.with_borrow_mut(|(buf, names, list)| {
         names.clear();
