@@ -19,6 +19,19 @@ pub struct Plan {
     pub twins: Option<(Twins, Vec<Key>)>,
 }
 
+/// What a search depends on, from the least to the most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Needs {
+    /// Only on the file that has changed.
+    Itself,
+    /// Also on the folders above it, which have another size then.
+    Folders,
+    /// On its path too: if a folder is moved, all that is in it has to be looked at.
+    Path,
+    /// On any other file.
+    All,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Node {
     All,
@@ -285,6 +298,27 @@ impl Plan {
 
     pub fn read(text: &str, now: &Now) -> Plan {
         Plan::new(&umodo_formats::query::parse(text), now)
+    }
+
+    /// The same text for the same search.
+    pub(crate) fn node_text(&self) -> String {
+        format!("{:?}", self.node)
+    }
+
+    /// What has to be looked at again when a file changes?
+    pub fn needs(&self) -> Needs {
+        fn go(n: &Node) -> Needs {
+            match n {
+                Node::And(l) | Node::Or(l) => l.iter().map(go).max().unwrap_or(Needs::Itself),
+                Node::Not(n) => go(n),
+                Node::All | Node::Nothing | Node::Name(_) | Node::Ext(_) | Node::Is(_) | Node::File | Node::Content(_) => Needs::Itself,
+                Node::Key(Key::Name | Key::Stem | Key::Ext | Key::Modified | Key::Created | Key::Length, _) => Needs::Itself,
+                Node::Empty | Node::Key(Key::Size | Key::Children, _) => Needs::Folders,
+                Node::Path(_) | Node::In(_) | Node::Key(..) | Node::Formula(_) | Node::Other(_) => Needs::Path,
+                Node::Near(..) | Node::Known(_) => Needs::All,
+            }
+        }
+        if self.twins.is_some() { Needs::All } else { go(&self.node) }
     }
 
     /// Does it ask for something that only Umodex knows?

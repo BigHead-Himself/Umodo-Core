@@ -50,9 +50,10 @@ impl Bits {
         &mut self.words
     }
 
+    /// Also asked for entries that came after these were made.
     #[inline]
     pub fn get(&self, i: u32) -> bool {
-        self.words.get(i as usize / 64).is_some_and(|w| w >> (i % 64) & 1 == 1)
+        self.words.get(i as usize / 64).is_some_and(|w| w >> (i % 64) & 1 != 0)
     }
 
     #[inline]

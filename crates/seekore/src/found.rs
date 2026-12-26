@@ -63,8 +63,9 @@ enum Order {
     Unknown,
     /// By name: for the folders and the files, or for both together, one row of hits per disk.
     Names(Vec<Vec<Row>>),
-    /// By something else, in the same groups.
-    Codes(Vec<Codes>),
+    /// By something else, in the same groups; with where the numbers of each disk begin, because disks can have more
+    /// entries by the time that rows are asked for.
+    Codes(Vec<Codes>, Vec<u32>),
 }
 
 /// The first `ready` are in their order, what comes behind them isn't.
@@ -98,6 +99,41 @@ pub fn search(disks: &[&Disk], plan: &Plan, sort: Sort, others: &dyn Others, sto
     }
     let all: usize = on.iter().map(Bits::count).sum();
     Found { total: plan.count.map_or(all, |c| c.min(all)), on, sort, stamps: disks.iter().map(|d| d.stamp).collect(), order: Mutex::new(Order::Unknown) }
+}
+
+/// For results that stay up to date.
+impl Found {
+    /// Says whether this entry fits now. Is that new? None: the disk was sorted anew, so search again.
+    pub fn put(&mut self, disk: usize, d: &Disk, e: u32, fits: bool) -> Option<bool> {
+        if self.stamps.get(disk) != Some(&d.stamp) {
+            return None;
+        }
+        let b = &mut self.on[disk];
+        if b.len() < d.len() {
+            b.resize(d.len());
+        }
+        let new = b.get(e) != fits;
+        b.put(e, fits);
+        Some(new)
+    }
+
+    /// Entries came or went, or are different: they have to be counted and put in order again.
+    pub fn changed(&mut self, count: Option<usize>) {
+        let all = self.on.iter().map(Bits::count).sum();
+        self.total = count.map_or(all, |c| c.min(all));
+        *self.order.get_mut().unwrap_or_else(|e| e.into_inner()) = Order::Unknown;
+    }
+
+    /// In another order from now on.
+    pub fn sort_by(&mut self, sort: Sort) {
+        self.sort = sort;
+        *self.order.get_mut().unwrap_or_else(|e| e.into_inner()) = Order::Unknown;
+    }
+
+    /// The same entries of the same disks?
+    pub fn same(&self, o: &Found) -> bool {
+        self.stamps == o.stamps && self.total == o.total && self.on == o.on
+    }
 }
 
 /// Entries of all disks have one number together: those of the first disk come first.
@@ -147,9 +183,8 @@ impl Found {
         let mut out = Vec::with_capacity(rows.len());
         match &mut *o {
             Order::Names(groups) => each(groups, &rows, |g| g.iter().map(Row::len).sum(), |g, r| merged(disks, g, r, self.sort.down, &mut out)),
-            Order::Codes(groups) => {
-                let at = offsets(disks);
-                each(groups, &rows, |g| g.all.len(), |g, r| out.extend(g.rows(r).iter().map(|c| hit(&at, *c as u32))));
+            Order::Codes(groups, at) => {
+                each(groups, &rows, |g| g.all.len(), |g, r| out.extend(g.rows(r).iter().map(|c| hit(at, *c as u32))));
             }
             Order::Unknown => {}
         }
@@ -215,7 +250,7 @@ impl Found {
                 let ranks = self.ranks(disks);
                 make(&|k, e| ranks.of(disks[k], k, e))
             }
-        })
+        }, at)
     }
 
     fn ranks(&self, disks: &[&Disk]) -> Places {

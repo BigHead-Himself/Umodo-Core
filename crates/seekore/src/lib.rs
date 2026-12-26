@@ -14,6 +14,7 @@ pub mod names;
 pub mod ntfs;
 pub mod plan;
 pub mod scan;
+pub mod seeker;
 pub mod store;
 pub mod sys;
 pub mod watch;

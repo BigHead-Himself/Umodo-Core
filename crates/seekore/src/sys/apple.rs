@@ -265,6 +265,12 @@ pub fn disks() -> Vec<Place> {
     l
 }
 
+/// Another number when disks have come or gone.
+pub fn stamp() -> u64 {
+    let l = mounts();
+    super::code(l.iter().flat_map(|m| [m.at.as_bytes(), m.from.as_bytes()]))
+}
+
 /// Bytes of memory that this program has taken at most (twice: what it takes now isn't asked).
 pub fn memory() -> (u64, u64) {
     unsafe {

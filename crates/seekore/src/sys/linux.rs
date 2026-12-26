@@ -259,6 +259,14 @@ pub fn disks() -> Vec<Place> {
     out
 }
 
+/// Another number when disks have come or gone.
+pub fn stamp() -> u64 {
+    let text = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
+    // On Android, apps only see their own mounts, but the shared disks have folders here.
+    let more = std::fs::read_dir("/storage").into_iter().flatten().flatten().map(|e| e.file_name().into_encoded_bytes()).collect::<Vec<_>>();
+    super::code(std::iter::once(&text[..]).chain(more.iter().map(|m| &m[..])))
+}
+
 /// Bytes of memory that this program takes: now in use, and at most so far.
 pub fn memory() -> (u64, u64) {
     let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();

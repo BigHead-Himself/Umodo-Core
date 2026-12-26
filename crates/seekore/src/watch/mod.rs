@@ -51,6 +51,8 @@ type Tell = dyn Fn(&Kept, &News) + Send + Sync;
 /// An index that is kept up to date by a thread of its own.
 pub struct Kept {
     pub root: String,
+    /// The root as it was asked for, which can be a link to it.
+    pub asked: String,
     pub options: Options,
     /// Where the index is kept while the program doesn't run.
     pub file: Option<PathBuf>,
@@ -75,9 +77,11 @@ pub struct Keeper {
 impl Keeper {
     /// Begins to index `root`, and to keep the index up to date.
     pub fn start(root: &str, options: Options, file: Option<PathBuf>, tell: impl Fn(&Kept, &News) + Send + Sync + 'static) -> Result<Keeper, String> {
+        let asked = root.to_string();
         #[cfg(unix)]
         let root = &behind(root)[..];
         let kept = Arc::new(Kept {
+            asked,
             root: root.into(),
             options,
             file,
@@ -168,7 +172,8 @@ impl Kept {
     }
 
     /// Another index in the place of this one.
-    fn put(&self, d: Disk) {
+    fn put(&self, mut d: Disk) {
+        d.about.skip = self.options.skip.clone();
         *self.change() = d;
         self.save();
         (self.tell)(self, &News::Again);
@@ -179,6 +184,20 @@ impl Kept {
             // It can always be read again, so nobody has to know that it couldn't be kept.
             let _ = self.disk().save(f);
         }
+    }
+
+    /// Takes in what somebody else has found out about these entries, if they are still what they were.
+    pub(crate) fn take(&self, l: Vec<(u32, String, Meta)>) {
+        let mut out = Changed::default();
+        {
+            let mut d = self.change();
+            for (e, path, m) in l {
+                if (e as usize) < d.len() && d.is_there(e) && d.is_folder(e) == (m.attr & attr::FOLDER != 0) && d.path(e) == path {
+                    d.change(e, m, &mut out);
+                }
+            }
+        }
+        self.say(out);
     }
 
     fn say(&self, c: Changed) {
@@ -209,7 +228,7 @@ impl Kept {
 
     fn run(&self) {
         // What was known the last time can be searched at once.
-        if let Some(d) = self.file.as_ref().and_then(|f| Disk::load(f).ok()).filter(|d| d.about.root == self.root) {
+        if let Some(d) = self.file.as_ref().and_then(|f| Disk::load(f).ok()).filter(|d| d.about.root == self.root && d.about.skip == self.options.skip) {
             *self.change() = d;
             (self.tell)(self, &News::Again);
         }

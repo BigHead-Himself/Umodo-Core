@@ -108,6 +108,11 @@ pub fn disks() -> Vec<Place> {
     vec![Place { root: "/".into(), system: "unknown".into(), label: String::new(), number: String::new(), loose: false, far: false }]
 }
 
+/// Another number when disks have come or gone.
+pub fn stamp() -> u64 {
+    0
+}
+
 /// Bytes of memory that this program takes, and at most took: not known here.
 pub fn memory() -> (u64, u64) {
     (0, 0)

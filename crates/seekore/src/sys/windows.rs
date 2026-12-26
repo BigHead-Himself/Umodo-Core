@@ -359,6 +359,11 @@ pub fn disks() -> Vec<Place> {
         .collect()
 }
 
+/// Another number when disks have come or gone. Asking for it wakes no disk.
+pub fn stamp() -> u64 {
+    unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() as u64 }
+}
+
 /// Bytes of memory that this program takes: now in use, and at most so far.
 pub fn memory() -> (u64, u64) {
     use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};

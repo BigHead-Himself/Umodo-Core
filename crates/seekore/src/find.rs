@@ -138,6 +138,11 @@ impl Infos for Own<'_> {
 }
 
 impl Look<'_> {
+    /// Does this one fit?
+    pub fn fits(&self, plan: &Plan, e: u32) -> bool {
+        self.one(&plan.node, e)
+    }
+
     fn stopped(&self) -> bool {
         self.stop.load(Relaxed)
     }

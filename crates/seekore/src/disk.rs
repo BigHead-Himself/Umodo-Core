@@ -65,6 +65,9 @@ pub struct About {
     pub journal: Option<Journal>,
     /// Folders that couldn't be read.
     pub closed: u32,
+    /// What was left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
