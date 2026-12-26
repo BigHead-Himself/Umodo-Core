@@ -168,6 +168,15 @@ impl State {
         Row { id: Some(i.id), kind: i.kind.1.clone(), title: self.title_of(n), infos: infos_json(&self.items, i), file: None, path: self.path_of(n), missing: self.is_missing(n) }
     }
 
+    /// An item, as a file if it is one here.
+    pub fn item_row(&self, disks: &[&Disk], n: u32) -> Row {
+        let p = self.place.get(n as usize).copied().unwrap_or_default();
+        match disks.iter().position(|d| d.stamp == p.stamp) {
+            Some(disk) => self.file_row(disks, Hit { disk, entry: p.entry }),
+            None => self.row(n),
+        }
+    }
+
     /// A file, with what is known about it.
     pub fn file_row(&self, disks: &[&Disk], h: Hit) -> Row {
         let d = disks[h.disk];

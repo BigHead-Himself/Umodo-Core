@@ -14,6 +14,7 @@ pub mod items;
 pub mod link;
 pub mod log;
 pub mod results;
+pub mod serve;
 
 use bind::{Moved, State};
 use find::Say;
