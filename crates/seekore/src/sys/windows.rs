@@ -103,6 +103,16 @@ pub struct Dir {
     pub path: Vec<u8>,
 }
 
+/// Opens further folders of the same walk.
+#[derive(Clone)]
+pub struct Opener;
+
+impl Opener {
+    pub fn open(&self, path: &[u8]) -> Result<Dir, Fail> {
+        Dir::open(path)
+    }
+}
+
 const LIST: u32 = FILE_LIST_DIRECTORY | SYNCHRONIZE;
 
 impl Dir {
@@ -114,9 +124,8 @@ impl Dir {
         }
     }
 
-    /// A folder that is in this one.
-    pub fn inside(&self, name: &[u8]) -> Result<Dir, Fail> {
-        Dir::open(&crate::join(&self.path, name))
+    pub fn opener(&self) -> Opener {
+        Opener
     }
 
     pub fn meta(&self) -> Meta {

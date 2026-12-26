@@ -142,8 +142,8 @@ impl Walk<'_> {
         }
         for (name, own) in below {
             // Opened only when its turn comes, so that there are never many open at a time.
-            let path = crate::join(&dir.path, &name);
-            s.spawn(move |s| match Dir::open(&path) {
+            let (path, o) = (crate::join(&dir.path, &name), dir.opener());
+            s.spawn(move |s| match o.open(&path) {
                 Ok(d) => self.folder(s, &d, own),
                 Err(Fail::Closed) => {
                     self.p.closed.fetch_add(1, Relaxed);

@@ -10,7 +10,7 @@ use crate::disk::Meta;
 #[cfg_attr(not(any(windows, target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios")), path = "other.rs")]
 mod here;
 
-pub use here::{Dir, about, disks, look, memory};
+pub use here::{Dir, Opener, about, disks, look, memory};
 #[cfg(windows)]
 pub(crate) use here::{Handle, NtfsFile, by_number, ioctl, last_error, open, read_at, secs, u16_at, u32_at, u64_at, what};
 
