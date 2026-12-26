@@ -1,16 +1,16 @@
 //! Trials with random hands: hundreds of thousands of steps, and after each one, is everything as it should be?
 
 use crate::file;
-use crate::grips::{Does, Grip, Handle, corner_split, edge_menu, handles, offers, overlap, press};
-use crate::tmec::{At, Holds, KINDS, Kind, No, Op, Placed, Sizing, Surface};
+use crate::grips::{Does, Grip, Hand, Handle, Mouse, corner_split, edge_menu, handles, offers, overlap, press};
+use crate::tmec::{At, Groups, Holds, Id, KINDS, Kind, No, Op, Placed, Sizing, Surface, Target};
 use fastrand::Rng;
 use std::collections::BTreeMap;
-use umodo_layout::{Axis, Corner, Edge, Rect};
+use umodo_layout::{Axis, Corner, Edge};
 
 fn start(kind: Kind) -> Surface {
     match kind {
         Kind::Menu => Surface::new(kind, 240.0, 0.0),
-        Kind::StaxBox => Surface::new(kind, 900.0, 0.0),
+        Kind::Page => Surface::new(kind, 1400.0, 0.0),
         Kind::IdexBox => Surface::new(kind, 500.0, 0.0),
         _ => Surface::new(kind, 1600.0, 900.0),
     }
@@ -20,9 +20,9 @@ fn start(kind: Kind) -> Surface {
 fn any(s: &Surface, placed: &Placed, rng: &mut Rng) -> Op {
     let all = handles(s, placed, None);
     // Kinds of grips are chosen first, so that the many corners don't crowd out the rest.
-    let kind = rng.u32(0..8);
+    let kind = rng.u32(0..9);
     let of: Vec<&Handle> = all.iter().filter(|h| match (&h.grip, kind) {
-        (Grip::SlotPlus { .. }, 0) | (Grip::PanePlus { .. } | Grip::AppPlus { .. } | Grip::AreaPlus { .. }, 1) | (Grip::Offer { .. }, 2) | (Grip::Corner { .. }, 3) | (Grip::AppCorner { .. }, 4) | (Grip::Line(_), 5 | 6 | 7) => true,
+        (Grip::SlotPlus { .. }, 0) | (Grip::PanePlus { .. } | Grip::AppPlus { .. } | Grip::AreaPlus { .. } | Grip::BoxPlus { .. }, 1) | (Grip::Offer { .. }, 2) | (Grip::Corner { of: Target::Slot(_), .. }, 3) | (Grip::Corner { of: Target::Pane(_) | Target::Group(_), .. }, 4) | (Grip::Line(_), 5 | 6 | 7) | (Grip::Level { .. }, 8) => true,
         _ => false,
     }).collect();
     let Some(h) = rng.choice(of) else {
@@ -30,18 +30,17 @@ fn any(s: &Surface, placed: &Placed, rng: &mut Rng) -> Op {
         return Op::Size { pane, sizing: if rng.bool() { Sizing::Fit } else { Sizing::Even } };
     };
     match &h.grip {
-        Grip::Corner { slot, corner } => {
-            let r = placed.slot(*slot);
-            corner_split(s, placed, *slot, *corner, r.x + rng.f32() * r.w, r.y + rng.f32() * r.h).0
+        Grip::Corner { of, corner } => {
+            let r = of.rect(placed);
+            corner_split(s, placed, *of, *corner, r.x + rng.f32() * r.w, r.y + rng.f32() * r.h).0
         }
-        Grip::AppCorner { app, .. } => Op::SplitApp { app: *app, axis: if rng.bool() { Axis::Vertical } else { Axis::Horizontal }, new_first: rng.bool(), frac: 0.1 + 0.8 * rng.f32() },
         Grip::Line(l) if kind == 5 => Op::Move { at: l.at, path: l.path.clone(), index: l.index, by: (rng.f32() - 0.5) * 300.0 },
         Grip::Line(l) => {
             let menu = edge_menu(s, placed, l, 0.0, 0.0);
             let open: Vec<Op> = menu.entries.iter().filter_map(|e| if let Does::Op(op) = &e.does { Some(op.clone()) } else { None }).collect();
             rng.choice(open).unwrap()
         }
-        g => press(g.clone(), rng.bool()).unwrap(),
+        g => press(g.clone()).unwrap(),
     }
 }
 
@@ -49,11 +48,14 @@ fn any(s: &Surface, placed: &Placed, rng: &mut Rng) -> Op {
 fn nonsense(s: &Surface, rng: &mut Rng) -> Op {
     let slot = *rng.choice(s.slot.keys()).unwrap();
     let pane = *rng.choice(s.pane.keys()).unwrap();
+    let group = *rng.choice(s.group.keys()).unwrap();
     let side = *rng.choice(&Edge::ALL).unwrap();
-    match rng.u32(0..6) {
+    match rng.u32(0..8) {
         0 => Op::AddSlot { slot, side },
-        1 => Op::AddPane { pane, side, whole: rng.bool() },
-        2 => Op::Split { slot, axis: if rng.bool() { Axis::Vertical } else { Axis::Horizontal }, new_first: rng.bool(), frac: rng.f32() },
+        1 => Op::AddPane { group, side },
+        2 => Op::Split { of: *rng.choice(&[Target::Slot(slot), Target::Pane(pane), Target::Group(group)]).unwrap(), axis: if rng.bool() { Axis::Vertical } else { Axis::Horizontal }, new_first: rng.bool(), frac: rng.f32() },
+        6 => Op::AddBox { by: group, side },
+        7 => Op::Level { group, deeper: rng.bool() },
         3 => Op::AddApp { side },
         4 => Op::Join { at: At::Line(pane), path: vec![], index: rng.usize(0..3), keep_before: rng.bool() },
         _ => Op::Fill { slot, with: Some(rng.choice(offers(s.kind)).unwrap().to_string()) },
@@ -70,8 +72,6 @@ pub struct Count {
     pub split_and_joined: usize,
     pub read_again: usize,
     pub lines_lost: usize,
-    pub buttons: usize,
-    pub on_each_other: usize,
     pub slots_seen: usize,
     pub at_once: usize,
     pub most_at_once: usize,
@@ -80,6 +80,56 @@ pub struct Count {
     pub failed: usize,
     /// Buttons lay on each other only beside slots smaller than this.
     pub only_below: f32,
+    pub most_boxes: usize,
+    pub deepest_level: usize,
+    /// A box was added or split, and every other one kept its parent.
+    pub parents_kept: usize,
+    /// The mouse in the middle of a slot, without Ctrl: no plus.
+    pub at_rest: usize,
+    /// The mouse somewhere on or around a surface: never two mint buttons at one edge, never both colors at once.
+    pub looks: usize,
+}
+
+/// What shows with the mouse at a point, coming from outside.
+fn shown(s: &Surface, placed: &Placed, x: f32, y: f32, ctrl: bool) -> Vec<Handle> {
+    let mut hand = Hand::default();
+    hand.over(s, placed, &Mouse { x, y, ctrl, ..Default::default() });
+    hand.near.map_or(vec![], |near| handles(s, placed, Some(&near)))
+}
+
+/// The rules for what may show where the mouse is.
+fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<String> {
+    for (id, r) in placed.slots.iter().filter(|(id, _)| !matches!(s.slot[id].holds, Holds::Panes(_))) {
+        let (x, y) = r.center();
+        c.at_rest += 1;
+        if let Some(h) = shown(s, placed, x, y, false).iter().find(|h| h.grip.is_plus()) {
+            return Some(format!("the mouse rests in the middle of slot {id} ({r:?}), and {:?} shows", h.grip));
+        }
+    }
+    for _ in 0..12 {
+        let (x, y, ctrl) = (rng.f32() * (s.w + 80.0) - 40.0, rng.f32() * (s.h + 80.0) - 40.0, rng.bool());
+        let all = shown(s, placed, x, y, ctrl);
+        c.looks += 1;
+        if let Some(h) = all.iter().find(|h| h.grip.purple().is_some_and(|p| p != ctrl)) {
+            return Some(format!("the mouse at {x} {y}, Ctrl {ctrl}: {:?} shows", h.grip));
+        }
+        let sides: Vec<Edge> = all.iter().filter_map(|h| match h.grip {
+            Grip::PanePlus { side, .. } | Grip::AppPlus { side } | Grip::BoxPlus { side, .. } => Some(side),
+            _ => None,
+        }).collect();
+        if let Some(e) = Edge::ALL.iter().find(|e| sides.iter().filter(|s| s == e).count() > 1) {
+            return Some(format!("the mouse at {x} {y}: two mint buttons at the {e:?} edge"));
+        }
+    }
+    None
+}
+
+/// Where two neighbors in a tree meet.
+fn between(s: &Surface, at: At, a: Id, b: Id) -> Option<(Vec<usize>, usize)> {
+    let t = s.tree(at);
+    let (pa, pb) = (t.path_to(a)?, t.path_to(b)?);
+    let ((na, up), (nb, other)) = (pa.split_last()?, pb.split_last()?);
+    (up == other && na.abs_diff(*nb) == 1).then(|| (up.to_vec(), *na.min(nb)))
 }
 
 fn deep(s: &Surface, at: At) -> usize {
@@ -88,6 +138,7 @@ fn deep(s: &Surface, at: At) -> usize {
             Holds::Panes(_) => 1 + deep(s, At::Inside(*p)),
             _ => 0,
         },
+        At::Groups => deep(s, At::Group(*p)),
         _ => deep(s, At::Line(*p)),
     }).max().unwrap_or(0)
 }
@@ -122,7 +173,7 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
                 if s != before {
                     return Err(fail(format!("refused ({why:?}), and yet something changed"), &s));
                 }
-                *c.refused.entry(match why { No::NotHere => "not here", No::AlongItsLine => "along its line", No::AcrossItsLine => "across its line", No::NoRoom => "no room", No::TooMuchWouldGo => "too much would go", No::TooSmall => "too small", No::Gone => "gone" }).or_default() += 1;
+                *c.refused.entry(match why { No::NotHere => "not here", No::AlongItsLine => "along its line", No::AcrossItsLine => "across its line", No::NoRoom => "no room", No::TooMuchWouldGo => "too much would go", No::TooSmall => "too small", No::NoParent => "no parent", No::Gone => "gone" }).or_default() += 1;
                 continue;
             }
             Ok(()) => c.done += 1,
@@ -130,37 +181,55 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
         s.check().map_err(|e| fail(e, &s))?;
         let after = s.place();
         c.most_slots = c.most_slots.max(s.slot.len());
-        c.deepest = c.deepest.max(deep(&s, At::App(s.apps.leaves()[0])));
+        c.deepest = c.deepest.max(deep(&s, At::Groups));
         c.widest = c.widest.max(s.w);
-        match &op {
-            Op::AddPane { .. } | Op::AddApp { .. } => {
-                c.added_outward += 1;
-                if let Some(e) = smaller(&before, &placed, &after) {
-                    return Err(fail(e, &s));
-                }
+        c.most_boxes = c.most_boxes.max(s.group.len());
+        c.deepest_level = c.deepest_level.max(s.group.values().map(|g| g.level).max().unwrap_or(0));
+        let outward = match &op {
+            Op::AddPane { side, .. } | Op::AddApp { side } | Op::AddBox { side, .. } => kind.rules().grows.contains(side),
+            _ => false,
+        };
+        if outward {
+            c.added_outward += 1;
+            if let Some(e) = smaller(&before, &placed, &after) {
+                return Err(fail(e, &s));
             }
-            Op::Split { slot, axis, new_first, .. } => {
-                // Joining the two parts again gives what was there.
-                let line = after.lines.iter().find(|l| {
-                    let r = l.rect;
-                    let old = before.place().slot(*slot);
-                    l.axis == *axis && matches!(l.at, At::App(_) | At::Inside(_)) && {
-                        let parts: Vec<Rect> = after.slots.iter().filter(|(id, _)| before.slot.get(id).is_none() || id == slot).map(|s| s.1).collect();
-                        let _ = old;
-                        parts.iter().any(|p| touch(p, &r, *axis, true)) && parts.iter().any(|p| touch(p, &r, *axis, false))
-                    }
-                });
-                if let Some(l) = line {
-                    let mut back = s.clone();
-                    if back.apply(&Op::Join { at: l.at, path: l.path.clone(), index: l.index, keep_before: !new_first }).is_ok() {
-                        c.split_and_joined += 1;
-                        if !near(&back, &before, 1.01) {
-                            return Err(fail(format!("joined again it is not what it was: {}", file::write(&back)), &s));
-                        }
+        }
+        if matches!(op, Op::AddBox { .. } | Op::Split { of: Target::Group(_), .. }) && kind.rules().groups == Groups::Boxes {
+            c.parents_kept += 1;
+            if let Some(g) = before.group.keys().find(|g| s.parent(**g) != before.parent(**g)) {
+                return Err(fail(format!("box {g} had the parent {:?}, now {:?}", before.parent(*g), s.parent(*g)), &s));
+            }
+        }
+        if let Op::Split { of, new_first, .. } = &op {
+            // Joining the two parts again gives what was there.
+            let new = |a: Vec<Id>, b: Vec<Id>| a.into_iter().find(|id| !b.contains(id));
+            let (at, kept, new) = match of {
+                Target::Group(g) => (At::Groups, *g, new(s.group.keys().copied().collect(), before.group.keys().copied().collect())),
+                Target::Pane(p) if !matches!(before.pane[p].line.root, umodo_layout::tiling::Node::Leaf(_)) => (s.home(*p).unwrap(), *p, new(s.pane.keys().copied().collect(), before.pane.keys().copied().collect())),
+                _ => {
+                    let slot = if let Target::Pane(p) = of { before.pane[p].line.leaves()[0] } else if let Target::Slot(slot) = of { *slot } else { unreachable!() };
+                    if let Holds::Panes(t) = &s.slot[&slot].holds {
+                        let l = t.leaves();
+                        (At::Inside(slot), l[*new_first as usize], Some(l[!*new_first as usize]))
+                    } else {
+                        let p = s.pane_of(slot).unwrap();
+                        (s.home(p).unwrap(), p, new(s.pane.keys().copied().collect(), before.pane.keys().copied().collect()))
                     }
                 }
+            };
+            let Some((path, index)) = new.and_then(|new| between(&s, at, kept, new)) else { return Err(fail("the two parts don't meet".into(), &s)) };
+            let mut back = s.clone();
+            back.apply(&Op::Join { at, path, index, keep_before: !new_first }).map_err(|e| fail(format!("the parts can't be joined again: {e:?}"), &s))?;
+            c.split_and_joined += 1;
+            if !near(&back, &before, 1.01) {
+                return Err(fail(format!("joined again it is not what it was: {}", file::write(&back)), &s));
             }
-            _ => {}
+        }
+        if n % 5 == 0 {
+            if let Some(e) = looks(&s, &after, &mut rng, &mut c) {
+                return Err(fail(e, &s));
+            }
         }
         if n % 7 == 0 {
             c.read_again += 1;
@@ -168,7 +237,7 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
             if !near(&again, &s, 0.01) {
                 return Err(fail(format!("read again it is {}", file::write(&again)), &s));
             }
-            if matches!(kind, Kind::StaxBox | Kind::IdexBox) {
+            if matches!(kind, Kind::Page | Kind::IdexBox) {
                 let lines = file::write_lines(&s);
                 let again = file::read_lines(kind, s.w, &lines).map_err(|e| fail(format!("read again from lines: {e}"), &s))?;
                 if !near(&again, &s, 0.01) {
@@ -193,21 +262,12 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
             }
         }
         if n % 11 == 0 {
-            let least = |h: &Handle| {
-                let r = match &h.grip {
-                    Grip::SlotPlus { slot, .. } => after.slot(*slot),
-                    Grip::PanePlus { pane, .. } => after.pane(*pane),
-                    _ => Rect::new(0.0, 0.0, 999.0, 999.0),
-                };
-                r.w.min(r.h)
-            };
-            let all = |only: Option<u64>| -> Vec<Handle> { handles(&s, &after, only).into_iter().filter(|h| matches!(h.grip, Grip::SlotPlus { .. } | Grip::PanePlus { .. } | Grip::AppPlus { .. } | Grip::AreaPlus { .. })).collect() };
+            let least = |h: &Handle| if let Grip::SlotPlus { slot, .. } = &h.grip { let r = after.slot(*slot); r.w.min(r.h) } else { 999.0 };
             let touching = |plus: &[Handle]| (0..plus.len()).filter(|i| plus[i + 1..].iter().any(|b| overlap(&plus[*i].rect, &b.rect))).count();
-            let every = all(None);
-            c.buttons += every.len();
-            c.on_each_other += touching(&every);
-            for (slot, _) in after.slots.iter().filter(|(id, _)| !matches!(s.slot[id].holds, Holds::Panes(_))) {
-                let plus = all(Some(*slot));
+            for (_, r) in after.slots.iter().filter(|(id, _)| !matches!(s.slot[id].holds, Holds::Panes(_))) {
+                let (x, y) = r.center();
+                let mut plus = shown(&s, &after, x, y, true);
+                plus.retain(|h| h.grip.is_plus());
                 c.slots_seen += 1;
                 c.most_at_once = c.most_at_once.max(plus.len());
                 c.at_once += plus.len();
@@ -221,38 +281,16 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
     Ok(c)
 }
 
-/// The same slots with the same content at the same places, up to rounding.
+/// The same slots with the same content at the same places, up to rounding, and the same boxes in the same order.
 fn near(a: &Surface, b: &Surface, by: f32) -> bool {
+    if file::outline(a) != file::outline(b) {
+        return false;
+    }
     let (a, mut b) = (file::seen(a), file::seen(b));
     a.len() == b.len() && a.iter().all(|x| {
         let twin = b.iter().position(|y| x.1 == y.1 && [(x.0.x, y.0.x), (x.0.y, y.0.y), (x.0.w, y.0.w), (x.0.h, y.0.h)].iter().all(|(p, q)| (p - q).abs() < by));
         twin.map(|n| b.swap_remove(n)).is_some()
     })
-}
-
-fn touch(slot: &Rect, line: &Rect, axis: Axis, before: bool) -> bool {
-    let (end, start) = match (axis, before) {
-        (Axis::Vertical, true) => (slot.right(), line.x),
-        (Axis::Vertical, false) => (line.right(), slot.x),
-        (Axis::Horizontal, true) => (slot.bottom(), line.y),
-        (Axis::Horizontal, false) => (line.bottom(), slot.y),
-    };
-    let same = match axis {
-        Axis::Vertical => (slot.y - line.y).abs() < 0.5 && (slot.h - line.h).abs() < 0.5,
-        Axis::Horizontal => (slot.x - line.x).abs() < 0.5 && (slot.w - line.w).abs() < 0.5,
-    };
-    same && (end - start).abs() < 0.5
-}
-
-/// On sides of every length: do buttons at 50 % (slot) and 25 % (pane) lie on each other?
-pub fn short_sides() {
-    println!("Side of a slot, pixels: distance between the middles of the two buttons, both on the border / one inside, one outside");
-    for side in [24.0f32, 28.0, 30.0, 32.0, 40.0, 48.0, 64.0, 72.0, 100.0] {
-        let b = if side < 44.0 { 6.0 } else { 8.0 };
-        let on = side * 0.25;
-        let apart = (side * 0.25).hypot(2.0 * (b + 2.0));
-        println!("{side:>5}: {on:>5.1} ({}) / {apart:>5.1} ({}); a button is {} wide", if on < 2.0 * b { "on each other" } else { "free" }, if apart < 2.0 * b { "on each other" } else { "free" }, 2.0 * b);
-    }
 }
 
 pub fn all(steps: usize, seeds: u64) -> bool {
@@ -272,8 +310,11 @@ pub fn all(steps: usize, seeds: u64) -> bool {
                         sum.split_and_joined += c.split_and_joined;
                         sum.read_again += c.read_again;
                         sum.lines_lost += c.lines_lost;
-                        sum.buttons += c.buttons;
-                        sum.on_each_other += c.on_each_other;
+                        sum.most_boxes = sum.most_boxes.max(c.most_boxes);
+                        sum.deepest_level = sum.deepest_level.max(c.deepest_level);
+                        sum.parents_kept += c.parents_kept;
+                        sum.at_rest += c.at_rest;
+                        sum.looks += c.looks;
                         sum.slots_seen += c.slots_seen;
                         sum.at_once += c.at_once;
                         sum.most_at_once = sum.most_at_once.max(c.most_at_once);
@@ -298,7 +339,7 @@ pub fn all(steps: usize, seeds: u64) -> bool {
 
 /// How long one change takes, and working out where everything is, on surfaces of a good size.
 pub fn time() {
-    for kind in [Kind::Menu, Kind::StaxBox, Kind::Window] {
+    for kind in [Kind::Menu, Kind::Page, Kind::Window] {
         // Random hands until there are 30 slots.
         let mut rng = Rng::with_seed(7);
         let mut s = start(kind);
@@ -333,6 +374,6 @@ pub fn time() {
 }
 
 /// A corner dragged to a point.
-pub fn corner(s: &Surface, slot: u64, corner: Corner, x: f32, y: f32) -> Op {
-    corner_split(s, &s.place(), slot, corner, x, y).0
+pub fn corner(s: &Surface, of: Target, corner: Corner, x: f32, y: f32) -> Op {
+    corner_split(s, &s.place(), of, corner, x, y).0
 }

@@ -1,6 +1,6 @@
 //! What one can take hold of on a surface, and what a hand does with it. The same for menus, boxes and windows.
 
-use crate::tmec::{At, BAR, Holds, Id, Kind, Line, Op, Placed, Surface, axis_of, leaves};
+use crate::tmec::{At, Groups, Holds, Id, Kind, Line, Op, Placed, Surface, Target, axis_of};
 use umodo_layout::tiling::Node;
 use umodo_layout::{Axis, Corner, Edge, Rect};
 
@@ -8,32 +8,90 @@ use umodo_layout::{Axis, Corner, Edge, Rect};
 pub enum Grip {
     /// Shares the slot's line with a new slot.
     SlotPlus { slot: Id, side: Edge },
-    /// Adds a pane beyond the border.
-    PanePlus { pane: Id, side: Edge },
+    /// Adds a pane beyond the border of a menu, or of a box on a canvas, along the whole side.
+    PanePlus { group: Id, side: Edge },
     /// Adds an app area beyond the window's edge.
     AppPlus { side: Edge },
-    /// Adds an inner area beyond the window's edge, along one app area.
-    AreaPlus { pane: Id, side: Edge },
+    /// Adds an inner area beyond the window's edge, along the one app area that takes up that edge.
+    AreaPlus { group: Id, side: Edge },
+    /// Adds a box to a page: beside this one, or above or below the row it stands in.
+    BoxPlus { by: Id, side: Edge },
+    /// In the heading of a box: makes it a child of the one before it, or takes it out of its parent.
+    Level { group: Id, deeper: bool },
     Offer { slot: Id, with: &'static str },
     /// Where a slot is too small for its offers, one button opens them as a menu.
     More { slot: Id },
-    Corner { slot: Id, corner: Corner },
-    AppCorner { app: Id, corner: Corner },
+    Corner { of: Target, corner: Corner },
     Line(Line),
+}
+
+impl Grip {
+    /// Belongs to the inner level (slots, inner areas), and so shows while Ctrl is held. The mint ones of the outer
+    /// level show while it isn't. The rest doesn't depend on it.
+    pub fn purple(&self) -> Option<bool> {
+        match self {
+            Grip::SlotPlus { .. } | Grip::AreaPlus { .. } | Grip::Corner { of: Target::Slot(_), .. } => Some(true),
+            Grip::PanePlus { .. } | Grip::AppPlus { .. } | Grip::BoxPlus { .. } | Grip::Corner { .. } => Some(false),
+            _ => None,
+        }
+    }
+
+    pub fn is_plus(&self) -> bool {
+        matches!(self, Grip::SlotPlus { .. } | Grip::PanePlus { .. } | Grip::AppPlus { .. } | Grip::AreaPlus { .. } | Grip::BoxPlus { .. })
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Handle {
     pub grip: Grip,
     pub rect: Rect,
+    /// How much of it shows, from 0 to 1: it fades in as the mouse comes close.
+    pub show: f32,
+}
+
+/// How far from the cursor a border still lights up, in pixels of the screen.
+pub const REACH: f32 = 15.0;
+/// From how far away the dot of a corner starts to show.
+pub const CORNER_REACH: f32 = 26.0;
+/// How close to an edge the plus button that adds something beyond it shows: from the inside, and from the outside, where
+/// it has to stay while the mouse is on its way to it. A window's button is inside, and a window doesn't see the mouse
+/// outside.
+pub const EDGE_REACH: (f32, f32) = (14.0, 30.0);
+pub const WINDOW_REACH: (f32, f32) = (26.0, 0.0);
+/// How far beyond the page's outermost box the button at its side is.
+pub const BESIDE: f32 = 17.0;
+
+/// From 1 up to `full` pixels away to 0 at `none` pixels.
+pub fn fade(far: f32, full: f32, none: f32) -> f32 {
+    let t = ((none - far) / (none - full).max(0.01)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Where the mouse is, and what it is on. This decides which handles show.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Near {
+    pub x: f32,
+    pub y: f32,
+    pub ctrl: bool,
+    /// How many pixels of the screen one of the surface is: handles keep their size on a surface that is shown smaller.
+    pub k: f32,
+    pub slot: Id,
+    /// The active pane: that of the slot, or the one whose slots the edge under the mouse divides.
+    pub pane: Id,
+    pub group: Id,
 }
 
 pub fn offers(kind: Kind) -> &'static [&'static str] {
     match kind {
         Kind::Menu => &["item", "hotkey", "automenu", "category"],
-        Kind::StaxBox | Kind::IdexBox => &["text", "table", "picture", "file", "inner area", "app"],
+        Kind::Page | Kind::IdexBox => &["text", "table", "picture", "file", "inner area", "app"],
         Kind::Window | Kind::FullWindow => &["Contents", "Page", "Canvas", "Viewer"],
     }
+}
+
+/// How far a point is from a rectangle; 0 inside.
+fn distance(r: Rect, x: f32, y: f32) -> f32 {
+    (r.x - x).max(x - r.right()).max(0.0).hypot((r.y - y).max(y - r.bottom()).max(0.0))
 }
 
 fn around(x: f32, y: f32, r: f32) -> Rect {
@@ -55,100 +113,157 @@ fn button(r: Rect) -> f32 {
     if r.h < 44.0 { 6.0 } else { 8.0 }
 }
 
-/// All the handles of a surface, or only those of one slot and of the slots around it. Edges are always there.
-pub fn handles(s: &Surface, placed: &Placed, only: Option<Id>) -> Vec<Handle> {
+/// How much the mouse is at a side of a rectangle, anywhere along it.
+fn at_side(near: &Near, r: Rect, side: Edge, slot: Rect, reach: (f32, f32)) -> f32 {
+    let (at, from, to, deep) = if side.is_side() { (near.y, r.y, r.bottom(), slot.w) } else { (near.x, r.x, r.right(), slot.h) };
+    let slack = 20.0 / near.k;
+    if at < from - slack || at > to + slack {
+        return 0.0;
+    }
+    let far = r.distance_to(side, near.x, near.y);
+    // Never as far in as the middle of a slot, however small it is.
+    let limit = if far >= 0.0 { (reach.0 / near.k).min(deep * 0.45) } else { reach.1 / near.k };
+    if far.abs() >= limit { 0.0 } else { fade(far.abs(), limit * 0.6, limit) }
+}
+
+/// The part of the page beyond whose side a box goes that is added there.
+pub fn beyond(s: &Surface, placed: &Placed, by: Id, side: Edge) -> Rect {
+    let all: Vec<Rect> = s.beyond_boxes(by, side).into_iter().map(|g| placed.group(g)).collect();
+    let (x, y) = (all.iter().map(|r| r.x).fold(f32::MAX, f32::min), all.iter().map(|r| r.y).fold(f32::MAX, f32::min));
+    Rect::new(x, y, all.iter().map(Rect::right).fold(0.0, f32::max) - x, all.iter().map(Rect::bottom).fold(0.0, f32::max) - y)
+}
+
+/// The handles that show, or without `near` all that there can be. Edges are always there.
+pub fn handles(s: &Surface, placed: &Placed, near: Option<&Near>) -> Vec<Handle> {
     let rules = s.kind.rules();
     let mut out: Vec<Handle> = vec![];
+    let px = near.map_or(1.0, |n| 1.0 / n.k);
+    let (mint, purple) = near.map_or((true, true), |n| (!n.ctrl, n.ctrl));
     let real = |id: &Id| !matches!(s.slot[id].holds, Holds::Panes(_));
-    let near: Option<Vec<Id>> = only.map(|slot| s.around(slot));
-    let shown = |slot: &Id| near.as_ref().is_none_or(|near| near.contains(slot));
-    if rules.lines {
-        for (p, pane) in &s.pane {
+    let here = near.map_or(Rect::ZERO, |n| placed.slot(n.slot));
+    let add = |out: &mut Vec<Handle>, grip: Grip, (x, y): (f32, f32), r: f32, show: f32| {
+        if show > 0.0 {
+            out.push(Handle { grip, rect: around(x, y, r), show });
+        }
+    };
+    if rules.lines && purple {
+        for (p, pane) in s.pane.iter().filter(|(p, _)| near.is_none_or(|n| n.pane == **p)) {
             let row = pane.line.leaves();
             let axis = axis_of(&pane.line);
             for (n, slot) in row.iter().enumerate() {
-                // The button between two slots belongs to both.
-                if !shown(slot) && !row.get(n + 1).is_some_and(shown) {
-                    continue;
-                }
                 let r = placed.slot(*slot);
                 for side in Edge::ALL {
-                    if axis.is_some_and(|a| a != side.split_axis()) || (side.comes_first() && (n > 0 || !shown(slot))) {
+                    if axis.is_some_and(|a| a != side.split_axis()) || (side.comes_first() && n > 0) {
                         continue; // between two slots there is one button, not two
                     }
-                    let b = button(r);
+                    let b = button(r) * px;
                     let between = axis.is_some() && !side.comes_first() && n + 1 < row.len();
                     // Inside the slot, unless it is so low that the buttons in its middle need the room.
                     let inside = if between { -s.gap(At::Line(*p)) / 2.0 } else if if side.is_side() { r.w } else { r.h } > 5.0 * b + 24.0 { b + 2.0 } else { 0.0 };
-                    let (x, y) = on_side(r, side, 0.5, -inside);
-                    out.push(Handle { grip: Grip::SlotPlus { slot: *slot, side }, rect: around(x, y, b) });
+                    add(&mut out, Grip::SlotPlus { slot: *slot, side }, on_side(r, side, 0.5, -inside), b, 1.0);
                 }
             }
         }
     }
-    for side in rules.grows {
-        if rules.apps {
-            let all = Rect::new(0.0, 0.0, s.w, s.h);
-            let (x, y) = on_side(all, *side, 0.25, -10.0);
-            out.push(Handle { grip: Grip::AppPlus { side: *side }, rect: around(x, y, 8.0) });
-            let there: Vec<&(Id, Rect)> = placed.apps.iter().filter(|(_, r)| match side {
-                Edge::Left => r.x < 0.5,
-                Edge::Right => r.right() > s.w - 0.5,
-                Edge::Top => r.y < 0.5,
-                Edge::Bottom => r.bottom() > s.h - 0.5,
-            }).collect();
-            if let [(app, _)] = there[..] {
-                let pane = *leaves(&s.app[app].root).iter().find(|p| s.at_edge(placed.pane(**p), *side)).expect("a pane is there");
-                let (x, y) = on_side(all, *side, 0.75, -10.0);
-                out.push(Handle { grip: Grip::AreaPlus { pane, side: *side }, rect: around(x, y, 8.0) });
+    let all = Rect::new(0.0, 0.0, s.w, s.h);
+    match rules.groups {
+        Groups::One if mint => {
+            let group = placed.groups[0].0;
+            let b = button(all) * px;
+            for side in rules.grows {
+                let show = near.map_or(1.0, |n| at_side(n, all, *side, here, EDGE_REACH));
+                add(&mut out, Grip::PanePlus { group, side: *side }, on_side(all, *side, 0.25, b + 2.0), b, show);
             }
-        } else {
-            for (p, r) in &placed.panes {
-                if s.at_edge(*r, *side) && s.pane[p].line.leaves().iter().any(shown) {
-                    let b = button(*r);
-                    let (x, y) = on_side(*r, *side, 0.25, b + 2.0);
-                    out.push(Handle { grip: Grip::PanePlus { pane: *p, side: *side }, rect: around(x, y, b) });
+        }
+        Groups::Boxes if mint => {
+            for (by, r) in placed.groups.iter().filter(|g| near.is_none_or(|n| n.group == g.0)) {
+                for side in Edge::ALL {
+                    let whole = beyond(s, placed, *by, side);
+                    let show = near.map_or(1.0, |n| at_side(n, whole, side, here, EDGE_REACH));
+                    // In the gap to its neighbor, or beyond the outermost box.
+                    let away = if !s.at_edge(*r, side) { s.gap(At::Groups) / 2.0 } else if side.is_side() { BESIDE } else { 11.0 };
+                    add(&mut out, Grip::BoxPlus { by: *by, side }, on_side(whole, side, 0.25, away), 8.0 * px, show);
                 }
             }
         }
+        Groups::Apps => {
+            for side in rules.grows {
+                if mint {
+                    let show = near.map_or(1.0, |n| at_side(n, all, *side, here, WINDOW_REACH));
+                    add(&mut out, Grip::AppPlus { side: *side }, on_side(all, *side, 0.25, -10.0 * px), 8.0 * px, show);
+                }
+                let there: Vec<Id> = placed.groups.iter().filter(|(_, r)| s.at_edge(*r, *side)).map(|g| g.0).collect();
+                if let ([group], true) = (&there[..], purple && near.is_none_or(|n| there.contains(&n.group))) {
+                    add(&mut out, Grip::AreaPlus { group: *group, side: *side }, on_side(all, *side, 0.75, -10.0 * px), 8.0 * px, 1.0);
+                }
+            }
+        }
+        _ => {}
     }
     keep_apart(&mut out);
-    for (slot, r) in placed.slots.iter().filter(|(s, _)| real(s) && shown(s)) {
+    if rules.groups == Groups::Boxes {
+        for (group, r) in &placed.groups {
+            let head = Rect::new(r.x, r.y, r.w, rules.bar);
+            if near.is_some_and(|n| !head.contains(n.x, n.y)) {
+                continue;
+            }
+            for (deeper, x) in [(false, r.right() - 40.0), (true, r.right() - 22.0)] {
+                if s.can_level(*group, deeper) {
+                    add(&mut out, Grip::Level { group: *group, deeper }, (x, r.y + rules.bar / 2.0), 8.0, 1.0);
+                }
+            }
+        }
+    }
+    for (slot, r) in placed.slots.iter().filter(|(slot, _)| real(slot) && near.is_none_or(|n| n.slot == *slot)) {
         if s.slot[slot].holds == Holds::Nothing {
             let list = offers(s.kind);
             let size = if r.h < 44.0 { 18.0 } else { 26.0 };
             let step = size + if r.h < 44.0 { 1.0 } else { 6.0 };
             let across = (((r.w - 34.0) / step).floor() as usize).min(list.len());
             let rows = if across > 0 { list.len().div_ceil(across) } else { 9 };
+            let (cx, cy) = r.center();
             if across == 0 || (rows as f32) * step > r.h - 10.0 {
-                let (cx, cy) = r.center();
-                out.push(Handle { grip: Grip::More { slot: *slot }, rect: around(cx, cy, (r.w.min(r.h) * 0.25).min(9.0)) });
+                add(&mut out, Grip::More { slot: *slot }, (cx, cy), (r.w.min(r.h) * 0.25).min(9.0), 1.0);
             } else {
-                let (cx, cy) = r.center();
                 for (n, with) in list.iter().enumerate() {
                     let (row, col) = (n / across, n % across);
                     let in_row = (list.len() - row * across).min(across) as f32;
                     let x = cx + (col as f32 - (in_row - 1.0) / 2.0) * step;
                     let y = cy + (row as f32 - (rows as f32 - 1.0) / 2.0) * step;
-                    out.push(Handle { grip: Grip::Offer { slot: *slot, with }, rect: around(x, y, size / 2.0) });
+                    add(&mut out, Grip::Offer { slot: *slot, with }, (x, y), size / 2.0, 1.0);
                 }
             }
         }
-        let size = (r.h.min(r.w) * 0.28).min(12.0);
-        for corner in Corner::ALL {
-            out.push(Handle { grip: Grip::Corner { slot: *slot, corner }, rect: corner.rect_in(r, size) });
-        }
     }
-    if rules.apps {
-        for (app, r) in &placed.apps {
-            for corner in [Corner::TopLeft, Corner::TopRight] {
-                out.push(Handle { grip: Grip::AppCorner { app: *app, corner }, rect: corner.rect_in(r, BAR) });
+    let mut corners: Vec<Target> = vec![];
+    if mint && rules.groups != Groups::One {
+        corners.extend(placed.groups.iter().filter(|g| near.is_none_or(|n| n.group == g.0)).map(|g| Target::Group(g.0)));
+    }
+    if mint && rules.lines {
+        corners.extend(placed.panes.iter().filter(|p| near.is_none_or(|n| n.pane == p.0)).map(|p| Target::Pane(p.0)));
+    }
+    if purple {
+        corners.extend(placed.slots.iter().filter(|(slot, _)| real(slot) && near.is_none_or(|n| n.slot == *slot)).map(|s| Target::Slot(s.0)));
+    }
+    let point = |r: &Rect, corner: Corner| { let c = corner.rect_in(r, 0.0); (c.x, c.y) };
+    for of in corners {
+        let r = of.rect(placed);
+        let size = (r.h.min(r.w) * 0.28).min(13.0 * px);
+        for corner in Corner::ALL {
+            let (x, y) = point(&r, corner);
+            // Where a pane ends in the corner of its box, the corner is that of the box.
+            if matches!(of, Target::Pane(_)) && rules.groups != Groups::One && placed.groups.iter().any(|g| { let c = point(&g.1, corner); (c.0 - x).hypot(c.1 - y) < 1.0 }) {
+                continue;
+            }
+            let show = near.map_or(1.0, |n| fade((n.x - x).hypot(n.y - y), 6.0 * px, CORNER_REACH * px));
+            if show > 0.0 {
+                out.push(Handle { grip: Grip::Corner { of, corner }, rect: corner.rect_in(&r, size), show });
             }
         }
     }
     // Edges last: a button or a corner that lies on one goes first.
     for l in placed.lines.iter().rev() {
-        out.push(Handle { rect: l.rect.expand(3.0), grip: Grip::Line(l.clone()) });
+        out.push(Handle { rect: l.rect.expand(3.0 * px), grip: Grip::Line(l.clone()), show: 1.0 });
     }
     out
 }
@@ -159,35 +274,21 @@ pub fn overlap(a: &Rect, b: &Rect) -> bool {
     (ax - bx).hypot(ay - by) < (a.w + b.w) / 2.0
 }
 
-/// Where two plus buttons would lie on each other, one drifts to each side along the edge they share, and the one
-/// that adds beyond the border drifts outwards.
+/// Where two plus buttons of a slot would lie on each other, one drifts to each side along its edge. Those of the outer
+/// level can't be in the way: they show without Ctrl, these with it.
 fn keep_apart(all: &mut [Handle]) {
     for _ in 0..40 {
         let mut moved = false;
         for i in 0..all.len() {
             for j in i + 1..all.len() {
+                let (Grip::SlotPlus { side: a, .. }, Grip::SlotPlus { side: b, .. }) = (&all[i].grip, &all[j].grip) else { continue };
                 if !overlap(&all[i].rect, &all[j].rect) {
                     continue;
                 }
                 moved = true;
-                let (a, b) = (all[i].grip.clone(), all[j].grip.clone());
-                let mut push = |n: usize, side: Edge, along: f32, out: f32| {
+                for (n, side, by) in [(i, *a, -1.0), (j, *b, 1.0)] {
                     let r = &mut all[n].rect;
-                    match side {
-                        Edge::Left => { r.x -= out; r.y += along }
-                        Edge::Right => { r.x += out; r.y += along }
-                        Edge::Top => { r.y -= out; r.x += along }
-                        Edge::Bottom => { r.y += out; r.x += along }
-                    }
-                };
-                match (a, b) {
-                    (Grip::SlotPlus { side: x, .. }, Grip::SlotPlus { side: y, .. }) => {
-                        push(i, x, -1.0, 0.0);
-                        push(j, y, 1.0, 0.0);
-                    }
-                    (Grip::PanePlus { side, .. }, _) => push(i, side, 0.0, 1.0),
-                    (_, Grip::PanePlus { side, .. }) => push(j, side, 0.0, 1.0),
-                    _ => return,
+                    if side.is_side() { r.y += by } else { r.x += by }
                 }
             }
         }
@@ -199,21 +300,29 @@ fn keep_apart(all: &mut [Handle]) {
 
 // ----- the hand ---------------------------------------------------------------------------------------------------
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Mouse {
     pub x: f32,
     pub y: f32,
     pub left: bool,
     pub right: bool,
     pub ctrl: bool,
+    /// How many pixels of the screen one of the surface is.
+    pub k: f32,
     pub time: f64,
+}
+
+impl Default for Mouse {
+    fn default() -> Mouse {
+        Mouse { x: -999.0, y: -999.0, left: false, right: false, ctrl: false, k: 1.0, time: 0.0 }
+    }
 }
 
 #[derive(Clone, Debug)]
 pub enum Does {
     Op(Op),
-    /// The mouse now carries a cut, and a click sets it.
-    Cut(Axis),
+    /// The mouse now carries a cut for what is on that level, and a click sets it.
+    Cut(Axis, At),
     /// Greyed out.
     Nothing,
 }
@@ -256,8 +365,8 @@ pub fn edge_menu(s: &Surface, placed: &Placed, l: &Line, x: f32, y: f32) -> Edge
     let Node::Split { children, .. } = node else { unreachable!() };
     let what = |n: usize| match children[n].node {
         Node::Leaf(id) => Some(match l.at {
-            At::Apps => placed.app(id),
-            At::App(_) | At::Inside(_) => placed.pane(id),
+            At::Groups => placed.group(id),
+            At::Group(_) | At::Inside(_) => placed.pane(id),
             At::Line(_) => placed.slot(id),
         }),
         _ => None,
@@ -277,7 +386,7 @@ pub fn edge_menu(s: &Surface, placed: &Placed, l: &Line, x: f32, y: f32) -> Edge
     let mut entries = vec![];
     for (name, axis) in [("Vertical Split", Axis::Vertical), ("Horizontal Split", Axis::Horizontal)] {
         if !slots || axis != l.axis {
-            entries.push(Entry { name, does: Does::Cut(axis), goes: None });
+            entries.push(Entry { name, does: Does::Cut(axis, l.at), goes: None });
         }
     }
     entries.extend(if side_by_side { [join(true), join(false)] } else { [join(false), join(true)] });
@@ -293,19 +402,20 @@ pub fn only_way(s: &Surface, slot: Id) -> Option<Axis> {
     }
 }
 
-/// What dragging a corner of a slot to a point would do: the parts, and the new one.
-pub fn corner_split(s: &Surface, placed: &Placed, slot: Id, corner: Corner, x: f32, y: f32) -> (Op, Rect, Edge) {
-    let zone = placed.slot(slot).nearest_edge(x, y);
+/// What dragging a corner to a point would do: the parts, and the new one.
+pub fn corner_split(s: &Surface, placed: &Placed, of: Target, corner: Corner, x: f32, y: f32) -> (Op, Rect, Edge) {
+    let zone = of.rect(placed).nearest_edge(x, y);
     // Near the top or bottom edge the cut is vertical, near the sides horizontal; a slot of a row or column has one way only.
-    let axis = only_way(s, slot).unwrap_or(if zone.is_side() { Axis::Horizontal } else { Axis::Vertical });
+    let free = if zone.is_side() { Axis::Horizontal } else { Axis::Vertical };
+    let axis = if let Target::Slot(slot) = of { only_way(s, slot).unwrap_or(free) } else { free };
     let new_first = if axis == Axis::Vertical { corner.is_left() } else { corner.is_top() };
-    let (op, new) = cut(s, placed, slot, axis, new_first, x, y);
+    let (op, new) = cut(s, placed, of, axis, new_first, x, y);
     (op, new, zone)
 }
 
-/// A slot divided at a point, or in the middle where the kind wants it.
-pub fn cut(s: &Surface, placed: &Placed, slot: Id, axis: Axis, new_first: bool, x: f32, y: f32) -> (Op, Rect) {
-    let r = placed.slot(slot);
+/// Something divided at a point, or in the middle where the kind wants it.
+pub fn cut(s: &Surface, placed: &Placed, of: Target, axis: Axis, new_first: bool, x: f32, y: f32) -> (Op, Rect) {
+    let r = of.rect(placed);
     let far = if axis == Axis::Vertical { (x - r.x) / r.w } else { (y - r.y) / r.h };
     let frac = if s.kind.rules().halves { 0.5 } else { (if new_first { far } else { 1.0 - far }).clamp(0.05, 0.95) };
     let new = match (axis, new_first) {
@@ -314,20 +424,20 @@ pub fn cut(s: &Surface, placed: &Placed, slot: Id, axis: Axis, new_first: bool, 
         (Axis::Horizontal, true) => Rect::new(r.x, r.y, r.w, r.h * frac),
         (Axis::Horizontal, false) => Rect::new(r.x, r.bottom() - r.h * frac, r.w, r.h * frac),
     };
-    (Op::Split { slot, axis, new_first, frac }, new)
+    (Op::Split { of, axis, new_first, frac }, new)
 }
 
 #[derive(Clone, Debug)]
 pub enum Held {
-    Corner { slot: Id, corner: Corner },
-    AppCorner { app: Id, corner: Corner },
+    Corner { of: Target, corner: Corner },
     Line { line: Line, x: f32, y: f32, was: Surface },
     /// The right button is down on an edge, and nothing is decided yet.
     Right { line: Line, x: f32, y: f32, since: f64, moved: bool },
     /// The button went down on something that acts when it is let go.
     Button { grip: Grip },
-    /// From the menu of an edge: the next click divides the slot under the mouse, if it can be divided that way.
-    Cut { axis: Axis },
+    /// From the menu of an edge: the next click divides what is under the mouse on the level of that edge, if it can be
+    /// divided that way.
+    Cut { axis: Axis, at: At },
 }
 
 /// A right click counts as quick and static up to this long and this far.
@@ -338,32 +448,53 @@ pub const STATIC: f32 = 4.0;
 pub struct Hand {
     pub held: Option<Held>,
     pub menu: Option<EdgeMenu>,
-    /// The slot whose handles show.
-    pub on: Option<Id>,
+    /// What the mouse is on.
+    pub near: Option<Near>,
     was: Mouse,
 }
 
 impl Hand {
-    /// What is under the mouse. Only the handles of the slot it is on are there, so that a box isn't full of them; the
-    /// slot stays chosen on the way to a button beyond the border.
-    pub fn over(&mut self, s: &Surface, placed: &Placed, x: f32, y: f32) -> Option<Handle> {
-        if let Some(slot) = placed.slot_at(x, y) {
-            let keeps = self.on.filter(|on| s.slot.contains_key(on)).is_some_and(|on| {
-                // A button of the slot it was on may lie half on the next one.
-                handles(s, placed, Some(on)).iter().any(|h| !matches!(h.grip, Grip::Line(_)) && h.rect.contains(x, y))
-            });
-            if !keeps {
-                self.on = Some(slot);
-            }
+    /// What the mouse is on. It stays so on the way to a button beyond the border.
+    fn find(&self, s: &Surface, placed: &Placed, m: &Mouse) -> Option<Near> {
+        let (x, y) = (m.x, m.y);
+        let old = self.near.filter(|n| s.slot.contains_key(&n.slot) && s.pane.contains_key(&n.pane) && s.group_of(n.slot) == Some(n.group)).map(|n| Near { x, y, ctrl: m.ctrl, k: m.k, ..n });
+        let all = Rect::new(0.0, 0.0, s.w, s.h);
+        if s.kind.rules().groups == Groups::Apps && !all.contains(x, y) {
+            return None; // a window doesn't see the mouse outside of it
         }
-        self.on = self.on.filter(|on| s.slot.contains_key(on));
-        handles(s, placed, self.on.or(Some(0))).into_iter().find(|h| h.rect.contains(x, y))
+        // A button may lie half on the next slot or box.
+        if let Some(old) = old.filter(|old| handles(s, placed, Some(old)).iter().any(|h| !matches!(h.grip, Grip::Line(_)) && h.rect.contains(x, y))) {
+            return Some(old);
+        }
+        let far = |g: Id| distance(placed.group(g), x, y);
+        let group = placed.groups.iter().find(|g| g.1.contains(x, y)).map(|g| g.0).or_else(|| {
+            let closest = placed.groups.iter().map(|g| g.0).min_by(|a, b| far(*a).total_cmp(&far(*b)));
+            old.map(|n| n.group).into_iter().chain(closest).find(|g| far(*g) <= EDGE_REACH.1 / m.k)
+        })?;
+        let slot = placed.slots.iter().filter(|(id, _)| !matches!(s.slot[id].holds, Holds::Panes(_)) && s.group_of(*id) == Some(group)).min_by(|a, b| distance(a.1, x, y).total_cmp(&distance(b.1, x, y)))?.0;
+        // An edge between two slots belongs to the pane that they are in, which may be around the one of the slot.
+        let edge = placed.lines.iter().rev().find_map(|l| match l.at {
+            At::Line(p) if l.rect.expand(3.0 / m.k).contains(x, y) => Some(p),
+            _ => None,
+        });
+        Some(Near { x, y, ctrl: m.ctrl, k: m.k, slot, pane: edge.or(s.pane_of(slot))?, group })
     }
 
-    /// The cut that the mouse carries, where the slot under it can be divided that way.
-    pub fn can_cut(&self, s: &Surface, placed: &Placed, axis: Axis, x: f32, y: f32) -> Option<(Op, Rect)> {
-        let slot = placed.slot_at(x, y).filter(|slot| only_way(s, *slot).is_none_or(|a| a == axis))?;
-        Some(cut(s, placed, slot, axis, false, x, y))
+    /// The handle under the mouse.
+    pub fn over(&mut self, s: &Surface, placed: &Placed, m: &Mouse) -> Option<Handle> {
+        self.near = self.find(s, placed, m);
+        handles(s, placed, Some(self.near.as_ref()?)).into_iter().find(|h| h.rect.contains(m.x, m.y))
+    }
+
+    /// The cut that the mouse carries, where what is under it can be divided that way.
+    pub fn can_cut(&self, s: &Surface, placed: &Placed, axis: Axis, at: At, x: f32, y: f32) -> Option<(Op, Rect)> {
+        let slot = placed.slot_at(x, y).filter(|slot| !matches!(s.slot[slot].holds, Holds::Panes(_)));
+        let of = match at {
+            At::Groups => Target::Group(placed.groups.iter().find(|g| g.1.contains(x, y))?.0),
+            At::Group(_) | At::Inside(_) if s.kind.rules().lines => Target::Pane(s.pane_of(slot?)?),
+            _ => Target::Slot(slot.filter(|slot| only_way(s, *slot).is_none_or(|a| a == axis))?),
+        };
+        Some(cut(s, placed, of, axis, false, x, y))
     }
 
     /// One step of the mouse. Gives what the user did, if anything; `Move` comes with every step of a drag.
@@ -377,34 +508,34 @@ impl Hand {
                 let does = menu.over(m.x, m.y).filter(|_| left_down).map(|n| menu.entries[n].does.clone());
                 return match does {
                     Some(Does::Op(op)) => Some(op),
-                    Some(Does::Cut(axis)) => {
-                        self.held = Some(Held::Cut { axis });
+                    Some(Does::Cut(axis, at)) => {
+                        self.held = Some(Held::Cut { axis, at });
                         None
                     }
                     _ => None,
                 };
             }
         }
-        if let Some(Held::Cut { axis }) = self.held {
+        if let Some(Held::Cut { axis, at }) = self.held {
             if left_down || right_down {
                 self.held = None;
                 self.was.left = false; // this press is used up
-                return self.can_cut(s, &placed, axis, m.x, m.y).filter(|_| left_down).map(|(op, _)| op);
+                return self.can_cut(s, &placed, axis, at, m.x, m.y).filter(|_| left_down).map(|(op, _)| op);
             }
             return None;
         }
         if left_down {
-            self.held = self.over(s, &placed, m.x, m.y).map(|h| match h.grip {
-                Grip::Corner { slot, corner } => Held::Corner { slot, corner },
-                Grip::AppCorner { app, corner } => Held::AppCorner { app, corner },
+            self.held = self.over(s, &placed, &m).map(|h| match h.grip {
+                Grip::Corner { of, corner } => Held::Corner { of, corner },
                 Grip::Line(line) => Held::Line { line, x: m.x, y: m.y, was: s.clone() },
                 grip => Held::Button { grip },
             });
             return None;
         }
         if right_down {
-            if let Some(Handle { grip: Grip::Line(line), .. }) = handles(s, &placed, Some(0)).into_iter().find(|h| matches!(h.grip, Grip::Line(_)) && h.rect.contains(m.x, m.y)) {
-                self.held = Some(Held::Right { line, x: m.x, y: m.y, since: m.time, moved: false });
+            // An edge, also under a plus button.
+            if let Some(line) = placed.lines.iter().rev().find(|l| l.rect.expand(3.0 / m.k).contains(m.x, m.y)) {
+                self.held = Some(Held::Right { line: line.clone(), x: m.x, y: m.y, since: m.time, moved: false });
             }
             return None;
         }
@@ -436,27 +567,19 @@ impl Hand {
         }
         if left_up {
             return match self.held.take()? {
-                Held::Corner { slot, corner } => {
-                    let r = placed.slot(slot);
+                Held::Corner { of, corner } => {
+                    let r = of.rect(&placed);
                     let start = corner.rect_in(&r, 1.0);
-                    ((m.x - start.x).hypot(m.y - start.y) > 14.0 && r.contains(m.x, m.y)).then(|| corner_split(s, &placed, slot, corner, m.x, m.y).0)
-                }
-                Held::AppCorner { app, corner } => {
-                    let r = placed.app(app);
-                    let zone = r.nearest_edge(m.x, m.y);
-                    let axis = if zone.is_side() { Axis::Horizontal } else { Axis::Vertical };
-                    let new_first = if axis == Axis::Vertical { corner.is_left() } else { corner.is_top() };
-                    let far = if axis == Axis::Vertical { (m.x - r.x) / r.w } else { (m.y - r.y) / r.h };
-                    (far > 0.05 && far < 0.95).then_some(Op::SplitApp { app, axis, new_first, frac: if new_first { far } else { 1.0 - far } })
+                    ((m.x - start.x).hypot(m.y - start.y) > 14.0 / m.k && r.contains(m.x, m.y)).then(|| corner_split(s, &placed, of, corner, m.x, m.y).0)
                 }
                 Held::Button { grip } => {
-                    let still = self.over(s, &placed, m.x, m.y).is_some_and(|h| h.grip == grip);
+                    let still = self.over(s, &placed, &m).is_some_and(|h| h.grip == grip);
                     if let (Grip::More { slot }, true) = (&grip, still) {
                         let entries = offers(s.kind).iter().map(|with| Entry { name: with, does: Does::Op(Op::Fill { slot: *slot, with: Some(with.to_string()) }), goes: None }).collect();
                         self.menu = Some(EdgeMenu { x: m.x, y: m.y, entries });
                         return None;
                     }
-                    still.then(|| press(grip, m.ctrl)).flatten()
+                    still.then(|| press(grip)).flatten()
                 }
                 _ => None,
             };
@@ -471,12 +594,13 @@ impl Hand {
 }
 
 /// What a button does.
-pub fn press(grip: Grip, ctrl: bool) -> Option<Op> {
+pub fn press(grip: Grip) -> Option<Op> {
     Some(match grip {
         Grip::SlotPlus { slot, side } => Op::AddSlot { slot, side },
-        Grip::PanePlus { pane, side } => Op::AddPane { pane, side, whole: ctrl },
+        Grip::PanePlus { group, side } | Grip::AreaPlus { group, side } => Op::AddPane { group, side },
         Grip::AppPlus { side } => Op::AddApp { side },
-        Grip::AreaPlus { pane, side } => Op::AddPane { pane, side, whole: true },
+        Grip::BoxPlus { by, side } => Op::AddBox { by, side },
+        Grip::Level { group, deeper } => Op::Level { group, deeper },
         Grip::Offer { slot, with } => Op::Fill { slot, with: Some(with.into()) },
         _ => return None,
     })
