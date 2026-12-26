@@ -2,6 +2,8 @@
 
 use super::words;
 use super::{Fit, Op, Pattern, Piece, Query, Relation, Search, Test, Twins};
+use crate::arrange::Step;
+use crate::infos::InfoPath;
 use crate::time::{Now, Span, say as say_time};
 use crate::value::{Kind, Reading, size_text};
 use std::fmt;
@@ -88,7 +90,8 @@ impl fmt::Display for Test {
 }
 
 fn key_text(k: &str) -> String {
-    if k.chars().all(|c| c.is_alphanumeric() || c == '-') && k.chars().count() > 1 && k.starts_with(char::is_alphabetic) { k.into() } else { quoted(k) }
+    let path = InfoPath::read_key(k).is_some();
+    if k.chars().all(|c| c.is_alphanumeric() || c == '-' || path && c == '.') && k.chars().count() > 1 && k.starts_with(char::is_alphabetic) { k.into() } else { quoted(k) }
 }
 
 impl Query {
@@ -182,7 +185,12 @@ pub fn explain(s: &Search, now: &Now) -> String {
         q => capital(&phrase(q, now)),
     };
     if let Some(a) = s.aggregate {
-        out += &format!(", in steps of {a}");
+        out += &match a {
+            Step::Each => ", each value by itself".to_string(),
+            Step::Number(_) => format!(", in steps of {a}"),
+            Step::Letters(_) => format!(", bundled by the first {a}"),
+            Step::Time(..) => format!(", bundled by {a}"),
+        };
     }
     if let Some(r) = &s.range {
         out += &format!(", only values {}", test(r, None, now, false));
@@ -336,9 +344,10 @@ fn clause(q: &Query, now: &Now, not: bool) -> String {
 }
 
 fn known(key: &str) -> (String, Option<Kind>) {
-    match words::file_key(key) {
-        Some(k) => (k.say.to_string(), Some(k.kind)),
-        None => (format!("the {}", key.replace('-', " ")), None),
+    match (words::file_key(key), InfoPath::read_key(key)) {
+        (Some(k), _) => (k.say.to_string(), Some(k.kind)),
+        (_, Some(p)) => (p.say(), p.steps.last().and_then(|s| words::file_key(&s.name)).map(|k| k.kind).filter(|k| *k != Kind::Text)),
+        _ => (format!("the {}", key.replace('-', " ")), None),
     }
 }
 

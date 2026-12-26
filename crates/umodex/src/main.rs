@@ -5,14 +5,20 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use umodex::results::{Live, Row, Sort};
-use umodex::serve::{Server, read_act, row_json};
+use umodex::ask::Ask;
+use umodex::export;
+use umodex::link::To;
+use umodex::live::Live;
+use umodex::results::{Group, Page, Row};
+use umodex::serve::{Server, read_act};
 use umodex::{Setup, Umodex};
+use umodo_formats::arrange::{By, What};
 
 const HELP: &str = r##"umodex [options] <command>
 
   find <search>             lists what fits, e.g. find "@song rating:>4 #live"
   watch <search>            the same, and again whenever it changes
+  seek <file>               lists what a saved search (.seek) finds
   say <file> <what…>        says something: rating=4  +city=Rome  -city=Oslo  year=  @song  "#live"  "!#old"
   about <file>              what is known about a file
   link <file> [<link>]      writes a link that finds the file again (.ulink)
@@ -21,13 +27,15 @@ const HELP: &str = r##"umodex [options] <command>
   serve                     answers questions, one JSON object per line (see serve.rs)
 
 options
-  --profile <folder>        where the logs are (umodex/<device>/…) [~/.umodo]
+  --profile <folder>        Umodo's folder: the logs are in your-stuff/umodex/<device> [~/.umodo]
   --device <name>           the name of this device [the computer's name]
   --root <folder>           only index this folder; can be given several times [all disks]
   --index <folder>          where the file indexes are kept [<profile>/local/index]
-  --sort <key> [desc]       name, path, size, modified, created, ext, or any info, e.g. --sort "rating desc"
+  --sort <keys>             by any infos and formulas, e.g. --sort "rating desc; modified desc" [name]
+  --group <keys>            in groups, e.g. --group "genre; year by decade"
+  --show <infos>            which infos each line has, e.g. --show "rating; p.album.year; =size / 1mb" [its own]
   --count <n>               at most so many lines [50]
-  --json                    lines as JSON
+  --as <form>               text, lines (one JSON object per line), json, csv, or got (a .got file) [text]
 "##;
 
 struct Options {
@@ -35,17 +43,26 @@ struct Options {
     device: String,
     roots: Vec<String>,
     index: Option<PathBuf>,
-    sort: Sort,
+    ask: Ask,
     count: usize,
-    json: bool,
+    form: Form,
     rest: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    Text,
+    Lines,
+    Json,
+    Csv,
+    Got,
 }
 
 fn options() -> Result<Options, String> {
     let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
     let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).or_else(|_| std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()));
     let clean = |s: &str| s.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect::<String>();
-    let mut o = Options { profile: Path::new(&home).join(".umodo"), device: clean(&name.unwrap_or("this".into())), roots: vec![], index: None, sort: Sort::default(), count: 50, json: false, rest: vec![] };
+    let mut o = Options { profile: Path::new(&home).join(".umodo"), device: clean(&name.unwrap_or("this".into())), roots: vec![], index: None, ask: Ask::default(), count: 50, form: Form::Text, rest: vec![] };
     let mut a = std::env::args().skip(1);
     while let Some(x) = a.next() {
         let mut next = || a.next().ok_or(format!("{x} needs a value"));
@@ -54,9 +71,20 @@ fn options() -> Result<Options, String> {
             "--device" => o.device = clean(&next()?),
             "--root" => o.roots.push(umodo_formats::address::path_text(&std::path::absolute(next()?).map_err(|e| e.to_string())?)),
             "--index" => o.index = Some(next()?.into()),
-            "--sort" => o.sort = Sort::read(&next()?),
+            "--sort" => o.ask = o.ask.sort(&next()?)?,
+            "--group" => o.ask = o.ask.group(&next()?)?,
+            "--show" => o.ask = o.ask.show(&next()?)?,
             "--count" => o.count = next()?.parse().map_err(|_| "--count needs a number")?,
-            "--json" => o.json = true,
+            "--as" => {
+                o.form = match next()?.as_str() {
+                    "text" => Form::Text,
+                    "lines" => Form::Lines,
+                    "json" => Form::Json,
+                    "csv" => Form::Csv,
+                    "got" => Form::Got,
+                    f => return Err(format!("{f}: --as takes text, lines, json, csv or got")),
+                }
+            }
             "--help" | "-h" => return Err(HELP.into()),
             _ => {
                 o.rest.push(x);
@@ -67,21 +95,42 @@ fn options() -> Result<Options, String> {
     if o.rest.is_empty() { Err(HELP.into()) } else { Ok(o) }
 }
 
-fn print(rows: &[Row], total: usize, json: bool) {
+fn line(r: &Row) -> String {
+    let place = r.file.as_ref().map(|f| f.path.trim_end_matches('/').to_string()).or_else(|| r.path.as_ref().map(|p| format!("{p} ({})", if r.missing { "missing" } else { "elsewhere" }))).unwrap_or_else(|| r.title.clone());
+    let kind = if r.kind.is_empty() { String::new() } else { format!("  @{}", r.kind) };
+    let infos: Vec<String> = r.infos.iter().map(|(k, v)| format!("{k}={}", v.as_str().map_or_else(|| v.to_string(), str::to_string))).collect();
+    format!("{place}{kind}{}{}", if infos.is_empty() { "" } else { "  " }, infos.join(" "))
+}
+
+/// The headings that stand above this row.
+fn headings(l: &[Group], row: usize, depth: usize, out: &mut Vec<String>) {
+    let Some(g) = l.iter().find(|g| (g.start..g.start + g.count).contains(&row)) else { return };
+    if g.start == row {
+        out.push(format!("{} {} ({})", "#".repeat(depth), if g.title.is_empty() { "-" } else { &g.title }, g.count));
+    }
+    headings(&g.groups, row, depth + 1, out);
+}
+
+fn print(ask: &Ask, seek: Option<&str>, p: &Page, form: Form) {
     let mut out = std::io::stdout().lock();
-    for r in rows {
-        let _ = if json {
-            writeln!(out, "{}", row_json(r))
-        } else {
-            let place = r.file.as_ref().map(|f| f.path.trim_end_matches('/').to_string()).or_else(|| r.path.as_ref().map(|p| format!("{p} ({})", if r.missing { "missing" } else { "elsewhere" }))).unwrap_or_else(|| r.title.clone());
-            let kind = if r.kind.is_empty() { String::new() } else { format!("  @{}", r.kind) };
-            let infos: Vec<String> = r.infos.iter().map(|(k, v)| format!("{k}={}", v.as_str().map_or_else(|| v.to_string(), str::to_string))).collect();
-            writeln!(out, "{place}{kind}{}{}", if infos.is_empty() { "" } else { "  " }, infos.join(" "))
-        };
-    }
-    if !json {
-        let _ = writeln!(out, "{total} found");
-    }
+    let _ = match form {
+        Form::Lines => p.rows.iter().try_for_each(|r| writeln!(out, "{}", export::row(r))),
+        Form::Json => writeln!(out, "{:#}", Json::Object(export::page(p))),
+        Form::Csv => write!(out, "{}", export::csv(ask, p)),
+        Form::Got => write!(out, "{}", export::got(ask, seek, p)),
+        Form::Text => p
+            .rows
+            .iter()
+            .enumerate()
+            .try_for_each(|(i, r)| {
+                let mut h = vec![];
+                headings(&p.groups, i, 1, &mut h);
+                h.iter().try_for_each(|h| writeln!(out, "{h}"))?;
+                writeln!(out, "{}", line(r))
+            })
+            .and_then(|_| p.step.map_or(Ok(()), |s| writeln!(out, "in steps of {s}")))
+            .and_then(|_| writeln!(out, "{} found", p.total)),
+    };
 }
 
 /// `rating=4 +city=Rome "#live"`
@@ -142,43 +191,55 @@ fn run() -> Result<(), String> {
     if command == "explain" {
         let s = umodo_formats::query::parse(&text);
         println!("{}", umodo_formats::query::explain(&s, &umodo_formats::time::Now::here()));
-        s.hints.iter().for_each(|h| println!("hint: {h:?}"));
+        s.hints.iter().for_each(|h| println!("hint: {}", h.say));
         return Ok(());
     }
-    if !["find", "watch", "say", "about", "link", "open", "serve"].contains(&command) {
+    if !["find", "watch", "seek", "say", "about", "link", "open", "serve"].contains(&command) {
         return Err(format!("{command} isn't a command\n\n{HELP}"));
     }
     let setup = Setup {
         logs: o.profile.join("your-stuff/umodex"),
         device: o.device.clone(),
         files: seekore::seeker::Setup { dir: Some(o.index.clone().unwrap_or_else(|| o.profile.join("local/index"))), roots: o.roots.clone(), ..Default::default() },
+        umodo: Some(o.profile.clone()),
     };
     let start = Instant::now();
     let u = Arc::new(Umodex::open(setup, |_| {})?);
     if command != "serve" {
         u.wait(Duration::from_secs(600));
         u.catch_up();
-        if !o.json {
+        if o.form == Form::Text {
             eprintln!("{} files and folders, ready after {} ms", u.files().count(), start.elapsed().as_millis());
         }
     }
-    let sort = &o.sort;
-    let show = |p: &str| u.row_of(p).map(|r| print(&[r], 1, o.json)).ok_or(format!("there is nothing at {p}"));
+    let show = |p: &str| u.row_of(p).map(|r| print(&o.ask, None, &Page { total: 1, rows: vec![r], ..Default::default() }, o.form)).ok_or(format!("there is nothing at {p}"));
     match command {
-        "find" => {
+        "find" | "seek" => {
+            let (mut ask, mut seek) = (o.ask.clone(), None);
+            if command == "seek" {
+                let p = whole(&one()?)?;
+                let s = u.saved(&p)?;
+                // What stands on the command line counts more than what is in the file.
+                let or = |a: Vec<By>, b: Vec<By>| if a.is_empty() { b } else { a };
+                let show: Vec<What> = if ask.show.is_empty() { s.show } else { ask.show };
+                ask = Ask { find: s.find, sort: or(ask.sort, s.sort), group: or(ask.group, s.group), show };
+                seek = Some(p);
+            } else {
+                ask.find = text.clone();
+            }
             let s = Instant::now();
-            let r = u.search(&text, sort);
-            let rows = u.files().with(|d| r.rows(&u.state(), d, 0..o.count)).unwrap_or_default();
+            let page = u.search(ask.clone(), 0..o.count);
             let took = s.elapsed();
-            print(&rows, r.total(), o.json);
-            if !o.json {
+            print(&ask, seek.as_deref(), &page, o.form);
+            if o.form == Form::Text {
+                umodo_formats::query::parse(&ask.find).hints.iter().for_each(|h| eprintln!("hint: {}", h.say));
                 eprintln!("{:.1} ms", took.as_secs_f64() * 1000.0);
             }
         }
         "watch" => {
-            let (n, json) = (o.count, o.json);
-            let say = move |l: &Live| print(&l.rows(0..n), l.total(), json);
-            let l = u.live(&text, sort, say);
+            let (n, form) = (o.count, o.form);
+            let say = move |l: &Live| print(&l.ask, None, &l.page(0..n), form);
+            let l = u.live(Ask { find: text, ..o.ask.clone() }, say);
             say(&l);
             loop {
                 std::thread::park();
@@ -203,8 +264,11 @@ fn run() -> Result<(), String> {
         "open" => {
             let p = whole(&one()?)?;
             let f = umodo_formats::doc::File::<umodo_formats::types::info::LinkFile>::load(Path::new(&p)).map_err(|e| e.to_string())?;
-            let to = u.follow(&f.data.to, p.rsplit_once('/').map_or("", |x| x.0), &|_: &str| None).ok_or("what it leads to isn't found any more")?;
-            println!("{to:?}");
+            match u.follow(&f.data.to, p.rsplit_once('/').map_or("", |x| x.0)).ok_or("what it leads to isn't found any more")? {
+                To::File { path, .. } => println!("{path}"),
+                To::Web(w) => println!("{w}"),
+                To::Item(i) => println!("item:{}", umodex::items::id_text(i)),
+            }
         }
         _ => {
             let mut s = Server::new(u.clone(), |v| {

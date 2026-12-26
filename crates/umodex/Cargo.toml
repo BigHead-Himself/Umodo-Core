@@ -2,19 +2,22 @@
 name = "umodex"
 version = "0.1.0"
 edition.workspace = true
-publish = false
-description = "Umodo's index: what people, apps and agents say about files and other things, and finding all of it."
+publish.workspace = true
+description = "Umodo's index: what people, apps and agents say about files and other things, and finding all of it"
 
 [dependencies]
-umodo-formats = { workspace = true }
-seekore = { workspace = true }
+umodo-formats.workspace = true
+seekore.workspace = true
 blake3 = { version = "1.8", default-features = false, features = ["std"] }
 getrandom = "0.3"
 jiff = { version = "1.1", default-features = false, features = ["std"] }
-rayon = "1"
-rustc-hash = "2"
-serde = { version = "1", features = ["derive"] }
+rayon = "1.12"
+rustc-hash = "2.1"
+serde.workspace = true
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 
+[target.'cfg(not(target_os = "android"))'.dependencies]
+dirs.workspace = true
+
 [dev-dependencies]
-fastrand = "2"
+fastrand.workspace = true

@@ -18,11 +18,29 @@ The same text works in the search bar, in saved searches (`.seek`), in filters, 
 | `rating:*`, `rating:""` | items that have this info, or don't |
 | `size:>50mb`, `size:1kb..2kb` | `size:1mb` finds everything that shows as 1 MB |
 | `dm:today`, `dm:last-week`, `dm:last7days`, `dm:<2h`, `dm:>1y`, `dm:2026-07` | when it was changed (`dm`) or made (`dc`). `<2h` is less than two hours ago |
-| `ext:png;jpg`, `path:umodo`, `in:C:/Work`, `depth:3`, `children:0`, `length:>200` | files by their extension, folders in their path, the folder they are below, how deep they are, how much is in them, how long their path is |
+| `ext:png;jpg`, `path:umodo`, `in:C:/Work`, `depth:3`, `children:0`, `name-length:>200` | files by their extension, by anything in their path, by the folder they are below, how deep they are, how much is in them, how long their name is |
 | `is:hidden`, `!is:system` | what the disk says about them |
 | `parent(@album year:1965)` | items whose parent is found by the search in brackets. Also `child`, `sibling`, `relative`, `ancestor`, `descendant`, or `p c s r` |
-| `=size / length > 5000` | a formula over the infos that comes out true |
+| `p.album.year:1965`, `p.album:blues` | an info of the parent that is an album, or that album's title. `p` is a parent, `c` a child, `s` a sibling, `r` anything connected; the names can go on: `p.album.p.artist.country:US` |
+| `=size / length > 5000` | a formula over the infos that comes out true. With spaces in it, it stands in brackets: `=(size / length > 5000)` |
+| `content:invoice` | files with this text in them. Slow, so the rest of the search goes first |
 | `case:Blue`, `word:sky`, `start:img`, `end:old`, `whole:readme`, `regex:^\d+$` | how a text is compared |
-| `count:200`, `dupe:name`, `distinct:artist` | at most 200; only those that share their name with another one; one for each artist |
+| `count:200` | at most 200 |
+| `dupe:name`, `unique:name`, `distinct:artist` | only those that share their name with another one; only those that don't; one for each artist |
 
 Capital letters and accents don't count unless they are asked for with `case:` or `accents:`.
+
+In a path, `**/` stands for any number of folders, also for none: `a/**/b` finds `a/b`, `a/x/b` and `a/x/y/b`.
+
+## Infos as results
+
+`@` and the name of an info finds the values that this info has, each of them once, with how many things have it. That works for every info that isn't the name of a kind of item as well, for tags, and for what every file has.
+
+| Written as | Finds |
+| --- | --- |
+| `@rating`, `@city`, `@ext`, `@tag`, `@kind` | every rating, city, extension, tag or kind of item that there is |
+| `@rating aggregate(1)`, `@added aggregate(month)`, `@size aggregate(100mb)` | the same in steps: a number, a size, `day`, `week`, `month`, `quarter`, `year`, `15 minutes`, `letter`. Without it, more than 100 different numbers or times are put in fitting steps; `aggregate(off)` prevents that |
+| `@rating range(>3)` | only values in this range |
+| `@city ro` | a plain word is looked for in the value |
+| `@rating #live`, `@ext in:C:/Work size:>1mb`, `@rating parent(progress:*)` | the values of those that fit the rest of the search. An info is the child of what it belongs to |
+| `@info`, `@info of:song depth:<=3` | the infos themselves: which ones songs have, and how far away the others are: `p.album.p.artist.genre` has the depth 3 |

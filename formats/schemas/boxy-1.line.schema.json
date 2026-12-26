@@ -183,13 +183,13 @@
         "ids": {
           "type": "array",
           "items": {"type": "string"},
-          "description": "The numbers that disks gave it: \"ntfs:9C336BBD:0005000000012AB4\"."
+          "description": "The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in\n\"ntfs:60ce708e9c336bbd:5000000012ab4\"."
         },
         "size": {"type": "integer", "description": "Bytes.", "minimum": 0},
         "changed": {"type": "string", "description": "When it was last changed."},
         "quick": {
           "type": "string",
-          "description": "A fast fingerprint: of the size and of the beginning, the middle and the end."
+          "description": "A fast fingerprint, \"qf1:3f9a…\": BLAKE3 of the size and of the beginning, the middle and the end."
         },
         "hash": {
           "type": "string",

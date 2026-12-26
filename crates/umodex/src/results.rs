@@ -1,72 +1,38 @@
-//! What a search has found: files, and items that aren't files on this device.
+//! What a search has found, in the order and the groups in which somebody wants to see it.
+//!
+//! Most lists are files in an order that the index knows already, with a few other items in front, and nothing is put in
+//! order that nobody looks at. Only groups, several keys and worked-out ones need all results at once.
 
+use crate::ask::Ask;
 use crate::bind::State;
-use crate::find::{Say, Want};
+use crate::bundle::{Asked, Bundle, bundles, title};
+use crate::find::Say;
 use crate::items::{Id, infos_json};
+use crate::see::{Get, Rank, Ref, See, sign};
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 use seekore::disk::Disk;
-use seekore::found::{self, Found, Hit, search};
-use seekore::plan::Plan;
-use seekore::seeker::{self, Seeker};
+use seekore::found::{self, Found};
+use seekore::plan::{Key, Plan};
+use seekore::seeker;
 use serde_json::{Map, Value as Json};
+use std::cmp::Ordering;
 use std::ops::Range;
-use std::sync::{Arc, Mutex, RwLock};
-use umodo_formats::query::{Search, parse, words::key_stem};
+use std::sync::Arc;
+use umodo_formats::arrange::{By, Step, What};
+use umodo_formats::query::{Search, Twins, natural};
 use umodo_formats::time::Now;
 use umodo_formats::value::Value;
 
-/// In which order.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Sort {
-    /// By something that every file has.
-    File(found::Sort),
-    /// By an info: those that have it first.
-    Info { key: String, down: bool },
-}
-
-impl Default for Sort {
-    fn default() -> Self {
-        Sort::File(Default::default())
-    }
-}
-
-impl Sort {
-    /// As it is written in a saved search: "rating desc", "name", "modified desc".
-    pub fn read(text: &str) -> Sort {
-        let (key, down) = match text.trim().rsplit_once(' ') {
-            Some((k, "desc")) => (k.trim(), true),
-            Some((k, "asc")) => (k.trim(), false),
-            _ => (text.trim(), false),
-        };
-        use found::By;
-        use seekore::plan::Key;
-        let by = match Key::read(key) {
-            Some(Key::Name | Key::Stem) => By::Name,
-            Some(Key::Path) => By::Path,
-            Some(Key::Ext) => By::Ext,
-            Some(Key::Size) => By::Size,
-            Some(Key::Modified) => By::Modified,
-            Some(Key::Created) => By::Created,
-            _ => return Sort::Info { key: key.into(), down },
-        };
-        Sort::File(found::Sort { by, down, folders_first: false })
-    }
-
-    fn files(&self) -> found::Sort {
-        match self {
-            Sort::File(s) => *s,
-            Sort::Info { .. } => Default::default(),
-        }
-    }
-}
-
 /// One line of a list.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
     /// If it is an item.
     pub id: Option<Id>,
-    /// What kind of item: "song".
+    /// What kind of item: "song". Of an info: its key.
     pub kind: String,
     pub title: String,
+    /// The infos that were asked for, or all of its own.
     pub infos: Map<String, Json>,
     /// If it is a file or folder on this device.
     pub file: Option<seeker::Row>,
@@ -76,222 +42,433 @@ pub struct Row {
     pub missing: bool,
 }
 
-pub struct Results {
-    /// Items that aren't files here, in their order. They come first.
-    pub own: Vec<u32>,
-    /// Files that have the info by which it is sorted, in their order.
-    first: Vec<Hit>,
-    /// All other files.
-    pub files: Found,
+/// Rows that belong together: all of a year, an album, a size.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    /// Empty for those that have no value.
+    pub title: String,
+    pub value: Json,
+    /// Where the next step begins, if it is a step.
+    pub to: Option<Json>,
+    /// Its first row, and how many there are.
+    pub start: usize,
+    pub count: usize,
+    pub groups: Vec<Group>,
 }
 
-/// The order of two values, the smallest first.
-fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
-    let zone = jiff::tz::TimeZone::system();
-    let time = |v: &Value| v.span(&zone).map(|s| s.from);
-    match (a.number(), b.number()) {
-        (Some(x), Some(y)) => x.total_cmp(&y),
-        _ => match (time(a), time(b)) {
-            (Some(x), Some(y)) => x.cmp(&y),
-            _ => umodo_formats::query::natural(&a.say(), &b.say()),
-        },
+/// Some rows of a result, and all that is about the same moment.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Page {
+    pub total: usize,
+    pub rows: Vec<Row>,
+    /// Of the whole list, not only of these rows.
+    pub groups: Arc<Vec<Group>>,
+    /// How wide the bundles are that infos were put in.
+    pub step: Option<Step>,
+}
+
+/// More levels of groups than this are left out.
+const LEVELS: usize = 4;
+const NONE: u32 = u32::MAX;
+
+#[derive(Default)]
+pub struct Results {
+    show: Vec<What>,
+    /// Those that stand in front, in their order.
+    first: Vec<Ref>,
+    /// The files behind them.
+    files: Files,
+    bundles: Vec<Bundle>,
+    groups: Arc<Vec<Group>>,
+    step: Option<Step>,
+    total: usize,
+}
+
+#[derive(Default)]
+enum Files {
+    #[default]
+    None,
+    /// As they were found.
+    Same,
+    Own(Found),
+}
+
+/// By something that the index can put files in order by.
+pub fn by_index(b: &By) -> Option<found::Sort> {
+    use found::By as To;
+    let What::Info(p) = &b.what else { return None };
+    if !p.is_own() || b.step.is_some() {
+        return None;
     }
+    let by = match Key::read(&p.steps[0].name)? {
+        Key::Name | Key::Stem => To::Name,
+        Key::Path => To::Path,
+        Key::Ext => To::Ext,
+        Key::Size => To::Size,
+        Key::Modified => To::Modified,
+        Key::Created => To::Created,
+        _ => return None,
+    };
+    Some(found::Sort { by, down: b.down, folders_first: false })
+}
+
+/// The keys that come first, and what the index can do behind them.
+fn parts(sort: &[By]) -> (&[By], found::Sort) {
+    match sort.split_last().and_then(|(l, rest)| Some((rest, by_index(l)?))) {
+        Some(x) => x,
+        None => (sort, found::Sort::default()),
+    }
+}
+
+/// Can twins be found by what the index knows?
+fn index_twins(s: &Search) -> bool {
+    s.twins.as_ref().is_some_and(|t| t.1.iter().all(|k| Key::read(k).is_some()))
+}
+
+/// What the disks are searched for.
+pub fn plan(s: &Search, asked: Option<&Asked>, now: &Now) -> Plan {
+    let query = asked.map_or_else(|| s.query.clone(), Asked::files);
+    let twins = s.twins.clone().filter(|_| asked.is_none() && index_twins(s));
+    // Which ones count is only known when all are in their order.
+    Plan::new(&Search { query, twins, count: None, aggregate: None, range: None, hints: vec![], parts: vec![] }, now)
+}
+
+pub fn index_sort(ask: &Ask) -> found::Sort {
+    parts(&ask.sort).1
+}
+
+/// By name, or what else its title is.
+fn by_title(see: &See, l: &mut Vec<Ref>, down: bool) {
+    let mut t: Vec<(String, Ref)> = l.par_iter().with_min_len(256).map(|r| (see.title(*r), *r)).collect();
+    t.par_sort_by(|a, b| natural(&a.0, &b.0).then(a.1.cmp(&b.1)));
+    if down {
+        t.reverse();
+    }
+    *l = t.into_iter().map(|x| x.1).collect();
+}
+
+/// The place of a result by one key: of several values the one that comes first.
+fn rank(see: &See, r: Ref, g: &Get, by: &By) -> Option<Rank> {
+    let l = see.values(r, g).into_iter().filter_map(|v| match &by.step {
+        Some(s) => s.of(&v, see.now).map(|x| Rank::of(&x.0, see.now)),
+        None => Some(Rank::of(&v, see.now)),
+    });
+    l.reduce(|a, b| if (a.order(&b) == Ordering::Greater) == by.down { a } else { b })
+}
+
+/// Puts results in order; those that are the same stay as they were. What has no value stands behind what has one.
+fn order(see: &See, l: &mut Vec<Ref>, by: &[By]) {
+    if by.is_empty() || l.len() < 2 {
+        return;
+    }
+    let gets: Vec<(Get, &By)> = by.iter().map(|b| (see.get(&b.what), b)).collect();
+    let k = by.len();
+    let ranks: Vec<Option<Rank>> = l.par_iter().with_min_len(256).flat_map_iter(|r| gets.iter().map(|(g, b)| rank(see, *r, g, b))).collect();
+    let mut at: Vec<u32> = (0..l.len() as u32).collect();
+    at.par_sort_by(|a, b| {
+        let (a, b) = (*a as usize * k, *b as usize * k);
+        (0..k).fold(Ordering::Equal, |o, i| {
+            o.then_with(|| match (&ranks[a + i], &ranks[b + i]) {
+                (Some(x), Some(y)) if by[i].down => y.order(x),
+                (Some(x), Some(y)) => x.order(y),
+                (x, y) => y.is_some().cmp(&x.is_some()),
+            })
+        })
+    });
+    *l = at.into_iter().map(|i| l[i as usize]).collect();
+}
+
+/// The groups of one level: for each result the numbers of those that it is in.
+struct Level {
+    /// In their order.
+    groups: Vec<(Value, Option<Value>)>,
+    /// Where the numbers of each result begin.
+    at: Vec<u32>,
+    of: Vec<u32>,
+}
+
+fn level(see: &See, l: &[Ref], by: &By) -> Level {
+    type Values = Vec<(String, Value, Option<Value>)>;
+    let get = see.get(&by.what);
+    let parts: Vec<(Values, Vec<u32>, Vec<u32>)> = l
+        .par_chunks(4096)
+        .map(|l| {
+            let (mut known, mut values, mut count, mut of) = (FxHashMap::<String, u32>::default(), vec![], vec![], vec![]);
+            for r in l {
+                let before = of.len();
+                for v in see.values(*r, &get) {
+                    let (a, b) = match &by.step {
+                        Some(s) => s.of(&v, see.now).unwrap_or((v, None)),
+                        None => (v, None),
+                    };
+                    let s = sign(&a);
+                    let n = *known.entry(s.clone()).or_insert_with(|| {
+                        values.push((s, a, b));
+                        values.len() as u32 - 1
+                    });
+                    if !of[before..].contains(&n) {
+                        of.push(n);
+                    }
+                }
+                count.push((of.len() - before) as u32);
+            }
+            (values, count, of)
+        })
+        .collect();
+    // The same groups in all parts.
+    let mut known: FxHashMap<String, u32> = Default::default();
+    let mut groups: Vec<(Rank, Value, Option<Value>)> = vec![];
+    let (mut at, mut of) = (vec![0u32], vec![]);
+    for (values, count, l) in parts {
+        let nr: Vec<u32> = values
+            .into_iter()
+            .map(|(s, a, b)| {
+                *known.entry(s).or_insert_with(|| {
+                    groups.push((Rank::of(&a, see.now), a, b));
+                    groups.len() as u32 - 1
+                })
+            })
+            .collect();
+        of.extend(l.into_iter().map(|n| nr[n as usize]));
+        for c in count {
+            at.push(at.last().unwrap() + c);
+        }
+    }
+    let mut sorted: Vec<u32> = (0..groups.len() as u32).collect();
+    sorted.sort_by(|a, b| {
+        let o = groups[*a as usize].0.order(&groups[*b as usize].0);
+        if by.down { o.reverse() } else { o }
+    });
+    let mut place = vec![0; groups.len()];
+    sorted.iter().enumerate().for_each(|(i, n)| place[*n as usize] = i as u32);
+    of.iter_mut().for_each(|n| *n = place[*n as usize]);
+    let mut groups: Vec<Option<(Value, Option<Value>)>> = groups.into_iter().map(|g| Some((g.1, g.2))).collect();
+    Level { groups: sorted.into_iter().map(|n| groups[n as usize].take().unwrap()).collect(), at, of }
+}
+
+/// Puts results into groups, and says where each of them is. What has several values is in several of them.
+fn grouped(see: &See, l: Vec<Ref>, by: &[By]) -> (Vec<Ref>, Vec<Group>) {
+    let by = &by[..by.len().min(LEVELS)];
+    if by.is_empty() {
+        return (l, vec![]);
+    }
+    let levels: Vec<Level> = by.iter().map(|b| level(see, &l, b)).collect();
+    let mut all: Vec<([u32; LEVELS], u32)> = Vec::with_capacity(l.len());
+    for i in 0..l.len() {
+        let mut keys = vec![[0u32; LEVELS]];
+        for (n, v) in levels.iter().enumerate() {
+            let of = &v.of[v.at[i] as usize..v.at[i + 1] as usize];
+            let of = if of.is_empty() { &[NONE][..] } else { of };
+            keys = keys.iter().flat_map(|k| of.iter().map(move |g| { let mut k = *k; k[n] = *g; k })).collect();
+        }
+        all.extend(keys.into_iter().map(|k| (k, i as u32)));
+    }
+    all.par_sort_unstable();
+    fn make(all: &[([u32; LEVELS], u32)], start: usize, n: usize, levels: &[Level]) -> Vec<Group> {
+        let Some(l) = levels.get(n) else { return vec![] };
+        let mut out = vec![];
+        let mut at = 0;
+        while at < all.len() {
+            let g = all[at].0[n];
+            let len = all[at..].partition_point(|x| x.0[n] == g);
+            let (from, to) = l.groups.get(g as usize).map_or((None, None), |x| (Some(&x.0), x.1.as_ref()));
+            out.push(Group {
+                title: from.map_or(String::new(), |f| title(f, to)),
+                value: from.map_or(Json::Null, Value::write),
+                to: to.map(Value::write),
+                start: start + at,
+                count: len,
+                groups: make(&all[at..at + len], start + at, n + 1, levels),
+            });
+            at += len;
+        }
+        out
+    }
+    let groups = make(&all, 0, 0, &levels);
+    (all.into_iter().map(|x| l[x.1 as usize]).collect(), groups)
+}
+
+/// Those that share the values of these infos with others, or don't. What lacks one of them has no twins and is left out.
+fn twins(see: &See, l: Vec<Ref>, how: Twins, keys: &[String]) -> Vec<Ref> {
+    let gets: Vec<Get> = keys.iter().filter_map(|k| What::read(k).ok()).map(|w| see.get(&w)).collect();
+    let signs: Vec<Option<String>> = l
+        .par_iter()
+        .with_min_len(256)
+        .map(|r| {
+            let one = |g: &Get| {
+                let mut v: Vec<String> = see.values(*r, g).iter().map(sign).collect();
+                v.sort();
+                (!v.is_empty()).then(|| v.join("\u{1}"))
+            };
+            gets.iter().map(one).collect::<Option<Vec<_>>>().map(|l| l.join("\u{2}"))
+        })
+        .collect();
+    let mut count: FxHashMap<&str, u32> = Default::default();
+    signs.iter().flatten().for_each(|s| *count.entry(s).or_default() += 1);
+    let mut seen: FxHashSet<&str> = Default::default();
+    l.iter()
+        .zip(&signs)
+        .filter(|(_, s)| {
+            s.as_deref().is_some_and(|s| match how {
+                Twins::Dupe => count[s] > 1,
+                Twins::Unique => count[s] == 1,
+                Twins::Distinct => seen.insert(s),
+            })
+        })
+        .map(|x| *x.0)
+        .collect()
 }
 
 impl State {
-    fn value_of(&self, n: u32, stem: &str) -> Option<Value> {
-        let k = self.items.keys.find(stem)?;
-        let v = self.items.list[n as usize].info(k)?.values().next()?;
-        Some(Value::read(&v.value.json(), None))
-    }
-
     /// Items that aren't files on this device and fit.
-    fn own(&self, s: &Search, now: &Now, sort: &Sort) -> Vec<u32> {
-        let w = Want::new(&s.query, now);
-        let store = w.asks_items();
-        let mut l: Vec<u32> = self
-            .all_items(&w, now)
-            .iter()
-            .filter(|n| self.place.get(*n as usize).is_none_or(|p| p.stamp == 0))
-            // Files that aren't here only come up when it is about what is said, not in every search for a name.
-            .filter(|n| store || self.items.list[*n as usize].of.as_ref().is_none_or(|o| o.file.1.is_none()))
-            .collect();
-        match sort {
-            Sort::Info { key, down } => {
-                let stem = key_stem(key);
-                let mut v: Vec<(Option<Value>, String, u32)> = l.into_iter().map(|n| (self.value_of(n, &stem), self.title_of(n), n)).collect();
-                v.sort_by(|a, b| {
-                    let v = match (&a.0, &b.0) {
-                        (Some(x), Some(y)) => if *down { order(y, x) } else { order(x, y) },
-                        (x, y) => y.is_some().cmp(&x.is_some()),
-                    };
-                    v.then_with(|| umodo_formats::query::natural(&a.1, &b.1)).then(a.2.cmp(&b.2))
-                });
-                l = v.into_iter().map(|x| x.2).collect();
-            }
-            Sort::File(f) => {
-                l.sort_by_cached_key(|n| umodo_formats::fold::fold(&self.title_of(*n)));
-                if f.down {
-                    l.reverse();
-                }
-            }
-        }
-        l
-    }
-
-    /// Those of these files first that have the info, in its order.
-    fn first(&self, on: &[seekore::bits::Bits], disks: &[&Disk], sort: &Sort) -> Vec<Hit> {
-        let Sort::Info { key, down } = sort else { return vec![] };
-        let stem = key_stem(key);
-        let Some(having) = self.items.keys.find(&stem).and_then(|k| self.items.having.get(k as usize)) else { return vec![] };
-        let mut l: Vec<(Value, String, Hit)> = vec![];
-        for n in having {
-            let p = self.place[*n as usize];
-            let Some(disk) = disks.iter().position(|d| d.stamp == p.stamp) else { continue };
-            if !on[disk].get(p.entry) || !self.items.list[*n as usize].is_there() {
-                continue;
-            }
-            if let Some(v) = self.value_of(*n, &stem) {
-                l.push((v, disks[disk].name(p.entry).into_owned(), Hit { disk, entry: p.entry }));
-            }
-        }
-        l.sort_by(|a, b| {
-            let v = if *down { order(&b.0, &a.0) } else { order(&a.0, &b.0) };
-            v.then_with(|| umodo_formats::query::natural(&a.1, &b.1)).then((a.2.disk, a.2.entry).cmp(&(b.2.disk, b.2.entry)))
-        });
-        let mut seen = rustc_hash::FxHashSet::default();
-        l.into_iter().map(|x| x.2).filter(|h| seen.insert(*h)).collect()
-    }
-
-    fn row(&self, n: u32) -> Row {
-        let i = &self.items.list[n as usize];
-        Row { id: Some(i.id), kind: i.kind.1.clone(), title: self.title_of(n), infos: infos_json(&self.items, i), file: None, path: self.path_of(n), missing: self.is_missing(n) }
-    }
-
-    /// An item, as a file if it is one here.
-    pub fn item_row(&self, disks: &[&Disk], n: u32) -> Row {
-        let p = self.place.get(n as usize).copied().unwrap_or_default();
-        match disks.iter().position(|d| d.stamp == p.stamp) {
-            Some(disk) => self.file_row(disks, Hit { disk, entry: p.entry }),
-            None => self.row(n),
-        }
-    }
-
-    /// A file, with what is known about it.
-    pub fn file_row(&self, disks: &[&Disk], h: Hit) -> Row {
-        let d = disks[h.disk];
-        let f = seeker::Row::of(d, h);
-        let mut row = match self.at(d, h.entry).iter().copied().find(|n| self.items.list[*n as usize].is_there()) {
-            Some(n) => self.row(n),
-            None => Row { id: None, kind: String::new(), title: f.name.clone(), infos: Map::new(), file: None, path: None, missing: false },
-        };
-        (row.path, row.missing, row.file) = (None, false, Some(f));
-        row
+    fn own(&self, s: &Search, now: &Now, disks: &[&Disk]) -> Vec<Ref> {
+        let w = self.want(&s.query, now);
+        // Files that aren't here only come up when it is about what is said, not in every search for a name.
+        let said = w.asks_items();
+        let only = |n: u32| self.placed(n).stamp == 0 && (said || self.items.list[n as usize].of.as_ref().is_none_or(|o| o.file.1.is_none()));
+        self.some_items(&w, now, disks, only).iter().map(Ref::item).collect()
     }
 }
 
 impl Results {
-    pub fn new(state: &Arc<RwLock<State>>, text: &str, sort: &Sort, disks: &[&Disk]) -> Results {
-        let now = Now::here();
-        let s = parse(text);
-        let mut files = search(disks, &Plan::new(&s, &now), sort.files(), &Say(state.clone()), None);
-        let st = state.read().unwrap_or_else(|e| e.into_inner());
-        let mut own = st.own(&s, &now, sort);
-        if let Some(c) = s.count {
-            own.truncate(c);
+    /// Puts together what the disks have found (see [`plan`]) and what else fits. The items must not be held when this is
+    /// called.
+    pub fn make(ask: &Ask, s: &Search, say: &Say, disks: &[&Disk], found: &Found, now: &Now) -> Results {
+        let count = s.count.unwrap_or(usize::MAX);
+        let asked = say.state().infos_asked(&s.query);
+        let show = ask.show.clone();
+        if let Some(a) = asked {
+            let (bundles, step) = bundles(say, &a, s, disks, now);
+            let state = say.state();
+            let see = See { state: &state, disks, now, bundles: &bundles };
+            let mut l: Vec<Ref> = (0..bundles.len()).map(Ref::bundle).collect();
+            order(&see, &mut l, &ask.sort);
+            l.truncate(count);
+            let (first, groups) = grouped(&see, l, &ask.group);
+            return Results { show, total: first.len(), first, files: Files::None, groups: groups.into(), bundles, step: Some(step) };
         }
-        let first = st.first(&files.on, disks, sort);
-        if !first.is_empty() {
-            for h in &first {
-                files.on[h.disk].clear(h.entry);
+        let state = say.state();
+        let see = See { state: &state, disks, now, bundles: &[] };
+        let (lead, base) = parts(&ask.sort);
+        let by_infos = s.twins.is_some() && !index_twins(s);
+        // What isn't here has no size or name of a file, and so no twins of that sort.
+        let mut own = if s.twins.is_some() && !by_infos { vec![] } else { state.own(s, now, disks) };
+        by_title(&see, &mut own, base.by == found::By::Name && base.down);
+        if base.by != found::By::Name {
+            order(&see, &mut own, &ask.sort[lead.len()..]);
+        }
+        let mut out = Results { show, ..Default::default() };
+        let quick = ask.group.is_empty() && !by_infos;
+        if quick && lead.is_empty() {
+            (out.first, out.files) = (own, Files::Same);
+        } else if let Some((first, rest)) = quick.then(|| in_front(&see, &own, found, &ask.sort, lead.len())).flatten() {
+            (out.first, out.files) = (first, rest.map_or(Files::Same, Files::Own));
+        } else {
+            // All of them, in the order of the last key.
+            let files = found.rows(disks, 0..found.total).unwrap_or_default();
+            let mut l: Vec<Ref> = own.into_iter().chain(files.into_iter().map(Ref::file)).collect();
+            order(&see, &mut l, lead);
+            if by_infos {
+                let (how, keys) = s.twins.as_ref().unwrap();
+                l = twins(&see, l, *how, keys);
             }
-            files.changed(s.count.map(|c| c.saturating_sub(first.len())));
+            l.truncate(count);
+            let (l, groups) = grouped(&see, l, &ask.group);
+            (out.first, out.groups) = (l, groups.into());
         }
-        Results { own, first, files }
-    }
-
-    pub fn total(&self) -> usize {
-        self.own.len() + self.first.len() + self.files.total
-    }
-
-    /// These rows of the list. None if a disk was tidied since: search again.
-    pub fn rows(&self, state: &State, disks: &[&Disk], rows: Range<usize>) -> Option<Vec<Row>> {
-        let rows = rows.start.min(self.total())..rows.end.min(self.total());
-        let mut out = Vec::with_capacity(rows.len());
-        let (a, b) = (self.own.len(), self.own.len() + self.first.len());
-        out.extend(rows.clone().filter(|i| *i < a).map(|i| state.row(self.own[i])));
-        out.extend(rows.clone().filter(|i| (a..b).contains(i)).map(|i| state.file_row(disks, self.first[i - a])));
-        if rows.end > b {
-            let hits = self.files.rows(disks, rows.start.max(b) - b..rows.end - b)?;
-            out.extend(hits.into_iter().map(|h| state.file_row(disks, h)));
-        }
-        Some(out)
-    }
-}
-
-type Tell = Box<dyn Fn(&Live) + Send + Sync>;
-
-/// A search that stays open, over files and other items.
-pub struct Live {
-    pub files: Arc<seeker::Live>,
-    state: Arc<RwLock<State>>,
-    text: String,
-    sort: Sort,
-    own: Mutex<Vec<u32>>,
-    tell: Arc<Mutex<Option<Tell>>>,
-}
-
-impl Live {
-    pub(crate) fn start(seeker: &Seeker, state: Arc<RwLock<State>>, text: &str, sort: &Sort, tell: Tell) -> Arc<Live> {
-        let tell = Arc::new(Mutex::new(Some(tell)));
-        let t = text.to_string();
-        let me: Arc<Mutex<std::sync::Weak<Live>>> = Default::default();
-        let up = me.clone();
-        let files = seeker.live(move |now| Plan::read(&t, now), sort.files(), Arc::new(Say(state.clone())), move |_| {
-            let l = up.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
-            if let Some(l) = l {
-                l.say();
-            }
-        });
-        let l = Arc::new(Live { files, state, text: text.into(), sort: sort.clone(), own: Default::default(), tell });
-        *me.lock().unwrap_or_else(|e| e.into_inner()) = Arc::downgrade(&l);
-        l.items_changed();
-        l
-    }
-
-    fn say(&self) {
-        if let Some(t) = &*self.tell.lock().unwrap_or_else(|e| e.into_inner()) {
-            t(self);
-        }
-    }
-
-    /// Something was said about items.
-    pub(crate) fn items_changed(&self) {
-        let now = Now::here();
-        let own = self.state.read().unwrap_or_else(|e| e.into_inner()).own(&parse(&self.text), &now, &self.sort);
-        let mut o = self.own.lock().unwrap_or_else(|e| e.into_inner());
-        if *o != own {
-            *o = own;
-            drop(o);
-            self.say();
-        }
-    }
-
-    pub fn total(&self) -> usize {
-        self.own.lock().unwrap_or_else(|e| e.into_inner()).len() + self.files.total()
-    }
-
-    pub fn rows(&self, rows: Range<usize>) -> Vec<Row> {
-        let own = self.own.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let mut out: Vec<Row> = {
-            let s = self.state.read().unwrap_or_else(|e| e.into_inner());
-            rows.clone().filter_map(|i| own.get(i)).map(|n| s.row(*n)).collect()
+        let files = match &out.files {
+            Files::None => 0,
+            Files::Same => found.total,
+            Files::Own(f) => f.total,
         };
-        let a = own.len();
-        if rows.end > a {
-            let files = self.files.rows(rows.start.max(a) - a..rows.end - a);
-            out.extend(files.into_iter().map(|f| Row { id: None, kind: String::new(), title: f.name.clone(), infos: Map::new(), path: None, missing: false, file: Some(f) }));
-        }
+        out.total = (out.first.len() + files).min(count);
         out
+    }
+
+    /// These rows of the list, and what else there is to know; `open` is what it was made from. None if a disk was tidied
+    /// since: search again.
+    pub fn page(&self, state: &State, disks: &[&Disk], open: Option<&Found>, rows: Range<usize>) -> Option<Page> {
+        let now = Now::here();
+        let see = See { state, disks, now: &now, bundles: &self.bundles };
+        let show: Vec<(String, Get)> = self.show.iter().map(|w| (w.to_string(), see.get(w))).collect();
+        let rows = rows.start.min(self.total)..rows.end.min(self.total);
+        let n = self.first.len();
+        let mut l: Vec<Ref> = self.first[rows.start.min(n)..rows.end.min(n)].to_vec();
+        if rows.end > n {
+            let files = match &self.files {
+                Files::Own(f) => Some(f),
+                _ => open,
+            };
+            l.extend(files?.rows(disks, rows.start.max(n) - n..rows.end - n)?.into_iter().map(Ref::file));
+        }
+        let rows = l.into_iter().map(|r| see.row(r, &show)).collect();
+        Some(Page { total: self.total, rows, groups: self.groups.clone(), step: self.step.filter(|s| *s != Step::Each) })
+    }
+}
+
+/// If it is sorted by infos first: those that have them, in their order, then the other items; and the other files, which
+/// the index can put in order by itself. None: this can't be done without looking at everything.
+fn in_front(see: &See, own: &[Ref], found: &Found, sort: &[By], lead: usize) -> Option<(Vec<Ref>, Option<Found>)> {
+    let mut l: Vec<u32> = vec![];
+    for b in &sort[..lead] {
+        let What::Info(p) = &b.what else { return None };
+        let k = see.state.key(&p.steps[0].name);
+        // These are known of things without anybody having said them.
+        if !p.is_own() || k.file.is_some() || matches!(k.stem.as_str(), "id" | "title" | "kind" | "said" | "by" | "missing") || see.way(p).is_kind() {
+            return None;
+        }
+        l.extend(see.state.having(&k));
+    }
+    l.sort_unstable();
+    l.dedup();
+    let gets: Vec<Get> = sort[..lead].iter().map(|b| see.get(&b.what)).collect();
+    let here: FxHashSet<Ref> = own.iter().copied().collect();
+    let mut front: Vec<Ref> = l
+        .into_par_iter()
+        .with_min_len(256)
+        .filter(|n| see.state.items.list[*n as usize].is_there())
+        .map(|n| see.of(n))
+        .filter(|r| match r.hit() {
+            Some(h) => found.on[h.disk].get(h.entry),
+            None => here.contains(r),
+        })
+        .filter(|r| gets.iter().any(|g| !see.values(*r, g).is_empty()))
+        .collect();
+    front.sort_unstable();
+    front.dedup();
+    by_title(see, &mut front, false);
+    order(see, &mut front, sort);
+    let taken: FxHashSet<Ref> = front.iter().copied().collect();
+    let rest = front.iter().any(|r| r.hit().is_some()).then(|| {
+        let mut f = found.copy();
+        front.iter().filter_map(|r| r.hit()).for_each(|h| f.on[h.disk].clear(h.entry));
+        f.changed(None);
+        f
+    });
+    front.extend(own.iter().filter(|r| !taken.contains(r)));
+    Some((front, rest))
+}
+
+impl See<'_> {
+    /// A result as a line of a list, with these infos, or with all of its own.
+    pub fn row(&self, r: Ref, show: &[(String, Get)]) -> Row {
+        let mut row = Row { title: self.title(r), ..Default::default() };
+        if let Some(b) = r.is_bundle() {
+            row.kind = self.bundles[b].kind.clone();
+            row.infos = self.bundles[b].infos();
+        }
+        if let Some(n) = self.item(r) {
+            let i = &self.state.items.list[n as usize];
+            (row.id, row.kind) = (Some(i.id), i.kind.1.clone());
+            row.infos = infos_json(&self.state.items, i);
+            if r.hit().is_none() {
+                (row.path, row.missing) = (self.state.path_of(n), self.state.is_missing(n));
+            }
+        }
+        row.file = r.hit().map(|h| seeker::Row::of(self.disks[h.disk], h));
+        if !show.is_empty() {
+            row.infos = show.iter().filter_map(|(k, g)| Some((k.clone(), See::json(&self.values(r, g))?))).collect();
+        }
+        row
     }
 }

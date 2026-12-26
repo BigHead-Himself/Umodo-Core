@@ -12,7 +12,7 @@
 //! * A plain word is looked for in the name; with a `/` or `\` in it, in the path. `*` and `?` stand for any
 //!   characters or for one, and then the whole name must fit; `**` goes across folders.
 //! * `@` is a kind of item, `#` a tag, `key:value` an info. `parent( )`, `child( )`, `sibling( )` and `relative( )`, or
-//!   `p( ) c( ) s( ) r( )`, hold a search for the items connected to it.
+//!   `p( ) c( ) s( ) r( )`, hold a search for the items connected to it. `p.album.year:1965` is an info of one of them.
 //! * Quotes keep spaces and signs as they are; two of them in quotes are one.
 //!
 //! [`parse`] never fails: a text that is still being typed is a search too. What it couldn't make sense of is in
@@ -25,7 +25,9 @@ pub mod words;
 pub use say::explain;
 pub use test::{Matcher, TextMatcher, natural};
 
+use crate::arrange::Step;
 use crate::fold::Exact;
+use crate::infos::{self, InfoPath};
 use std::ops::Range;
 
 /// What fits.
@@ -48,6 +50,32 @@ pub enum Query {
     Near { relation: Relation, of: Box<Query> },
     /// `=size/children > 1mb`
     Formula(String),
+}
+
+impl Query {
+    /// `p.album.year:1965` said with what things are connected with: `parent(@album year:1965)`.
+    pub fn near(path: &InfoPath, tests: &[Test]) -> Query {
+        // What it is connected with can be meant by its name: `p.album:blues`.
+        let title = |kind: &str| {
+            let l = tests.iter().map(|t| match t {
+                Test::Has => Query::Any,
+                Test::Like(p) => Query::Text(p.clone()),
+                t => Query::Key { key: "title".into(), tests: vec![t.clone()] },
+            });
+            let kind = Query::Kind(vec![kind.to_string()]);
+            if tests.contains(&Test::Has) { kind } else { all(vec![kind, one(l.collect())]) }
+        };
+        fn go(steps: &[infos::Step], tests: &[Test], title: &dyn Fn(&str) -> Query) -> Query {
+            let Some((s, rest)) = steps.split_first() else { return Query::Any };
+            let near = |of: Query| Query::Near { relation: s.relation, of: Box::new(of) };
+            if !rest.is_empty() {
+                return near(all(vec![Query::Kind(vec![s.name.clone()]), go(rest, tests, title)]));
+            }
+            let own = Query::Key { key: words::file_key(&s.name).map_or_else(|| words::key_stem(&s.name), |k| k.name.to_string()), tests: tests.to_vec() };
+            one(vec![if s.relation == Relation::Relative { own } else { near(own) }, near(title(&s.name))])
+        }
+        go(&path.steps, tests, &title)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -211,9 +239,9 @@ pub struct Search {
     /// `count:200`: no more than that many.
     pub count: Option<usize>,
     pub twins: Option<(Twins, Vec<String>)>,
-    /// `aggregate(0.1)`: numeric items in steps of that size, one item per step.
-    pub aggregate: Option<f64>,
-    /// `range(>0.5)`: only numeric items in it.
+    /// `aggregate(0.1)`, `aggregate(month)`: infos as items, put in bundles of that size, one item for each.
+    pub aggregate: Option<Step>,
+    /// `range(>0.5)`: only values in it.
     pub range: Option<Test>,
     pub hints: Vec<Hint>,
     /// What each part of the text is, for coloring it.
@@ -605,10 +633,10 @@ impl Parser<'_> {
             self.part(self.at - 1, Part::Relation);
         }
         if low == "aggregate" {
-            match inside.parse::<f64>() {
-                Ok(x) if x > 0.0 => self.out.aggregate = Some(x),
-                _ if inside.is_empty() => {}
-                _ => self.hint(start..start + end, "aggregate( ) needs the size of a step, a number above 0: aggregate(0.1)"),
+            match Step::read(&inside) {
+                Some(s) => self.out.aggregate = Some(s),
+                None if inside.is_empty() => {}
+                None => self.hint(start..start + end, "aggregate( ) needs the size of a step: aggregate(0.1), aggregate(10mb), aggregate(month)"),
             }
         } else if !inside.is_empty() {
             let mut p = Parser { s: &inside, at: 0, groups: 0, calls: 0, out: parse("") };
@@ -681,7 +709,11 @@ impl Parser<'_> {
             self.at = e + 1;
             self.part(start, Part::Key);
         }
-        let key = words::file_key(&name).map_or_else(|| words::key_stem(&name), |k| k.name.to_string());
+        let key = match (words::file_key(&name), InfoPath::read_key(&name)) {
+            (Some(k), _) => k.name.to_string(),
+            (_, Some(p)) => p.key(),
+            _ => words::key_stem(&name),
+        };
         let start = self.at;
         let mut tests = vec![];
         loop {
@@ -760,7 +792,7 @@ impl Parser<'_> {
             _ => {
                 if let Some(k) = words::file_key(&key) {
                     self.check(k, &tests, &at);
-                } else if key.len() > 2 {
+                } else if key.len() > 2 && !key.contains('.') {
                     // Not wrong, any info can have this name; but it may be a slip.
                     if let Some(c) = words::closest(&key, words::FILE_KEYS.iter().map(|k| k.name)) {
                         self.hint(at.clone(), format!("{key} isn't a key that files have; did you mean {c}?"));
@@ -821,7 +853,25 @@ impl Parser<'_> {
         if !r.starts_with(char::is_alphabetic) {
             return None;
         }
-        let end = r.find(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))?;
+        let word = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+        let mut end = r.find(|c| !word(c))?;
+        if r[end..].starts_with('.') {
+            // p.album.year: an info of what it is connected with. Its names can stand in quotes.
+            let mut quoted = false;
+            let mut dot = false;
+            end = r.char_indices().find(|(_, c)| {
+                let ends = match c {
+                    '"' if quoted || dot => {
+                        quoted = !quoted;
+                        false
+                    }
+                    c => !quoted && !word(*c) && *c != '.',
+                };
+                dot = *c == '.';
+                ends
+            })?.0;
+            InfoPath::read_key(&r[..end])?;
+        }
         // One letter before the colon is a drive.
         if r[..end].chars().count() < 2 {
             return None;

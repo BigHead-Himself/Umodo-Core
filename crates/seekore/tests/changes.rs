@@ -102,15 +102,17 @@ fn random(seed: u64, root: &str, numbers: Numbers, steps: usize) {
                 let was = p.get(&path).copied();
                 d.put(at, x.as_bytes(), m, &mut out).unwrap();
                 if let Some(w) = was {
-                    if w.attr & 1 != m.attr & 1 {
+                    // What has another number is something else, and what was in it is gone. Only on Windows disks without
+                    // lasting numbers it says nothing, and files get another one whenever they are written anew.
+                    let other = match numbers {
+                        Numbers::Records => w.id != m.id,
+                        _ => cfg!(unix) && folder && w.id != m.id,
+                    };
+                    if other || w.attr & 1 != m.attr & 1 {
                         p.retain(|q, _| !q.starts_with(&format!("{path}/")));
                     }
-                    // The number of what is there already isn't told again.
-                    let id = if w.attr & 1 == m.attr & 1 { w.id } else { m.id };
-                    p.insert(path, Meta { id, ..m });
-                } else {
-                    p.insert(path, m);
                 }
+                p.insert(path, m);
             }
             5 | 6 => {
                 if let Some(x) = some(&mut rng, &p, false) {

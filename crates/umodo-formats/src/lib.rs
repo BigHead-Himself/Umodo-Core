@@ -3,6 +3,7 @@
 //! The rules that all of them follow are in `formats/README.md`.
 
 pub mod address;
+pub mod arrange;
 pub mod disk;
 pub mod doc;
 pub mod docs;

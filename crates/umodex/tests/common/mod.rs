@@ -4,7 +4,8 @@
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use umodex::results::{Row, Sort};
+use umodex::ask::Ask;
+use umodex::results::Row;
 use umodex::{Setup, Umodex};
 use umodo_formats::types::info::Act;
 
@@ -18,7 +19,23 @@ impl Dir {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("files")).unwrap();
         std::fs::create_dir_all(d.join("logs")).unwrap();
-        Dir(std::path::absolute(&d).unwrap())
+        // As the index writes it: /sdcard is only a link.
+        Dir(seekore::seeker::real_folder(&umodo_formats::address::path_text(&std::path::absolute(&d).unwrap())).into())
+    }
+
+    /// Another way to the same folder, if there can be one here.
+    pub fn link(&self) -> Option<String> {
+        let to = self.path("");
+        let base = std::env::var("LIVE_DIR").unwrap_or_default();
+        if base.starts_with("/sdcard") {
+            return Some(format!("{base}/{}/files", self.0.file_name()?.to_str()?));
+        }
+        let at = self.0.join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&to, &at).ok()?;
+        #[cfg(windows)]
+        std::process::Command::new("cmd").args(["/c", "mklink", "/j"]).arg(&at).arg(to.replace('/', "\\")).output().ok().filter(|o| o.status.success())?;
+        Some(umodo_formats::address::path_text(&at))
     }
 
     pub fn path(&self, p: &str) -> String {
@@ -33,7 +50,7 @@ impl Dir {
     }
 
     pub fn setup(&self, device: &str) -> Setup {
-        Setup { logs: self.0.join("logs"), device: device.into(), files: seekore::seeker::Setup { dir: Some(self.0.join(format!("index-{device}"))), roots: vec![self.path("")], ..Default::default() } }
+        Setup { logs: self.0.join("logs"), device: device.into(), files: seekore::seeker::Setup { dir: Some(self.0.join(format!("index-{device}"))), roots: vec![self.path("")], ..Default::default() }, umodo: None }
     }
 
     pub fn open(&self, device: &str) -> Umodex {
@@ -66,8 +83,7 @@ pub fn say(u: &Umodex, path: &str, what: Value) {
 }
 
 pub fn rows(u: &Umodex, text: &str, sort: &str) -> Vec<Row> {
-    let r = u.search(text, &Sort::read(sort));
-    u.files().with(|d| r.rows(&u.state(), d, 0..100)).unwrap()
+    u.search(Ask::from(text).sort(sort).unwrap(), 0..100).rows
 }
 
 /// The names of what is found.
@@ -79,7 +95,24 @@ pub fn found(u: &Umodex, text: &str) -> Vec<String> {
 pub fn until(what: &str, f: impl Fn() -> bool) {
     let s = Instant::now();
     while !f() {
-        assert!(s.elapsed() < Duration::from_secs(if std::env::var("LIVE_DIR").is_ok() { 40 } else { 15 }), "never came true: {what}");
+        assert!(s.elapsed() < most(), "never came true: {what}");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Waits until this comes out, for some seconds at most.
+pub fn until_is<T: PartialEq + std::fmt::Debug>(what: &str, want: T, f: impl Fn() -> T) {
+    let s = Instant::now();
+    loop {
+        let got = f();
+        if got == want {
+            return;
+        }
+        assert!(s.elapsed() < most(), "{what}: {got:?}, and not {want:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn most() -> Duration {
+    Duration::from_secs(if std::env::var("LIVE_DIR").is_ok() { 20 } else { 15 })
 }

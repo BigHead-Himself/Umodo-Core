@@ -107,8 +107,9 @@ Paths are written with `/` on every system.
 | --- | --- |
 | `picture.png`, `../Album/pic23.png` | From the folder of the file that says it |
 | `C:/Music/a.flac`, `/home/me/a.flac` | A whole path. It only works on one device |
-| `documents:Report/a.stak` | From a known folder: `home`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`, `shared` (on phones), `idek` (the idek that the file is in), `profile`, `umodo` |
-| `volume-9C336BBD:Photos/a.jpg` | On a certain disk, whatever letter or place it has now |
+| `documents:/Report/a.stak` | From a known folder: `home`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`, `shared` (on phones), `idek` (the idek that the file is in), `profile`, `umodo` |
+| `volume:9C33-6BBD/Photos/a.jpg` | On a certain disk, by its number, whatever letter or place it has now |
+| `item:0193f2a0-…` | An item of Umodex |
 | `https://…` | On the web |
 
 `part` says which part of a file is meant: `page=3`, `sheet=Costs`, `heading=Costs`, `box=c7k2`, `t=10,20` (seconds), `xywh=percent:10,10,50,50` (left, top, width, height). It is a key of its own, never behind a `#` in the path, because `#` can be part of a file's name.

@@ -101,7 +101,7 @@ impl Val {
     }
 
     /// `{"value": 4, "by": "me"}` is the same value as `4`.
-    fn core(&self) -> std::borrow::Cow<'_, Val> {
+    pub(crate) fn core(&self) -> std::borrow::Cow<'_, Val> {
         match self {
             Val::Json(v) => match v.get("value") {
                 Some(v) => std::borrow::Cow::Owned(Val::new(v)),

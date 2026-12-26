@@ -15,7 +15,7 @@ fn links() {
     let t: Vec<_> = files.iter().map(|f| u.link_to(f, &d.path("links")).unwrap()).collect();
     let to_folder = u.link_to(&folder, &d.path("links")).unwrap();
     assert_eq!(t[1].file.as_deref(), Some("../work/1.bin"));
-    let go = |t: &umodo_formats::types::common::Target, from: &str| u.follow(t, &d.path(from), &|_: &str| None);
+    let go = |t: &umodo_formats::types::common::Target, from: &str| u.follow(t, &d.path(from));
     let file = |p: &str, sure, way| Some(To::File { path: d.path(p), folder: false, sure, way });
     // Nothing has moved; and then the link itself.
     assert_eq!(go(&t[0], "links"), file("work/0.bin", Sure::Same, Way::Beside));

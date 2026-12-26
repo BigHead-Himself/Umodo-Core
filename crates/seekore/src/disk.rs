@@ -460,6 +460,25 @@ impl Disk {
         Some(at)
     }
 
+    /// Does this disk tell `A.txt` from `a.txt`? Those of Linux do. Those of Windows and macOS don't, nor do disks that are
+    /// made for all of them, nor the shared storage of phones.
+    pub fn minds_capitals(&self) -> bool {
+        const ONE: &[&str] = &["vfat", "msdos", "exfat", "ntfs", "ntfs3", "sdcardfs", "esdfs", "cifs", "smb3", "smbfs", "hfs", "hfsplus"];
+        let s = self.about.system.to_ascii_lowercase();
+        cfg!(any(target_os = "linux", target_os = "android", target_os = "ios")) && !ONE.contains(&s.as_str()) && !s.starts_with("fuse")
+    }
+
+    /// The entry that the system would open at this path. [`Disk::find_path`] is for what people type: it finds `a.txt` for
+    /// `A.txt` on every disk.
+    pub fn at_path(&self, path: &str) -> Option<u32> {
+        let whole = path.trim_end_matches('/');
+        match self.find_exact(whole.as_bytes()) {
+            Some((e, at)) if at == whole.len() => Some(e),
+            _ if self.minds_capitals() => None,
+            _ => self.find_path(path),
+        }
+    }
+
     /// Follows a path letter by letter as far as it is known. Returns the entry where that ends, and up to which byte of
     /// the path it goes. None: the path doesn't even begin like the root.
     pub(crate) fn find_exact(&self, path: &[u8]) -> Option<(u32, usize)> {

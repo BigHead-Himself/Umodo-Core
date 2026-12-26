@@ -28,6 +28,8 @@ What a search found, one line per result. The first line says which search it wa
 | `time` | text | When. |
 | `count` | whole number | How many were found. The file can hold fewer. |
 | `show` | list of text | The infos that each line has, in this order. |
+| `sort` | list of text | The order of the lines, as in a saved search: ["rating desc"]. |
+| `group` | list of text | What they were grouped by: ["genre", "date by year"]. What has several values has a line in each group. |
 
 ## Keys of the other lines
 

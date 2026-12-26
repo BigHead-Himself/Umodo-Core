@@ -152,6 +152,11 @@ impl Infos for Own<'_> {
 }
 
 impl Look<'_> {
+    /// All that fit.
+    pub fn found(&self, plan: &Plan) -> Bits {
+        self.all(&plan.node)
+    }
+
     /// Does this one fit?
     pub fn fits(&self, plan: &Plan, e: u32) -> bool {
         self.one(&plan.node, e)

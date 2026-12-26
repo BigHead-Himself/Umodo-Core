@@ -193,6 +193,86 @@ impl Time {
     }
 }
 
+impl Time {
+    /// As it stands in files, no more exact than it is.
+    pub fn say(&self) -> String {
+        let d = self.at;
+        let mut s = format!("{:04}", d.year());
+        let mut more = |least: Unit, t: String| {
+            if self.exact <= least {
+                s += &t;
+            }
+        };
+        more(Unit::Month, format!("-{:02}", d.month()));
+        more(Unit::Week, format!("-{:02}", d.day()));
+        more(Unit::Hour, format!("T{:02}", d.hour()));
+        more(Unit::Minute, format!(":{:02}", d.minute()));
+        more(Unit::Second, format!(":{:02}", d.second()));
+        if self.exact < Unit::Second {
+            let us = d.subsec_nanosecond() / 1000;
+            more(Unit::Milli, if self.exact == Unit::Milli { format!(".{:03}", us / 1000) } else { format!(".{us:06}") });
+        }
+        match self.offset {
+            Some(0) => s + "Z",
+            Some(o) => s + &format!("{}{:02}:{:02}", if o < 0 { '-' } else { '+' }, o.abs() / 3600, o.abs() / 60 % 60),
+            None => s,
+        }
+    }
+}
+
+/// The stretch of so many units that a moment lies in, by the calendar of the zone: its quarter, its week, its half
+/// hour. Shorter ones begin anew with each day.
+pub fn around(t: Micros, n: u32, unit: Unit, now: &Now) -> Option<(DateTime, DateTime)> {
+    let d = now.zone.to_datetime(stamp(t));
+    let n = i64::from(n.max(1));
+    let floor = |x: i64| x.div_euclid(n) * n;
+    let day = |days: i64| {
+        let (y, m, d) = civil(days);
+        Some(Date::new(i16::try_from(y).ok()?, m as i8, d as i8).ok()?.at(0, 0, 0, 0))
+    };
+    let days = day_number(d.year().into(), d.month().into(), d.day().into());
+    let month = |m: i64| Some(Date::new(i16::try_from(m.div_euclid(12)).ok()?, m.rem_euclid(12) as i8 + 1, 1).ok()?.at(0, 0, 0, 0));
+    match unit {
+        Unit::Year => {
+            let y = floor(d.year().into());
+            Some((month(y * 12)?, month((y + n) * 12)?))
+        }
+        Unit::Month => {
+            let m = floor(i64::from(d.year()) * 12 + i64::from(d.month()) - 1);
+            Some((month(m)?, month(m + n)?))
+        }
+        Unit::Week => {
+            // The first of these weeks began on the 5th of January 1970, if they begin on Mondays.
+            let first = 4 + i64::from(now.week_starts.to_monday_zero_offset());
+            let w = floor((days - first).div_euclid(7));
+            Some((day(first + w * 7)?, day(first + (w + n) * 7)?))
+        }
+        Unit::Day => Some((day(floor(days))?, day(floor(days) + n)?)),
+        _ => {
+            let l = n * length(unit);
+            let time = d.time();
+            let us = i64::from(time.hour()) * HOUR + i64::from(time.minute()) * MINUTE + i64::from(time.second()) * SECOND + i64::from(time.subsec_nanosecond()) / 1000;
+            let start = d.date().at(0, 0, 0, 0);
+            if l >= DAY {
+                let x = (days * DAY + us).div_euclid(l) * l;
+                let at = |x: i64| Some(day(x.div_euclid(DAY))?.saturating_add(x.rem_euclid(DAY).microseconds()));
+                return Some((at(x)?, at(x + l)?));
+            }
+            let x = us.div_euclid(l) * l;
+            Some((start.saturating_add(x.microseconds()), start.saturating_add((x + l).min(DAY).microseconds())))
+        }
+    }
+}
+
+/// Days since 1970-01-01: the way back from [`civil`].
+fn day_number(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+
 fn after(d: DateTime, unit: Unit) -> DateTime {
     let step = match unit {
         Unit::Micro => 1.microsecond(),
@@ -293,12 +373,7 @@ pub fn read_utc(s: &str) -> Option<Micros> {
         }
         us = n(part.clone())? * 10i64.pow(6 - part.len() as u32);
     }
-    let y2 = if m <= 2 { y - 1 } else { y };
-    let era = y2.div_euclid(400);
-    let yoe = y2.rem_euclid(400);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
-    Some(days * DAY + h * HOUR + min * MINUTE + sec * SECOND + us)
+    Some(day_number(y, m, d) * DAY + h * HOUR + min * MINUTE + sec * SECOND + us)
 }
 
 /// `4d`, `1h30m`, `90 min`, `2 weeks`, `1.5h`, `PT1H30M`. In microseconds, with the smallest unit named.

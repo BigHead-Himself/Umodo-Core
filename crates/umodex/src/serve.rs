@@ -4,66 +4,39 @@
 //! as its value:
 //!
 //! ```json
-//! {"id": 1, "find": "@song rating:>4", "sort": "rating desc", "rows": [0, 50]}
+//! {"id": 1, "find": "@song rating:>4", "sort": "rating desc; title", "group": "genre", "show": "rating; p.album.year", "rows": [0, 50]}
 //! {"id": 2, "watch": "#work", "rows": [0, 50]}
 //! {"id": 3, "say": [{"file": "C:/Music/a.flac", "set": {"rating": 5}, "add": {"tag": "live"}}]}
 //! {"id": 4, "about": "C:/Music/a.flac"}
 //! {"id": 5, "follow": {"file": "../a.flac", "size": 1234}, "from": "C:/Links"}
 //! {"id": 6, "explain": "size:>1gb !ext:iso"}
 //! {"id": 7, "end": 2}
+//! {"id": 8, "find": {"file": "C:/Searches/Best songs.seek"}}
 //! ```
+//!
+//! `find` and `watch` also take what a `.seek` file has in it, or the path of one. `sort`, `group` and `show` count more
+//! than what stands there.
 //!
 //! `"ready": false` in an answer means that a disk is still being read, so that there may be more.
 //!
 //! An open search (`watch`) answers again under its `id` whenever its rows change, until `end` names it.
 
 use crate::Umodex;
+use crate::ask::Ask;
+use crate::export::{page, row};
 use crate::items::{id_text, read_id};
 use crate::link::To;
-use crate::results::{Live, Row, Sort};
+use crate::live::Live;
+use crate::results::Row;
+use crate::see::{Ref, See};
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value as Json, json};
 use std::ops::Range;
-use std::sync::Arc;
-use umodo_formats::time::{Now, utc_text};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use umodo_formats::time::Now;
 use umodo_formats::types::common::Target;
-use umodo_formats::types::info::Act;
-
-/// One line of a result as others read it: like in a `.got` file.
-pub fn row_json(r: &Row) -> Json {
-    let mut m = Map::new();
-    if let Some(f) = &r.file {
-        m.insert(if f.is_folder() { "folder" } else { "file" }.into(), f.path.trim_end_matches('/').into());
-    } else if let Some(p) = &r.path {
-        m.insert("file".into(), p.clone().into());
-        m.insert(if r.missing { "missing" } else { "elsewhere" }.into(), true.into());
-    }
-    if let Some(id) = r.id {
-        m.insert("id".into(), id_text(id).into());
-    }
-    if !r.kind.is_empty() {
-        m.insert("item".into(), r.kind.clone().into());
-    }
-    if r.file.as_ref().is_none_or(|f| f.name != r.title) {
-        m.insert("title".into(), r.title.clone().into());
-    }
-    if let Some(f) = &r.file {
-        m.insert("size".into(), f.size.into());
-        if f.time != 0 {
-            m.insert("modified".into(), utc_text(f.time as i64 * 1_000_000).into());
-        }
-    }
-    let mut infos = r.infos.clone();
-    let tags = infos.shift_remove("tag");
-    infos.shift_remove("title");
-    if !infos.is_empty() {
-        m.insert("infos".into(), infos.into());
-    }
-    if let Some(t) = tags {
-        m.insert("tags".into(), if t.is_array() { t } else { json!([t]) });
-    }
-    Json::Object(m)
-}
+use umodo_formats::types::info::{Act, Seek};
 
 /// What is said, with `file` or `folder` instead of an item for things that may not be items yet.
 pub fn read_act(u: &Umodex, v: &Json) -> Result<Act, String> {
@@ -78,6 +51,38 @@ pub fn read_act(u: &Umodex, v: &Json) -> Result<Act, String> {
     if a.item.is_none() && a.moved.is_none() {
         // Something new that isn't a file.
         a.item = Some(id_text(crate::items::new_id(umodo_formats::time::now())));
+    }
+    Ok(a)
+}
+
+/// What `find` or `watch` asks for.
+fn ask(u: &Umodex, what: &Json, q: &Json) -> Result<Ask, String> {
+    let mut a = match what {
+        Json::String(s) => Ask::from(s.as_str()),
+        Json::Object(o) => match o.get("file").and_then(Json::as_str) {
+            Some(p) => u.saved(p)?,
+            None => {
+                let mut o = o.clone();
+                o.entry("umodo").or_insert("seek/1".into());
+                let s: Seek = serde_json::from_value(Json::Object(o)).map_err(|e| e.to_string())?;
+                u.ask_of(&s, Path::new(q.get("from").and_then(Json::as_str).unwrap_or("")))?
+            }
+        },
+        _ => return Err("a search is a text, or an object like in a .seek file".into()),
+    };
+    let list = |k: &str| match q.get(k)? {
+        Json::String(s) => Some(s.clone()),
+        Json::Array(l) => Some(l.iter().filter_map(Json::as_str).collect::<Vec<_>>().join("; ")),
+        _ => None,
+    };
+    if let Some(s) = list("sort") {
+        a = a.sort(&s)?;
+    }
+    if let Some(s) = list("group") {
+        a = a.group(&s)?;
+    }
+    if let Some(s) = list("show") {
+        a = a.show(&s)?;
     }
     Ok(a)
 }
@@ -123,27 +128,38 @@ impl Server {
     fn answer(&mut self, q: &Json, id: &Json) -> Result<Option<Json>, String> {
         let u = &self.u;
         let text = |k: &str| q.get(k).and_then(Json::as_str);
-        let sort = Sort::read(text("sort").unwrap_or("name"));
-        if let Some(t) = text("find") {
+        if let Some(t) = q.get("find") {
+            let ask = ask(u, t, q)?;
             // Right after the start, the disks may still be read.
             let ready = u.wait(std::time::Duration::from_millis(500));
             let start = std::time::Instant::now();
-            let r = u.search(t, &sort);
-            let rows = u.files().with(|d| r.rows(&u.state(), d, range(q.get("rows")))).unwrap_or_default();
-            let hints = umodo_formats::query::parse(t).hints;
-            let mut o = json!({"total": r.total(), "ms": start.elapsed().as_micros() as f64 / 1000.0, "rows": rows.iter().map(row_json).collect::<Vec<_>>()});
+            let hints = umodo_formats::query::parse(&ask.find).hints;
+            let mut o = page(&u.search(ask, range(q.get("rows"))));
+            o.insert("ms".into(), json!(start.elapsed().as_micros() as f64 / 1000.0));
             if !ready {
-                o["ready"] = false.into();
+                o.insert("ready".into(), false.into());
             }
             if !hints.is_empty() {
-                o["hints"] = json!(hints.iter().map(|h| format!("{h:?}")).collect::<Vec<_>>());
+                o.insert("hints".into(), hints.into_iter().map(|h| h.say).collect());
             }
-            return Ok(Some(o));
+            return Ok(Some(o.into()));
         }
-        if let Some(t) = text("watch") {
+        if let Some(t) = q.get("watch") {
             let (out, i, r) = (self.out.clone(), id.clone(), range(q.get("rows")));
-            let say = move |l: &Live| out(json!({"id": i, "total": l.total(), "rows": l.rows(r.clone()).iter().map(row_json).collect::<Vec<_>>()}));
-            let l = u.live(t, &sort, say.clone());
+            let last = Mutex::new(None);
+            let say = Arc::new(move |l: &Live| {
+                // It is told that something may be different: only what is gets out, and in its order.
+                let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+                let p = page(&l.page(r.clone()));
+                if last.as_ref() != Some(&p) {
+                    let mut m = Map::from_iter([("id".to_string(), i.clone())]);
+                    m.extend(p.clone());
+                    *last = Some(p);
+                    out(Json::Object(m));
+                }
+            });
+            let tell = say.clone();
+            let l = u.live(ask(u, t, q)?, move |l| tell(l));
             say(&l);
             self.open.insert(id.to_string(), l);
             return Ok(None);
@@ -162,11 +178,11 @@ impl Server {
             return Ok(Some(json!({"said": ids})));
         }
         if let Some(p) = text("about") {
-            return u.row_of(p).map(|r| Some(row_json(&r))).ok_or_else(|| format!("nothing is known about {p}"));
+            return u.row_of(p).map(|r| Some(row(&r))).ok_or_else(|| format!("nothing is known about {p}"));
         }
         if let Some(t) = q.get("follow") {
             let t: Target = serde_json::from_value(t.clone()).map_err(|e| e.to_string())?;
-            return Ok(Some(match u.follow(&t, text("from").unwrap_or(""), &|_: &str| None) {
+            return Ok(Some(match u.follow(&t, text("from").unwrap_or("")) {
                 Some(To::File { path, folder, sure, way }) => json!({if folder { "folder" } else { "file" }: path, "sure": format!("{sure:?}").to_lowercase(), "way": format!("{way:?}").to_lowercase()}),
                 Some(To::Web(w)) => json!({"web": w}),
                 Some(To::Item(i)) => json!({"item": id_text(i)}),
@@ -174,7 +190,8 @@ impl Server {
             }));
         }
         if let Some(t) = text("explain") {
-            return Ok(Some(json!({"means": umodo_formats::query::explain(&umodo_formats::query::parse(t), &Now::here())})));
+            let s = umodo_formats::query::parse(t);
+            return Ok(Some(json!({"means": umodo_formats::query::explain(&s, &Now::here()), "hints": s.hints.into_iter().map(|h| h.say).collect::<Vec<_>>()})));
         }
         Err("one of these is needed: find, watch, end, say, about, follow, explain".into())
     }
@@ -183,15 +200,16 @@ impl Server {
 impl Umodex {
     /// What is known about a file, or about an item by its ID.
     pub fn row_of(&self, what: &str) -> Option<Row> {
+        let path = if read_id(what).is_some() { what.to_string() } else { self.files().real_path(what) };
         self.files().with(|disks| {
-            let path = what.replace('\\', "/");
-            let place = crate::bind::disk_of(disks, &path).and_then(|d| Some((disks.iter().position(|x| x.stamp == d.stamp)?, d.find_path(&path)?)));
-            let s = self.state();
-            if let Some((disk, entry)) = place {
-                return Some(s.file_row(disks, seekore::found::Hit { disk, entry }));
-            }
-            let n = s.items.by_id.get(&read_id(what)?).map(|n| s.items.real(*n))?;
-            Some(s.item_row(disks, n))
+            let place = crate::bind::disk_of(disks, &path).and_then(|d| Some((disks.iter().position(|x| x.stamp == d.stamp)?, d.at_path(&path)?)));
+            let (state, now) = (self.state(), Now::here());
+            let see = See { state: &state, disks, now: &now, bundles: &[] };
+            let r = match place {
+                Some((disk, entry)) => Ref::file(seekore::found::Hit { disk, entry }),
+                None => see.of(state.items.by_id.get(&read_id(what)?).map(|n| state.items.real(*n))?),
+            };
+            Some(see.row(r, &[]))
         })
     }
 }

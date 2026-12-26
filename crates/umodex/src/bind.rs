@@ -54,6 +54,8 @@ pub struct State {
     /// Items that have a path on this device, but nothing is there: by that path, compared as names are.
     lost: FxHashMap<String, Vec<Lost>>,
     pub companions: crate::companion::Companions,
+    /// Another number whenever something is different: what was said, or where a file is.
+    pub version: u64,
 }
 
 /// A file or folder that was found at another place.
@@ -64,24 +66,18 @@ pub enum Moved {
     Folder(String, String),
 }
 
-fn root_of(d: &Disk) -> &str {
-    d.about.root.trim_end_matches('/')
-}
-
-/// The disk that has this path: of several, the one that begins the latest.
-pub fn disk_of<'a>(disks: &[&'a Disk], path: &str) -> Option<&'a Disk> {
-    let fits = |d: &&Disk| {
-        let r = root_of(d);
-        path.len() >= r.len() && path.is_char_boundary(r.len()) && fold(&path[..r.len()]) == fold(r) && (path.len() == r.len() || path[r.len()..].starts_with('/'))
-    };
-    disks.iter().copied().filter(fits).max_by_key(|d| root_of(d).len())
-}
+pub use seekore::seeker::disk_of;
 
 impl State {
     pub fn new(device: &str) -> State {
         let mut s = State::default();
         s.device = s.items.devices.add(device);
         s
+    }
+
+    /// Where its file is. Something can be said about an item a moment before anybody has looked for that.
+    pub fn placed(&self, n: u32) -> Place {
+        self.place.get(n as usize).copied().unwrap_or_default()
     }
 
     fn look(d: &Disk, e: u32, number: u32) -> Place {
@@ -99,12 +95,14 @@ impl State {
 
     fn put(&mut self, n: u32, p: Place) {
         self.take(n);
+        self.version += 1;
         self.on(p.stamp).items.entry(p.entry).or_default().push(n);
         self.place[n as usize] = p;
     }
 
     fn take(&mut self, n: u32) -> Place {
         let p = std::mem::take(&mut self.place[n as usize]);
+        self.version += u64::from(p.stamp != 0);
         if let Some(l) = self.on.iter_mut().find(|o| o.stamp == p.stamp) {
             if let Some(v) = l.items.get_mut(&p.entry) {
                 v.retain(|x| *x != n);
@@ -121,10 +119,13 @@ impl State {
         self.place.resize(self.items.list.len(), Place::default());
         let known: FxHashSet<u64> = disks.iter().map(|d| d.stamp).collect();
         if self.on.iter().any(|o| !known.contains(&o.stamp)) {
+            self.version += 1;
             self.on.retain(|o| known.contains(&o.stamp));
             self.place.iter_mut().filter(|p| p.stamp != 0 && !known.contains(&p.stamp)).for_each(|p| p.stamp = 0);
         }
-        disks.iter().for_each(|d| drop(self.on(d.stamp)));
+        for d in disks {
+            self.on(d.stamp);
+        }
         self.lost.clear();
         let open: Vec<u32> = (0..self.items.list.len() as u32).filter(|n| self.place[*n as usize].stamp == 0).collect();
         self.find(&open, disks);
@@ -132,6 +133,7 @@ impl State {
 
     /// Something new was said about these items: their files may be elsewhere now.
     pub fn told(&mut self, items: &[u32], disks: &[&Disk]) {
+        self.version += u64::from(!items.is_empty());
         self.place.resize(self.items.list.len(), Place::default());
         for n in items {
             let to: Vec<u32> = self.items.list[*n as usize].tied().filter_map(|t| self.items.by_id.get(&t.1).copied()).collect();
@@ -158,7 +160,7 @@ impl State {
             .map(|n| {
                 let i = &self.items.list[*n as usize];
                 let p = i.of.as_ref().filter(|_| i.is_there()).and_then(|o| o.path(self.device)).map(|p| p.trim_end_matches('/').to_string());
-                let e = p.as_ref().and_then(|p| disk_of(disks, p).and_then(|d| Some((d.stamp, d.find_path(p)?))));
+                let e = p.as_ref().and_then(|p| disk_of(disks, p).and_then(|d| Some((d.stamp, d.at_path(p)?))));
                 (*n, p, e)
             })
             .collect();
@@ -193,7 +195,7 @@ impl State {
         }
         let mut just: Vec<Lost> = gone.iter().map(|n| Lost { item: *n, was: self.take(*n) }).collect();
         // Another file in the same place: programs save like that.
-        just.retain(|l| match self.path_here(l.item).and_then(|p| d.find_path(&p)) {
+        just.retain(|l| match self.path_here(l.item).and_then(|p| d.at_path(&p)) {
             Some(e) => {
                 let id = d.id(e);
                 self.put(l.item, State::look(d, e, id));
@@ -222,6 +224,7 @@ impl State {
             for n in self.on(d.stamp).items.get(e).cloned().unwrap_or_default() {
                 let was = self.place[n as usize];
                 self.place[n as usize] = State::look(d, *e, was.number);
+                self.version += 1;
             }
         }
         out
@@ -273,9 +276,16 @@ impl State {
             return;
         }
         if let Some(l) = self.lost.remove(&fold(path)) {
-            let id = d.id(e);
-            l.into_iter().for_each(|l| self.put(l.item, State::look(d, e, id)));
-            return;
+            // `a.txt` isn't `A.txt` everywhere.
+            let (here, other): (Vec<Lost>, Vec<Lost>) = l.into_iter().partition(|l| !d.minds_capitals() || self.path_here(l.item).is_none_or(|p| p == path));
+            if !other.is_empty() {
+                self.lost.insert(fold(path), other);
+            }
+            if !here.is_empty() {
+                let id = d.id(e);
+                here.into_iter().for_each(|l| self.put(l.item, State::look(d, e, id)));
+                return;
+            }
         }
         // Moved, and only now reported at its new place.
         let m = d.meta_but_id(e);
@@ -304,16 +314,16 @@ impl State {
 
     /// Its file was on this device, and isn't where it was.
     pub fn is_missing(&self, n: u32) -> bool {
-        self.place[n as usize].stamp == 0 && self.items.list[n as usize].of.as_ref().is_some_and(|o| o.path(self.device).is_some())
+        self.placed(n).stamp == 0 && self.items.list[n as usize].of.as_ref().is_some_and(|o| o.path(self.device).is_some())
     }
 
     /// Items that nothing on this device was found for, and that have something by which it could be found: those that
     /// only have a path on another device too.
     pub fn searched(&self) -> Vec<u32> {
-        (0..self.place.len() as u32)
+        (0..self.items.list.len() as u32)
             .filter(|n| {
                 let i = &self.items.list[*n as usize];
-                self.place[*n as usize].stamp == 0 && i.is_there() && i.of.as_ref().is_some_and(|o| o.file.1.is_some() && (!o.ids.is_empty() || o.size.1.is_some()))
+                self.placed(*n).stamp == 0 && i.is_there() && i.of.as_ref().is_some_and(|o| o.file.1.is_some() && (!o.ids.is_empty() || o.size.1.is_some()))
             })
             .collect()
     }

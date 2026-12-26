@@ -5,6 +5,7 @@
 
 use crate::bind::{State, disk_of};
 use crate::items::{Id, Item, Stamp, Told, id_text, read_id};
+use crate::places::{Here, Seen};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use seekore::disk::Disk;
@@ -20,7 +21,8 @@ use umodo_formats::registry::{Role, TYPES};
 use umodo_formats::time::{Now, utc_text};
 use umodo_formats::types::common::{Head, Infos, Link, Things};
 use umodo_formats::types::info::{Act, Each, Item as Listed, Jinfo};
-use umodo_formats::value::Value;
+use umodo_formats::query::words::{key_stem, kind_stem};
+use umodo_formats::value::{Kind, Value};
 
 /// What a companion speaks of.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -53,8 +55,47 @@ pub struct Layer {
     said: Vec<(String, Act, Stamp)>,
 }
 
+impl Companions {
+    /// What a jinfo has declared a key to hold, for this kind of items or for all.
+    pub fn type_of(&self, key: &str, kind: &str) -> Option<Kind> {
+        let l = self.types.get(key)?;
+        let k = kind_stem(kind);
+        l.iter().find(|t| t.0 == k).or_else(|| l.iter().find(|t| t.0.is_empty())).map(|t| t.1)
+    }
+
+    /// Puts together what all of them have declared.
+    fn declare(&mut self) {
+        self.same.clear();
+        self.types.clear();
+        let mut l: Vec<(&String, &Jinfo)> = self.shapes.iter().collect();
+        l.sort_by_key(|s| s.0);
+        for (_, j) in l {
+            for (_, k) in j.keys.each() {
+                let stem = key_stem(&k.key);
+                let all: Vec<String> = std::iter::once(stem.clone()).chain(k.also.iter().map(|a| key_stem(a))).collect();
+                for a in &all {
+                    let to = self.same.entry(a.clone()).or_default();
+                    to.extend(all.iter().filter(|b| *b != a).cloned());
+                    to.sort();
+                    to.dedup();
+                }
+                if let Some(t) = k.value.r#type {
+                    let of = if k.of.is_empty() { j.item.iter().map(|i| kind_stem(i)).collect() } else { k.of.iter().map(|i| kind_stem(i)).collect::<Vec<_>>() };
+                    let of = if of.is_empty() { vec![String::new()] } else { of };
+                    all.iter().for_each(|a| self.types.entry(a.clone()).or_default().extend(of.iter().map(|o| (o.clone(), t))));
+                }
+            }
+        }
+        self.same.retain(|_, l| !l.is_empty());
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Companions {
+    /// Other keys that mean the same.
+    pub same: FxHashMap<String, Vec<String>>,
+    /// What the values of keys are: for a kind of items, or for all.
+    pub types: FxHashMap<String, Vec<(String, Kind)>>,
     pub layers: FxHashMap<u32, Layer>,
     /// By the path of the companion: when it was read, and the items that it speaks of.
     given: FxHashMap<String, (u32, Vec<u32>)>,
@@ -108,18 +149,18 @@ fn says(a: &Act) -> bool {
 }
 
 /// The place that a link in this folder leads to.
-fn place(l: &Link, folder: &str) -> Option<Whom> {
+fn place(l: &Link, folder: &str, here: &Here) -> Option<Whom> {
     if let Link::More(t) = l {
         if let Some(id) = t.item.as_deref().and_then(read_id) {
             return Some(Whom::Item(id));
         }
     }
-    let p = Address::read(l.address()?).path(Path::new(folder), &|_: &str| None)?;
+    let p = Address::read(l.address()?).path(Path::new(folder), &Seen(here, Path::new(folder)))?;
     Some(Whom::Path(path_text(&p).trim_end_matches('/').to_string()))
 }
 
 /// Reads one companion. This doesn't look at any other file.
-pub fn read(path: &str, time: u32) -> Read {
+pub fn read(path: &str, time: u32, here: &Here) -> Read {
     let mut out = Read { path: path.into(), time, folder: path.rsplit_once('/').map_or("", |x| x.0).into(), ..Default::default() };
     let text = match std::fs::read(path) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
@@ -150,7 +191,7 @@ pub fn read(path: &str, time: u32) -> Read {
     let beside = &name[..name.len() - ".jinfo".len()];
     let whom = match (&j.id, &j.of) {
         (Some(id), None) if read_id(id).is_some() => Whom::Item(read_id(id).unwrap()),
-        (_, Some(l)) => place(l, &out.folder).unwrap_or_else(|| Whom::Item(made_id(path))),
+        (_, Some(l)) => place(l, &out.folder, here).unwrap_or_else(|| Whom::Item(made_id(path))),
         _ if beside == "_" => Whom::Path(out.folder.clone()),
         _ => Whom::Path(format!("{}/{beside}", out.folder)),
     };
@@ -158,7 +199,7 @@ pub fn read(path: &str, time: u32) -> Read {
     if says(&a) {
         out.said.push((whom.clone(), a));
     }
-    listed(&j.items, &whom, path, &out.folder.clone(), &mut out.said);
+    listed(&j.items, &whom, path, (&out.folder, here), &mut out.said);
     out.each = j.each.good().cloned().collect();
     if !j.keys.is_empty() || j.view.is_some() || !j.show.is_empty() {
         out.shape = Some(Box::new(j));
@@ -167,18 +208,18 @@ pub fn read(path: &str, time: u32) -> Read {
 }
 
 /// Items inside of others, which are their parents.
-fn listed(l: &Things<Listed>, parent: &Whom, at: &str, folder: &str, out: &mut Vec<(Whom, Act)>) {
+fn listed(l: &Things<Listed>, parent: &Whom, at: &str, from: (&str, &Here), out: &mut Vec<(Whom, Act)>) {
     for (n, i) in l.each() {
         let at = format!("{at}|{n}|{}|{}", i.item, i.title.as_deref().unwrap_or(""));
         let whom = match (i.id.as_deref().and_then(read_id), &i.of) {
             (Some(id), _) => Whom::Item(id),
-            (None, Some(l)) => place(l, folder).unwrap_or(Whom::Item(made_id(&at))),
+            (None, Some(l)) => place(l, from.0, from.1).unwrap_or(Whom::Item(made_id(&at))),
             _ => Whom::Item(made_id(&at)),
         };
         let mut a = act(&Some(i.item.clone()), &i.title, &i.infos, &i.tags);
         a.ties.insert("parent".into(), tie(parent));
         out.push((whom.clone(), a));
-        listed(&i.items, &whom, &at, folder, out);
+        listed(&i.items, &whom, &at, from, out);
     }
 }
 
@@ -213,7 +254,7 @@ fn filled(v: &Json, with: &BTreeMap<String, String>) -> Json {
 /// What the patterns of a companion say about each file that fits.
 pub fn spread(r: &Read, disks: &[&Disk]) -> Vec<(Whom, Act)> {
     let Some(d) = disk_of(disks, &r.folder) else { return vec![] };
-    let Some(top) = d.find_path(&r.folder) else { return vec![] };
+    let Some(top) = d.at_path(&r.folder) else { return vec![] };
     let rules: Vec<(&Each, Paths, Vec<Paths>)> = r.each.iter().filter_map(|e| Some((e, Paths::read(&e.files).ok()?, e.except.iter().filter_map(|x| Paths::read(x).ok()).collect()))).collect();
     let mut open = vec![(top, String::new())];
     let mut files: Vec<(String, bool)> = vec![];
@@ -298,7 +339,7 @@ impl State {
     /// The companions that were touched since they were read, with the times when they were written.
     pub fn dirty(&mut self, disks: &[&Disk]) -> Vec<(String, u32)> {
         std::mem::take(&mut self.companions.dirty).into_iter().map(|p| {
-            let t = disk_of(disks, &p).and_then(|d| Some(d.meta_but_id(d.find_path(&p)?).time)).unwrap_or(0);
+            let t = disk_of(disks, &p).and_then(|d| Some(d.meta_but_id(d.at_path(&p)?).time)).unwrap_or(0);
             (p, t)
         }).collect()
     }
@@ -327,11 +368,11 @@ impl State {
             !l.is_empty()
         });
         self.companions.under.retain(|u| u.1 != r.path);
-        self.companions.shapes.remove(&r.path);
+        let shaped = self.companions.shapes.remove(&r.path).is_some() | r.shape.is_some();
         self.companions.wrong.remove(&r.path);
         self.companions.dirty.remove(&r.path);
         let mut items = vec![];
-        let here = disk_of(disks, &r.path).is_some_and(|d| d.find_path(&r.path).is_some());
+        let here = disk_of(disks, &r.path).is_some_and(|d| d.at_path(&r.path).is_some());
         if here {
             let at = Stamp { time: r.time as i64 * 1_000_000, device: 0 };
             for (w, mut a) in r.said.into_iter().chain(spread) {
@@ -363,6 +404,9 @@ impl State {
             touched.extend(&items);
             self.companions.given.insert(r.path, (r.time, items));
         }
+        if shaped {
+            self.companions.declare();
+        }
         touched.sort_unstable();
         touched.dedup();
         touched.iter().for_each(|n| self.layer(*n));
@@ -381,7 +425,7 @@ impl State {
                     l.push(companion.into());
                 }
                 let d = disk_of(disks, p)?;
-                let e = d.find_path(p)?;
+                let e = d.at_path(p)?;
                 let known = self.at(d, e).iter().copied().filter(|n| !self.is_made(*n)).min_by_key(|n| self.items.list[*n as usize].id);
                 Some(known.unwrap_or_else(|| {
                     let n = self.items.item(made_id(&format!("file:{}", fold(p))));
@@ -398,7 +442,7 @@ impl State {
     /// item from now on.
     pub(crate) fn adopt(&mut self, items: &[u32]) {
         for n in items {
-            let p = self.place[*n as usize];
+            let p = self.placed(*n);
             if p.stamp == 0 || self.is_made(*n) {
                 continue;
             }
@@ -459,8 +503,8 @@ impl State {
 
     /// How items of this kind are shown, and what their infos are, as far as a jinfo says so.
     pub fn shape(&self, kind: &str) -> Option<&Jinfo> {
-        let k = umodo_formats::query::words::kind_stem(kind);
-        let mut l: Vec<(&String, &Jinfo)> = self.companions.shapes.iter().filter(|s| s.1.item.as_deref().is_some_and(|i| umodo_formats::query::words::kind_stem(i) == k)).collect();
+        let k = kind_stem(kind);
+        let mut l: Vec<(&String, &Jinfo)> = self.companions.shapes.iter().filter(|s| s.1.item.as_deref().is_some_and(|i| kind_stem(i) == k)).collect();
         l.sort_by_key(|s| s.0);
         l.first().map(|s| s.1)
     }

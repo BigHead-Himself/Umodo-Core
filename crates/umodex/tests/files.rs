@@ -1,10 +1,9 @@
 //! Files that are items: what is said about them stays with them, whatever happens to the files.
 
 mod common;
-use common::{Dir, act, found, rows, say, until};
+use common::{Dir, act, found, rows, say, until, until_is};
 use serde_json::json;
 use std::fs;
-use umodex::results::Sort;
 
 #[test]
 fn said_and_found() {
@@ -81,6 +80,33 @@ fn files_that_move() {
     until("back", || at(&u, "rating:4") == [d.path("two/c.txt")]);
 }
 
+/// The same file by another path: through a link, and with other capitals where they don't count.
+#[test]
+fn other_paths() {
+    let d = Dir::new("paths");
+    let a = d.write("Some folder/a.txt", "a");
+    let u = d.open("pc");
+    let id = u.about(&a).unwrap();
+    say(&u, &a, json!({"set": {"rating": 4}}));
+    let real = u.id_of(&a);
+    assert!(real.is_some() && id.item.is_some());
+    if let Some(l) = d.link() {
+        assert_eq!(u.id_of(&format!("{l}/Some folder/a.txt")), real, "{l}");
+        say(&u, &format!("{l}/Some folder/a.txt"), json!({"set": {"year": 1965}}));
+        assert_eq!(found(&u, "rating:4 year:1965"), ["a.txt"]);
+        // Something new, that the index can't know yet.
+        fs::write(d.path("Some folder/new.txt"), "n").unwrap();
+        say(&u, &format!("{l}/Some folder/new.txt"), json!({"set": {"rating": 5}}));
+        until("the new one", || rows(&u, "rating:5", "name").iter().any(|r| r.file.as_ref().is_some_and(|f| f.path == d.path("Some folder/new.txt"))));
+    }
+    let other = d.path("SOME folder/A.txt");
+    match fs::metadata(&other) {
+        Ok(_) => assert_eq!(u.id_of(&other), real),
+        // Another file, that isn't there.
+        Err(_) => assert_eq!(u.id_of(&other), None),
+    }
+}
+
 /// Files that were moved while nobody was there to see it.
 #[test]
 fn found_again() {
@@ -141,7 +167,7 @@ fn open_searches() {
     let d = Dir::new("live");
     let files: Vec<String> = (0..5).map(|i| d.write(&format!("{i}.txt"), &"x".repeat(i))).collect();
     let u = d.open("pc");
-    let l = u.live("rating:>2", &Sort::read("name"), |_| {});
+    let l = u.live("rating:>2", |_| {});
     assert_eq!(l.total(), 0);
     for (i, f) in files.iter().enumerate() {
         say(&u, f, json!({"set": {"rating": i}}));
@@ -152,7 +178,7 @@ fn open_searches() {
     fs::remove_file(&files[4]).unwrap();
     fs::rename(&files[3], d.path("three.txt")).unwrap();
     let names = || l.rows(0..10).into_iter().map(|r| (r.title, r.missing)).collect::<Vec<_>>();
-    until("moved and missing", || names() == [("4.txt".into(), true), ("0.txt".into(), false), ("three.txt".into(), false)]);
+    until_is("moved and missing", vec![("4.txt".to_string(), true), ("0.txt".to_string(), false), ("three.txt".to_string(), false)], names);
     // Something that is no file.
     u.say(vec![act(json!({"item": umodex::items::id_text(umodex::items::new_id(5)), "is": "person", "set": {"title": "Anna", "rating": 4}}))]).unwrap();
     until("a person", || names().contains(&("Anna".into(), false)));

@@ -10,7 +10,7 @@ use crate::items::{id_text, read_id};
 use seekore::disk::attr;
 use seekore::sys::{Number, short};
 use std::path::Path;
-use umodo_formats::address::{Address, Places, path_text};
+use umodo_formats::address::{Address, path_text};
 use umodo_formats::fold::fold;
 use umodo_formats::time::read_utc;
 use umodo_formats::types::common::Target;
@@ -63,8 +63,8 @@ fn same(path: &str, t: &Target, size: u64) -> Option<bool> {
 }
 
 impl Umodex {
-    /// Finds what a link leads to. `folder`: where the link itself is. `places`: where named places like `home:` are.
-    pub fn follow(&self, t: &Target, folder: &str, places: &dyn Places) -> Option<To> {
+    /// Finds what a link leads to. `folder`: where the link itself is.
+    pub fn follow(&self, t: &Target, folder: &str) -> Option<To> {
         let is_folder = t.folder.is_some();
         let here = |path: &str, way: Way| -> Option<To> {
             let m = std::fs::metadata(path).ok()?;
@@ -76,7 +76,7 @@ impl Umodex {
         };
         // Whatever is in its place is what the link means: files are changed and written anew all the time.
         if let Some(a) = t.file.as_deref().or(t.folder.as_deref()) {
-            if let Some(p) = Address::read(a).path(Path::new(folder), places) {
+            if let Some(p) = self.place(a, Path::new(folder)) {
                 if let Some(f) = here(&path_text(&p), Way::Beside) {
                     return Some(f);
                 }

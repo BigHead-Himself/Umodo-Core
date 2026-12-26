@@ -4,7 +4,8 @@
 //! ([`Others`]). Items that aren't files on this device are looked through here for the whole search.
 
 use crate::bind::State;
-use crate::items::{Item, Items};
+use crate::items::{Item, Items, Val};
+use crate::see::{See, Way};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use seekore::bits::Bits;
@@ -19,6 +20,16 @@ use umodo_formats::query::{Matcher, Query, Relation, Test, TextMatcher};
 use umodo_formats::time::{Now, Time, utc_text};
 use umodo_formats::value::Value;
 
+/// An info that is asked for, looked up once for many items.
+#[derive(Clone, Debug)]
+pub struct Key {
+    pub stem: String,
+    /// Its number, and those of other keys that mean the same.
+    pub keys: Vec<u32>,
+    /// If files have it too: by which name.
+    pub file: Option<&'static str>,
+}
+
 /// A search over items, made ready.
 #[derive(Clone, Debug)]
 pub enum Want {
@@ -31,30 +42,42 @@ pub enum Want {
     Tag(Vec<String>),
     /// In the title and the name, or in the path.
     Text(TextMatcher, bool),
-    /// An info; if files have it too, by which name.
-    Key { stem: String, file: Option<&'static str>, tests: Vec<Matcher>, or_none: bool },
+    Key { key: Key, tests: Vec<Matcher>, or_none: bool },
+    /// An info of something that it is connected with.
+    Path { way: Box<Way>, tests: Vec<Matcher>, or_none: bool },
     Near(Relation, Box<Want>),
     Formula(Box<Formula>),
     Nothing,
 }
 
-impl Want {
-    pub fn new(q: &Query, now: &Now) -> Want {
+impl State {
+    /// Looks up the name of an info.
+    pub fn key(&self, name: &str) -> Key {
+        let stem = key_stem(name);
+        let mut keys: Vec<u32> = self.items.keys.find(&stem).into_iter().collect();
+        keys.extend(self.companions.same.get(&stem).into_iter().flatten().filter_map(|s| self.items.keys.find(s)));
+        Key { stem, keys, file: file_key(name).map(|f| f.name) }
+    }
+
+    /// Makes a search ready for the items as they are now.
+    pub fn want(&self, q: &Query, now: &Now) -> Want {
         match q {
             Query::Any => Want::Any,
-            Query::All(l) => Want::All(l.iter().map(|q| Want::new(q, now)).collect()),
-            Query::One(l) => Want::One(l.iter().map(|q| Want::new(q, now)).collect()),
-            Query::Not(q) => Want::Not(Box::new(Want::new(q, now))),
+            Query::All(l) => Want::All(l.iter().map(|q| self.want(q, now)).collect()),
+            Query::One(l) => Want::One(l.iter().map(|q| self.want(q, now)).collect()),
+            Query::Not(q) => Want::Not(Box::new(self.want(q, now))),
             Query::Kind(l) => Want::Kind(l.iter().map(|k| (kind_stem(k), file_kind(k).map(|f| f.ext.to_vec()).unwrap_or_default(), is_disk(k))).collect()),
             Query::Tag(l) => Want::Tag(l.iter().map(|t| fold(t.trim_start_matches('#'))).collect()),
             Query::Text(p) => Want::Text(TextMatcher::new(p), p.is_path()),
-            Query::Key { key, tests } => Want::Key {
-                stem: key_stem(key),
-                file: file_key(key).map(|f| f.name),
-                or_none: tests.contains(&Test::Empty),
-                tests: tests.iter().filter(|t| **t != Test::Empty).map(|t| Matcher::new(t, now)).collect(),
-            },
-            Query::Near { relation, of } => Want::Near(*relation, Box::new(Want::new(of, now))),
+            Query::Key { key, tests } => {
+                let or_none = tests.contains(&Test::Empty);
+                let tests = tests.iter().filter(|t| **t != Test::Empty).map(|t| Matcher::new(t, now)).collect();
+                match InfoPath::read_key(key) {
+                    Some(p) => Want::Path { way: Box::new(See { state: self, disks: &[], now, bundles: &[] }.way(&p)), tests, or_none },
+                    None => Want::Key { key: self.key(key), tests, or_none },
+                }
+            }
+            Query::Near { relation, of } => Want::Near(*relation, Box::new(self.want(of, now))),
             Query::Formula(f) => formula::parse(f).map_or(Want::Nothing, |f| Want::Formula(Box::new(f))),
         }
     }
@@ -67,31 +90,44 @@ impl Want {
             Want::All(l) | Want::One(l) => l.iter().any(Want::asks_items),
             Want::Not(_) | Want::Any | Want::Nothing | Want::Text(..) => false,
             Want::Kind(l) => l.iter().any(|k| k.1.is_empty() && k.2.is_none()),
-            Want::Tag(_) | Want::Near(..) | Want::Formula(_) => true,
-            Want::Key { file, .. } => file.is_none(),
+            Want::Tag(_) | Want::Near(..) | Want::Formula(_) | Want::Path { .. } => true,
+            Want::Key { key, .. } => key.file.is_none(),
+        }
+    }
+
+    /// Is something worked out from what time it is? Words like `today` are looked at elsewhere.
+    pub fn asks_time(&self) -> bool {
+        match self {
+            Want::All(l) | Want::One(l) => l.iter().any(Want::asks_time),
+            Want::Not(w) | Want::Near(_, w) => w.asks_time(),
+            Want::Formula(f) => f.is_timely(),
+            _ => false,
         }
     }
 }
 
 /// All values of a key of an item, also those that every file has.
-fn values(s: &State, n: u32, stem: &str, file: Option<&str>) -> Vec<Value> {
+pub fn values(s: &State, n: u32, k: &Key) -> Vec<Value> {
+    let own = s.said(n, k);
+    if own.is_empty() { known(s, n, k) } else { own }
+}
+
+/// What is known about an item without anybody having said it.
+pub fn known(s: &State, n: u32, k: &Key) -> Vec<Value> {
     let i = &s.items.list[n as usize];
-    let own: Vec<Value> = s.items.keys.find(stem).and_then(|k| i.info(k)).into_iter().flat_map(|x| x.values()).map(|v| Value::read(&v.value.json(), None)).collect();
-    if !own.is_empty() {
-        return own;
-    }
     let text = |s: String| vec![Value::Text(s)];
     let name = || s.name_of(n);
-    match file.unwrap_or(stem) {
+    match k.file.unwrap_or(&k.stem) {
+        "title" => text(s.title_of(n)),
         "name" => text(name()),
         "stem" => text(name().rsplit_once('.').map_or(name(), |x| x.0.to_string())),
         "ext" => name().rsplit_once('.').filter(|x| !x.0.is_empty()).map(|x| Value::Text(x.1.to_string())).into_iter().collect(),
         "path" | "in" => s.path_of(n).map(Value::Text).into_iter().collect(),
         "size" => i.of.as_ref().and_then(|o| o.size.1).map(|b| Value::Number(b as f64)).into_iter().collect(),
         "modified" => i.of.as_ref().and_then(|o| o.changed.1.clone()).and_then(|t| Some(Value::Time(Time::read(&t)?, t))).into_iter().collect(),
-        "length" => vec![Value::Number(name().chars().count() as f64)],
+        "name-length" => vec![Value::Number(name().chars().count() as f64)],
         "id" => text(crate::items::id_text(i.id)),
-        "kind" | "is" => text(i.kind.1.clone()).into_iter().filter(|_| !i.kind.1.is_empty()).collect(),
+        "kind" => text(i.kind.1.clone()).into_iter().filter(|_| !i.kind.1.is_empty()).collect(),
         // When something was last said about it.
         "said" => {
             let t = utc_text(i.last.time);
@@ -124,18 +160,43 @@ pub fn relation(name: &str) -> Relation {
 }
 
 impl State {
+    /// The values of this info that somebody has said.
+    pub fn said(&self, n: u32, k: &Key) -> Vec<Value> {
+        let i = &self.items.list[n as usize];
+        for key in &k.keys {
+            let Some(x) = i.info(*key) else { continue };
+            let l: Vec<Value> = x.values().map(|v| self.read(i, *key, &v.value)).collect();
+            if !l.is_empty() {
+                return l;
+            }
+        }
+        vec![]
+    }
+
+    /// A value as what its key is declared to be.
+    pub fn read(&self, i: &Item, key: u32, v: &Val) -> Value {
+        let kind = if self.companions.types.is_empty() { None } else { self.companions.type_of(self.items.keys.name(key), &i.kind.1) };
+        Value::read(&v.core().json(), kind)
+    }
+
+    /// Is it an item of this kind? It has one that it mainly is, and can have others as an info: `"add": {"kind": "task"}`.
+    pub fn is_a(&self, n: u32, stem: &str) -> bool {
+        let i = &self.items.list[n as usize];
+        !i.kind.1.is_empty() && kind_stem(&i.kind.1) == stem
+            || self.items.keys.find("kind").and_then(|k| i.info(k)).is_some_and(|x| x.values().any(|v| matches!(&v.value, Val::Text(t) if kind_stem(t) == stem)))
+    }
+
     /// Does this item fit? Conditions on connected items are answered by `near`, one set for each of them.
-    fn fits(&self, n: u32, w: &Want, now: &Now, near: &[(*const Want, Bits)]) -> bool {
+    fn fits(&self, n: u32, w: &Want, now: &Now, near: &[(*const Want, Bits)], disks: &[&Disk]) -> bool {
         let i = &self.items.list[n as usize];
         match w {
             Want::Any => true,
             Want::Nothing => false,
-            Want::All(l) => l.iter().all(|w| self.fits(n, w, now, near)),
-            Want::One(l) => l.iter().any(|w| self.fits(n, w, now, near)),
-            Want::Not(w) => !self.fits(n, w, now, near),
+            Want::All(l) => l.iter().all(|w| self.fits(n, w, now, near, disks)),
+            Want::One(l) => l.iter().any(|w| self.fits(n, w, now, near, disks)),
+            Want::Not(w) => !self.fits(n, w, now, near, disks),
             Want::Kind(l) => l.iter().any(|(stem, ext, disk)| {
-                let own = !i.kind.1.is_empty() && kind_stem(&i.kind.1) == *stem;
-                own || match disk {
+                self.is_a(n, stem) || match disk {
                     Some("disk") => i.of.as_ref().is_some_and(|o| o.file.1.is_some()),
                     Some("file") => i.of.as_ref().and_then(|o| o.file.1.as_ref()).is_some_and(|f| !f.1),
                     Some("folder") => i.of.as_ref().and_then(|o| o.file.1.as_ref()).is_some_and(|f| f.1),
@@ -143,42 +204,26 @@ impl State {
                 }
             }),
             Want::Tag(l) => self.items.keys.find("tag").and_then(|k| i.info(k)).is_some_and(|x| x.values().any(|v| match &v.value {
-                crate::items::Val::Text(t) => l.iter().any(|w| is_tag(t, w)),
+                Val::Text(t) => l.iter().any(|w| is_tag(t, w)),
                 v => l.iter().any(|w| is_tag(&Value::read(&v.json(), None).say(), w)),
             })),
             Want::Text(m, false) => m.matches(&self.title_of(n)) || self.path_of(n).is_some_and(|p| m.matches(p.rsplit('/').next().unwrap_or(&p))),
             Want::Text(m, true) => self.path_of(n).is_some_and(|p| m.matches(&p)),
-            Want::Key { stem, file, tests, or_none } => {
-                // Without its own words for it, this is the quick way: most values are asked by nobody else.
-                let v = values(self, n, stem, *file);
+            Want::Key { key, tests, or_none } => {
+                let v = values(self, n, key);
+                if v.is_empty() { *or_none } else { v.iter().any(|v| tests.iter().any(|t| t.matches(v))) }
+            }
+            Want::Path { way, tests, or_none } => {
+                let see = See { state: self, disks, now, bundles: &[] };
+                let v = see.along(see.of(n), way);
                 if v.is_empty() { *or_none } else { v.iter().any(|v| tests.iter().any(|t| t.matches(v))) }
             }
             Want::Near(..) => near.iter().find(|x| std::ptr::eq(x.0, w)).is_some_and(|x| x.1.get(n)),
-            Want::Formula(f) => f.run(&|p: &InfoPath| self.along(n, p), now).is_true(),
-        }
-    }
-
-    /// The values of an info of this item or of items that it is connected with.
-    fn along(&self, n: u32, p: &InfoPath) -> Vec<Value> {
-        let steps = p.stem();
-        let mut at = vec![n];
-        for (r, name) in &steps[..steps.len() - 1] {
-            let mut next: Vec<u32> = vec![];
-            for n in at {
-                // `album` is a connected item of that kind, or an info that is an item.
-                next.extend(self.tied(n, *r).into_iter().filter(|o| kind_stem(&self.items.list[*o as usize].kind.1) == kind_stem(name)));
-                for v in values(self, n, name, None) {
-                    if let Value::Item(id, _) = v {
-                        next.extend(crate::items::read_id(&id).and_then(|id| self.items.by_id.get(&id)));
-                    }
-                }
+            Want::Formula(f) => {
+                let see = See { state: self, disks, now, bundles: &[] };
+                f.run(&|p: &InfoPath| see.along(see.of(n), &see.way(p)), now).is_true()
             }
-            next.sort_unstable();
-            next.dedup();
-            at = next;
         }
-        let last = &steps[steps.len() - 1].1;
-        at.into_iter().flat_map(|n| values(self, n, last, file_key(last).map(|f| f.name))).collect()
     }
 
     /// Items that this one is connected with in this way, as somebody said of either of the two.
@@ -225,8 +270,13 @@ impl State {
         out
     }
 
-    /// The items that fit, whether they are files or not.
-    pub fn all_items(&self, w: &Want, now: &Now) -> Bits {
+    /// The items that fit, whether they are files or not. Formulas can ask more about files on these disks.
+    pub fn all_items(&self, w: &Want, now: &Now, disks: &[&Disk]) -> Bits {
+        self.some_items(w, now, disks, |_| true)
+    }
+
+    /// The same, of only those items.
+    pub fn some_items(&self, w: &Want, now: &Now, disks: &[&Disk], only: impl Fn(u32) -> bool + Sync) -> Bits {
         // Conditions on connected items first, from the inside out.
         fn inner<'a>(w: &'a Want, out: &mut Vec<&'a Want>) {
             match w {
@@ -242,26 +292,44 @@ impl State {
             .into_iter()
             .map(|w| {
                 let Want::Near(r, of) = w else { unreachable!() };
-                (w as *const Want, self.beside(*r, &self.all_items(of, now)))
+                (w as *const Want, self.beside(*r, &self.all_items(of, now, disks)))
             })
             .collect();
         let near = Near(near);
         let mut out = Bits::none(self.items.list.len());
+        let fits = |n: &u32| self.items.list[*n as usize].is_there() && only(*n) && self.fits(*n, w, now, near.get(), disks);
         let found: Vec<u32> = match self.few(w) {
-            Some(l) => l.par_iter().with_min_len(64).copied().filter(|n| self.items.list[*n as usize].is_there() && self.fits(*n, w, now, near.get())).collect(),
-            None => (0..self.items.list.len() as u32).into_par_iter().with_min_len(256).filter(|n| self.items.list[*n as usize].is_there() && self.fits(*n, w, now, near.get())).collect(),
+            Some(l) => l.into_par_iter().with_min_len(64).filter(fits).collect(),
+            None => (0..self.items.list.len() as u32).into_par_iter().with_min_len(256).filter(fits).collect(),
         };
         found.into_iter().for_each(|n| out.set(n));
         out
+    }
+
+    /// The items that ever had one of these keys.
+    pub fn having(&self, k: &Key) -> Vec<u32> {
+        let i: &Items = &self.items;
+        let mut l: Vec<u32> = k.keys.iter().filter_map(|k| i.having.get(*k as usize)).flatten().copied().collect();
+        if k.keys.len() > 1 {
+            l.sort_unstable();
+            l.dedup();
+        }
+        l
     }
 
     /// If only few items can fit at all: these.
     fn few(&self, w: &Want) -> Option<Vec<u32>> {
         let i: &Items = &self.items;
         match w {
-            Want::Tag(_) => Some(i.keys.find("tag").and_then(|k| i.having.get(k as usize)).cloned().unwrap_or_default()),
-            Want::Key { stem, file: None, or_none: false, .. } if !matches!(stem.as_str(), "id" | "kind" | "is" | "said" | "by" | "missing") => Some(i.keys.find(stem).and_then(|k| i.having.get(k as usize)).cloned().unwrap_or_default()),
-            Want::Kind(l) if l.iter().all(|k| k.1.is_empty() && k.2.is_none()) => Some(l.iter().filter_map(|k| i.kinds.find(&k.0)).flat_map(|k| i.being[k as usize].iter().copied()).collect()),
+            Want::Tag(_) => Some(self.having(&self.key("tag"))),
+            Want::Key { key, or_none: false, .. } if key.file.is_none() && !matches!(key.stem.as_str(), "id" | "title" | "kind" | "said" | "by" | "missing") => Some(self.having(key)),
+            Want::Kind(l) if l.iter().all(|k| k.1.is_empty() && k.2.is_none()) => {
+                let mut few: Vec<u32> = l.iter().filter_map(|k| i.kinds.find(&k.0)).flat_map(|k| i.being[k as usize].iter().copied()).collect();
+                few.extend(self.having(&self.key("kind")));
+                few.sort_unstable();
+                few.dedup();
+                Some(few)
+            }
             Want::All(l) => l.iter().filter_map(|w| self.few(w)).min_by_key(Vec::len),
             _ => None,
         }
@@ -271,7 +339,7 @@ impl State {
     pub fn title_of(&self, n: u32) -> String {
         let i: &Item = &self.items.list[n as usize];
         match self.items.keys.find("title").and_then(|k| i.info(k)).and_then(|x| x.values().next()) {
-            Some(v) => Value::read(&v.value.json(), None).say(),
+            Some(v) => Value::read(&v.value.core().json(), None).say(),
             None => self.name_of(n),
         }
     }
@@ -297,10 +365,11 @@ impl Near {
 }
 
 /// What the file search asks Umodex.
+#[derive(Clone)]
 pub struct Say(pub Arc<RwLock<State>>);
 
 impl Say {
-    fn state(&self) -> std::sync::RwLockReadGuard<'_, State> {
+    pub fn state(&self) -> std::sync::RwLockReadGuard<'_, State> {
         self.0.read().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -316,10 +385,10 @@ fn or_none(q: &Query) -> Option<Query> {
 impl Others for Say {
     fn all(&self, disk: &Disk, q: &Query) -> Bits {
         let (s, now) = (self.state(), Now::here());
-        let mut out = s.entries(disk, &s.all_items(&Want::new(q, &now), &now));
+        let mut out = s.entries(disk, &s.all_items(&s.want(q, &now), &now, &[disk]));
         if let Some(has) = or_none(q) {
             let mut none = Bits::all(disk.len());
-            none.without(&s.entries(disk, &s.all_items(&Want::new(&has, &now), &now)));
+            none.without(&s.entries(disk, &s.all_items(&s.want(&has, &now), &now, &[disk])));
             out.or(&none);
         }
         out
@@ -331,8 +400,8 @@ impl Others for Say {
         if l.is_empty() {
             return or_none(q).is_some();
         }
-        let w = Want::new(q, &now);
-        l.iter().any(|n| s.items.list[*n as usize].is_there() && s.fits(*n, &w, &now, &[]))
+        let w = s.want(q, &now);
+        l.iter().any(|n| s.items.list[*n as usize].is_there() && s.fits(*n, &w, &now, &[], &[disk]))
     }
 
     fn near(&self, disk: &Disk, r: Relation, of: &Query) -> Option<Bits> {
@@ -341,7 +410,7 @@ impl Others for Say {
             return None;
         }
         // Files that fit without being items can't have been connected with anything.
-        let fit = s.all_items(&Want::new(of, &now), &now);
+        let fit = s.all_items(&s.want(of, &now), &now, &[disk]);
         Some(s.entries(disk, &s.beside(r, &fit)))
     }
 }

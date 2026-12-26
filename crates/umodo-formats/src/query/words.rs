@@ -98,6 +98,13 @@ pub fn file_kind(name: &str) -> Option<&'static FileKind> {
     FILE_KINDS.iter().find(|f| kind_stem(f.name) == k || f.also.iter().any(|a| kind_stem(a) == k))
 }
 
+/// What kind of file one with this extension is: "audio". Written in small letters.
+pub fn kind_of_ext(ext: &str) -> Option<&'static str> {
+    static ALL: std::sync::OnceLock<std::collections::HashMap<&str, &str>> = std::sync::OnceLock::new();
+    // Of several kinds that have it, the first in the list.
+    ALL.get_or_init(|| FILE_KINDS.iter().rev().flat_map(|f| f.ext.iter().map(|e| (*e, f.name))).collect()).get(ext).copied()
+}
+
 pub fn is_disk(name: &str) -> Option<&'static str> {
     let k = kind_stem(name);
     DISK_KINDS.iter().map(|d| d.0).find(|d| kind_stem(d) == k).or(match k.as_str() {
@@ -128,7 +135,7 @@ pub const FILE_KEYS: &[FileKey] = &[
     FileKey { name: "modified", also: &["dm", "date-modified", "datemodified", "changed", "mtime"], kind: Kind::Time, say: "changed", about: "when it was last changed: modified:today, modified:<7d" },
     FileKey { name: "created", also: &["dc", "date-created", "datecreated", "ctime", "birth"], kind: Kind::Time, say: "created", about: "when it was created" },
     FileKey { name: "depth", also: &["parents"], kind: Kind::Number, say: "the depth", about: "how many folders it is in; a file on C:\\ has 1" },
-    FileKey { name: "length", also: &["len", "name-length"], kind: Kind::Number, say: "the length of the name", about: "how many characters its name has" },
+    FileKey { name: "name-length", also: &["len"], kind: Kind::Number, say: "the length of the name", about: "how many characters its name has" },
     FileKey { name: "children", also: &["child-count", "childcount"], kind: Kind::Number, say: "the number of things in it", about: "how many files and folders are in a folder" },
     FileKey { name: "is", also: &["attrib", "attributes"], kind: Kind::Choice, say: "it is", about: "hidden, system, read-only, compressed, encrypted, offline, link, empty" },
     FileKey { name: "content", also: &["contents", "text"], kind: Kind::Text, say: "the text in it", about: "text in the file itself; slow, so other terms go first" },

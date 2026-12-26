@@ -450,6 +450,16 @@ impl Formula {
         }
     }
 
+    /// Does it come to something else as time goes on?
+    pub fn is_timely(&self) -> bool {
+        match self {
+            Formula::Value(_) | Formula::Info(_) => false,
+            Formula::Not(f) | Formula::Minus(f) => f.is_timely(),
+            Formula::Two(_, a, b) => a.is_timely() || b.is_timely(),
+            Formula::Call(name, a) => matches!(*name, "now" | "today" | "age") || a.iter().any(Formula::is_timely),
+        }
+    }
+
     fn write(&self, f: &mut fmt::Formatter<'_>, min: u8) -> fmt::Result {
         let level = match self {
             Formula::Two(op, ..) => op.say().1,

@@ -214,7 +214,7 @@ fn term(rng: &mut fastrand::Rng, deep: usize) -> String {
         11 => format!("ext:{}", rng.choice(&["png", "png;jpg", ".md", "TXT", "p*", "*", "\"\"", ">m"]).unwrap()),
         12 => rng.choice(&["@file", "@folder", "@disk", "@image", "@note", "@code;image", "file:", "folder:"]).unwrap().to_string(),
         13 => format!("depth:{count}"),
-        14 => format!("length:{count}"),
+        14 => format!("name-length:{count}"),
         15 => format!("children:{count}"),
         16 => format!("is:{}", rng.choice(&["hidden", "system", "empty", "folder", "read-only", "hidden;system"]).unwrap()),
         17 => format!("in:{}", rng.choice(&["work", "C:/Work", "/home/me", "C:\\", "umodo/src", "w*", "/", "/home", "work/", "a", "c:/work/**/src"]).unwrap()),

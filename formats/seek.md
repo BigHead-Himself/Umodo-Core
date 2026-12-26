@@ -27,7 +27,7 @@ A saved search: what is searched, which infos are shown, and how.
   },
   "show": [
     "rating",
-    {"info": "song ~ album ~ artist", "title": "Artist", "place": "beside"},
+    {"info": "p.album.p.artist", "title": "Artist", "place": "beside"},
     {"info": "=plays / days(age(added))", "title": "Plays per day", "width": 120}
   ],
   "view": {"as": "table", "sort": ["rating desc", "title"], "group": ["album"]},
@@ -73,7 +73,7 @@ A button that narrows a search.
 
 ### Show
 
-An info that is shown: its path ("rating", "song ~ album ~ artist"), a formula ("=size / length"), or an object that says more.
+An info that is shown: its path ("rating", "p.album.p.artist"), a formula ("=size / length"), or an object that says more.
 
 One of: text, [ShowMore](#showmore).
 
@@ -106,7 +106,7 @@ How what was found is shown.
 | `size` | number | How large the pictures are, in points. |
 | `picture` | text | The info that gives the picture. Without it, the file's own preview. |
 | `sort` | list of text | The order: ["rating desc", "title"]. Without "desc", from the smallest up. |
-| `group` | list of text | Grouped by these infos, the outermost first. |
+| `group` | list of text | Grouped by these infos, the outermost first: ["genre", "date by year"]. "by" puts values together in steps: a number, a size, "day", "week", "month", "quarter", "year", "15 minutes", "letter". |
 | `split` | text | Split by this info into tabs or pages. |
 | `into` | [Into](#into) |  |
 | `longest` | whole number | The longest text of an info, in letters. Longer ones are cut. |
@@ -516,10 +516,10 @@ What a link points to, and every way to find it again. They are tried from the c
 | `title` | text | The name to show. |
 | `paths` | object | Where it was last found on each device: the device's name and the whole path. |
 | `idek` | text | The idek that the path starts from, by its id, for files that are passed from one idek to another. |
-| `ids` | list of text | The numbers that disks gave it: "ntfs:9C336BBD:0005000000012AB4". |
+| `ids` | list of text | The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in "ntfs:60ce708e9c336bbd:5000000012ab4". |
 | `size` | whole number | Bytes. |
 | `changed` | text | When it was last changed. |
-| `quick` | text | A fast fingerprint: of the size and of the beginning, the middle and the end. |
+| `quick` | text | A fast fingerprint, "qf1:3f9a…": BLAKE3 of the size and of the beginning, the middle and the end. |
 | `hash` | text | The fingerprint of the whole content, like "blake3:af13…". |
 | `names` | list of text | Names that it had before. |
 | `web` | list of text | Where it is on the web, or where it came from. |

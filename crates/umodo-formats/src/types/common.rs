@@ -303,13 +303,14 @@ form! {
         paths: Map<String, Value>,
         /// The idek that the path starts from, by its id, for files that are passed from one idek to another.
         idek: Option<String>,
-        /// The numbers that disks gave it: "ntfs:9C336BBD:0005000000012AB4".
+        /// The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in
+        /// "ntfs:60ce708e9c336bbd:5000000012ab4".
         ids: Vec<String>,
         /// Bytes.
         size: Option<u64>,
         /// When it was last changed.
         changed: Option<String>,
-        /// A fast fingerprint: of the size and of the beginning, the middle and the end.
+        /// A fast fingerprint, "qf1:3f9a…": BLAKE3 of the size and of the beginning, the middle and the end.
         quick: Option<String>,
         /// The fingerprint of the whole content, like "blake3:af13…".
         hash: Option<String>,

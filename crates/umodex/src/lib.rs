@@ -4,33 +4,44 @@
 //! and tags, what kind of thing they are, and what belongs together. It does the same for things that aren't files.
 //!
 //! What was said stands in logs, one per device and month ([`log`]), from which the items are put together ([`items`]).
-//! [`bind`] knows which files on this device they are, [`find`] searches them.
+//! [`bind`] knows which files on this device they are, [`find`] searches them, [`see`] tells what is known about a result,
+//! and [`results`] puts what was found in order.
 
 pub mod anchor;
+pub mod ask;
 pub mod bind;
+pub mod bundle;
 pub mod companion;
+pub mod export;
 pub mod find;
 pub mod items;
 pub mod link;
+pub mod live;
 pub mod log;
+pub mod places;
 pub mod results;
+pub mod see;
 pub mod serve;
 
+use ask::Ask;
 use bind::{Moved, State};
 use find::Say;
 use items::{Id, id_text, new_id, read_id};
+use live::Live;
 use log::Logs;
-use results::{Live, Results, Sort};
+use places::Here;
+use results::{Page, Results};
 use seekore::disk::Disk;
 use seekore::seeker::{Event, Seeker, View};
-use std::path::PathBuf;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use umodo_formats::time::now;
+use umodo_formats::time::{Now, now};
 use umodo_formats::types::common::Target;
-use umodo_formats::types::info::Act;
+use umodo_formats::types::info::{Act, Seek};
 
 /// Where everything is.
 #[derive(Clone, Debug, Default)]
@@ -41,6 +52,8 @@ pub struct Setup {
     pub device: String,
     /// Which files are indexed.
     pub files: seekore::seeker::Setup,
+    /// Where Umodo is installed, for addresses like `umodo:/apps`.
+    pub umodo: Option<PathBuf>,
 }
 
 /// What a program that shows items wants to know.
@@ -56,6 +69,7 @@ pub enum News {
 /// state.
 struct Core {
     state: Arc<RwLock<State>>,
+    places: Mutex<Here>,
     logs: Mutex<Logs>,
     lives: Mutex<Vec<Weak<Live>>>,
     /// To be written down by the worker.
@@ -67,6 +81,8 @@ struct Core {
     search: AtomicBool,
     /// Files with infos in them have to be looked for on all disks.
     companions: AtomicBool,
+    /// Files of items came or went, and the open searches haven't been told yet.
+    news: AtomicBool,
     stop: AtomicBool,
     tell: Box<dyn Fn(&News) + Send + Sync>,
 }
@@ -83,12 +99,14 @@ pub struct Umodex {
 
 impl Umodex {
     pub fn open(setup: Setup, tell: impl Fn(&News) + Send + Sync + 'static) -> Result<Umodex, String> {
+        let places = Here { profile: setup.logs.parent().map(Into::into), umodo: setup.umodo, disks: vec![] };
         let mut state = State::new(&setup.device);
         let mut logs = Logs::new(&setup.logs, &setup.device);
         let told = logs.refresh(&mut state.items);
         state.told(&told.items, &[]);
         let core = Arc::new(Core {
             state: Arc::new(RwLock::new(state)),
+            places: Mutex::new(places),
             logs: Mutex::new(logs),
             lives: Default::default(),
             moved: Default::default(),
@@ -96,6 +114,7 @@ impl Umodex {
             wake: Default::default(),
             search: AtomicBool::new(true),
             companions: AtomicBool::new(true),
+            news: Default::default(),
             stop: Default::default(),
             tell: Box::new(tell),
         });
@@ -106,7 +125,7 @@ impl Umodex {
             }
         })?);
         // What was there before anybody could be told.
-        seeker.with(|d| core.write().bind(d));
+        seeker.with(|d| core.disks(d));
         let (c, s) = (core.clone(), seeker.clone());
         let worker = std::thread::Builder::new().name("umodex".into()).spawn(move || c.work(&s)).map_err(|e| e.to_string())?;
         Ok(Umodex { core, seeker, worker: Some(worker) })
@@ -135,7 +154,7 @@ impl Umodex {
     /// An act about the file or folder at this path, for filling in what is said. If it isn't an item yet, it becomes one
     /// by being spoken of.
     pub fn about(&self, path: &str) -> Result<Act, String> {
-        let path = path.replace('\\', "/");
+        let path = self.seeker.real_path(path);
         // One that only a companion speaks of has no lasting ID yet.
         if let Some(id) = self.id_of(&path).filter(|id| id >> 76 & 0xf != 8) {
             return Ok(Act { item: Some(id_text(id)), ..Default::default() });
@@ -146,27 +165,55 @@ impl Umodex {
 
     /// The item that a file is, if it is one.
     pub fn id_of(&self, path: &str) -> Option<Id> {
+        let path = &self.seeker.real_path(path)[..];
         self.seeker.with(|disks| {
             let s = self.core.read();
             let found = bind::disk_of(disks, path).and_then(|d| {
-                let l = s.at(d, d.find_path(path)?);
+                let l = s.at(d, d.at_path(path)?);
                 l.iter().copied().filter(|n| s.items.list[*n as usize].is_there()).min_by_key(|n| s.items.list[*n as usize].id)
             });
-            // On a disk that isn't indexed, only the paths themselves can tell.
-            found.or_else(|| s.with_path(path)).map(|n| s.items.list[n as usize].id)
+            // Where nothing is, or nothing is indexed, only what was said about the paths can tell.
+            found.or_else(|| s.with_path(path, bind::disk_of(disks, path))).map(|n| s.items.list[n as usize].id)
         })
     }
 
-    /// Searches once.
-    pub fn search(&self, text: &str, sort: &Sort) -> Results {
-        self.seeker.with(|d| Results::new(&self.core.state, text, sort, d))
+    /// Searches once, and shows these rows.
+    pub fn search(&self, ask: impl Into<Ask>, rows: Range<usize>) -> Page {
+        let (ask, say, now) = (ask.into(), Say(self.core.state.clone()), Now::here());
+        let s = umodo_formats::query::parse(&ask.find);
+        let asked = self.core.read().infos_asked(&s.query);
+        let plan = results::plan(&s, asked.as_ref(), &now);
+        self.seeker.with(|d| {
+            let found = seekore::found::search(d, &plan, results::index_sort(&ask), &say, None);
+            let r = Results::make(&ask, &s, &say, d, &found, &now);
+            r.page(&self.core.read(), d, Some(&found), rows).unwrap_or_default()
+        })
     }
 
-    /// Searches, and keeps the result up to date as long as it is held.
-    pub fn live(&self, text: &str, sort: &Sort, tell: impl Fn(&Live) + Send + Sync + 'static) -> Arc<Live> {
-        let l = Live::start(&self.seeker, self.core.state.clone(), text, sort, Box::new(tell));
+    /// Searches, and keeps the result up to date as long as it is held. `tell` is called when there may be something else
+    /// to see.
+    pub fn live(&self, ask: impl Into<Ask>, tell: impl Fn(&Live) + Send + Sync + 'static) -> Arc<Live> {
+        let l = Live::start(&self.core, &self.seeker, ask.into(), Box::new(tell));
         lock(&self.core.lives).push(Arc::downgrade(&l));
         l
+    }
+
+    /// Where the named places of addresses are, as a file in this folder sees them.
+    pub fn place(&self, address: &str, folder: &Path) -> Option<PathBuf> {
+        let here = lock(&self.core.places).clone();
+        umodo_formats::address::Address::read(address).path(folder, &places::Seen(&here, folder))
+    }
+
+    /// What the saved search in this file asks for.
+    pub fn saved(&self, path: &str) -> Result<Ask, String> {
+        let f = umodo_formats::doc::File::<Seek>::load(Path::new(path)).map_err(|e| e.to_string())?;
+        self.ask_of(&f.data, Path::new(path).parent().unwrap_or(Path::new("")))
+    }
+
+    /// What a saved search asks for. `folder` is where its file is.
+    pub fn ask_of(&self, seek: &Seek, folder: &Path) -> Result<Ask, String> {
+        let here = lock(&self.core.places).clone();
+        Ask::of_seek(seek, folder, &places::Seen(&here, folder))
     }
 
     /// Does everything now that the worker would do in its own time: reads what other devices have said, looks for missing
@@ -196,22 +243,40 @@ impl Core {
         self.state.write().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn wake(&self) {
+    pub(crate) fn wake(&self) {
         *lock(&self.work) = true;
         self.wake.notify_all();
+    }
+
+    /// The disks are other ones now, or their entries have other numbers.
+    fn disks(&self, disks: &[&Disk]) {
+        lock(&self.places).disks = disks.iter().map(|d| (d.about.number.clone(), d.about.root.clone())).collect();
+        self.write().bind(disks);
+    }
+
+    /// The searches that are open. They may only be told while none of the locks is held.
+    fn lives(&self) -> Vec<Arc<Live>> {
+        let mut l = lock(&self.lives);
+        l.retain(|l| l.strong_count() > 0);
+        l.iter().filter_map(Weak::upgrade).collect()
     }
 
     /// A disk has changed. The searches that are open are told after this.
     fn event(&self, e: &Event, v: View) {
         match e {
             Event::Changed(at, c) => {
-                let (moved, dirty) = v.with(|disks| {
+                let (moved, wake) = v.with(|disks| {
                     let Some(d) = disks.get(*at) else { return (vec![], false) };
                     let mut s = self.write();
                     s.touched(c.came.iter().chain(&c.went).chain(&c.other).map(|e| d.path(*e)));
-                    (s.changed(d, c), !s.companions.dirty.is_empty())
+                    let version = s.version;
+                    let moved = s.changed(d, c);
+                    if s.version != version {
+                        self.news.store(true, Relaxed);
+                    }
+                    (moved, s.version != version || !s.companions.dirty.is_empty())
                 });
-                if dirty {
+                if wake {
                     self.wake();
                 }
                 if !c.came.is_empty() {
@@ -223,7 +288,8 @@ impl Core {
                 }
             }
             Event::Disks | Event::Again(_) => {
-                v.with(|disks| self.write().bind(disks));
+                v.with(|disks| self.disks(disks));
+                self.news.store(true, Relaxed);
                 self.search.store(true, Relaxed);
                 self.companions.store(true, Relaxed);
                 self.wake();
@@ -267,12 +333,16 @@ impl Core {
     fn work(&self, seeker: &Seeker) {
         let mut all = Instant::now();
         while !self.stop.load(Relaxed) {
+            if self.news.swap(false, Relaxed) {
+                self.lives().iter().for_each(|l| l.items_changed());
+            }
             self.round(seeker, all.elapsed() > Duration::from_secs(60));
             if all.elapsed() > Duration::from_secs(60) {
                 all = Instant::now();
             }
+            let wait = self.lives().iter().filter_map(|l| l.time_goes_on()).min();
             let g = lock(&self.work);
-            *self.wake.wait_timeout_while(g, Duration::from_secs(2), |w| !*w).unwrap_or_else(|e| e.into_inner()).0 = false;
+            *self.wake.wait_timeout_while(g, wait.unwrap_or(Duration::from_secs(2)).min(Duration::from_secs(2)), |w| !*w).unwrap_or_else(|e| e.into_inner()).0 = false;
         }
     }
 
@@ -327,7 +397,8 @@ impl Core {
         }
         use rayon::prelude::*;
         // Reading many small files at the same time is quicker, and nobody has to wait for it.
-        let read: Vec<companion::Read> = list.par_iter().with_max_len(1).map(|(p, t)| companion::read(p, *t)).collect();
+        let here = lock(&self.places).clone();
+        let read: Vec<companion::Read> = list.par_iter().with_max_len(1).map(|(p, t)| companion::read(p, *t, &here)).collect();
         let ids = seeker.with(|disks| {
             let spread: Vec<_> = read.iter().map(|r| if r.each.is_empty() { vec![] } else { companion::spread(r, disks) }).collect();
             let mut s = self.write();
@@ -343,7 +414,7 @@ impl Core {
 
     fn items_changed(&self, ids: Vec<Id>, seeker: &Seeker) {
         seeker.others_changed();
-        lock(&self.lives).retain(|l| l.upgrade().map(|l| l.items_changed()).is_some());
+        self.lives().iter().for_each(|l| l.items_changed());
         (self.tell)(&News::Items(ids));
     }
 
@@ -389,7 +460,7 @@ fn moved_act(s: &State, m: Moved) -> Act {
         Moved::Item(n, path) => {
             let i = &s.items.list[n as usize];
             let old = i.of.as_ref().and_then(|o| o.path(s.device)).unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
-            let folder = s.place[n as usize].folder;
+            let folder = s.placed(n).folder;
             let mut of = Target::default();
             if !old.is_empty() && path.rsplit('/').next() != Some(&old) {
                 of.names.push(old);
@@ -401,12 +472,14 @@ fn moved_act(s: &State, m: Moved) -> Act {
 }
 
 impl State {
-    /// Goes through all items, for a path on a disk that isn't indexed.
-    fn with_path(&self, path: &str) -> Option<u32> {
+    /// Goes through all items, for a path at which the index knows no file.
+    fn with_path(&self, path: &str, disk: Option<&Disk>) -> Option<u32> {
+        use rayon::prelude::*;
+        let exact = disk.map_or(cfg!(any(target_os = "linux", target_os = "android")), |d| d.minds_capitals());
         let f = umodo_formats::fold::fold(path);
-        (0..self.items.list.len() as u32).find(|n| {
+        (0..self.items.list.len() as u32).into_par_iter().find_first(|n| {
             let i = &self.items.list[*n as usize];
-            i.is_there() && i.of.as_ref().and_then(|o| o.path(self.device)).is_some_and(|p| p.len() == path.len() && umodo_formats::fold::fold(p) == f)
+            i.is_there() && i.of.as_ref().and_then(|o| o.path(self.device)).is_some_and(|p| p == path || !exact && umodo_formats::fold::fold(p) == f)
         })
     }
 }
@@ -416,10 +489,3 @@ pub fn id(text: &str) -> Option<Id> {
     read_id(text)
 }
 
-/// For searching in files with what the items know.
-pub fn others(state: Arc<RwLock<State>>) -> Say {
-    Say(state)
-}
-
-/// All disks, as they are held for a search.
-pub type Disks<'a> = [&'a Disk];

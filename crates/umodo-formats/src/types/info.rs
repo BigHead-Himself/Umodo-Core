@@ -150,7 +150,8 @@ form! {
         picture: Option<String>,
         /// The order: ["rating desc", "title"]. Without "desc", from the smallest up.
         sort: Vec<String>,
-        /// Grouped by these infos, the outermost first.
+        /// Grouped by these infos, the outermost first: ["genre", "date by year"]. "by" puts values together in steps: a
+        /// number, a size, "day", "week", "month", "quarter", "year", "15 minutes", "letter".
         group: Vec<String>,
         /// Split by this info into tabs or pages.
         split: Option<String>,
@@ -199,6 +200,10 @@ form! {
         count: Option<u64>,
         /// The infos that each line has, in this order.
         show: Vec<String>,
+        /// The order of the lines, as in a saved search: ["rating desc"].
+        sort: Vec<String>,
+        /// What they were grouped by: ["genre", "date by year"]. What has several values has a line in each group.
+        group: Vec<String>,
     }
 
     /// One result.
@@ -299,7 +304,7 @@ words! {
     }
 }
 
-/// An info that is shown: its path ("rating", "song ~ album ~ artist"), a formula ("=size / length"), or an object that
+/// An info that is shown: its path ("rating", "p.album.p.artist"), a formula ("=size / length"), or an object that
 /// says more.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
@@ -341,16 +346,26 @@ fn check_search(find: &str, at: String, out: &mut Vec<Problem>) {
 }
 
 fn check_info(s: &str, at: String, out: &mut Vec<Problem>) {
-    if let Some(f) = s.strip_prefix('=') {
-        if let Err(e) = crate::formula::parse(f) {
-            out.push(Problem { grade: Grade::Wrong, at, say: format!("the formula can't be read: {}", e.say) });
-        }
+    if let Err(say) = crate::arrange::What::read(s) {
+        out.push(Problem { grade: Grade::Wrong, at, say });
+    }
+}
+
+fn check_by(s: &str, at: String, out: &mut Vec<Problem>) {
+    if let Err(say) = crate::arrange::By::read(s) {
+        out.push(Problem { grade: Grade::Wrong, at, say });
     }
 }
 
 pub fn check_view(v: &View, at: &str, out: &mut Vec<Problem>) {
     for (i, s) in v.sort.iter().enumerate() {
-        check_info(s.strip_suffix(" desc").unwrap_or(s), format!("{at}/sort/{i}"), out);
+        check_by(s, format!("{at}/sort/{i}"), out);
+    }
+    for (i, s) in v.group.iter().enumerate() {
+        check_by(s, format!("{at}/group/{i}"), out);
+    }
+    if let Some(s) = &v.split {
+        check_by(s, format!("{at}/split"), out);
     }
     if v.into.is_some() && v.split.is_none() {
         out.push(Problem { grade: Grade::Odd, at: format!("{at}/into"), say: "needs `split`, the info to split by".into() });

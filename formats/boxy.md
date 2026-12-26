@@ -269,10 +269,10 @@ What a link points to, and every way to find it again. They are tried from the c
 | `title` | text | The name to show. |
 | `paths` | object | Where it was last found on each device: the device's name and the whole path. |
 | `idek` | text | The idek that the path starts from, by its id, for files that are passed from one idek to another. |
-| `ids` | list of text | The numbers that disks gave it: "ntfs:9C336BBD:0005000000012AB4". |
+| `ids` | list of text | The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in "ntfs:60ce708e9c336bbd:5000000012ab4". |
 | `size` | whole number | Bytes. |
 | `changed` | text | When it was last changed. |
-| `quick` | text | A fast fingerprint: of the size and of the beginning, the middle and the end. |
+| `quick` | text | A fast fingerprint, "qf1:3f9a…": BLAKE3 of the size and of the beginning, the middle and the end. |
 | `hash` | text | The fingerprint of the whole content, like "blake3:af13…". |
 | `names` | list of text | Names that it had before. |
 | `web` | list of text | Where it is on the web, or where it came from. |

@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use umodo_formats::fold::fold;
 use umodo_formats::time::Now;
 
 /// What is indexed, and how.
@@ -101,6 +102,27 @@ struct Shared {
     tell: Box<Tell>,
 }
 
+/// The disk that has this path: of several, the one that begins the latest.
+pub fn disk_of<'a>(disks: &[&'a Disk], path: &str) -> Option<&'a Disk> {
+    let root = |d: &&Disk| d.about.root.trim_end_matches('/').len();
+    disks.iter().copied().filter(|d| below(path, &d.about.root).is_some()).max_by_key(root)
+}
+
+/// What is left of a path below this folder, however either is written: `/a/b.txt`, or nothing for the folder itself.
+fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let f = folder.trim_end_matches('/');
+    if path.len() < f.len() || !path.is_char_boundary(f.len()) {
+        return None;
+    }
+    let (a, b) = path.split_at(f.len());
+    (b.is_empty() || b.starts_with('/')).then_some(b).filter(|_| a == f || fold(a) == fold(f))
+}
+
+/// The folder that this one is, if it is a link or behind one.
+pub fn real_folder(path: &str) -> String {
+    crate::watch::behind(path)
+}
+
 /// Keeps the indexes of all disks, and searches them.
 pub struct Seeker {
     shared: Arc<Shared>,
@@ -131,6 +153,30 @@ impl Seeker {
     pub fn wait(&self, most: Duration) -> bool {
         let end = Instant::now() + most;
         self.disks().iter().all(|k| k.wait(end.saturating_duration_since(Instant::now())) != State::Reading)
+    }
+
+    /// This path as the index writes it: folders that are links are followed, and capitals are those of the disk. What
+    /// isn't there stays as it is.
+    pub fn real_path(&self, path: &str) -> String {
+        let mut path = if cfg!(windows) { path.replace('\\', "/") } else { path.to_string() };
+        if path.len() > 1 {
+            path.truncate(path.trim_end_matches('/').len());
+        }
+        let known = |p: &str| self.with(|d| disk_of(d, p).and_then(|d| Some(d.path(d.at_path(p)?))));
+        // The folder that was given may be a link itself, like /sdcard on phones.
+        let asked = || self.disks().iter().find_map(|k| below(&path, &k.asked).map(|r| format!("{}{r}", k.disk().about.root.trim_end_matches('/'))));
+        let real = known(&path).or_else(|| asked().and_then(|p| known(&p))).or_else(|| {
+            // What it is called itself can be a link too, and is meant then.
+            let (folder, name) = path.rsplit_once('/')?;
+            let folder = real_folder(if folder.is_empty() { "/" } else { folder });
+            let p = format!("{}/{name}", folder.trim_end_matches('/'));
+            Some(known(&p).unwrap_or(p))
+        });
+        let mut real = real.unwrap_or(path);
+        if real.len() > 1 && !real.ends_with(":/") {
+            real.truncate(real.trim_end_matches('/').len());
+        }
+        real
     }
 
     /// Files and folders in all disks.
@@ -402,23 +448,40 @@ impl Live {
         }
     }
 
+    /// Does something with the list and its version while the disks stay as they are. None: the program ends, or the disks
+    /// are read anew all the time.
+    pub fn with<R>(&self, f: impl FnOnce(&Found, u64, &[&Disk]) -> R) -> Option<R> {
+        let mut f = Some(f);
+        for _ in 0..4 {
+            let r = self.shared.upgrade()?.with(|d| {
+                let s = self.state();
+                if s.found.is_of(d) { f.take().map(|f| f(&s.found, s.version, d)) } else { None }
+            });
+            if r.is_some() {
+                return r;
+            }
+            // A disk was sorted anew just now.
+            self.refresh();
+        }
+        None
+    }
+
     /// These rows of the list, as they are now.
     pub fn rows(&self, rows: Range<usize>) -> Vec<Row> {
-        for _ in 0..3 {
-            let Some(s) = self.shared.upgrade() else { return vec![] };
-            let hits = s.with(|d| self.state().found.rows(d, rows.clone()).map(|h| h.into_iter().map(|h| Row::of(d[h.disk], h)).collect::<Vec<_>>()));
-            match hits {
-                Some(h) => return h,
-                // A disk was sorted anew just now.
-                None => self.refresh(),
-            }
-        }
-        vec![]
+        self.with(|f, _, d| f.rows(d, rows).unwrap_or_default().into_iter().map(|h| Row::of(d[h.disk], h)).collect()).unwrap_or_default()
     }
 
     /// In which row is this?
     pub fn row_of(&self, h: Hit) -> Option<usize> {
         self.shared.upgrade()?.with(|d| self.state().found.row_of(d, h))
+    }
+
+    /// Searches again soon: what was asked of others is different now.
+    pub fn again(&self) {
+        self.dirty.store(true, Relaxed);
+        if let Some(s) = self.shared.upgrade() {
+            s.wake();
+        }
     }
 
     /// In another order from now on.

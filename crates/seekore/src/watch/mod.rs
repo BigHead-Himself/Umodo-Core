@@ -100,9 +100,9 @@ impl Keeper {
     }
 }
 
-/// If this is a link, the folder that it leads to: that is where changes are told.
+/// If this folder is a link, or behind one, the folder that it leads to: that is where changes are told.
 #[cfg(unix)]
-fn behind(root: &str) -> String {
+pub(crate) fn behind(root: &str) -> String {
     use std::os::unix::fs::MetadataExt;
     let same = |p: &std::path::Path| std::fs::metadata(root).ok().zip(std::fs::metadata(p).ok()).is_some_and(|(a, b)| (a.dev(), a.ino()) == (b.dev(), b.ino()));
     match std::fs::canonicalize(root) {
@@ -110,6 +110,12 @@ fn behind(root: &str) -> String {
         Ok(p) if same(&p) => p.to_string_lossy().into_owned(),
         _ => root.into(),
     }
+}
+
+/// The same: a short name, another letter for a folder, or a folder that is a link.
+#[cfg(not(unix))]
+pub(crate) fn behind(root: &str) -> String {
+    std::fs::canonicalize(root).map_or(root.into(), |p| umodo_formats::address::path_text(&p))
 }
 
 impl Drop for Keeper {

@@ -130,6 +130,16 @@ impl Found {
         *self.order.get_mut().unwrap_or_else(|e| e.into_inner()) = Order::Unknown;
     }
 
+    /// The same result, to be changed.
+    pub fn copy(&self) -> Found {
+        Found { on: self.on.clone(), total: self.total, sort: self.sort, stamps: self.stamps.clone(), order: Mutex::new(Order::Unknown) }
+    }
+
+    /// Were these disks searched, and none of them tidied since?
+    pub fn is_of(&self, disks: &[&Disk]) -> bool {
+        disks.len() == self.stamps.len() && disks.iter().zip(&self.stamps).all(|(d, s)| d.stamp == *s)
+    }
+
     /// The same entries of the same disks?
     pub fn same(&self, o: &Found) -> bool {
         self.stamps == o.stamps && self.total == o.total && self.on == o.on
@@ -157,7 +167,7 @@ fn hit(at: &[u32], n: u32) -> Hit {
 impl Found {
     /// These rows of the list. None if a disk was tidied since: its entries have other numbers now, search again.
     pub fn rows(&self, disks: &[&Disk], rows: Range<usize>) -> Option<Vec<Hit>> {
-        if disks.len() != self.stamps.len() || disks.iter().zip(&self.stamps).any(|(d, s)| d.stamp != *s) {
+        if !self.is_of(disks) {
             return None;
         }
         let rows = rows.start.min(self.total)..rows.end.min(self.total);

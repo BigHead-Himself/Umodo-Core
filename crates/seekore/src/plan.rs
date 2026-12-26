@@ -6,6 +6,7 @@ use rustc_hash::FxHashSet;
 use std::ops::Range;
 use umodo_formats::fold::{Exact, fold, fold_as};
 use umodo_formats::formula::{self, Formula};
+use umodo_formats::infos::InfoPath;
 use umodo_formats::query::{Fit, Matcher, Pattern, Piece, Query, Relation, Search, Test, TextMatcher, Twins, words};
 use umodo_formats::time::Now;
 
@@ -90,7 +91,7 @@ impl Key {
             "modified" => Key::Modified,
             "created" => Key::Created,
             "depth" => Key::Depth,
-            "length" => Key::Length,
+            "name-length" => Key::Length,
             "children" => Key::Children,
             _ => return None,
         })
@@ -388,6 +389,21 @@ pub(crate) fn node(q: &Query, now: &Now) -> Node {
                 })
                 .collect(),
         ),
+        Query::Key { key, tests } if InfoPath::read_key(key).is_some() => {
+            // An info of what it is connected with. Folders are the parents of files without anybody saying so; everything
+            // else that is connected, Umodex knows.
+            let path = InfoPath::read_key(key).unwrap();
+            let fits = |t: Vec<Test>| any_of(vec![node(&Query::near(&path, &t), now), Node::Other(Query::Key { key: key.clone(), tests: t })]);
+            let some: Vec<Test> = tests.iter().filter(|t| **t != Test::Empty).cloned().collect();
+            let mut l = vec![];
+            if some.len() < tests.len() {
+                l.push(not(fits(vec![Test::Has])));
+            }
+            if !some.is_empty() {
+                l.push(fits(some));
+            }
+            any_of(l)
+        }
         Query::Key { key, tests } => {
             let Some(k) = words::file_key(key) else { return Node::Other(q.clone()) };
             any_of(tests.iter().map(|t| of_key(k.name, t, now)).collect())

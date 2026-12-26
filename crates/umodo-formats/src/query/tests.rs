@@ -38,6 +38,8 @@ fn the_examples_of_the_plan() {
         ("@hotkey application:obsidian use-count:>99 start-key:capslock", "@hotkey application:obsidian use-count:>99 start-key:capslock"),
         ("@app-span app:blender.exe dc:last7days", "@app-span app:blender.exe created:last7days"),
         ("@progress aggregate(0.1) range(>0.5) website:netflix", "@progress website:netflix aggregate(0.1) range(>0.5)"),
+        ("@date aggregate(quarter)", "@date aggregate(3 months)"),
+        ("@price aggregate(off)", "@price aggregate(each)"),
         (r#"<@file !"!" | @folder size:>50mb> path:WORKSPACE count:200"#, r#"<@file !"!" | @folder size:>50mb> path:WORKSPACE count:200"#),
         (r#"@"big events""#, r#"@"big events""#),
     ] {
@@ -320,4 +322,29 @@ fn stars_across_folders() {
         yes.iter().for_each(|t| assert!(fits(p, t), "{p} and {t}"));
         no.iter().for_each(|t| assert!(!fits(p, t), "{p} and not {t}"));
     }
+}
+
+#[test]
+fn infos_of_what_is_connected() {
+    let now = now();
+    for (text, tidy, means) in [
+        ("p.album.year:1965", "p.album.year:1965", "Things whose album's year is 1965."),
+        ("p.album.p.artist.\"birth year\":>1930", "p.album.p.artist.birth-year:>1930", "Things whose album's artist's birth year is above 1930."),
+        ("\"p.artist.Birth Year\":1933", "p.artist.birth-year:1933", "Things whose artist's birth year is 1933."),
+        ("@song p.album.year>1960", "@song p.album.year:>1960", "Songs whose album's year is above 1960."),
+        ("r.album.genre:jazz;soul", "r.album.genre:jazz;soul", "Things with “jazz” or “soul” in the connected album's genre."),
+        ("!p.album.year:*", "!p.album.year:*", "Things without an album's year."),
+        ("c.file.size:>1gb", "c.file.size:>1gb", "Things whose child file's size is above 1 GB."),
+    ] {
+        let s = parse(text);
+        assert_eq!((s.query.to_string().as_str(), explain(&s, &now).as_str()), (tidy, means), "{text}");
+        assert_eq!(parse(tidy).query, s.query);
+    }
+    // Names of files and addresses.
+    for text in ["site.com:8080", "a.b:c", "v1.p:x", "p.:x"] {
+        assert!(matches!(parse(text).query, Query::Text(_)), "{text}");
+    }
+    let path = crate::infos::InfoPath::read("p.album.p.artist.genre").unwrap();
+    let Query::Key { tests, .. } = parse("genre:jazz").query else { panic!() };
+    assert_eq!(Query::near(&path, &tests).to_string(), "parent(@album parent(@artist genre:jazz | relative(@genre jazz)))".replace("parent(@artist genre:jazz | relative(@genre jazz))", "parent(@artist <genre:jazz | relative(@genre jazz)>)"));
 }

@@ -46,6 +46,16 @@
       "type": "array",
       "items": {"type": "string"},
       "description": "The infos that each line has, in this order."
+    },
+    "sort": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "The order of the lines, as in a saved search: [\"rating desc\"]."
+    },
+    "group": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "What they were grouped by: [\"genre\", \"date by year\"]. What has several values has a line in each group."
     }
   },
   "required": ["umodo"],
