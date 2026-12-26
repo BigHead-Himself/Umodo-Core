@@ -247,8 +247,13 @@ fn agree(k: &Keeper, p: &Place, what: &[String]) -> Duration {
     }
 }
 
-/// The sums that the index keeps are right.
+/// The sums that the index keeps are right, and the numbers of the files.
 fn check(d: &Disk) {
+    #[cfg(unix)]
+    for e in (0..d.len() as u32).filter(|e| d.is_there(*e)) {
+        let seekore::sys::Look::There(m) = seekore::sys::look(d.path(e).as_bytes()) else { panic!("{} isn't there", d.path(e)) };
+        assert_eq!(d.meta(e).id, m.id, "{}", d.path(e));
+    }
     let mut size: BTreeMap<u32, (u64, usize)> = BTreeMap::new();
     for e in (0..d.len() as u32).filter(|e| d.is_there(*e)) {
         if let Some(p) = d.parent(e) {

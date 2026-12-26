@@ -35,8 +35,13 @@ impl Disk {
             // On NTFS it is another file if it has another record: the old one was replaced, and will be reported gone.
             let same = match &mut self.ids {
                 Ids::ByEntry(v) => {
-                    v[e as usize] = m.id;
-                    true
+                    // Where all files have numbers, a folder with another number is another folder.
+                    let was = v[e as usize];
+                    let same = !cfg!(unix) || m.attr & attr::FOLDER == 0 || was == m.id || was == 0 || m.id == 0;
+                    if same {
+                        v[e as usize] = m.id;
+                    }
+                    same
                 }
                 Ids::ByRecord { first, more } => m.id == 0 || first.get(m.id as usize) == Some(&e) || more.get(&m.id).is_some_and(|l| l.contains(&e)),
             };

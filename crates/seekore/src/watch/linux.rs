@@ -2,14 +2,14 @@
 //! number of folders that the system sets. Whoever is root can ask for a whole disk at once (fanotify), which costs
 //! nothing per folder.
 
-use super::{Kept, Round, State};
+use super::{How, Kept, Round, State};
 use crate::disk::NONE;
 use crate::sys::{Dir, Look, look};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::CString;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 /// Wakes whoever waits for changes, to stop or to read everything again.
@@ -77,7 +77,7 @@ pub(super) fn keep(k: &Kept) -> Result<(), String> {
         Some(w) => with(k, w.fd.as_raw_fd(), &w, parse_whole),
         None => {
             let fd = own(unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) })?;
-            let w = Watches { fd: fd.as_raw_fd(), of: Default::default(), left: AtomicU32::new(0), full: AtomicBool::new(false) };
+            let w = Watches::new(fd.as_raw_fd(), &k.root)?;
             with(k, fd.as_raw_fd(), &w, parse_watches)
         }
     }
@@ -86,17 +86,22 @@ pub(super) fn keep(k: &Kept) -> Result<(), String> {
 /// The two ways to hear of changes, as far as they differ.
 trait Way: Sync {
     /// Called for each folder before it is read.
-    fn folder(&self, _: &Dir, _: u32) {}
-    /// The folders that were just read have these numbers in the index.
-    fn numbers(&self, _: &mut dyn Iterator<Item = (u32, u32)>) {}
-    /// All folders have new numbers.
-    fn renumber(&self, _: &[u32]) {}
-    /// Folders have gone.
-    fn gone(&self, _: &Kept) {}
-    fn take(&self, r: &mut Round, l: Vec<Heard>);
-    /// How often to look at folders that can't be watched, and which.
-    fn blind(&self, _: &Kept) -> Vec<u32> {
+    fn folder(&self, _: &Dir) {}
+    /// Is this folder being watched?
+    fn watched(&self, _: u32) -> bool {
+        true
+    }
+    /// Returns whether more has to come before all of it can be used.
+    fn take(&self, r: &mut Round, l: Vec<Heard>) -> bool;
+    /// After each round, with the folders that there are now.
+    fn after(&self, _: &mut Round) {}
+    /// Folders that can't be watched.
+    fn blind(&self) -> Vec<u32> {
         vec![]
+    }
+    /// The disk is gone.
+    fn over(&self) -> bool {
+        false
     }
 }
 
@@ -134,19 +139,17 @@ fn with(k: &Kept, fd: i32, w: &dyn Way, parse: fn(&[u8], &Ear, &mut Vec<Heard>))
 }
 
 fn follow(k: &Kept, w: &dyn Way, ear: &Ear, some: &Stop) -> Result<(), String> {
-    let found = k.read_all(&|d, n| w.folder(d, n))?;
-    let each = |d: &Dir, n: u32| w.folder(d, n);
-    let mut r = Round::new(k, &each);
-    r.folders = found.numbers.iter().enumerate().filter(|x| *x.1 != NONE).map(|(a, b)| (a as u32, *b)).collect();
-    r.miss(&found.missed, 0);
-    w.numbers(&mut r.folders.drain(..));
+    let found = k.read_all(&|d| w.folder(d))?;
     k.put(found.disk);
-    k.set_state(State::Ready);
-    let mut last = Instant::now();
+    let (each, watched) = (|d: &Dir| w.folder(d), |id| w.watched(id));
+    let mut r = Round::new(k, How { numbers: true, each: &each, watched: &watched, ..Default::default() })?;
+    r.miss(&found.missed, |_| None);
+    let (mut last, mut more, mut ready) = (Instant::now(), false, false);
     loop {
-        let most = Duration::from_millis(if r.waits() { 50 } else { 2000 });
-        let quiet = match wait(&[some.0.as_raw_fd(), k.stop.0.as_raw_fd()], most) {
-            Some(1) => {
+        // What was reported while the disk was read is taken in at once.
+        let most = if !ready { 0 } else if more || r.waits() { 50 } else { 2000 };
+        let quiet = match wait(&[k.stop.0.as_raw_fd(), some.0.as_raw_fd()], Duration::from_millis(most)) {
+            Some(0) => {
                 k.stop.quiet();
                 return Ok(());
             }
@@ -155,62 +158,84 @@ fn follow(k: &Kept, w: &dyn Way, ear: &Ear, some: &Stop) -> Result<(), String> {
                 std::thread::sleep(Duration::from_millis(30));
                 false
             }
-            None => !r.waits(),
+            None => ready && !more && !r.waits(),
         };
-        if ear.lost.load(Relaxed) || k.again.load(Relaxed) {
+        if ear.lost.load(Relaxed) || k.again.load(Relaxed) || w.over() {
             return Ok(());
         }
         let l = std::mem::take(&mut *ear.heard.lock().unwrap_or_else(|e| e.into_inner()));
-        if quiet && last.elapsed() > Duration::from_secs(30) {
+        if last.elapsed() > Duration::from_secs(30) {
             last = Instant::now();
-            look_around(&mut r, w.blind(k));
+            look_around(&mut r, w.blind());
         }
-        w.take(&mut r, l);
+        more = w.take(&mut r, l);
         r.finish();
-        w.numbers(&mut r.folders.drain(..));
-        w.gone(k);
-        k.tidy(quiet, |to| {
-            w.renumber(to);
-            r.renumber(to);
-        });
+        w.after(&mut r);
+        if !ready {
+            ready = true;
+            k.set_state(State::Ready);
+        }
+        k.tidy(quiet, |to| r.renumber(to));
     }
 }
 
 /// Folders that nobody reports about: their time says whether something came or went.
 fn look_around(r: &mut Round, folders: Vec<u32>) {
-    for n in folders {
-        let (e, path, time) = {
+    for id in folders {
+        let l: Vec<(Vec<u8>, u32, Vec<Vec<u8>>)> = {
             let d = r.kept.disk();
-            match d.dirs.get(n as usize) {
-                Some(e) if *e != NONE => (*e, d.path_bytes(*e), d.meta_but_id(*e).time),
-                _ => continue,
-            }
+            r.places(&d, id).into_iter().map(|(n, p)| (p, d.meta_but_id(d.dirs[n as usize]).time, vec![])).collect()
         };
-        let Look::There(m, _) = look(&path) else { continue };
-        // Times count in seconds: what changed in the same one could have been missed.
-        if m.time == time && (m.time as u64) < crate::scan::now() as u64 / 1_000_000 - 60 {
-            continue;
+        for (path, time, _) in l {
+            let Look::There(m) = look(&path) else { continue };
+            // Times count in seconds: what changed in the same one could have been missed.
+            if m.id != id || m.time == time && (m.time as i64) < crate::scan::now() / 1_000_000 - 60 {
+                continue;
+            }
+            let Ok(dir) = r.opener.open(&path, id) else { continue };
+            crate::scan::listing(&dir).0.iter().for_each(|x| r.look(id, &x.0));
+            let old: Vec<Vec<u8>> = {
+                let d = r.kept.disk();
+                r.find(&d, id).into_iter().flat_map(|n| d.kids(d.dirs[n as usize])).map(|e| d.name_bytes(e).into_owned()).collect()
+            };
+            old.iter().for_each(|x| r.look(id, x));
+            // The folder's own time, by which it is known the next time.
+            let (up, name) = {
+                let i = path.iter().rposition(|c| *c == b'/').unwrap_or(0);
+                (path[..i.max(1)].to_vec(), path[i + 1..].to_vec())
+            };
+            if let Look::There(u) = look(&up) {
+                r.look(u.id, &name);
+            }
         }
-        let Ok(dir) = Dir::open(&path) else { continue };
-        let (l, _) = crate::scan::listing(&dir);
-        l.iter().for_each(|x| r.look(n, &x.0));
-        let d = r.kept.disk();
-        let old: Vec<Vec<u8>> = d.kids(e).into_iter().map(|e| d.name_bytes(e).into_owned()).collect();
-        drop(d);
-        old.iter().for_each(|x| r.look(n, x));
-        r.kept.change().change(e, m, &mut r.out);
     }
 }
 
 /// inotify: a watch on every folder.
 struct Watches {
     fd: i32,
-    /// While folders are read: (watch, the folder's number in the walk). Afterwards: the watch and the number in the
-    /// index.
-    of: Mutex<(Vec<(i32, u32)>, FxHashMap<i32, u32>, Vec<u32>)>,
-    left: AtomicU32,
-    /// No more watches can be had.
-    full: AtomicBool,
+    of: Mutex<Of>,
+    /// So many watches a user can have.
+    most: usize,
+    /// Below here, folders get the last watches.
+    home: Vec<u8>,
+    root: u32,
+    over: AtomicBool,
+}
+
+#[derive(Default)]
+struct Of {
+    /// Which folder a watch is on, by its number on the disk.
+    of: FxHashMap<i32, u32>,
+    /// How many watches there are on a folder. The number of one that was deleted can be given again before all is read
+    /// that was reported of the old one.
+    on: FxHashMap<u32, u32>,
+    /// Folders for which the system had no watch left.
+    blind: FxHashSet<u32>,
+    /// Moves of which only the first half was read so far.
+    half: FxHashMap<u32, (u32, Vec<u8>, Instant)>,
+    /// No more can be had.
+    full: bool,
 }
 
 const WHAT: u32 = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO | libc::IN_CLOSE_WRITE | libc::IN_ATTRIB | libc::IN_ONLYDIR | libc::IN_EXCL_UNLINK;
@@ -220,7 +245,7 @@ fn parse_watches(b: &[u8], ear: &Ear, l: &mut Vec<Heard>) {
     let mut o = 0;
     while o + 16 <= b.len() {
         let (wd, mask, cookie, len) = (at(o) as i32, at(o + 4), at(o + 8), at(o + 12) as usize);
-        if mask & libc::IN_Q_OVERFLOW != 0 {
+        if mask & (libc::IN_Q_OVERFLOW | libc::IN_UNMOUNT) != 0 {
             ear.lost.store(true, Relaxed);
         }
         let name = &b[o + 16..(o + 16 + len).min(b.len())];
@@ -229,116 +254,126 @@ fn parse_watches(b: &[u8], ear: &Ear, l: &mut Vec<Heard>) {
     }
 }
 
+impl Watches {
+    fn new(fd: i32, root: &str) -> Result<Watches, String> {
+        let root = Dir::open(root.as_bytes()).map_err(|_| format!("{root} isn't there"))?.id;
+        let most = std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches").ok().and_then(|s| s.trim().parse().ok()).unwrap_or(8192);
+        let home = std::env::var("HOME").ok().filter(|h| h.len() > 1).unwrap_or_default().into_bytes();
+        Ok(Watches { fd, of: Default::default(), most, home, root, over: AtomicBool::new(false) })
+    }
+
+    fn of(&self) -> std::sync::MutexGuard<'_, Of> {
+        self.of.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Of {
+    fn forget(&mut self, wd: i32) -> Option<u32> {
+        let id = self.of.remove(&wd)?;
+        if let Some(n) = self.on.get_mut(&id) {
+            *n -= 1;
+            if *n == 0 {
+                self.on.remove(&id);
+            }
+        }
+        Some(id)
+    }
+}
+
 impl Way for Watches {
-    fn folder(&self, d: &Dir, n: u32) {
+    fn folder(&self, d: &Dir) {
+        let spare = {
+            let of = self.of();
+            // The last quarter is kept for the user's own files.
+            !of.full && (of.of.len() < self.most / 4 * 3 || self.home.is_empty() || d.path.starts_with(&self.home))
+        };
         let mut wd = -1;
-        if !self.full.load(Relaxed) {
+        if spare {
             // The open folder itself, whatever its path is by now.
-            let p = CString::new(format!("/proc/self/fd/{}", d.fd())).unwrap_or_default();
-            wd = unsafe { libc::inotify_add_watch(self.fd, p.as_ptr(), WHAT) };
-            if wd < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOSPC) {
-                self.full.store(true, Relaxed);
+            let own = CString::new(format!("/proc/self/fd/{}", d.fd())).unwrap_or_default();
+            wd = unsafe { libc::inotify_add_watch(self.fd, own.as_ptr(), WHAT) };
+        }
+        let error = std::io::Error::last_os_error().raw_os_error();
+        let mut of = self.of();
+        if wd >= 0 {
+            // The same as before if it was watched already.
+            if of.of.insert(wd, d.id) != Some(d.id) {
+                *of.on.entry(d.id).or_default() += 1;
             }
-        }
-        if wd < 0 {
-            self.left.fetch_add(1, Relaxed);
-        }
-        self.of.lock().unwrap_or_else(|e| e.into_inner()).0.push((wd, n));
-    }
-
-    fn numbers(&self, l: &mut dyn Iterator<Item = (u32, u32)>) {
-        let mut of = self.of.lock().unwrap_or_else(|e| e.into_inner());
-        let (seen, map, blind) = &mut *of;
-        if seen.is_empty() {
-            return;
-        }
-        // Several walks can have used the same numbers; they come in their order.
-        let mut by: FxHashMap<u32, Vec<i32>> = FxHashMap::default();
-        seen.drain(..).rev().for_each(|(wd, n)| by.entry(n).or_default().push(wd));
-        for (a, b) in l {
-            match by.get_mut(&a).and_then(Vec::pop) {
-                Some(-1) => blind.push(b),
-                Some(wd) => drop(map.insert(wd, b)),
-                None => {}
-            }
+            of.blind.remove(&d.id);
+        } else {
+            of.full |= spare && error == Some(libc::ENOSPC);
+            of.blind.insert(d.id);
         }
     }
 
-    fn renumber(&self, to: &[u32]) {
-        let mut of = self.of.lock().unwrap_or_else(|e| e.into_inner());
-        let new = |n: u32| to.get(n as usize).copied().unwrap_or(NONE);
-        of.1.values_mut().for_each(|n| *n = new(*n));
-        of.2.iter_mut().for_each(|n| *n = new(*n));
-        of.1.retain(|_, n| *n != NONE);
-        of.2.retain(|n| *n != NONE);
+    fn watched(&self, id: u32) -> bool {
+        let of = self.of();
+        of.on.contains_key(&id) || of.blind.contains(&id)
     }
 
-    fn gone(&self, k: &Kept) {
-        // Folders that were deleted lose their watch by themselves; those that were moved away keep it.
-        let d = k.disk();
-        let mut of = self.of.lock().unwrap_or_else(|e| e.into_inner());
-        if of.1.len() <= d.folders() {
-            return;
-        }
-        of.1.retain(|wd, n| {
-            let there = d.dirs.get(*n as usize).is_some_and(|e| *e != NONE);
-            if !there {
-                unsafe { libc::inotify_rm_watch(self.fd, *wd as _) };
-            }
-            there
-        });
-        of.2.retain(|n| d.dirs.get(*n as usize).is_some_and(|e| *e != NONE));
-    }
-
-    fn take(&self, r: &mut Round, l: Vec<Heard>) {
-        let mut from: FxHashMap<u32, (u32, Vec<u8>)> = FxHashMap::default();
+    fn take(&self, r: &mut Round, l: Vec<Heard>) -> bool {
         for h in l {
             let Heard::Watch(wd, mask, cookie, name) = h else { continue };
-            let n = {
-                let mut of = self.of.lock().unwrap_or_else(|e| e.into_inner());
-                if mask & libc::IN_IGNORED != 0 {
-                    of.1.remove(&wd);
-                    continue;
+            let mut of = self.of();
+            if mask & libc::IN_IGNORED != 0 {
+                if of.forget(wd) == Some(self.root) && !of.on.contains_key(&self.root) {
+                    self.over.store(true, Relaxed);
                 }
-                of.1.get(&wd).copied()
-            };
-            let n = match n {
-                Some(n) => n,
-                None => {
-                    // A folder that is new itself: what is known of it so far has to go into the index first.
-                    r.flush();
-                    self.numbers(&mut r.folders.drain(..));
-                    match self.of.lock().unwrap_or_else(|e| e.into_inner()).1.get(&wd) {
-                        Some(n) => *n,
-                        None => continue,
-                    }
-                }
-            };
-            if name.is_empty() {
-                // The folder itself has other attributes; the one that it is in says so too.
                 continue;
             }
+            // Without a name it is about the folder itself; the one that it is in says so too.
+            let Some(id) = of.of.get(&wd).copied().filter(|_| !name.is_empty()) else { continue };
             if mask & libc::IN_MOVED_FROM != 0 {
-                from.insert(cookie, (n, name));
-            } else if let Some(f) = from.remove(&cookie).filter(|_| mask & libc::IN_MOVED_TO != 0) {
-                r.moved((f.0, &f.1), (n, &name));
-            } else {
-                r.look(n, &name);
+                of.half.insert(cookie, (id, name, Instant::now()));
+                continue;
+            }
+            let from = if mask & libc::IN_MOVED_TO != 0 { of.half.remove(&cookie) } else { None };
+            drop(of);
+            match from {
+                Some(f) => r.moved((f.0, &f.1), (id, &name)),
+                None => r.look(id, &name),
             }
         }
-        // Moved to where nobody watches, or the other end comes with the next reading and will be taken as new.
-        from.into_values().for_each(|(n, name)| r.look(n, &name));
+        // It was moved to where nobody watches, if the other half doesn't come soon.
+        let mut of = self.of();
+        let old: Vec<u32> = of.half.iter().filter(|h| h.1.2.elapsed() > Duration::from_millis(40)).map(|h| *h.0).collect();
+        let old: Vec<_> = old.iter().filter_map(|h| of.half.remove(h)).collect();
+        old.iter().for_each(|h| r.look(h.0, &h.1));
+        !of.half.is_empty()
     }
 
-    fn blind(&self, _: &Kept) -> Vec<u32> {
-        self.of.lock().unwrap_or_else(|e| e.into_inner()).2.clone()
+    fn after(&self, r: &mut Round) {
+        // Folders that were deleted lose their watch by themselves; those that were moved away keep it.
+        let mut of = self.of();
+        let d = r.kept.disk();
+        if r.waits() || of.of.len() < d.folders() / 8 * 9 + 1000 {
+            return;
+        }
+        let there: FxHashSet<u32> = d.dirs.iter().filter(|e| **e != NONE).map(|e| d.id(*e)).collect();
+        drop(d);
+        let gone: Vec<i32> = of.of.iter().filter(|w| !there.contains(w.1)).map(|w| *w.0).collect();
+        for wd in &gone {
+            of.forget(*wd);
+            unsafe { libc::inotify_rm_watch(self.fd, *wd as _) };
+        }
+        of.blind.retain(|id| there.contains(id));
+        of.full &= gone.is_empty();
+    }
+
+    fn blind(&self) -> Vec<u32> {
+        self.of().blind.iter().copied().collect()
+    }
+
+    fn over(&self) -> bool {
+        self.over.load(Relaxed)
     }
 }
 
 /// fanotify: one report for everything on a disk.
 struct Whole {
     fd: OwnedFd,
-    /// For asking where a folder is, by what the report calls it.
+    /// For asking which folder it is, by what the report calls it.
     root: OwnedFd,
     known: Mutex<FxHashMap<Vec<u8>, u32>>,
 }
@@ -358,8 +393,7 @@ impl Whole {
             return None;
         }
         let fd = own(unsafe { libc::syscall(libc::SYS_fanotify_init, FAN_REPORT_DFID_NAME | 1 | 2, libc::O_RDONLY | libc::O_CLOEXEC | libc::O_LARGEFILE) } as i32).ok()?;
-        let places = crate::sys::Dir::open(root.as_bytes()).ok()?.places();
-        for p in &places {
+        for p in &Dir::open(root.as_bytes()).ok()?.places() {
             let p = CString::new(p.as_slice()).ok()?;
             let mark = |what: u64| mark(fd.as_raw_fd(), what, &p) == 0;
             // Both ends of a move at once, since Linux 5.17.
@@ -372,49 +406,23 @@ impl Whole {
         Some(Whole { fd, root, known: Default::default() })
     }
 
-    /// Where a folder is now, and the number that it has on the disk, from how the report calls it.
-    fn path(&self, folder: &[u8]) -> Option<(Vec<u8>, u32)> {
+    /// The number that a folder has on the disk, from how the report calls it.
+    fn id(&self, folder: &[u8]) -> Option<u32> {
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(id) = known.get(folder) {
+            return Some(*id);
+        }
         // The number of the disk (8 bytes), then what the system calls a handle: its length, its kind, its bytes.
         let mut h: Vec<u32> = folder[8..].chunks(4).map(|c| c.iter().rev().fold(0, |n, b| n << 8 | *b as u32)).collect();
         h.resize(h.len() + 2, 0);
+        // None: it was deleted meanwhile.
         let fd = own(unsafe { libc::syscall(libc::SYS_open_by_handle_at, self.root.as_raw_fd(), h.as_mut_ptr(), libc::O_PATH | libc::O_CLOEXEC) } as i32).ok()?;
-        use std::os::unix::ffi::OsStringExt;
-        let p = std::fs::read_link(format!("/proc/self/fd/{}", fd.as_raw_fd())).ok()?.into_os_string().into_vec();
-        let mut s: libc::stat64 = unsafe { std::mem::zeroed() };
-        let ok = unsafe { libc::fstat64(fd.as_raw_fd(), &mut s) } == 0;
-        (ok && p.starts_with(b"/") && !p.ends_with(b" (deleted)")).then_some((p, s.st_ino as u32))
-    }
-
-    /// The number of the folder in the index.
-    fn number(&self, r: &mut Round, folder: &[u8]) -> Option<u32> {
-        let there = |r: &Round, n: u32| r.kept.disk().dirs.get(n as usize).is_some_and(|e| *e != NONE);
-        if let Some(n) = self.known.lock().unwrap_or_else(|e| e.into_inner()).get(folder).copied() {
-            if there(r, n) {
-                return Some(n);
-            }
+        let id = crate::sys::id_of(&fd)?;
+        if known.len() > 100_000 {
+            known.clear();
         }
-        for again in [false, true] {
-            if again {
-                // It may be new itself, and only be reported so far.
-                r.flush();
-            }
-            // Its path can be further on than the index, its number can't.
-            let (path, id) = self.path(folder)?;
-            let d = r.kept.disk();
-            let crate::disk::Ids::ByEntry(ids) = &d.ids else { return None };
-            let mut l = d.dirs.iter().enumerate().filter(|x| *x.1 != NONE && ids[*x.1 as usize] == id);
-            let n = match (l.next(), l.next()) {
-                (Some(x), None) => Some(x.0 as u32),
-                // Several disks can use the same numbers.
-                (Some(_), Some(_)) => d.find_exact(&path).filter(|x| x.1 == path.len()).and_then(|x| d.folder(x.0)),
-                _ => None,
-            };
-            if let Some(n) = n {
-                self.known.lock().unwrap_or_else(|e| e.into_inner()).insert(folder.to_vec(), n);
-                return Some(n);
-            }
-        }
-        None
+        known.insert(folder.to_vec(), id);
+        Some(id)
     }
 }
 
@@ -474,28 +482,17 @@ fn parse_whole(b: &[u8], ear: &Ear, l: &mut Vec<Heard>) {
 }
 
 impl Way for Whole {
-    fn renumber(&self, to: &[u32]) {
-        let mut k = self.known.lock().unwrap_or_else(|e| e.into_inner());
-        k.values_mut().for_each(|n| *n = to.get(*n as usize).copied().unwrap_or(NONE));
-        k.retain(|_, n| *n != NONE);
-    }
-
-    fn take(&self, r: &mut Round, l: Vec<Heard>) {
+    fn take(&self, r: &mut Round, l: Vec<Heard>) -> bool {
         for h in l {
             let Heard::Disk(folder, name, to) = h else { continue };
-            let n = self.number(r, &folder);
-            let Some((other, new)) = to else {
-                if let Some(n) = n {
-                    r.look(n, &name);
-                }
-                continue;
-            };
-            match (n, self.number(r, &other)) {
-                (Some(a), Some(b)) => r.moved((a, &name), (b, &new)),
-                (Some(a), None) => r.look(a, &name),
-                (None, Some(b)) => r.look(b, &new),
+            let to = to.map(|(f, n)| (self.id(&f), n));
+            match (self.id(&folder), to) {
+                (Some(a), Some((Some(b), new))) => r.moved((a, &name), (b, &new)),
+                (Some(a), _) => r.look(a, &name),
+                (None, Some((Some(b), new))) => r.look(b, &new),
                 _ => {}
             }
         }
+        false
     }
 }

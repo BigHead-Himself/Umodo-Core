@@ -101,15 +101,49 @@ pub(crate) fn what(a: u32, tag: u32) -> u16 {
 pub struct Dir {
     handle: Handle,
     pub path: Vec<u8>,
+    /// Files on this disk are known by their numbers.
+    sure: bool,
 }
 
-/// Opens further folders of the same walk.
+/// Opens further folders of the same disk.
 #[derive(Clone)]
-pub struct Opener;
+pub struct Opener {
+    sure: bool,
+}
 
 impl Opener {
-    pub fn open(&self, path: &[u8]) -> Result<Dir, Fail> {
-        Dir::open(path)
+    /// `id`: the number that the folder had when it was listed. By now, another one can be in its place.
+    pub fn open(&self, path: &[u8], id: u32) -> Result<Dir, Fail> {
+        let d = Dir { sure: self.sure, ..Dir::open_any(path)? };
+        if self.sure && id != 0 && d.meta().id != id { Err(Fail::Gone) } else { Ok(d) }
+    }
+
+    /// Does what is in this folder belong to the same index? None: it isn't at this path any more.
+    pub fn belongs(&self, _: &[u8]) -> Option<bool> {
+        // Where other disks begin is a kind of link here.
+        Some(true)
+    }
+}
+
+/// A folder in which single names are looked at.
+pub struct At(Vec<u8>);
+
+impl At {
+    pub fn open(path: &[u8], _: u32) -> Result<At, Fail> {
+        Ok(At(path.to_vec()))
+    }
+
+    pub fn look(&self, name: &[u8]) -> Look {
+        look(&crate::join(&self.0, name))
+    }
+
+    /// Was it that folder all the time?
+    pub fn still(&self) -> bool {
+        match look(&self.0) {
+            Look::There(m) => m.attr & attr::FOLDER != 0,
+            Look::Closed => true,
+            Look::Gone => false,
+        }
     }
 }
 
@@ -117,15 +151,22 @@ const LIST: u32 = FILE_LIST_DIRECTORY | SYNCHRONIZE;
 
 impl Dir {
     pub fn open(path: &[u8]) -> Result<Dir, Fail> {
+        let mut d = Dir::open_any(path)?;
+        let mut kind = [0u16; 32];
+        d.sure = unsafe { GetVolumeInformationByHandleW(d.handle.0, null_mut(), 0, null_mut(), null_mut(), null_mut(), kind.as_mut_ptr(), 32) } != 0 && kind.starts_with(&[78, 84, 70, 83, 0]);
+        Ok(d)
+    }
+
+    fn open_any(path: &[u8]) -> Result<Dir, Fail> {
         match open(&wide(path), LIST, FILE_FLAG_BACKUP_SEMANTICS) {
-            Ok(handle) => Ok(Dir { handle, path: path.to_vec() }),
+            Ok(handle) => Ok(Dir { handle, path: path.to_vec(), sure: false }),
             Err(2 | 3 | 267) => Err(Fail::Gone),
             Err(_) => Err(Fail::Closed),
         }
     }
 
     pub fn opener(&self) -> Opener {
-        Opener
+        Opener { sure: self.sure }
     }
 
     pub fn meta(&self) -> Meta {
@@ -202,7 +243,7 @@ const ONLY_LOOK: u32 = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
 pub fn look(path: &[u8]) -> Look {
     let w = wide(path);
     match open(&w, FILE_READ_ATTRIBUTES, ONLY_LOOK) {
-        Ok(h) => by_handle(&h).map_or(Look::Closed, |x| Look::There(x.0, x.1 > 1)),
+        Ok(h) => by_handle(&h).map_or(Look::Closed, |x| Look::There(x.0)),
         Err(2 | 3 | 123 | 161 | 267) => Look::Gone,
         // Some files let nobody near them, like the page file; their folder still knows them.
         Err(_) => unsafe {
@@ -213,7 +254,7 @@ pub fn look(path: &[u8]) -> Look {
             }
             FindClose(h);
             let t = |f: windows_sys::Win32::Foundation::FILETIME| secs((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64);
-            Look::There(Meta { size: (d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64, time: t(d.ftLastWriteTime), made: t(d.ftCreationTime), attr: what(d.dwFileAttributes, d.dwReserved0), id: 0 }, false)
+            Look::There(Meta { size: (d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64, time: t(d.ftLastWriteTime), made: t(d.ftCreationTime), attr: what(d.dwFileAttributes, d.dwReserved0), id: 0 })
         },
     }
 }

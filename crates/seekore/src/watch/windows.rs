@@ -1,7 +1,7 @@
 //! Windows: on NTFS the disk's own journal says which files have changed, also while nobody was watching. On other
 //! disks Windows tells it, as long as somebody listens.
 
-use super::{Changed, Kept, Round, State};
+use super::{Changed, How, Kept, Round, State};
 use crate::disk::{Disk, Ids, Journal, Meta, NONE, attr};
 use crate::ntfs::{self, Now, READ_JOURNAL, READ_JOURNAL_WITHOUT_NAMES, ROOT, Table};
 use crate::sys::{Dir, Handle, Look, NtfsFile, by_number, last_error, look, open, u32_at};
@@ -186,8 +186,7 @@ impl Source {
         }
         let Some(mut at) = at else { return Err(format!("{} has no journal", self.letter)) };
         let mut ready = false;
-        let mut round = Round::new(k, &|_, _| {});
-        round.exact = true;
+        let mut round = Round::new(k, How { exact: true, ..Default::default() })?;
         loop {
             // Everything that there is already, then wait for more. What comes in a burst is taken together.
             let mut files: Vec<ntfs::Entry> = vec![];
@@ -414,7 +413,7 @@ impl Pass<'_> {
             }
             // The first one that is missing. It can be known under another name.
             let end = whole[at + 1..].iter().position(|c| *c == b'/').map_or(whole.len(), |i| at + 1 + i);
-            let Look::There(m, _) = look(&whole[..end]) else { return None };
+            let Look::There(m) = look(&whole[..end]) else { return None };
             if m.attr & (attr::FOLDER | attr::LINK) != attr::FOLDER || self.outside.contains(&m.id) {
                 return None;
             }
@@ -439,7 +438,7 @@ fn same_file(d: &mut Disk) {
     };
     let odd: Vec<Vec<u32>> = more.iter().map(|(r, l)| [&[first[*r as usize]], &l[..]].concat()).filter(|l| l.iter().any(|e| what(*e) != what(l[0]))).collect();
     for l in odd {
-        if let Look::There(m, _) = look(&d.path_bytes(l[0])) {
+        if let Look::There(m) = look(&d.path_bytes(l[0])) {
             l.iter().for_each(|e| d.change(*e, m, &mut Changed::default()));
         }
     }
@@ -539,12 +538,10 @@ fn listen(k: &Kept) -> Result<(), String> {
 
 /// Reads the disk, and then takes over what was heard.
 fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some: &Stop) -> Result<(), String> {
-    let w = k.read_all(&|_, _| {})?;
-    let mut r = Round::new(k, &|_, _| {});
-    r.any_case = true;
-    r.folders = w.numbers.iter().enumerate().map(|(a, b)| (a as u32, *b)).collect();
-    r.miss(&w.missed, 0);
+    let w = k.read_all(&|_| {})?;
     k.put(w.disk);
+    let mut r = Round::new(k, How { any_case: true, ..Default::default() })?;
+    r.miss(&w.missed, |n| w.numbers.get(n as usize).copied());
     k.set_state(State::Ready);
     loop {
         unsafe {
@@ -566,7 +563,6 @@ fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some:
             return Ok(());
         }
         let l = std::mem::take(&mut *heard.lock().unwrap_or_else(|e| e.into_inner()));
-        r.folders.clear();
         let mut from: Option<(u32, Vec<u8>)> = None;
         for (what, path) in l {
             let Some((folder, name)) = place(&mut r, &path) else { continue };

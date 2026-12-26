@@ -11,24 +11,63 @@ use std::sync::Arc;
 pub(crate) struct Mounts {
     /// Folders where another disk begins that belongs to the same index.
     enter: Vec<Vec<u8>>,
-    dev: (u32, u32),
     btrfs: bool,
+    root: Vec<u8>,
 }
 
 /// A folder that is open for reading.
 pub struct Dir {
     fd: OwnedFd,
     pub path: Vec<u8>,
+    /// Its number on the disk.
+    pub(crate) id: u32,
+    dev: Dev,
     mounts: Arc<Mounts>,
 }
 
-/// Opens further folders of the same walk.
+/// Which disk, or part of a disk.
+type Dev = (u32, u32);
+
+/// Opens further folders of the same disk.
 #[derive(Clone)]
 pub struct Opener(Arc<Mounts>);
 
 impl Opener {
-    pub fn open(&self, path: &[u8]) -> Result<Dir, Fail> {
-        open(path).map(|fd| Dir { fd, path: path.to_vec(), mounts: self.0.clone() })
+    /// `id`: the number that the folder had when it was listed. By now, another one can be in its place.
+    pub fn open(&self, path: &[u8], id: u32) -> Result<Dir, Fail> {
+        let fd = open(path, libc::O_RDONLY)?;
+        let s = stat_fd(&fd)?;
+        if id != 0 && s.meta.id != id { Err(Fail::Gone) } else { Ok(Dir { fd, path: path.to_vec(), id: s.meta.id, dev: s.dev, mounts: self.0.clone() }) }
+    }
+
+    /// Does what is in this folder belong to the same index? None: it isn't at this path any more.
+    pub fn belongs(&self, path: &[u8]) -> Option<bool> {
+        if path == self.0.root {
+            return Some(true);
+        }
+        let i = path.iter().rposition(|c| *c == b'/').unwrap_or(0);
+        let up = stat(libc::AT_FDCWD, &c(&path[..i.max(1)]), b"").ok()?;
+        Some(self.0.enters(&stat(libc::AT_FDCWD, &c(path), b"").ok()?, up.dev, path))
+    }
+}
+
+/// A folder in which single names are looked at. As long as it is open, it is the same folder, wherever it is moved.
+pub struct At(OwnedFd);
+
+impl At {
+    /// `id`: the number that the folder has to have; another one can be in its place by now.
+    pub fn open(path: &[u8], id: u32) -> Result<At, Fail> {
+        let fd = open(path, libc::O_PATH | libc::O_NOFOLLOW)?;
+        if id != 0 && stat_fd(&fd)?.meta.id != id { Err(Fail::Gone) } else { Ok(At(fd)) }
+    }
+
+    pub fn look(&self, name: &[u8]) -> Look {
+        said(stat(self.0.as_raw_fd(), &c(name), name))
+    }
+
+    /// Was it that folder all the time?
+    pub fn still(&self) -> bool {
+        true
     }
 }
 
@@ -45,21 +84,38 @@ fn fail() -> Fail {
     if matches!(errno(), libc::ENOENT | libc::ENOTDIR | libc::ESTALE) { Fail::Gone } else { Fail::Closed }
 }
 
-fn open(path: &[u8]) -> Result<OwnedFd, Fail> {
-    let fd = unsafe { libc::open(c(path).as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+fn open(path: &[u8], how: i32) -> Result<OwnedFd, Fail> {
+    let fd = unsafe { libc::open(c(path).as_ptr(), how | libc::O_DIRECTORY | libc::O_CLOEXEC) };
     if fd < 0 { Err(fail()) } else { Ok(unsafe { OwnedFd::from_raw_fd(fd) }) }
 }
 
-/// One file, and where it is: (device, is another disk mounted here).
+/// One file, and where it is.
 struct Stat {
     meta: Meta,
-    dev: (u32, u32),
+    dev: Dev,
+    /// Another disk, or a part of one, is mounted here.
     top: bool,
     ino: u64,
-    links: u64,
 }
 
-fn what(mode: u32, name: &[u8]) -> u16 {
+/// The number by which a file is known in the index. Several disks can be in one index and use the same numbers, so it is
+/// mixed with that of the disk.
+fn number(ino: u64, dev: Dev) -> u32 {
+    let n = (ino as u32) ^ ((ino >> 32) as u32).wrapping_mul(0x9E37_79B1) ^ (dev.0 << 20 ^ dev.1).wrapping_mul(0x85EB_CA6B).rotate_left(13);
+    // 0 is for those that have none.
+    n.max(1)
+}
+
+/// The number of an open file.
+pub(crate) fn id_of(fd: &OwnedFd) -> Option<u32> {
+    stat_fd(fd).ok().map(|s| s.meta.id)
+}
+
+fn stat_fd(fd: &OwnedFd) -> Result<Stat, Fail> {
+    stat(fd.as_raw_fd(), c"", b"")
+}
+
+fn what(mode: u32, links: u64, name: &[u8]) -> u16 {
     let kind = mode & libc::S_IFMT as u32;
     let mut a = u16::from(name.first() == Some(&b'.')) * attr::HIDDEN;
     if kind == libc::S_IFDIR as u32 {
@@ -69,6 +125,8 @@ fn what(mode: u32, name: &[u8]) -> u16 {
     } else if kind != libc::S_IFREG as u32 {
         // Pipes, sockets and devices.
         a |= attr::SYSTEM;
+    } else if links > 1 {
+        a |= attr::NAMES;
     }
     a | u16::from(mode & 0o222 == 0) * attr::READ_ONLY
 }
@@ -81,19 +139,19 @@ fn secs(t: i64) -> u32 {
 fn stat(fd: i32, path: &std::ffi::CStr, name: &[u8]) -> Result<Stat, Fail> {
     unsafe {
         let mut s: libc::statx = std::mem::zeroed();
-        let flags = libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT | libc::AT_STATX_DONT_SYNC;
+        let flags = libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT | libc::AT_STATX_DONT_SYNC | if path.is_empty() { libc::AT_EMPTY_PATH } else { 0 };
         if libc::statx(fd, path.as_ptr(), flags, libc::STATX_BASIC_STATS | libc::STATX_BTIME, &mut s) != 0 {
             // Kernels before 4.11, and some boxes that programs are locked in.
             return if matches!(errno(), libc::ENOSYS | libc::EPERM) { stat_old(fd, path, name) } else { Err(fail()) };
         }
-        let a = what(s.stx_mode as u32, name);
+        let a = what(s.stx_mode as u32, s.stx_nlink as u64, name);
+        let dev = (s.stx_dev_major, s.stx_dev_minor);
         let made = if s.stx_mask & libc::STATX_BTIME != 0 { secs(s.stx_btime.tv_sec) } else { 0 };
         Ok(Stat {
-            meta: Meta { size: if a & attr::FOLDER != 0 { 0 } else { s.stx_size }, time: secs(s.stx_mtime.tv_sec), made, attr: a, id: s.stx_ino as u32 },
-            dev: (s.stx_dev_major, s.stx_dev_minor),
+            meta: Meta { size: if a & attr::FOLDER != 0 { 0 } else { s.stx_size }, time: secs(s.stx_mtime.tv_sec), made, attr: a, id: number(s.stx_ino, dev) },
+            dev,
             top: s.stx_attributes & libc::STATX_ATTR_MOUNT_ROOT as u64 != 0,
             ino: s.stx_ino,
-            links: s.stx_nlink as u64,
         })
     }
 }
@@ -108,27 +166,28 @@ fn stat(fd: i32, path: &std::ffi::CStr, name: &[u8]) -> Result<Stat, Fail> {
 fn stat_old(fd: i32, path: &std::ffi::CStr, name: &[u8]) -> Result<Stat, Fail> {
     unsafe {
         let mut s: libc::stat64 = std::mem::zeroed();
-        if libc::fstatat64(fd, path.as_ptr(), &mut s, libc::AT_SYMLINK_NOFOLLOW) != 0 {
+        // An open file itself is asked in another way, which all kernels know.
+        if if path.is_empty() { libc::fstat64(fd, &mut s) } else { libc::fstatat64(fd, path.as_ptr(), &mut s, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
             return Err(fail());
         }
-        let a = what(s.st_mode as u32, name);
+        let a = what(s.st_mode as u32, s.st_nlink as u64, name);
         let dev = s.st_dev as libc::dev_t;
+        let dev = (libc::major(dev) as u32, libc::minor(dev) as u32);
         Ok(Stat {
-            meta: Meta { size: if a & attr::FOLDER != 0 { 0 } else { s.st_size as u64 }, time: secs(s.st_mtime as i64), made: 0, attr: a, id: s.st_ino as u32 },
-            dev: (libc::major(dev) as u32, libc::minor(dev) as u32),
+            meta: Meta { size: if a & attr::FOLDER != 0 { 0 } else { s.st_size as u64 }, time: secs(s.st_mtime as i64), made: 0, attr: a, id: number(s.st_ino as u64, dev) },
+            dev,
             top: false,
             ino: s.st_ino as u64,
-            links: s.st_nlink as u64,
         })
     }
 }
 
 impl Dir {
     pub fn open(path: &[u8]) -> Result<Dir, Fail> {
-        let fd = open(path)?;
-        let s = stat(libc::AT_FDCWD, &c(path), b"")?;
+        let fd = open(path, libc::O_RDONLY)?;
+        let s = stat_fd(&fd)?;
         let m = Mounts::below(path, s.dev);
-        Ok(Dir { fd, path: path.to_vec(), mounts: Arc::new(m) })
+        Ok(Dir { fd, path: path.to_vec(), id: s.meta.id, dev: s.dev, mounts: Arc::new(m) })
     }
 
     pub fn opener(&self) -> Opener {
@@ -146,7 +205,8 @@ impl Dir {
 
     pub fn meta(&self) -> Meta {
         let name = self.path.rsplit(|c| *c == b'/').next().unwrap_or(b"");
-        stat(libc::AT_FDCWD, &c(&self.path), name).map_or(Meta { attr: attr::FOLDER, ..Default::default() }, |s| s.meta)
+        let m = stat_fd(&self.fd).map_or(Meta { attr: attr::FOLDER, ..Default::default() }, |s| s.meta);
+        Meta { attr: m.attr | u16::from(name.first() == Some(&b'.')) * attr::HIDDEN, ..m }
     }
 
     /// Everything that is directly in it.
@@ -190,35 +250,21 @@ impl Dir {
                 let Ok(path) = std::ffi::CStr::from_bytes_with_nul(z) else { continue };
                 let Ok(s) = stat(self.fd(), path, name) else { continue };
                 let folder = s.meta.attr & attr::FOLDER != 0;
-                each(Item { name, meta: s.meta, enter: folder && self.enters(&s, name) });
+                each(Item { name, meta: s.meta, enter: folder && (!s.top && s.dev == self.dev || self.mounts.enters(&s, self.dev, &crate::join(&self.path, name))) });
             }
             Ok(())
         })
-    }
-
-    /// Does what is in this folder belong to the same index?
-    fn enters(&self, s: &Stat, name: &[u8]) -> bool {
-        let m = &*self.mounts;
-        if !s.top && s.dev == m.dev {
-            return true;
-        }
-        if m.enter.contains(&crate::join(&self.path, name)) {
-            return true;
-        }
-        if !s.top && m.enter.iter().any(|e| self.path.starts_with(e) && self.path.get(e.len()).is_none_or(|c| *c == b'/')) {
-            // Somewhere below another disk that belongs to it.
-            return true;
-        }
-        // Parts of a btrfs disk have devices of their own. Old states of the disk are such parts too, and would come up
-        // as many more copies of everything.
-        !s.top && m.btrfs && s.ino == 256 && name != b".snapshots" && self.path.rsplit(|c| *c == b'/').next() != Some(b".snapshots")
     }
 }
 
 pub fn look(path: &[u8]) -> Look {
     let name = path.rsplit(|c| *c == b'/').next().unwrap_or(b"");
-    match stat(libc::AT_FDCWD, &c(path), name) {
-        Ok(s) => Look::There(s.meta, s.links > 1),
+    said(stat(libc::AT_FDCWD, &c(path), name))
+}
+
+fn said(s: Result<Stat, Fail>) -> Look {
+    match s {
+        Ok(s) => Look::There(s.meta),
         Err(Fail::Gone) => Look::Gone,
         Err(Fail::Closed) => Look::Closed,
     }
@@ -286,9 +332,20 @@ impl Mount {
 }
 
 impl Mounts {
+    /// Does what is in this folder belong to the same index? `up`: the disk of the folder that it is in.
+    fn enters(&self, s: &Stat, up: Dev, path: &[u8]) -> bool {
+        if !s.top && s.dev == up || self.enter.iter().any(|e| e == path) {
+            return true;
+        }
+        // Parts of a btrfs disk look like disks of their own. Old states of the disk are such parts too, and would come up
+        // as many more copies of everything.
+        let mut names = path.rsplit(|c| *c == b'/');
+        !s.top && self.btrfs && s.ino == 256 && !names.any(|n| n == b".snapshots")
+    }
+
     /// What belongs to an index of this folder: all disks that are built in.
-    fn below(path: &[u8], dev: (u32, u32)) -> Mounts {
-        let mut m = Mounts { dev, ..Default::default() };
+    fn below(path: &[u8], dev: Dev) -> Mounts {
+        let mut m = Mounts { root: path.to_vec(), ..Default::default() };
         if cfg!(target_os = "android") {
             return m;
         }

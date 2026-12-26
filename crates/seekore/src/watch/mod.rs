@@ -8,8 +8,8 @@
 use crate::build::Batch;
 use crate::disk::{Disk, Meta, NONE, attr};
 use crate::live::Changed;
-use crate::scan::{Options, Progress, Walked, by_folders, scan, walk};
-use crate::sys::{Dir, Look, look};
+use crate::scan::{Missed, Options, Progress, Walked, by_folders, scan, walk};
+use crate::sys::{At, Dir, Fail, Look, Opener, look};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -73,6 +73,9 @@ pub struct Keeper {
 impl Keeper {
     /// Begins to index `root`, and to keep the index up to date.
     pub fn start(root: &str, options: Options, file: Option<PathBuf>, tell: impl Fn(&Kept, &News) + Send + Sync + 'static) -> Result<Keeper, String> {
+        // Behind a link, the folder itself: that is where changes are told.
+        #[cfg(unix)]
+        let root = &std::fs::canonicalize(root).map_or(root.to_string(), |p| p.to_string_lossy().into_owned())[..];
         let kept = Arc::new(Kept {
             root: root.into(),
             options,
@@ -188,7 +191,7 @@ impl Kept {
 
     /// Reads all of it, with `each` called for every folder before it is read.
     #[allow(dead_code)]
-    fn read_all(&self, each: &(dyn Fn(&Dir, u32) + Sync)) -> Result<Walked, String> {
+    fn read_all(&self, each: &(dyn Fn(&Dir) + Sync)) -> Result<Walked, String> {
         self.progress.entries.store(0, Relaxed);
         self.progress.closed.store(0, Relaxed);
         by_folders(&self.root, &self.options, &self.progress, each)
@@ -221,54 +224,167 @@ impl Kept {
 /// Reports on their way into the index.
 ///
 /// By the time that a report is read, the disk may be further on: the folder that it is about can have another name
-/// already, which will only be reported next. So for each folder it is checked that it is still where the index has it.
-/// If it isn't, the report waits until the index has caught up.
+/// already, which will only be reported next. So where files have numbers, a report calls the folder by its number, and
+/// names in it are only looked at if that folder really is where the index has it. If it isn't, the report waits until
+/// the index has caught up. On other disks, folders are called by their number in the index.
 struct Round<'a> {
     kept: &'a Kept,
+    opener: Opener,
+    folders: Folders,
     looks: Vec<(u32, Vec<u8>)>,
     known: FxHashSet<(u32, Vec<u8>)>,
     /// What has to wait: a name in a folder, or a whole folder that has to be read.
     later: Vec<(u32, Option<Vec<u8>>, Instant)>,
     out: Changed,
-    /// Called for each folder that comes new, before it is read, with the number that it has in the walk.
-    each: &'a (dyn Fn(&Dir, u32) + Sync),
-    /// What `each` was told, with the numbers of the index.
-    folders: Vec<(u32, u32)>,
+    how: How<'a>,
+    /// Files with several names, by their numbers: if one changes, nobody says so for the others.
+    twins: FxHashSet<u32>,
+    /// Names that are only looked at because another name of the file was.
+    asked: FxHashSet<(u32, Vec<u8>)>,
+}
+
+/// What is special about the reports of a system.
+#[derive(Clone, Copy)]
+struct How<'a> {
+    /// Reports call folders by their number on the disk.
+    numbers: bool,
     /// Names can come with other capitals than on the disk.
     any_case: bool,
     /// What a folder says about its files can be old: ask them.
     exact: bool,
-    /// Files are known by their numbers on this disk.
-    numbers: bool,
+    /// Called for each folder that comes new, before it is read.
+    each: &'a (dyn Fn(&Dir) + Sync),
+    /// Will changes in this folder be reported? If not, it has to be read again, with `each`.
+    watched: &'a dyn Fn(u32) -> bool,
+}
+
+impl Default for How<'_> {
+    fn default() -> Self {
+        How { numbers: false, any_case: false, exact: false, each: &|_| {}, watched: &|_| true }
+    }
+}
+
+/// Where the folders of the disk are in the index.
+#[derive(Default)]
+struct Folders {
+    /// Number on the disk << 32 | number in the index, sorted.
+    first: Vec<u64>,
+    /// Those that came since.
+    more: FxHashMap<u32, Vec<u32>>,
+    /// All entries before this one are known.
+    upto: usize,
+}
+
+impl Folders {
+    fn renew(&mut self, d: &Disk) {
+        self.first = d.dirs.iter().enumerate().filter(|x| *x.1 != NONE).map(|(n, e)| (d.id(*e) as u64) << 32 | n as u64).collect();
+        self.first.sort_unstable();
+        self.more.clear();
+        self.upto = d.len();
+    }
+
+    /// The numbers in the index of the folder that has this number on the disk. Mostly it is one; while the index
+    /// catches up, a folder can be in two places.
+    fn find(&mut self, d: &Disk, id: u32) -> Vec<u32> {
+        for e in self.upto..d.len() {
+            if let Some(n) = d.folder(e as u32) {
+                let l = self.more.entry(d.id(e as u32)).or_default();
+                if !l.contains(&n) {
+                    l.push(n);
+                }
+            }
+        }
+        self.upto = d.len();
+        let from = self.first.partition_point(|x| *x < (id as u64) << 32);
+        let first = self.first[from..].iter().take_while(|x| (**x >> 32) as u32 == id).map(|x| *x as u32);
+        let mut l: Vec<u32> = first.chain(self.more.get(&id).into_iter().flatten().copied()).filter(|n| d.dirs[*n as usize] != NONE && d.id(d.dirs[*n as usize]) == id).collect();
+        l.dedup();
+        l
+    }
 }
 
 /// So long something may wait before everything is read again.
 const PATIENCE: Duration = Duration::from_secs(10);
 
 impl<'a> Round<'a> {
-    fn new(kept: &'a Kept, each: &'a (dyn Fn(&Dir, u32) + Sync)) -> Round<'a> {
-        Round { kept, looks: vec![], known: Default::default(), later: vec![], out: Default::default(), each, folders: vec![], any_case: false, exact: false, numbers: cfg!(unix) }
+    fn new(kept: &'a Kept, how: How<'a>) -> Result<Round<'a>, String> {
+        let opener = Dir::open(kept.root.as_bytes()).map_err(|_| format!("{} isn't there", kept.root))?.opener();
+        let mut r = Round { kept, opener, folders: Default::default(), looks: vec![], known: Default::default(), later: vec![], out: Default::default(), how, twins: Default::default(), asked: Default::default() };
+        r.renumber(&[]);
+        Ok(r)
     }
 
-    /// Something about this name may be different. `folder` is the folder's number.
-    fn look(&mut self, folder: u32, name: &[u8]) {
-        if self.known.insert((folder, name.to_vec())) {
-            self.looks.push((folder, name.to_vec()));
+    /// The numbers in the index of a folder.
+    fn find(&mut self, d: &Disk, who: u32) -> Vec<u32> {
+        if self.how.numbers { self.folders.find(d, who) } else { d.dirs.get(who as usize).filter(|e| **e != NONE).map(|_| who).into_iter().collect() }
+    }
+
+    /// The same with the paths.
+    fn places(&mut self, d: &Disk, who: u32) -> Vec<(u32, Vec<u8>)> {
+        self.find(d, who).into_iter().map(|n| (n, d.path_bytes(d.dirs[n as usize]))).collect()
+    }
+
+    /// How reports call this folder.
+    fn who(&self, d: &Disk, e: u32) -> u32 {
+        if self.how.numbers { d.id(e) } else { d.folder(e).unwrap_or(NONE) }
+    }
+
+    /// The number that a folder has to have where the index has it.
+    fn id(&self, who: u32) -> u32 {
+        if self.how.numbers { who } else { 0 }
+    }
+
+    /// Something about this name in a folder may be different.
+    fn look(&mut self, who: u32, name: &[u8]) {
+        if self.known.insert((who, name.to_vec())) {
+            self.looks.push((who, name.to_vec()));
         }
     }
 
-    /// It was moved from one place to another.
+    /// It was moved from one place to another. The index does the same, so that what is in a folder needn't be read
+    /// again; whether that was right is looked at afterwards.
     fn moved(&mut self, from: (u32, &[u8]), to: (u32, &[u8])) {
         let mut d = self.kept.change();
-        let there = |d: &Disk, n: u32| d.dirs.get(n as usize).copied().filter(|e| *e != NONE);
-        if let (Some(_), Some(t)) = (there(&d, from.0), there(&d, to.0)) {
-            if let Some(e) = d.kid(from.0, from.1) {
-                d.rename(e, t, to.1, &mut self.out);
+        let (a, b) = (self.find(&d, from.0), self.find(&d, to.0));
+        if let (&[a], &[b]) = (&a[..], &b[..]) {
+            let went = self.out.went.len();
+            if let Some(e) = d.kid(a, from.1) {
+                let known = d.kid(b, to.1).is_some_and(|x| x != e && self.how.numbers && d.is_folder(x) && d.is_folder(e) && d.id(x) == d.id(e));
+                if known {
+                    // It was found at its new place already, and read there.
+                    d.remove(e, &mut self.out);
+                } else {
+                    let t = d.dirs[b as usize];
+                    d.rename(e, t, to.1, &mut self.out);
+                }
             }
+            let went = self.out.went[went..].to_vec();
+            self.twins(&d, &went);
         }
         drop(d);
         self.look(from.0, from.1);
         self.look(to.0, to.1);
+    }
+
+    /// Notes which of these entries are only one name of a file.
+    fn twins(&mut self, d: &Disk, l: &[u32]) {
+        if self.how.numbers {
+            self.twins.extend(l.iter().filter(|e| d.attr(**e) & (attr::NAMES | attr::FOLDER) == attr::NAMES).map(|e| d.id(*e)));
+        }
+    }
+
+    /// Asks for all names of files that have changed.
+    fn others(&mut self) {
+        let twins = std::mem::take(&mut self.twins);
+        if twins.is_empty() {
+            return;
+        }
+        let l: Vec<(u32, Vec<u8>)> = {
+            let d = self.kept.disk();
+            d.named(&twins).into_iter().filter_map(|e| Some((self.who(&d, d.parent(e)?), d.name_bytes(e).into_owned()))).collect()
+        };
+        l.iter().for_each(|x| self.look(x.0, &x.1));
+        self.asked.extend(l);
     }
 
     /// Looks at everything that was reported, also at what had to wait, and tells what is different.
@@ -277,6 +393,23 @@ impl<'a> Round<'a> {
         if old.values().any(|t| t.elapsed() > PATIENCE) {
             // Nobody has reported what became of a folder.
             self.kept.again.store(true, Relaxed);
+        }
+        let long: FxHashSet<u32> = old.iter().filter(|x| x.1.elapsed() > Duration::from_secs(1)).map(|x| x.0.0).collect();
+        for who in long {
+            // Perhaps one of the folders above it isn't watched: each of them is looked at.
+            let up: Vec<(u32, Vec<u8>)> = {
+                let d = self.kept.disk();
+                let mut l = vec![];
+                for n in self.find(&d, who) {
+                    let mut e = d.dirs[n as usize];
+                    while let Some(p) = d.parent(e) {
+                        l.push((self.who(&d, p), d.name_bytes(e).into_owned()));
+                        e = p;
+                    }
+                }
+                l
+            };
+            up.into_iter().for_each(|(p, name)| self.look(p, &name));
         }
         for (n, name) in old.keys() {
             match name {
@@ -298,111 +431,140 @@ impl<'a> Round<'a> {
     /// Looks at what was reported so far.
     fn flush(&mut self) {
         for _ in 0..50 {
+            if self.looks.is_empty() {
+                self.others();
+            }
             if self.looks.is_empty() || self.kept.stopping() {
                 break;
             }
+            let asked = std::mem::take(&mut self.asked);
             self.known.clear();
-            let looks = std::mem::take(&mut self.looks);
-            // Where the folders are, as far as is known, and their numbers on the disk.
-            let mut at: FxHashMap<u32, (Vec<u8>, u32, bool)> = FxHashMap::default();
-            {
+            let mut by: FxHashMap<u32, Vec<Vec<u8>>> = FxHashMap::default();
+            std::mem::take(&mut self.looks).into_iter().for_each(|(who, name)| by.entry(who).or_default().push(name));
+            let at: Vec<_> = {
                 let d = self.kept.disk();
-                for (n, _) in &looks {
-                    if let Some(e) = d.dirs.get(*n as usize).filter(|e| **e != NONE && !at.contains_key(n)) {
-                        at.insert(*n, (d.path_bytes(*e), if self.numbers { d.id(*e) } else { 0 }, false));
+                by.into_iter().map(|(who, names)| (who, names, self.places(&d, who))).collect()
+            };
+            let mut seen = vec![];
+            for (who, names, places) in at {
+                if places.is_empty() {
+                    // It isn't in the index. If it comes in, all that is in it will be read.
+                    continue;
+                }
+                let mut there = false;
+                for (n, path) in places {
+                    match At::open(&path, self.id(who)) {
+                        Ok(at) => {
+                            let l: Vec<Look> = names.iter().map(|name| at.look(name)).collect();
+                            if at.still() {
+                                seen.push((who, n, path, names.iter().cloned().zip(l).collect::<Vec<_>>()));
+                                there = true;
+                                break;
+                            }
+                        }
+                        // What is in there can't be known.
+                        Err(Fail::Closed) => there = true,
+                        Err(Fail::Gone) => {}
                     }
                 }
+                if !there {
+                    let now = Instant::now();
+                    self.later.extend(names.into_iter().map(|name| (who, Some(name), now)));
+                }
             }
-            let seen: Vec<Option<Look>> = looks.iter().map(|(n, name)| at.get(n).map(|f| look(&crate::join(&f.0, name)))).collect();
-            // Was that really there?
-            for f in at.values_mut() {
-                f.2 = match look(&f.0) {
-                    Look::There(m, _) => m.attr & attr::FOLDER != 0 && (f.1 == 0 || m.id == f.1),
-                    Look::Closed => true,
-                    Look::Gone => false,
-                };
-            }
-            let (mut fresh, mut twins) = (vec![], FxHashSet::default());
+            let mut fresh = vec![];
+            let went = self.out.went.len();
             let mut d = self.kept.change();
-            for ((n, name), l) in looks.into_iter().zip(seen) {
-                let (Some(l), Some(f)) = (l, at.get(&n)) else { continue };
-                let e = d.dirs[n as usize];
-                if e == NONE {
-                    continue;
-                }
-                if !f.2 {
-                    self.later.push((n, Some(name), Instant::now()));
-                    continue;
-                }
-                let old = d.kid(n, &name).or_else(|| if self.any_case { d.other_case(n, &name) } else { None });
-                match l {
-                    Look::There(m, more) if m.attr & attr::FOLDER == 0 || !self.kept.options.skips(&crate::join(&f.0, &name)) => {
-                        let same = old.filter(|o| d.is_folder(*o) == (m.attr & attr::FOLDER != 0) && !(self.numbers && d.is_folder(*o) && d.id(*o) != m.id));
-                        if let Some(o) = same {
-                            d.change(o, m, &mut self.out);
-                            if self.numbers {
-                                d.set_id(o, m.id);
+            for (who, n, path, names) in seen {
+                for (name, l) in names {
+                    let e = d.dirs[n as usize];
+                    if e == NONE {
+                        // It went because of something else that was seen. Wherever it is now, it will be read there.
+                        break;
+                    }
+                    let old = d.kid(n, &name).or_else(|| if self.how.any_case { d.other_case(n, &name) } else { None });
+                    match l {
+                        Look::There(m) if m.attr & attr::FOLDER == 0 || !self.kept.options.skips(&crate::join(&path, &name)) => {
+                            let folder = m.attr & attr::FOLDER != 0;
+                            let same = old.filter(|o| d.is_folder(*o) == folder && !(self.how.numbers && folder && d.id(*o) != m.id));
+                            let mut new = None;
+                            if let Some(o) = same {
+                                d.change(o, m, &mut self.out);
+                                if self.how.numbers {
+                                    d.set_id(o, m.id);
+                                }
+                                // Another folder can have the name and the number of one that was deleted just now.
+                                if folder && !(self.how.watched)(m.id) {
+                                    new = Some(o);
+                                }
+                            } else {
+                                // Also if another folder has taken its place.
+                                if let Some(o) = old {
+                                    d.remove(o, &mut self.out);
+                                }
+                                new = d.put(e, &name, m, &mut self.out);
                             }
-                        } else {
-                            // Also if another folder has taken its place.
+                            if let Some(e) = new.filter(|_| m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER) {
+                                fresh.push(self.who(&d, e));
+                            }
+                            if self.how.numbers && m.attr & (attr::NAMES | attr::FOLDER) == attr::NAMES && !asked.contains(&(who, name)) {
+                                self.twins.insert(m.id);
+                            }
+                        }
+                        Look::There(_) | Look::Gone => {
                             if let Some(o) = old {
                                 d.remove(o, &mut self.out);
                             }
-                            if let Some(e) = d.put(e, &name, m, &mut self.out) {
-                                if m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER {
-                                    fresh.push(d.folder(e).unwrap_or(NONE));
-                                }
-                            }
                         }
-                        if more && m.attr & attr::FOLDER == 0 {
-                            twins.insert(m.id);
-                        }
+                        Look::Closed => {}
                     }
-                    Look::There(..) | Look::Gone => {
-                        if let Some(o) = old {
-                            d.remove(o, &mut self.out);
-                        }
-                    }
-                    Look::Closed => {}
                 }
             }
-            // The other names of a file have changed with it, and nobody says so.
-            let others = if twins.is_empty() || !self.numbers { vec![] } else { d.named(&twins) };
+            let went = self.out.went[went..].to_vec();
+            self.twins(&d, &went);
             drop(d);
-            let now: Vec<(u32, Look)> = others.into_iter().map(|(e, p)| (e, look(&p))).collect();
-            if !now.is_empty() {
-                let mut d = self.kept.change();
-                now.into_iter().for_each(|(e, l)| if let Look::There(m, _) = l { d.change(e, m, &mut self.out) });
-            }
             // What was put into a new folder before anybody watched it.
-            fresh.into_iter().for_each(|n| self.read(n));
+            fresh.into_iter().for_each(|who| self.read(who));
         }
     }
 
     /// Reads a folder with everything below it, and puts what is different into the index.
-    fn read(&mut self, folder: u32) {
-        let at = |k: &Kept| {
-            let d = k.disk();
-            d.dirs.get(folder as usize).copied().filter(|e| *e != NONE).map(|e| (d.path_bytes(e), if self.numbers { d.id(e) } else { 0 }))
+    fn read(&mut self, who: u32) {
+        let places = {
+            let d = self.kept.disk();
+            self.places(&d, who)
         };
-        // It is gone, with everything that was in it.
-        let Some((path, id)) = at(self.kept) else { return };
-        let dir = match Dir::open(&path) {
-            Ok(d) if id == 0 || d.meta().id == id => d,
-            Err(crate::sys::Fail::Closed) => return,
-            _ => {
-                self.later.push((folder, None, Instant::now()));
-                return;
+        // Otherwise it is gone, with everything that was in it.
+        let mut wait = false;
+        for (n, path) in places {
+            match self.opener.open(&path, self.id(who)) {
+                Ok(dir) => match self.opener.belongs(&path) {
+                    Some(true) => return self.take_in(n, dir),
+                    Some(false) => return,
+                    None => wait = true,
+                },
+                Err(Fail::Closed) => return,
+                Err(Fail::Gone) => wait = true,
             }
-        };
-        let (batches, missed) = walk(dir, 1, &self.kept.options, &Progress::default(), self.each);
+        }
+        if wait {
+            self.later.push((who, None, Instant::now()));
+        }
+    }
+
+    /// `n`: the number in the index of the folder that was opened.
+    fn take_in(&mut self, n: u32, dir: Dir) {
+        let (batches, missed) = walk(dir, 1, &self.kept.options, &Progress::default(), self.how.each);
         let mut d = self.kept.change();
-        let Some(e) = d.dirs.get(folder as usize).copied().filter(|e| *e != NONE) else { return };
-        let from = (self.out.came.len(), self.out.other.len(), self.folders.len());
-        d.merge(e, 1, &batches, &mut self.out, &mut self.folders);
-        self.miss(&missed, from.2);
-        if self.exact {
-            drop(d);
+        let Some(e) = d.dirs.get(n as usize).copied().filter(|e| *e != NONE) else { return };
+        let (from, went) = ((self.out.came.len(), self.out.other.len()), self.out.went.len());
+        let mut numbers = vec![];
+        d.merge(e, 1, &batches, &mut self.out, &mut numbers);
+        let l = [&self.out.went[went..], &self.out.came[from.0..], &self.out.other[from.1..]].concat();
+        self.twins(&d, &l);
+        drop(d);
+        self.miss(&missed, |n| numbers.iter().find(|x| x.0 == n).map(|x| x.1));
+        if self.how.exact {
             let d = self.kept.disk();
             let new: Vec<(u32, Vec<u8>)> = self.out.came[from.0..].iter().chain(&self.out.other[from.1..]).filter(|e| d.is_there(**e) && !d.is_folder(**e)).map(|e| (*e, d.path_bytes(*e))).collect();
             drop(d);
@@ -410,7 +572,7 @@ impl<'a> Round<'a> {
                 let now: Vec<Look> = l.iter().map(|x| look(&x.1)).collect();
                 let mut d = self.kept.change();
                 for (x, n) in l.iter().zip(now) {
-                    if let Look::There(m, _) = n {
+                    if let Look::There(m) = n {
                         d.change(x.0, m, &mut self.out);
                     }
                 }
@@ -419,13 +581,10 @@ impl<'a> Round<'a> {
     }
 
     /// Folders that weren't where they should be when their turn came: they are gone, or something above them was
-    /// moved. `from`: their numbers stand in `folders` from there on.
-    fn miss(&mut self, missed: &[u32], from: usize) {
-        if missed.is_empty() {
-            return;
-        }
-        let of: FxHashMap<u32, u32> = self.folders[from..].iter().copied().collect();
-        self.later.extend(missed.iter().filter_map(|m| of.get(m)).map(|n| (*n, None, Instant::now())));
+    /// moved. `at` says which number in the index one has by the number that it had in the walk.
+    fn miss(&mut self, missed: &[Missed], at: impl Fn(u32) -> Option<u32>) {
+        let now = Instant::now();
+        self.later.extend(missed.iter().filter_map(|m| if self.how.numbers { Some(m.1) } else { at(m.0) }).map(|who| (who, None, now)));
     }
 
     /// Something waits.
@@ -433,10 +592,15 @@ impl<'a> Round<'a> {
         !self.later.is_empty()
     }
 
-    /// All folders have new numbers.
+    /// All folders have new numbers in the index.
     fn renumber(&mut self, to: &[u32]) {
-        self.later.iter_mut().for_each(|l| l.0 = to.get(l.0 as usize).copied().unwrap_or(NONE));
-        self.later.retain(|l| l.0 != NONE);
+        if self.how.numbers {
+            let k = self.kept;
+            self.folders.renew(&k.disk());
+        } else {
+            self.later.iter_mut().for_each(|l| l.0 = to.get(l.0 as usize).copied().unwrap_or(NONE));
+            self.later.retain(|l| l.0 != NONE);
+        }
     }
 }
 
@@ -448,11 +612,11 @@ impl Disk {
         self.kids_of(folder).find(|e| self.folded(*e) == one.folded(0))
     }
 
-    /// All entries that are one of these files, with their paths.
-    fn named(&self, ids: &FxHashSet<u32>) -> Vec<(u32, Vec<u8>)> {
+    /// All entries that are one of these files.
+    fn named(&self, ids: &FxHashSet<u32>) -> Vec<u32> {
         match &self.ids {
-            crate::disk::Ids::ByEntry(v) => v.iter().enumerate().filter(|(e, i)| ids.contains(i) && self.is_there(*e as u32) && !self.is_folder(*e as u32)).map(|(e, _)| (e as u32, self.path_bytes(e as u32))).collect(),
-            _ => ids.iter().flat_map(|i| self.by_id(*i)).map(|e| (e, self.path_bytes(e))).collect(),
+            crate::disk::Ids::ByEntry(v) => v.iter().enumerate().filter(|(e, i)| ids.contains(i) && self.is_there(*e as u32) && !self.is_folder(*e as u32)).map(|(e, _)| e as u32).collect(),
+            _ => ids.iter().flat_map(|i| self.by_id(*i)).collect(),
         }
     }
 

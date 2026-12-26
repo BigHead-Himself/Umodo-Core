@@ -43,6 +43,8 @@ pub mod attr {
     pub const TEMPORARY: u16 = 256;
     /// A folder that couldn't be read.
     pub const CLOSED: u16 = 512;
+    /// A file that has other names too, here or elsewhere on the disk. Only known on Linux and Apple's systems.
+    pub const NAMES: u16 = 1024;
 }
 
 /// What is known about the disk itself.
@@ -440,6 +442,7 @@ impl Disk {
 
     /// Follows a path letter by letter as far as it is known. Returns the entry where that ends, and up to which byte of
     /// the path it goes. None: the path doesn't even begin like the root.
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn find_exact(&self, path: &[u8]) -> Option<(u32, usize)> {
         let root = self.about.root.trim_end_matches(['/', '\\']).as_bytes();
         let mut at = root.len();
