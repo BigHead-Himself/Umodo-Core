@@ -201,14 +201,14 @@ fn u64_at(b: &[u8], o: usize) -> u64 {
     u64::from_ne_bytes(b[o..o + 8].try_into().unwrap())
 }
 
-struct Mount {
-    at: String,
-    system: String,
+pub(super) struct Mount {
+    pub at: String,
+    pub system: String,
     from: String,
     flags: u32,
 }
 
-fn mounts() -> Vec<Mount> {
+pub(super) fn mounts() -> Vec<Mount> {
     let text = |c: &[libc::c_char]| {
         let b: Vec<u8> = c.iter().map(|c| *c as u8).take_while(|c| *c != 0).collect();
         String::from_utf8_lossy(&b).into_owned()

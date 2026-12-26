@@ -27,7 +27,7 @@ fn open_searches() {
     let mut rng = fastrand::Rng::with_seed(11 + more() as u64);
     (0..60).for_each(|_| drop((step(&p, &mut rng), step(&q, &mut rng))));
     let dir = p.all.join("index");
-    let s = Seeker::start(Setup { dir: Some(dir.clone()), roots: vec![p.root(), q.root()], ..Default::default() }, |_| {}).unwrap();
+    let s = Seeker::start(Setup { dir: Some(dir.clone()), roots: vec![p.root(), q.root()], ..Default::default() }, |_, _| {}).unwrap();
     assert!(s.wait(Duration::from_secs(20)));
     let told = Arc::new(AtomicUsize::new(0));
     let sorts = [By::Name, By::Path, By::Size, By::Modified, By::Ext];
@@ -91,7 +91,7 @@ fn open_searches() {
     drop(s);
     // The next time, what was known is there at once.
     let start = Instant::now();
-    let s = Seeker::start(Setup { dir: Some(dir), roots: vec![p.root(), q.root()], ..Default::default() }, |_| {}).unwrap();
+    let s = Seeker::start(Setup { dir: Some(dir), roots: vec![p.root(), q.root()], ..Default::default() }, |_, _| {}).unwrap();
     while s.count() < 5 {
         assert!(start.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(1));
@@ -106,7 +106,7 @@ fn open_searches() {
 fn looked_at_again() {
     use std::io::Write;
     let p = Place::new("s3");
-    let s = Seeker::start(Setup { roots: vec![p.root()], ..Default::default() }, |_| {}).unwrap();
+    let s = Seeker::start(Setup { roots: vec![p.root()], ..Default::default() }, |_, _| {}).unwrap();
     assert!(s.wait(Duration::from_secs(20)));
     assert_eq!(s.disks()[0].state(), State::Ready);
     let mut f = std::fs::File::create(p.root.join("film.mkv")).unwrap();

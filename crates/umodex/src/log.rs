@@ -50,6 +50,13 @@ pub struct Bad {
     pub why: String,
 }
 
+/// Lines that weren't there the last time.
+pub struct New {
+    file: PathBuf,
+    device: String,
+    text: Vec<u8>,
+}
+
 /// All logs in one folder.
 pub struct Logs {
     /// `<profile>/umodex`
@@ -85,27 +92,45 @@ impl Logs {
 
     /// Takes in everything that is new in the logs since the last time.
     pub fn refresh(&mut self, items: &mut Items) -> Told {
-        let mut told = Told::default();
+        let new = self.new_lines(true);
+        self.take(new, items)
+    }
+
+    /// What is new in the logs since the last time. `all`: also in the old ones, not only in the two newest of each device.
+    pub fn new_lines(&mut self, all: bool) -> Vec<New> {
+        let mut out = vec![];
         for (device, files) in self.files() {
-            for f in files {
+            let old = if all { 0 } else { files.len().saturating_sub(2) };
+            for f in files.into_iter().skip(old) {
                 let Ok(m) = std::fs::metadata(&f) else { continue };
                 let was = self.read.get(&f).cloned().unwrap_or_default();
                 if was.size == m.len() && was.time == m.modified().ok() {
                     continue;
                 }
-                let Ok((text, from)) = tail(&f, was.size) else { continue };
+                let Ok((mut text, from)) = tail(&f, was.size) else { continue };
                 // What stands behind the last line end is still being written, or being copied.
                 let end = text.iter().rposition(|c| *c == b'\n').map_or(0, |i| i + 1);
                 self.read.insert(f.clone(), Read1 { size: from + end as u64, time: if end == text.len() { m.modified().ok() } else { None } });
-                self.take(&f, &device, &text[..end], items, &mut told);
+                text.truncate(end);
+                if end > 0 {
+                    out.push(New { file: f, device: device.clone(), text });
+                }
             }
+        }
+        out
+    }
+
+    pub fn take(&mut self, new: Vec<New>, items: &mut Items) -> Told {
+        let mut told = Told::default();
+        for n in new {
+            self.lines(&n.file, &n.device, &n.text, items, &mut told);
         }
         told.items.sort_unstable();
         told.items.dedup();
         told
     }
 
-    fn take(&mut self, file: &Path, device: &str, text: &[u8], items: &mut Items, told: &mut Told) {
+    fn lines(&mut self, file: &Path, device: &str, text: &[u8], items: &mut Items, told: &mut Told) {
         let lines: Vec<&[u8]> = text.split(|c| *c == b'\n').filter(|l| !l.trim_ascii().is_empty()).collect();
         // Not all at once, because read acts take much more room than their text.
         for (part, lines) in lines.chunks(1 << 15).enumerate() {
@@ -130,7 +155,23 @@ impl Logs {
 
     /// Writes acts to this device's log, each with a time of its own, and takes them in.
     pub fn say(&mut self, acts: Vec<Act>, items: &mut Items) -> Result<Told, String> {
+        let acts = self.write(acts)?;
+        self.take_in(&acts, items)
+    }
+
+    /// Takes in what this device has just written.
+    pub fn take_in(&self, acts: &[Act], items: &mut Items) -> Result<Told, String> {
         let mut told = Told::default();
+        for a in acts {
+            items.act(a, &self.device, &mut told)?;
+        }
+        told.items.sort_unstable();
+        told.items.dedup();
+        Ok(told)
+    }
+
+    /// Writes acts to this device's log. Returns them with the times that they have got.
+    pub fn write(&mut self, acts: Vec<Act>) -> Result<Vec<Act>, String> {
         let mut text: FxHashMap<String, String> = Default::default();
         let mut months = vec![];
         let mut done = vec![];
@@ -145,19 +186,13 @@ impl Logs {
             t.push('\n');
             done.push(a);
         }
-        // On the disk first: nobody should see what would be gone after a crash.
         for m in months {
-            self.write(&m, &text[&m])?;
+            self.append(&m, &text[&m])?;
         }
-        for a in &done {
-            items.act(a, &self.device, &mut told)?;
-        }
-        told.items.sort_unstable();
-        told.items.dedup();
-        Ok(told)
+        Ok(done)
     }
 
-    fn write(&mut self, month: &str, text: &str) -> Result<(), String> {
+    fn append(&mut self, month: &str, text: &str) -> Result<(), String> {
         let path = self.dir.join(&self.device).join(format!("{month}.jsonl"));
         let say = |e: std::io::Error| format!("{}: {e}", path.display());
         if self.open.as_ref().is_none_or(|o| o.0 != month) {

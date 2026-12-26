@@ -73,7 +73,22 @@ impl Row {
     }
 }
 
-type Tell = dyn Fn(&Event) + Send + Sync;
+type Tell = dyn Fn(&Event, View) + Send + Sync;
+
+/// The disks, for whoever is told of a change. No disk is held when it is told.
+#[derive(Clone, Copy)]
+pub struct View<'a>(&'a Shared);
+
+impl View<'_> {
+    pub fn disks(&self) -> Vec<Arc<Kept>> {
+        self.0.disks()
+    }
+
+    /// See [`Seeker::with`].
+    pub fn with<R>(&self, f: impl FnOnce(&[&Disk]) -> R) -> R {
+        self.0.with(f)
+    }
+}
 
 struct Shared {
     setup: Setup,
@@ -95,7 +110,7 @@ pub struct Seeker {
 }
 
 impl Seeker {
-    pub fn start(setup: Setup, tell: impl Fn(&Event) + Send + Sync + 'static) -> Result<Seeker, String> {
+    pub fn start(setup: Setup, tell: impl Fn(&Event, View) + Send + Sync + 'static) -> Result<Seeker, String> {
         if let Some(d) = &setup.dir {
             std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
         }
@@ -268,13 +283,15 @@ impl Shared {
     /// From the thread that keeps the disk `at`.
     fn news(&self, at: usize, k: &Kept, n: &News) {
         match n {
-            News::State(_) => (self.tell)(&Event::Disks),
+            News::State(_) => (self.tell)(&Event::Disks, View(self)),
             News::Again => {
+                (self.tell)(&Event::Again(at), View(self));
                 self.lives().iter().for_each(|l| l.dirty.store(true, Relaxed));
                 self.wake();
-                (self.tell)(&Event::Again(at));
             }
             News::Changed(c) => {
+                // First whoever may be asked by the searches below.
+                (self.tell)(&Event::Changed(at, c.clone()), View(self));
                 let (mut some, d) = (false, k.disk());
                 let mut told = vec![];
                 for l in self.lives() {
@@ -292,7 +309,6 @@ impl Shared {
                 if some {
                     self.wake();
                 }
-                (self.tell)(&Event::Changed(at, c.clone()));
             }
         }
     }
@@ -320,8 +336,8 @@ impl Shared {
                     stamp = now;
                     let was = self.disks().len();
                     if begin(self, keepers).is_ok_and(|n| n != was) {
+                        (self.tell)(&Event::Disks, View(self));
                         self.lives().iter().for_each(|l| l.dirty.store(true, Relaxed));
-                        (self.tell)(&Event::Disks);
                     }
                 }
             }

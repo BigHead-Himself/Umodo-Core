@@ -116,16 +116,16 @@ pub(super) fn list(d: &Dir, each: &mut dyn FnMut(Item)) -> Result<(), Fail> {
     })
 }
 
-struct Mount {
+pub(super) struct Mount {
     dev: String,
     /// What part of the disk it is; `/` for all of it.
     part: String,
-    at: String,
-    system: String,
+    pub at: String,
+    pub system: String,
     source: String,
 }
 
-fn mounts() -> Vec<Mount> {
+pub(super) fn mounts() -> Vec<Mount> {
     // \040 is a space.
     let plain = |s: &str| {
         let b = s.as_bytes();

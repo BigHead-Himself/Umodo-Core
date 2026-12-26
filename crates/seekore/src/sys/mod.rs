@@ -14,10 +14,10 @@ mod here;
 mod unix;
 
 #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios")))]
-pub use here::{At, Dir, Opener, look};
+pub use here::{At, Dir, Opener, look, number_of, path_of, short};
 pub use here::{about, disks, memory, stamp};
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
-pub use unix::{At, Dir, Opener, look};
+pub use unix::{At, Dir, Opener, look, number_of, path_of, short};
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) use unix::id_of;
 #[cfg(windows)]
@@ -37,6 +37,32 @@ pub enum Look {
 pub enum Fail {
     Gone,
     Closed,
+}
+
+/// The number of a file, as `ntfs:0a1b2c3d4e5f6071:0005000000012ab4`. A file keeps it when it is renamed or moved on its
+/// disk, and another file can get it only after it is gone.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Number {
+    /// The file system, in small letters.
+    pub system: String,
+    /// The number of the disk, as [`about`] gives it.
+    pub disk: String,
+    pub file: u64,
+}
+
+impl std::fmt::Display for Number {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}:{}:{:x}", self.system, self.disk, self.file)
+    }
+}
+
+impl std::str::FromStr for Number {
+    type Err = ();
+    fn from_str(s: &str) -> Result<Number, ()> {
+        let (system, rest) = s.split_once(':').ok_or(())?;
+        let (disk, file) = rest.rsplit_once(':').ok_or(())?;
+        Ok(Number { system: system.into(), disk: disk.into(), file: u64::from_str_radix(file, 16).map_err(|_| ())? })
+    }
 }
 
 /// Something in a folder.

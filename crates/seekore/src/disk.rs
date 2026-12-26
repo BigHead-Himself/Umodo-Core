@@ -310,7 +310,7 @@ impl Disk {
             found.insert(*e, r as u32);
         }
         for (r, l) in more {
-            l.iter().filter(|e| want.get(**e)).for_each(|e| drop(found.insert(*e, *r)));
+            found.extend(l.iter().filter(|e| want.get(**e)).map(|e| (*e, *r)));
         }
         entries.iter().map(|e| found.get(e).copied().unwrap_or(0)).collect()
     }

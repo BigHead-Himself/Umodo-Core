@@ -1,0 +1,72 @@
+//! What is known about a file besides its path, so that it is found again wherever it goes.
+
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use umodo_formats::time::utc_text;
+use umodo_formats::types::common::Target;
+
+/// So much is read at the beginning, in the middle and at the end.
+const PIECE: u64 = 64 * 1024;
+
+/// A fast fingerprint: `qf1:` and the first 16 bytes of the BLAKE3 hash of
+/// - the size, as 8 bytes, the lowest first,
+/// - the whole content if it has no more than 192 KiB; otherwise its first 64 KiB, the 64 KiB from half the size minus
+///   32 KiB on, and its last 64 KiB.
+///
+/// Two files with the same one are the same in all likelihood, except for files that are written in place and only differ
+/// somewhere between, like disk images.
+pub fn quick(path: &str) -> std::io::Result<String> {
+    let mut f = File::open(path)?;
+    let size = f.metadata()?.len();
+    let mut h = blake3::Hasher::new();
+    h.update(&size.to_le_bytes());
+    let mut buf = vec![];
+    if size <= 3 * PIECE {
+        f.take(3 * PIECE).read_to_end(&mut buf)?;
+    } else {
+        for at in [0, size / 2 - PIECE / 2, size - PIECE] {
+            f.seek(SeekFrom::Start(at))?;
+            (&mut f).take(PIECE).read_to_end(&mut buf)?;
+        }
+    }
+    h.update(&buf);
+    let hex = h.finalize().to_hex();
+    Ok(format!("qf1:{}", &hex[..32]))
+}
+
+/// The fingerprint of the whole content.
+pub fn whole(path: &str) -> std::io::Result<String> {
+    let mut f = File::open(path)?;
+    let mut h = blake3::Hasher::new();
+    let mut buf = vec![0; 1 << 20];
+    loop {
+        match f.read(&mut buf)? {
+            0 => return Ok(format!("blake3:{}", h.finalize().to_hex())),
+            n => drop(h.update(&buf[..n])),
+        }
+    }
+}
+
+/// Everything by which this file or folder is found again. None: there is nothing at this path.
+pub fn target(path: &str) -> Option<Target> {
+    let m = std::fs::metadata(path).ok()?;
+    let mut t = Target { ids: seekore::sys::number_of(path).map(|n| n.to_string()).into_iter().collect(), ..Default::default() };
+    if m.is_dir() {
+        t.folder = Some(path.into());
+        return Some(t);
+    }
+    t.file = Some(path.into());
+    t.size = Some(m.len());
+    t.changed = changed(&m).map(utc_text);
+    t.quick = quick(path).ok();
+    Some(t)
+}
+
+/// When a file was last changed, in microseconds since 1970.
+pub fn changed(m: &std::fs::Metadata) -> Option<i64> {
+    let t = m.modified().ok()?;
+    Some(match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_micros() as i64,
+        Err(e) => -(e.duration().as_micros() as i64),
+    })
+}

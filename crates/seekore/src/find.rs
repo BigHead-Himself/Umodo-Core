@@ -21,7 +21,8 @@ pub trait Others: Sync {
     /// The entries of the disk that fit.
     fn all(&self, disk: &Disk, q: &Query) -> Bits;
     fn one(&self, disk: &Disk, e: u32, q: &Query) -> bool;
-    /// Entries of the disk that are connected in this way to an item that isn't on a disk and fits `of`.
+    /// Entries of the disk that somebody has connected in this way with an item that fits `of`. What lies in what is known
+    /// here already.
     fn near(&self, _disk: &Disk, _r: Relation, _of: &Query) -> Option<Bits> {
         None
     }
@@ -65,6 +66,19 @@ impl Disk {
     /// Does this one fit?
     pub fn fits(&self, plan: &Plan, e: u32) -> bool {
         self.is_there(e) && self.look(plan, &OnlyFiles, None).one(&plan.node, e)
+    }
+
+    /// Goes through all names once, and tells which entries have one that is wanted. Names are asked for and told as
+    /// [`fold`](umodo_formats::fold::fold) writes them.
+    pub fn with_names(&self, want: &(dyn Fn(&str) -> bool + Sync), tell: &mut dyn FnMut(&str, u32)) {
+        let (base, new) = (&self.base, &self.new);
+        let hits: Vec<usize> = (0..base.names.len()).into_par_iter().with_min_len(4096).filter(|i| want(base.names.folded_str(*i))).collect();
+        for i in hits {
+            (base.first[i]..base.first[i + 1]).filter(|e| self.is_there(*e)).for_each(|e| tell(base.names.folded_str(i), e));
+        }
+        for i in (0..new.names.len()).filter(|i| want(new.names.folded_str(*i))) {
+            Some((base.len() + i) as u32).filter(|e| self.is_there(*e)).into_iter().for_each(|e| tell(new.names.folded_str(i), e));
+        }
     }
 
     /// The path as searches see it: without a `/` at the end.
@@ -270,7 +284,13 @@ impl Look<'_> {
                 let below = self.below(&dirs);
                 self.by_entries(|p, i| p.parent[i] != NONE && below.get(p.parent[i]))
             }
-            Node::Near(r, of) => self.near(*r, of),
+            Node::Near(r, of, q) => {
+                let mut b = self.near(*r, of);
+                if let Some(o) = self.others.near(d, *r, q) {
+                    b.or(&o);
+                }
+                b
+            }
             Node::Formula(_) | Node::Content(_) => {
                 let mut a = among.cloned().unwrap_or_else(|| Bits::all(len));
                 self.drop_gone(&mut a);
@@ -626,7 +646,7 @@ impl Look<'_> {
                 Some(v) => m.matches(&v),
                 None => m.matches_nothing(),
             },
-            Node::Near(r, of) => self.one_near(*r, of, e),
+            Node::Near(r, of, q) => self.one_near(*r, of, e) || self.others.near(d, *r, q).is_some_and(|b| b.get(e)),
             Node::Formula(f) => f.run(&Own(d, e), self.now).is_true(),
             Node::Content(t) => !d.is_folder(e) && self.content(e, t),
             Node::Other(q) => self.others.one(d, e, q),

@@ -1,6 +1,6 @@
 //! Windows: folders are read 64 KiB at a time, with all that the index needs in one go.
 
-use super::{Fail, Item, Look, Place};
+use super::{Fail, Item, Look, Number, Place};
 use crate::disk::{About, Meta, attr};
 use crate::names::{from_wide, to_wide};
 use std::ffi::c_void;
@@ -317,6 +317,36 @@ pub(crate) fn by_number(root: &Handle, letter: &str, number: u64) -> NtfsFile {
         FindClose(f);
     }
     NtfsFile::There(meta, all)
+}
+
+/// The number that the disk gave a file, if it keeps it wherever the file is moved on the same disk.
+pub fn number_of(path: &str) -> Option<Number> {
+    let h = open(&wide(path.as_bytes()), FILE_READ_ATTRIBUTES, ONLY_LOOK).ok()?;
+    let (mut id, mut system) = ([0u8; 24], [0u16; 32]);
+    unsafe {
+        if GetVolumeInformationByHandleW(h.0, null_mut(), 0, null_mut(), null_mut(), null_mut(), system.as_mut_ptr(), 32) == 0 || text(&system) != "NTFS" {
+            return None;
+        }
+        if GetFileInformationByHandleEx(h.0, FileIdInfo, id.as_mut_ptr() as *mut c_void, 24) == 0 {
+            return None;
+        }
+    }
+    Some(Number { system: "ntfs".into(), disk: format!("{:016x}", u64_at(&id, 0)), file: u64_at(&id, 8) })
+}
+
+/// The number as the index has it.
+pub fn short(n: &Number) -> Option<u32> {
+    (n.system == "ntfs").then_some(n.file as u32)
+}
+
+/// Where the file with this number is now, on the disk that has this letter.
+pub fn path_of(root: &str, file: u64) -> Option<String> {
+    let letter = root.get(..2).filter(|l| l.ends_with(':'))?;
+    let h = open(&wide(format!("{letter}/").as_bytes()), FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS).ok()?;
+    match by_number(&h, letter, file) {
+        NtfsFile::There(_, l) => Some(format!("{letter}{}", String::from_utf8_lossy(l.first()?))),
+        _ => None,
+    }
 }
 
 fn text(b: &[u16]) -> String {

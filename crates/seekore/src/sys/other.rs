@@ -98,6 +98,19 @@ pub fn look(path: &[u8]) -> Look {
     }
 }
 
+/// Not known here.
+pub fn number_of(_: &str) -> Option<super::Number> {
+    None
+}
+
+pub fn short(_: &super::Number) -> Option<u32> {
+    None
+}
+
+pub fn path_of(_: &str, _: u64) -> Option<String> {
+    None
+}
+
 /// What is known about the disk that a folder is on.
 pub fn about(root: &str) -> About {
     About { root: root.into(), system: "unknown".into(), ..Default::default() }

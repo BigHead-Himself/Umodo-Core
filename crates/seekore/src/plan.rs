@@ -51,7 +51,8 @@ pub(crate) enum Node {
     Empty,
     /// One of the things that every file has.
     Key(Key, Matcher),
-    Near(Relation, Box<Node>),
+    /// Connected with an entry that fits; and the same as it was asked, for items that aren't on a disk.
+    Near(Relation, Box<Node>, Box<Query>),
     Formula(Box<Formula>),
     Content(TextMatcher),
     /// Found already.
@@ -326,8 +327,8 @@ impl Plan {
         fn go(n: &Node) -> bool {
             match n {
                 Node::And(l) | Node::Or(l) => l.iter().any(go),
-                Node::Not(n) | Node::Near(_, n) => go(n),
-                Node::Other(_) => true,
+                Node::Not(n) => go(n),
+                Node::Other(_) | Node::Near(..) => true,
                 _ => false,
             }
         }
@@ -393,7 +394,7 @@ pub(crate) fn node(q: &Query, now: &Now) -> Node {
         }
         Query::Near { relation, of } => match node(of, now) {
             Node::Nothing => Node::Nothing,
-            n => Node::Near(*relation, Box::new(n)),
+            n => Node::Near(*relation, Box::new(n), of.clone()),
         },
         Query::Formula(f) => match formula::parse(f) {
             Ok(f) if f.infos().iter().all(|p| p.is_own() && Key::read(&p.branch()).is_some()) => Node::Formula(Box::new(f)),
@@ -475,7 +476,7 @@ pub(crate) fn cost(n: &Node, d: &Disk) -> u32 {
         Node::Path(p) | Node::In(p) => if p.slow { 200 } else { 4 + p.steps.len() as u32 },
         Node::And(l) | Node::Or(l) => l.iter().map(|n| cost(n, d)).sum(),
         Node::Not(n) => cost(n, d),
-        Node::Near(_, n) => 5 + cost(n, d),
+        Node::Near(_, n, _) => 5 + cost(n, d),
         Node::Name(_) | Node::Key(..) => 100,
         Node::Formula(_) => 300,
         Node::Other(_) => 400,

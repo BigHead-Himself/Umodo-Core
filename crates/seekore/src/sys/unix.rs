@@ -2,7 +2,7 @@
 //! is asked by the name in the open folder. So it doesn't matter if a folder is moved meanwhile.
 
 use super::here::{Mounts, list, stat};
-use super::{Fail, Item, Look};
+use super::{Fail, Item, Look, Number};
 use crate::disk::{Meta, attr};
 use std::ffi::CString;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -165,6 +165,40 @@ impl Dir {
 pub fn look(path: &[u8]) -> Look {
     let name = path.rsplit(|c| *c == b'/').next().unwrap_or(b"");
     said(stat(libc::AT_FDCWD, &c(path), name))
+}
+
+/// Systems whose files keep their numbers. Others make them up each time that a disk is mounted.
+const KEEP: &[&str] = &["ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "zfs", "jfs", "bcachefs", "apfs", "hfs", "hfsplus"];
+
+/// Which disk has which number, for the disks that were asked for so far.
+static KNOWN: std::sync::Mutex<Vec<(Dev, String, String)>> = std::sync::Mutex::new(vec![]);
+
+/// The number that the disk gave a file, if it keeps it wherever the file is moved on the same disk.
+pub fn number_of(path: &str) -> Option<Number> {
+    let s = stat(libc::AT_FDCWD, &c(path.as_bytes()), b"").ok()?;
+    let mut l = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let i = l.iter().position(|d| d.0 == s.dev).unwrap_or_else(|| {
+        let up = path.rfind('/').map_or("/", |i| &path[..i.max(1)]);
+        let a = super::here::about(if s.top { path } else { up });
+        l.push((s.dev, a.system, a.number));
+        l.len() - 1
+    });
+    let (_, system, disk) = &l[i];
+    KEEP.contains(&system.as_str()).then(|| Number { system: system.clone(), disk: disk.clone(), file: s.ino })
+}
+
+/// The number as the index has it. None: there is no such disk here.
+pub fn short(n: &Number) -> Option<u32> {
+    let find = || KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|d| d.1 == n.system && d.2 == n.disk).map(|d| number(n.file, d.0));
+    find().or_else(|| {
+        super::here::mounts().iter().filter(|m| m.system == n.system).for_each(|m| drop(number_of(&m.at)));
+        find()
+    })
+}
+
+/// These systems don't say where a file with a number is. The index knows it.
+pub fn path_of(_: &str, _: u64) -> Option<String> {
+    None
 }
 
 fn said(s: Result<Stat, Fail>) -> Look {
