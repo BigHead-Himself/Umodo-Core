@@ -177,8 +177,11 @@ impl Source {
             d.about.journal.filter(|j| j.id == now.0.id && j.next >= now.1 && j.next <= now.0.next && matches!(d.ids, Ids::ByRecord { .. }) && !k.again.load(Relaxed))
         };
         if at.is_none() {
-            let d = k.read_best()?;
+            let mut d = k.read_best()?;
             at = d.about.journal;
+            if self.table.is_none() {
+                same_file(&mut d);
+            }
             k.put(d);
         }
         let Some(mut at) = at else { return Err(format!("{} has no journal", self.letter)) };
@@ -281,22 +284,21 @@ impl Source {
                     State2::Closed => lists.extend(p.d.by_id(f.folder).first().map(|e| p.d.folder(*e).unwrap_or(NONE))),
                 }
             }
-            // Where files are is known by their paths, asked one after the other. If a folder is moved in between, some
-            // files seem to be nowhere: then what is in the moved folder is compared once more.
-            if self.table.is_none() {
-                if lost {
-                    self.lost.set(Some(Instant::now()));
-                }
-                if self.lost.get().is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
-                    for e in moved.into_iter().flat_map(|n| p.d.by_id(n)) {
-                        p.fresh.push((p.d.folder(e).unwrap_or(NONE), p.d.path_bytes(e)));
-                    }
+            // The files are asked one after the other where they are. If a folder is moved in between, some seem to be
+            // nowhere: then what is in the moved folder is compared once more.
+            if lost {
+                self.lost.set(Some(Instant::now()));
+            }
+            if self.lost.get().is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
+                for e in moved.into_iter().flat_map(|n| p.d.by_id(n)) {
+                    p.fresh.push((p.d.folder(e).unwrap_or(NONE), p.d.path_bytes(e)));
                 }
             }
             let Pass { out: o, fresh, .. } = p;
             drop(d);
             let mut r = Round::new(k, &|_, _| {});
             r.out = o;
+            r.exact = true;
             for (n, p) in fresh {
                 r.read(n, &p);
             }
@@ -425,6 +427,22 @@ impl Pass<'_> {
             }
         }
         None
+    }
+}
+
+/// A folder knows the size and time of a file only from when it was last opened by its name in that folder. If names of
+/// one file disagree, the file itself is asked.
+fn same_file(d: &mut Disk) {
+    let Ids::ByRecord { first, more } = &d.ids else { return };
+    let what = |e: u32| {
+        let m = d.meta_but_id(e);
+        (m.size, m.time, m.attr)
+    };
+    let odd: Vec<Vec<u32>> = more.iter().map(|(r, l)| [&[first[*r as usize]], &l[..]].concat()).filter(|l| l.iter().any(|e| what(*e) != what(l[0]))).collect();
+    for l in odd {
+        if let Look::There(m) = look(&d.path_bytes(l[0])) {
+            l.iter().for_each(|e| d.change(*e, m, &mut Changed::default()));
+        }
     }
 }
 

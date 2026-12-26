@@ -230,11 +230,13 @@ struct Round<'a> {
     folders: Vec<(u32, u32)>,
     /// Names can come with other capitals than on the disk.
     any_case: bool,
+    /// What a folder says about its files can be old: ask them.
+    exact: bool,
 }
 
 impl<'a> Round<'a> {
     fn new(kept: &'a Kept, each: &'a (dyn Fn(&Dir, u32) + Sync)) -> Round<'a> {
-        Round { kept, looks: vec![], known: Default::default(), out: Default::default(), each, folders: vec![], any_case: false }
+        Round { kept, looks: vec![], known: Default::default(), out: Default::default(), each, folders: vec![], any_case: false, exact: false }
     }
 
     /// Something about this name may be different. `folder` is the folder's number.
@@ -318,7 +320,23 @@ impl<'a> Round<'a> {
         let batches = walk(dir, 1, &self.kept.options, &Progress::default(), self.each);
         let mut d = self.kept.change();
         let Some(e) = d.dirs.get(folder as usize).copied().filter(|e| *e != NONE) else { return };
+        let from = (self.out.came.len(), self.out.other.len());
         d.merge(e, 1, &batches, &mut self.out, &mut self.folders);
+        if self.exact {
+            drop(d);
+            let d = self.kept.disk();
+            let new: Vec<(u32, Vec<u8>)> = self.out.came[from.0..].iter().chain(&self.out.other[from.1..]).filter(|e| d.is_there(**e) && !d.is_folder(**e)).map(|e| (*e, d.path_bytes(*e))).collect();
+            drop(d);
+            for l in new.chunks(1000) {
+                let now: Vec<Look> = l.iter().map(|x| look(&x.1)).collect();
+                let mut d = self.kept.change();
+                for (x, n) in l.iter().zip(now) {
+                    if let Look::There(m) = n {
+                        d.change(x.0, m, &mut self.out);
+                    }
+                }
+            }
+        }
     }
 }
 
