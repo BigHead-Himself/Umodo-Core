@@ -69,8 +69,8 @@ A recording that is given to an AI (a recodoo), or made into a video (a showdoo)
 | `tags` | list of text | Tags, without the #. "work/2026" is also found as "work". |
 | `infos` | [Infos](#infos) | Infos of the file, written as in a jinfo. |
 | `share` | [Share](#share) | Who made it and what others may do with it, for files that are passed on. |
-| `from` (needed) | text | When it began and ended. |
-| `to` (needed) | text |  |
+| `from` (needed) | text | When it began. |
+| `to` | text | Without it, it isn't over yet. |
 | `id` | text |  |
 | `tracks` | list of text | The tracks that are kept for it: "pc-main/core/app.focus". |
 | `pauses` | list of 2 × text | When it was paused: from, to. |
@@ -130,7 +130,7 @@ What a link points to, and every way to find it again. They are tried from the c
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `folder` (needed) | text |  |
+| `folder` | text | Without it, only its name is known, as `title`. |
 | `branch` | text |  |
 | `web` | text | Its address on GitHub or elsewhere. |
 | `title` | text |  |
@@ -139,7 +139,7 @@ What a link points to, and every way to find it again. They are tried from the c
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `does` (needed) | text | What it does: "write the task", "do the task". |
+| `does` (needed) | text | What it does: "write the task", "do the task", or "write and do the task" for one that does both. |
 | `model` | text |  |
 | `effort` | text | How hard it thinks. |
 | `account` | text |  |

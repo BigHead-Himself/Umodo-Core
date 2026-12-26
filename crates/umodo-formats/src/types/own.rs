@@ -14,10 +14,11 @@ form! {
     Recording {
         #[serde(flatten)]
         head: Head,
-        /// When it began and ended.
+        /// When it began.
         from: String,
-        to: String,
         ;
+        /// Without it, it isn't over yet.
+        to: Option<String>,
         id: Option<String>,
         /// The tracks that are kept for it: "pc-main/core/app.focus".
         tracks: Vec<String>,
@@ -64,8 +65,9 @@ form! {
     }
 
     WorkPlace {
-        folder: String,
         ;
+        /// Without it, only its name is known, as `title`.
+        folder: Option<String>,
         branch: Option<String>,
         /// Its address on GitHub or elsewhere.
         web: Option<String>,
@@ -73,7 +75,7 @@ form! {
     }
 
     Worker {
-        /// What it does: "write the task", "do the task".
+        /// What it does: "write the task", "do the task", or "write and do the task" for one that does both.
         does: String,
         ;
         model: Option<String>,

@@ -39,8 +39,8 @@
           "description": "Who made it and what others may do with it, for files that are passed on.",
           "$ref": "#/$defs/Share"
         },
-        "from": {"type": "string", "description": "When it began and ended."},
-        "to": {"type": "string"},
+        "from": {"type": "string", "description": "When it began."},
+        "to": {"type": "string", "description": "Without it, it isn't over yet."},
         "id": {"type": "string"},
         "tracks": {
           "type": "array",
@@ -99,7 +99,7 @@
           "description": "For a showdoo: what the video is like."
         }
       },
-      "required": ["umodo", "from", "to"],
+      "required": ["umodo", "from"],
       "description": "A recording that is given to an AI (a recodoo), or made into a video (a showdoo). It keeps a stretch of the tracks\nthat trakore records, and the recordings of the screen and the voice beside it."
     },
     "Infos": {
@@ -215,17 +215,19 @@
     "WorkPlace": {
       "type": "object",
       "properties": {
-        "folder": {"type": "string"},
+        "folder": {"type": "string", "description": "Without it, only its name is known, as `title`."},
         "branch": {"type": "string"},
         "web": {"type": "string", "description": "Its address on GitHub or elsewhere."},
         "title": {"type": "string"}
-      },
-      "required": ["folder"]
+      }
     },
     "Worker": {
       "type": "object",
       "properties": {
-        "does": {"type": "string", "description": "What it does: \"write the task\", \"do the task\"."},
+        "does": {
+          "type": "string",
+          "description": "What it does: \"write the task\", \"do the task\", or \"write and do the task\" for one that does both."
+        },
         "model": {"type": "string"},
         "effort": {"type": "string", "description": "How hard it thinks."},
         "account": {"type": "string"},
