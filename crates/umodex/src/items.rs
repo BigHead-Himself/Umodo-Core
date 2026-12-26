@@ -118,6 +118,8 @@ pub struct Said {
     pub value: Val,
     /// When it was last said; never, if it was only taken away so far.
     pub on: Stamp,
+    /// Its place among those that were said together.
+    pub nr: u32,
     /// When it was last taken away.
     pub off: Stamp,
     pub by: u32,
@@ -141,18 +143,18 @@ impl Info {
         self.said.iter().filter(|s| self.is_on(s))
     }
 
-    fn say(&mut self, value: Val, at: Stamp, by: u32) {
+    fn say(&mut self, value: Val, at: Stamp, nr: u32, by: u32) {
         match self.said.iter_mut().find(|s| s.value.core() == value.core()) {
-            Some(s) if at > s.on => (s.value, s.on, s.by) = (value, at, by),
+            Some(s) if at > s.on => (s.value, s.on, s.nr, s.by) = (value, at, nr, by),
             Some(_) => {}
-            None => tight(&mut self.said, Said { value, on: at, off: Stamp::default(), by }),
+            None => tight(&mut self.said, Said { value, on: at, nr, off: Stamp::default(), by }),
         }
     }
 
     fn unsay(&mut self, value: Val, at: Stamp, by: u32) {
         match self.said.iter_mut().find(|s| s.value.core() == value.core()) {
             Some(s) => s.off = s.off.max(at),
-            None => tight(&mut self.said, Said { value, on: Stamp::default(), off: at, by }),
+            None => tight(&mut self.said, Said { value, on: Stamp::default(), nr: 0, off: at, by }),
         }
     }
 
@@ -166,7 +168,7 @@ impl Info {
         // What was said and taken away before everything was replaced.
         self.said.retain(|s| s.on.max(s.off) >= set);
         if self.said.len() > 1 {
-            self.said.sort_by(|a, b| a.on.cmp(&b.on).then_with(|| a.value.core().json().to_string().cmp(&b.value.core().json().to_string())));
+            self.said.sort_by(|a, b| (a.on, a.nr).cmp(&(b.on, b.nr)).then_with(|| a.value.core().json().to_string().cmp(&b.value.core().json().to_string())));
         }
     }
 }
@@ -404,8 +406,8 @@ impl Items {
                     (2, Json::Bool(true)) => {}
                     (2, Json::Array(l)) => l.iter().for_each(|v| info.unsay(Val::new(v), at, by)),
                     (2, v) => info.unsay(Val::new(v), at, by),
-                    (_, Json::Array(l)) => l.iter().for_each(|v| info.say(Val::new(v), at, by)),
-                    (_, v) => info.say(Val::new(v), at, by),
+                    (_, Json::Array(l)) => l.iter().enumerate().for_each(|(k, v)| info.say(Val::new(v), at, k as u32, by)),
+                    (_, v) => info.say(Val::new(v), at, 0, by),
                 }
                 info.tidy();
                 if new {
@@ -478,7 +480,7 @@ impl Items {
             to.replace(info.set);
             for s in &info.said {
                 if s.on > Stamp::default() {
-                    to.say(s.value.clone(), s.on, s.by);
+                    to.say(s.value.clone(), s.on, s.nr, s.by);
                 }
                 if s.off > Stamp::default() {
                     to.unsay(s.value.clone(), s.off, s.by);
