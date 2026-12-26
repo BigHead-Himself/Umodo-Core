@@ -7,8 +7,24 @@ pub mod find;
 pub mod found;
 pub mod live;
 pub mod names;
+#[cfg(windows)]
+pub mod ntfs;
 pub mod plan;
+pub mod scan;
 pub mod store;
+pub mod sys;
+pub mod watch;
+
+/// The path of something in a folder.
+pub fn join(folder: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut p = Vec::with_capacity(folder.len() + name.len() + 1);
+    p.extend_from_slice(folder);
+    if !p.ends_with(b"/") {
+        p.push(b'/');
+    }
+    p.extend_from_slice(name);
+    p
+}
 
 /// The path that the system opens, from the bytes that the index keeps.
 #[cfg(unix)]

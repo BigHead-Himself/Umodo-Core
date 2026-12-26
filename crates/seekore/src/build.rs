@@ -37,6 +37,12 @@ impl Batch {
         self.list.is_empty()
     }
 
+    /// Its folder, its own number, its name and what it is like.
+    pub(crate) fn get(&self, i: usize) -> (u32, u32, &[u8], Meta) {
+        let s = &self.list[i];
+        (s.parent, s.own, self.name(i), s.meta)
+    }
+
     fn name(&self, i: usize) -> &[u8] {
         let end = self.list.get(i + 1).map_or(self.names.len(), |s| s.name as usize);
         &self.names[self.list[i].name as usize..end]

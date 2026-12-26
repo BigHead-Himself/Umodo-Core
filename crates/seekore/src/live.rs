@@ -32,11 +32,19 @@ impl Disk {
     pub fn put(&mut self, folder: u32, name: &[u8], m: Meta, out: &mut Changed) -> Option<u32> {
         let d = self.folder(folder)?;
         if let Some(e) = self.kid(d, name) {
-            if self.is_folder(e) == (m.attr & attr::FOLDER != 0) {
+            // On NTFS it is another file if it has another record: the old one was replaced, and will be reported gone.
+            let same = match &mut self.ids {
+                Ids::ByEntry(v) => {
+                    v[e as usize] = m.id;
+                    true
+                }
+                Ids::ByRecord { first, more } => m.id == 0 || first.get(m.id as usize) == Some(&e) || more.get(&m.id).is_some_and(|l| l.contains(&e)),
+            };
+            if same && self.is_folder(e) == (m.attr & attr::FOLDER != 0) {
                 self.change(e, m, out);
                 return Some(e);
             }
-            // A file where a folder was, or the other way around.
+            // Or a file where a folder was, or the other way around.
             self.remove(e, out);
         }
         let e = self.add(d, name, m);

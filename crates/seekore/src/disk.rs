@@ -438,6 +438,28 @@ impl Disk {
         Some(at)
     }
 
+    /// Follows a path letter by letter as far as it is known. Returns the entry where that ends, and up to which byte of
+    /// the path it goes. None: the path doesn't even begin like the root.
+    pub(crate) fn find_exact(&self, path: &[u8]) -> Option<(u32, usize)> {
+        let root = self.about.root.trim_end_matches(['/', '\\']).as_bytes();
+        let mut at = root.len();
+        if path.len() < at || !path[..at].eq_ignore_ascii_case(root) || path.get(at).is_some_and(|c| *c != b'/') {
+            return None;
+        }
+        let mut e = self.root();
+        while at < path.len() {
+            let end = path[at + 1..].iter().position(|c| *c == b'/').map_or(path.len(), |i| at + 1 + i);
+            if end > at + 1 {
+                match self.folder(e).and_then(|d| self.kid(d, &path[at + 1..end])) {
+                    Some(k) => e = k,
+                    None => return Some((e, at)),
+                }
+            }
+            at = end;
+        }
+        Some((e, at))
+    }
+
     /// Bytes of memory that it takes.
     pub fn memory(&self) -> usize {
         fn v<T>(x: &Vec<T>) -> usize {
