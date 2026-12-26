@@ -93,7 +93,7 @@ impl Logs {
     /// Takes in everything that is new in the logs since the last time.
     pub fn refresh(&mut self, items: &mut Items) -> Told {
         let new = self.new_lines(true);
-        self.take(new, items)
+        self.take(new, &mut |a, device, told| items.act(a, device, told))
     }
 
     /// What is new in the logs since the last time. `all`: also in the old ones, not only in the two newest of each device.
@@ -120,17 +120,18 @@ impl Logs {
         out
     }
 
-    pub fn take(&mut self, new: Vec<New>, items: &mut Items) -> Told {
+    /// Hands these lines to `act`, one after the other.
+    pub fn take(&mut self, new: Vec<New>, act: &mut dyn FnMut(&Act, &str, &mut Told) -> Result<(), String>) -> Told {
         let mut told = Told::default();
         for n in new {
-            self.lines(&n.file, &n.device, &n.text, items, &mut told);
+            self.lines(&n.file, &n.device, &n.text, act, &mut told);
         }
         told.items.sort_unstable();
         told.items.dedup();
         told
     }
 
-    fn lines(&mut self, file: &Path, device: &str, text: &[u8], items: &mut Items, told: &mut Told) {
+    fn lines(&mut self, file: &Path, device: &str, text: &[u8], act: &mut dyn FnMut(&Act, &str, &mut Told) -> Result<(), String>, told: &mut Told) {
         let lines: Vec<&[u8]> = text.split(|c| *c == b'\n').filter(|l| !l.trim_ascii().is_empty()).collect();
         // Not all at once, because read acts take much more room than their text.
         for (part, lines) in lines.chunks(1 << 15).enumerate() {
@@ -142,7 +143,7 @@ impl Logs {
                         if let Some(t) = read_utc(&a.time) {
                             self.clock.saw(t);
                         }
-                        items.act(&a, device, told)
+                        act(&a, device, told)
                     }
                     Err(e) => Err(e),
                 };

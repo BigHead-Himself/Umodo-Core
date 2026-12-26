@@ -217,6 +217,12 @@ impl Of {
         self.paths.iter().find(|p| p.0 == device).map(|p| p.1.1.as_str())
     }
 
+    /// Notes where something is that nobody has said anything about.
+    pub(crate) fn put_here(&mut self, device: u32, at: Stamp, path: &str, folder: bool) {
+        self.put(device, at, path);
+        self.file.put(at, &Some((path.into(), folder)));
+    }
+
     fn put(&mut self, device: u32, at: Stamp, path: &str) {
         match self.paths.iter_mut().find(|p| p.0 == device) {
             Some(p) if at > p.1.0 => p.1 = Last(at, path.into()),
@@ -300,6 +306,7 @@ pub struct Items {
     pub being: Vec<Vec<u32>>,
     been: FxHashSet<(u32, u32)>,
     pub devices: Names,
+    quiet: bool,
     /// Folders that were moved on each device, in that order.
     moves: FxHashMap<u32, Vec<(Stamp, String, String)>>,
 }
@@ -410,7 +417,7 @@ impl Items {
                     (_, v) => info.say(Val::new(v), at, 0, by),
                 }
                 info.tidy();
-                if new {
+                if new && !self.quiet {
                     self.having[k as usize].push(n);
                 }
             }
@@ -439,6 +446,19 @@ impl Items {
         } else {
             i.last = i.last.max(at);
         }
+    }
+
+    /// What a file says about it, above what stands in the logs.
+    pub(crate) fn lay(&mut self, n: u32, a: &Act, at: Stamp) {
+        self.quiet = true;
+        self.say(n, a, at, 0);
+        self.quiet = false;
+    }
+
+    /// Notes the infos that it didn't have before.
+    pub(crate) fn had(&mut self, n: u32, was: &Item) {
+        let new: Vec<u32> = self.list[n as usize].infos.iter().map(|i| i.0).filter(|k| was.info(*k).is_none()).collect();
+        new.into_iter().for_each(|k| self.having[k as usize].push(n));
     }
 
     fn be(&mut self, n: u32, kind: &str) {

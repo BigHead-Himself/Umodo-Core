@@ -53,6 +53,7 @@ pub struct State {
     pub back: FxHashMap<u32, Vec<u32>>,
     /// Items that have a path on this device, but nothing is there: by that path, compared as names are.
     lost: FxHashMap<String, Vec<Lost>>,
+    pub companions: crate::companion::Companions,
 }
 
 /// A file or folder that was found at another place.

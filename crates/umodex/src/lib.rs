@@ -8,6 +8,7 @@
 
 pub mod anchor;
 pub mod bind;
+pub mod companion;
 pub mod find;
 pub mod items;
 pub mod log;
@@ -62,6 +63,8 @@ struct Core {
     wake: Condvar,
     /// Files that were missing may be there now.
     search: AtomicBool,
+    /// Files with infos in them have to be looked for on all disks.
+    companions: AtomicBool,
     stop: AtomicBool,
     tell: Box<dyn Fn(&News) + Send + Sync>,
 }
@@ -90,6 +93,7 @@ impl Umodex {
             work: Default::default(),
             wake: Default::default(),
             search: AtomicBool::new(true),
+            companions: AtomicBool::new(true),
             stop: Default::default(),
             tell: Box::new(tell),
         });
@@ -130,7 +134,8 @@ impl Umodex {
     /// by being spoken of.
     pub fn about(&self, path: &str) -> Result<Act, String> {
         let path = path.replace('\\', "/");
-        if let Some(id) = self.id_of(&path) {
+        // One that only a companion speaks of has no lasting ID yet.
+        if let Some(id) = self.id_of(&path).filter(|id| id >> 76 & 0xf != 8) {
             return Ok(Act { item: Some(id_text(id)), ..Default::default() });
         }
         let of = anchor::target(&path).ok_or_else(|| format!("there is nothing at {path}"))?;
@@ -198,7 +203,15 @@ impl Core {
     fn event(&self, e: &Event, v: View) {
         match e {
             Event::Changed(at, c) => {
-                let moved = v.with(|disks| disks.get(*at).map(|d| self.write().changed(d, c)).unwrap_or_default());
+                let (moved, dirty) = v.with(|disks| {
+                    let Some(d) = disks.get(*at) else { return (vec![], false) };
+                    let mut s = self.write();
+                    s.touched(c.came.iter().chain(&c.went).chain(&c.other).map(|e| d.path(*e)));
+                    (s.changed(d, c), !s.companions.dirty.is_empty())
+                });
+                if dirty {
+                    self.wake();
+                }
                 if !c.came.is_empty() {
                     self.search.store(true, Relaxed);
                 }
@@ -210,6 +223,8 @@ impl Core {
             Event::Disks | Event::Again(_) => {
                 v.with(|disks| self.write().bind(disks));
                 self.search.store(true, Relaxed);
+                self.companions.store(true, Relaxed);
+                self.wake();
                 if matches!(e, Event::Disks) {
                     (self.tell)(&News::Disks);
                 }
@@ -226,6 +241,7 @@ impl Core {
         let acts = logs.write(acts)?;
         let told = {
             let mut s = self.write();
+            acts.iter().for_each(|a| s.bare(a, &logs.device));
             logs.take_in(&acts, &mut s.items)?
         };
         drop(logs);
@@ -243,9 +259,7 @@ impl Core {
             s.told(&told.items, disks);
             told.items.iter().map(|n| s.items.list[*n as usize].id).collect()
         });
-        seeker.others_changed();
-        lock(&self.lives).retain(|l| l.upgrade().map(|l| l.items_changed()).is_some());
-        (self.tell)(&News::Items(ids));
+        self.items_changed(ids, seeker);
     }
 
     fn work(&self, seeker: &Seeker) {
@@ -275,15 +289,60 @@ impl Core {
         let told = {
             let mut logs = lock(&self.logs);
             let new = logs.new_lines(all);
-            if new.is_empty() { None } else { Some(logs.take(new, &mut self.write().items)) }
+            if new.is_empty() {
+                None
+            } else {
+                let mut s = self.write();
+                let t = logs.take(new, &mut |a, device, told| {
+                    s.bare(a, device);
+                    s.items.act(a, device, told)
+                });
+                Some(t)
+            }
         };
         if let Some(t) = told {
             self.told(t, seeker);
             self.search.store(true, Relaxed);
         }
+        self.read_companions(seeker);
         if self.search.swap(false, Relaxed) {
             self.find_missing(seeker);
         }
+    }
+
+    /// Reads the files with infos in them that are new or were changed.
+    fn read_companions(&self, seeker: &Seeker) {
+        let all = self.companions.swap(false, Relaxed);
+        let list = seeker.with(|disks| {
+            let mut l = self.write().dirty(disks);
+            if all {
+                l.extend(self.read().to_read(companion::all(disks)));
+            }
+            l
+        });
+        if list.is_empty() {
+            return;
+        }
+        use rayon::prelude::*;
+        // Reading many small files at the same time is quicker, and nobody has to wait for it.
+        let read: Vec<companion::Read> = list.par_iter().with_max_len(1).map(|(p, t)| companion::read(p, *t)).collect();
+        let ids = seeker.with(|disks| {
+            let spread: Vec<_> = read.iter().map(|r| if r.each.is_empty() { vec![] } else { companion::spread(r, disks) }).collect();
+            let mut s = self.write();
+            let mut l: Vec<u32> = read.into_iter().zip(spread).flat_map(|(r, x)| s.give(r, x, disks)).collect();
+            l.sort_unstable();
+            l.dedup();
+            l.into_iter().map(|n| s.items.list[n as usize].id).collect::<Vec<_>>()
+        });
+        if !ids.is_empty() {
+            self.items_changed(ids, seeker);
+        }
+    }
+
+    fn items_changed(&self, ids: Vec<Id>, seeker: &Seeker) {
+        seeker.others_changed();
+        lock(&self.lives).retain(|l| l.upgrade().map(|l| l.items_changed()).is_some());
+        (self.tell)(&News::Items(ids));
     }
 
     /// Looks for the files of items that aren't where they were, or that only another device has said something about.
