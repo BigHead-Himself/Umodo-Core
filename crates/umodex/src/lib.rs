@@ -11,6 +11,7 @@ pub mod bind;
 pub mod companion;
 pub mod find;
 pub mod items;
+pub mod link;
 pub mod log;
 pub mod results;
 
