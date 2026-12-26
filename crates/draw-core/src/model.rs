@@ -138,6 +138,33 @@ pub struct Object {
     /// Comments (Space+C), oldest first; shown below the object (Tab+C).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<String>,
+    /// New objects drawn on it are parented to it (RButton menu). A picture keeps its own in `picture`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub parent_here: bool,
+    /// Its proportions stay when one of its points is dragged: the object is scaled from the opposite
+    /// side instead (RButton menu). A picture keeps its own in `picture`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lock_aspect: bool,
+    /// Sticky (RButton menu): shown and usable while the app is otherwise off, which is then on only where
+    /// the object is (Drawdoo's snips start so). Read `is_sticky`: pictures pinned before 0.2.0's last
+    /// change say so in `Picture::pinned`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sticky: bool,
+}
+
+impl Object {
+    /// Sticky: `sticky`, or a picture pinned in an older file (`Picture::pinned`).
+    pub fn is_sticky(&self) -> bool {
+        self.sticky || self.picture.as_ref().is_some_and(|p| p.pinned)
+    }
+
+    /// Sticky on or off; an older file's `Picture::pinned` gives way to it (it is no longer written).
+    pub fn set_sticky(&mut self, on: bool) {
+        self.sticky = on;
+        if let Some(p) = self.picture.as_mut() {
+            p.pinned = false;
+        }
+    }
 }
 
 /// An object as it was made: its colours and points.
@@ -205,6 +232,11 @@ pub struct Picture {
     /// they move apart).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tex: Vec<[f64; 2]>,
+    /// Pinned over the screen (snipped with LWin+RButton): it stays on top and takes the mouse where it
+    /// is, while Drawdoo is otherwise off. Superseded by `Object::sticky` (any object can be sticky): still
+    /// read (`Object::is_sticky`), cleared by `Object::set_sticky`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
 }
 
 /// How a picture's image fills its object.
@@ -222,7 +254,7 @@ pub enum PicMode {
 
 impl Picture {
     pub fn new(file: String, w: u32, h: u32) -> Picture {
-        Picture { file, w, h, lock_aspect: true, lock_scale: false, lock_position: false, lock_rotation: true, parent_here: false, selectable: true, hsv: neutral_hsv(), opacity: 100.0, source: None, mode: PicMode::Clip, frame: None, tex: Vec::new() }
+        Picture { file, w, h, lock_aspect: true, lock_scale: false, lock_position: false, lock_rotation: true, parent_here: false, selectable: true, hsv: neutral_hsv(), opacity: 100.0, source: None, mode: PicMode::Clip, frame: None, tex: Vec::new(), pinned: false }
     }
 }
 
@@ -232,7 +264,7 @@ pub fn auto_name(kind: Kind, id: Id) -> String {
 
 impl Object {
     pub fn new(id: Id, kind: Kind, now: i64) -> Object {
-        Object { id, name: auto_name(kind, id), renamed: false, kind, closed: false, arrow: kind == Kind::Arrow, color: DEFAULT_COLOR, fill: None, created: now, modified: now, points: Vec::new(), parent: None, picture: None, born: None, comments: Vec::new() }
+        Object { id, name: auto_name(kind, id), renamed: false, kind, closed: false, arrow: kind == Kind::Arrow, color: DEFAULT_COLOR, fill: None, created: now, modified: now, points: Vec::new(), parent: None, picture: None, born: None, comments: Vec::new(), parent_here: false, lock_aspect: false, sticky: false }
     }
 
     /// Closed with at least 3 corners (fewer are drawn as an open object).
