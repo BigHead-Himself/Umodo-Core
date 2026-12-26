@@ -664,13 +664,14 @@ impl<'a> Round<'a> {
         let mut old: FxHashSet<u32> = d.kids(e).into_iter().collect();
         let mut fresh = vec![];
         for (name, m, enter) in l {
-            let known = d.kid(n, &name).is_some();
+            let known = d.kid(n, &name);
             if m.attr & attr::FOLDER != 0 && self.kept.options.skips(&crate::join(&dir.path, &name)) {
                 continue;
             }
             if let Some(x) = d.put(e, &name, m, &mut self.out) {
                 old.remove(&x);
-                if enter && !known {
+                // Another folder can have the name of an old one.
+                if enter && known != Some(x) {
                     fresh.push(self.who(&d, x));
                 }
             }
