@@ -9,7 +9,10 @@
       "type": "string",
       "description": "When, to the microsecond. Never the same twice on a device, and never earlier than what it had already seen."
     },
-    "item": {"type": "string", "description": "The item, by its ID."},
+    "item": {
+      "type": "string",
+      "description": "The item, by its ID. Only an act that has `moved` doesn't need one."
+    },
     "by": {
       "type": "string",
       "description": "Who: \"user\", \"app:curator\", \"agent:claude\", \"rule:music\", \"import:lastfm\"."
@@ -36,9 +39,13 @@
       "type": "string",
       "description": "It was the same as this other item, whose ID counts from now on."
     },
-    "in": {"type": "string", "description": "The act was made in this app, or by this session of an agent."}
+    "in": {"type": "string", "description": "The act was made in this app, or by this session of an agent."},
+    "moved": {
+      "description": "On this device, a folder has another place now, with everything in it. So one line is enough for thousands of\nfiles.",
+      "$ref": "#/$defs/Moved"
+    }
   },
-  "required": ["time", "item"],
+  "required": ["time"],
   "$defs": {
     "Infos": {
       "type": "object",
@@ -100,6 +107,12 @@
         "seen": {"type": "string", "description": "When it was last found."}
       },
       "description": "What a link points to, and every way to find it again. They are tried from the cheapest to the dearest: the path,\nthe paths on this device, the number that the disk gave the file, a file of the same name and size, the same\ncontent. Whoever finds it writes down where, so that the next time takes one try."
+    },
+    "Moved": {
+      "type": "object",
+      "properties": {"from": {"type": "string"}, "to": {"type": "string"}},
+      "required": ["from", "to"],
+      "description": "From where to where a folder was moved, as whole paths."
     }
   }
 }

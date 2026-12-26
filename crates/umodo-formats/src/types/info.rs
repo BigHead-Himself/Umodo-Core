@@ -235,9 +235,9 @@ form! {
     Act {
         /// When, to the microsecond. Never the same twice on a device, and never earlier than what it had already seen.
         time: String,
-        /// The item, by its ID.
-        item: String,
         ;
+        /// The item, by its ID. Only an act that has `moved` doesn't need one.
+        item: Option<String>,
         /// Who: "user", "app:curator", "agent:claude", "rule:music", "import:lastfm".
         by: Option<String>,
         /// The item is of this kind from now on.
@@ -260,6 +260,16 @@ form! {
         same_as: Option<String>,
         /// The act was made in this app, or by this session of an agent.
         r#in: Option<String>,
+        /// On this device, a folder has another place now, with everything in it. So one line is enough for thousands of
+        /// files.
+        moved: Option<Moved>,
+    }
+
+    /// From where to where a folder was moved, as whole paths.
+    Moved {
+        from: String,
+        to: String,
+        ;
     }
 }
 

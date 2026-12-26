@@ -30,7 +30,7 @@ What was said about items on one device in one month, one line per act. The item
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `time` (needed) | text | When, to the microsecond. Never the same twice on a device, and never earlier than what it had already seen. |
-| `item` (needed) | text | The item, by its ID. |
+| `item` | text | The item, by its ID. Only an act that has `moved` doesn't need one. |
 | `by` | text | Who: "user", "app:curator", "agent:claude", "rule:music", "import:lastfm". |
 | `is` | text | The item is of this kind from now on. |
 | `set` | [Infos](#infos) | Replaces the values of these keys. |
@@ -42,6 +42,7 @@ What was said about items on one device in one month, one line per act. The item
 | `gone` | yes or no | It is deleted. A later act brings it back. |
 | `same-as` | text | It was the same as this other item, whose ID counts from now on. |
 | `in` | text | The act was made in this app, or by this session of an agent. |
+| `moved` | [Moved](#moved) | On this device, a folder has another place now, with everything in it. So one line is enough for thousands of files. |
 
 ### Target
 
@@ -64,3 +65,12 @@ What a link points to, and every way to find it again. They are tried from the c
 | `names` | list of text | Names that it had before. |
 | `web` | list of text | Where it is on the web, or where it came from. |
 | `seen` | text | When it was last found. |
+
+### Moved
+
+From where to where a folder was moved, as whole paths.
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `from` (needed) | text |  |
+| `to` (needed) | text |  |
