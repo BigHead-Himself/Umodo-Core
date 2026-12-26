@@ -27,7 +27,7 @@ fn quoted(s: &str) -> String {
 fn text(p: &Pattern, place: Place) -> String {
     if p.fit == Fit::Regex {
         let s = p.plain().unwrap_or("");
-        let plain = !s.is_empty() && !s.contains(['"', '>', ';', '|']) && !s.contains(char::is_whitespace) && super::closing(&format!("{s})")) == Some(s.len());
+        let plain = !s.is_empty() && !s.ends_with('\\') && !s.contains(['"', '>', ';', '|', ':']) && !s.contains(char::is_whitespace) && super::closing(&format!("{s})")) == Some(s.len());
         return if plain { s.to_string() } else { quoted(s) };
     }
     if p.pieces.is_empty() {
@@ -42,7 +42,7 @@ fn text(p: &Pattern, place: Place) -> String {
             Piece::Some => "*".to_string(),
             Piece::Any => "**".to_string(),
             Piece::One => "?".to_string(),
-            Piece::Text(s) if !word && (safe(s) || drive(s)) && !(place == Place::Value && s.contains("..")) => s.clone(),
+            Piece::Text(s) if !word && (safe(s) || drive(s)) && !s.starts_with("//") && !(place == Place::Value && s.contains("..")) => s.clone(),
             Piece::Text(s) => quoted(s),
         })
         .collect()

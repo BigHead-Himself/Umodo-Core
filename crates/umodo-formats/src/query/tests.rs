@@ -8,6 +8,20 @@ fn t(s: &str) -> String {
     parse(s).to_string()
 }
 
+/// Tries `one` with many random cases, on eight threads. MORE=20 cargo test: twenty times as many.
+fn many(n: usize, one: impl Fn(&mut fastrand::Rng) + Sync) {
+    let n = n * std::env::var("MORE").ok().and_then(|m| m.parse().ok()).unwrap_or(1);
+    std::thread::scope(|s| {
+        for seed in 0..8 {
+            let one = &one;
+            s.spawn(move || {
+                let mut rng = fastrand::Rng::with_seed(seed);
+                (0..n / 8).for_each(|_| one(&mut rng));
+            });
+        }
+    });
+}
+
 fn now() -> Now {
     Now::fixed("2026-12-26T13:45:10Z")
 }
@@ -131,17 +145,16 @@ fn hints() {
 
 #[test]
 fn the_tidy_form_is_the_same_search() {
-    let mut rng = fastrand::Rng::with_seed(11);
-    for i in 0..30_000 {
-        let q = any(&mut rng, 0);
+    many(60_000, |rng| {
+        let q = any(rng, 0);
         let q = super::all(vec![q]);
         let s = Search { query: q.clone(), ..parse("") };
         let text = s.to_string();
         let back = parse(&text);
-        assert_eq!(back.query, q, "#{i} {text}");
+        assert_eq!(back.query, q, "{text}");
         assert_eq!(back.to_string(), text);
         let _ = explain(&back, &now());
-    }
+    });
 }
 
 fn any(rng: &mut fastrand::Rng, depth: usize) -> Query {
@@ -191,9 +204,8 @@ fn any(rng: &mut fastrand::Rng, depth: usize) -> Query {
 
 #[test]
 fn any_text_is_a_search() {
-    let mut rng = fastrand::Rng::with_seed(5);
     let bits = ["a", " ", "|", "!", "<", ">", "(", ")", "\"", ":", ";", "@", "#", "=", "*", "?", "..", "parent(", "size:", ">4", "é", "regex:", "\\", "/", "OR ", "path:", "file:", "case:", "1kb", "count:"];
-    for _ in 0..60_000 {
+    many(120_000, |rng| {
         let s: String = (0..rng.usize(0..12)).map(|_| bits[rng.usize(0..bits.len())]).collect();
         let q = parse(&s);
         let tidy = q.to_string();
@@ -202,7 +214,7 @@ fn any_text_is_a_search() {
         for (r, _) in &q.parts {
             assert!(s.get(r.clone()).is_some(), "{s} {r:?}");
         }
-    }
+    });
 }
 
 #[test]

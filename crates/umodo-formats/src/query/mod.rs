@@ -353,6 +353,12 @@ impl Parser<'_> {
         }
     }
 
+    /// Does the `>` at the cursor close a group, rather than being part of a text? Only if a space, the end or another
+    /// closing sign follows it.
+    fn closes_group(&self) -> bool {
+        self.groups > 0 && self.rest().trim_start_matches('>').chars().next().is_none_or(|c| c.is_whitespace() || matches!(c, '|' | ')'))
+    }
+
     /// `OR`, `AND` and `NOT` in capitals, as words of their own.
     fn word_is(&self, w: &str) -> bool {
         self.rest().strip_prefix(w).is_some_and(|r| r.chars().next().is_some_and(char::is_whitespace))
@@ -535,7 +541,12 @@ impl Parser<'_> {
             f = &f[..f.len() - 1];
             self.at -= 1;
         }
-        let f = f.to_string();
+        // What is still open is closed, so that the text means the same wherever it stands.
+        let mut f = f.to_string();
+        if !f.is_empty() {
+            f.extend(quote);
+            f.extend(std::iter::repeat_n(')', depth));
+        }
         self.part(from, Part::Formula);
         Query::Formula(f)
     }
@@ -618,7 +629,7 @@ impl Parser<'_> {
         }
         let after = &self.s[end..];
         // A web address is a text.
-        if sign == Some(b':') && after.starts_with("//") {
+        if sign == Some(b':') && after.starts_with("//") && words::file_key(&name).is_none() {
             return None;
         }
         self.at = end;
@@ -637,7 +648,7 @@ impl Parser<'_> {
             }
             let start = self.at;
             match self.key_name() {
-                Some((n, e)) if self.s.as_bytes().get(e) == Some(&b':') && !self.s[e + 1..].starts_with("//") => {
+                Some((n, e)) if self.s.as_bytes().get(e) == Some(&b':') && (!self.s[e + 1..].starts_with("//") || words::file_key(&n).is_some()) => {
                     name = n;
                     self.at = e + 1;
                     self.part(start, Part::Key);
@@ -840,10 +851,13 @@ impl Parser<'_> {
                 if p.pieces == [Piece::Some] || p.pieces == [Piece::Any] {
                     return Some(Test::Has);
                 }
+                if text.is_empty() {
+                    return (op == Op::Same).then_some(Test::Empty);
+                }
                 if op == Op::Same && (how.exact != Exact::default() || p.has_wildcards()) {
                     return Some(Test::Like(Pattern { fit: Fit::Whole, exact: how.exact, pieces: p.pieces }));
                 }
-                return if text.is_empty() && op != Op::Same { None } else if text.is_empty() { Some(Test::Empty) } else { Some(Test::Compare(op, text)) };
+                return Some(Test::Compare(op, text));
             }
             return None;
         }
@@ -862,7 +876,9 @@ impl Parser<'_> {
             if let Some(text) = p.plain().filter(|_| !raw.contains('"')) {
                 if let Some((a, b)) = text.split_once("..") {
                     let edge = |c: Option<char>| c.is_none_or(|c| !matches!(c, '/' | '\\' | '.'));
-                    if edge(a.chars().next_back()) && edge(b.chars().next()) && !(a.is_empty() && b.is_empty()) {
+                    // A colon belongs to a time of day here, 9:30, and not to another key.
+                    let plain = |s: &str| s.chars().all(|c| c.is_alphanumeric() || "-+.:%$€_".contains(c)) && (!s.contains(':') || s.starts_with(|c: char| c.is_ascii_digit()));
+                    if edge(a.chars().next_back()) && edge(b.chars().next()) && plain(a) && plain(b) && !(a.is_empty() && b.is_empty()) {
                         return Some(match (a.is_empty(), b.is_empty()) {
                             (true, _) => Test::Compare(Op::LessOrSame, b.to_string()),
                             (_, true) => Test::Compare(Op::MoreOrSame, a.to_string()),
@@ -883,7 +899,13 @@ impl Parser<'_> {
             if !text.is_empty() {
                 p.pieces.push(Piece::Text(std::mem::take(text)));
             }
-            p.pieces.extend(x);
+            // Two stars next to each other are one: *""* is *, and *""** is **.
+            match (p.pieces.last(), &x) {
+                (Some(Piece::Some | Piece::Any), Some(Piece::Some)) => {}
+                (Some(Piece::Some), Some(Piece::Any)) => *p.pieces.last_mut().unwrap() = Piece::Any,
+                (Some(Piece::Any), Some(Piece::Any)) => {}
+                _ => p.pieces.extend(x),
+            }
         }
         while let Some(c) = self.peek() {
             match c {
@@ -916,13 +938,7 @@ impl Parser<'_> {
                 // A | at the end of a word is one with a space behind it, or the end of a text still being typed.
                 '|' => break,
                 ';' if listed => break,
-                '>' if self.groups > 0 => {
-                    // Only those that close something: what follows is a space, the end, or another closing sign.
-                    let next = self.rest().trim_start_matches('>').chars().next();
-                    if next.is_none_or(|c| c.is_whitespace() || matches!(c, '|' | ')')) {
-                        break;
-                    }
-                }
+                '>' if self.closes_group() => break,
                 '(' => brackets += 1,
                 ')' if brackets > 0 => brackets -= 1,
                 ')' if self.calls > 0 => break,
@@ -966,7 +982,7 @@ impl Parser<'_> {
                     '(' => brackets += 1,
                     ')' if brackets > 0 => brackets -= 1,
                     ')' if self.calls > 0 => break,
-                    '>' if self.groups > 0 && brackets == 0 && self.rest()[1..].chars().next().is_none_or(char::is_whitespace) => break,
+                    '>' if brackets == 0 && self.closes_group() => break,
                     _ => {}
                 }
                 escaped = c == '\\' && !escaped;
