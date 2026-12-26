@@ -98,7 +98,7 @@ fn main() {
             let d = Disk::load(file.as_ref()).unwrap();
             let mut out = std::io::BufWriter::new(std::io::stdout().lock());
             for e in (0..d.len() as u32).filter(|e| d.is_there(*e) && *e != d.root()) {
-                let m = d.meta(e);
+                let m = d.meta_but_id(e);
                 let _ = out.write_all(&d.path_bytes(e));
                 let _ = writeln!(out, "\t{}\t{}", if d.is_folder(e) { 0 } else { m.size }, m.time);
             }

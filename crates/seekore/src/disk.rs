@@ -280,7 +280,8 @@ impl Disk {
         Meta { id: self.id(e), ..self.meta_but_id(e) }
     }
 
-    pub(crate) fn meta_but_id(&self, e: u32) -> Meta {
+    /// Without its number on the disk, which can take long to find.
+    pub fn meta_but_id(&self, e: u32) -> Meta {
         let (p, i) = self.part(e);
         let k = i as usize;
         Meta { size: self.size(e), time: p.time[k], made: p.made[k], attr: p.attr[k], id: 0 }
@@ -297,6 +298,21 @@ impl Disk {
                 .or_else(|| more.iter().find(|m| m.1.contains(&e)).map(|m| *m.0))
                 .unwrap_or(0),
         }
+    }
+
+    /// The numbers that the disk has for many entries, in one go.
+    pub fn ids_of(&self, entries: &[u32]) -> Vec<u32> {
+        let Ids::ByRecord { first, more } = &self.ids else { return entries.iter().map(|e| self.id(*e)).collect() };
+        let mut want = crate::bits::Bits::none(self.len());
+        entries.iter().for_each(|e| want.set(*e));
+        let mut found = FxHashMap::default();
+        for (r, e) in first.iter().enumerate().filter(|x| want.get(*x.1)) {
+            found.insert(*e, r as u32);
+        }
+        for (r, l) in more {
+            l.iter().filter(|e| want.get(**e)).for_each(|e| drop(found.insert(*e, *r)));
+        }
+        entries.iter().map(|e| found.get(e).copied().unwrap_or(0)).collect()
     }
 
     /// The entries that have this number on the disk. There is more than one if the file has several names.

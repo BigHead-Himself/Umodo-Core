@@ -60,14 +60,12 @@ pub struct Row {
     pub made: u32,
     /// See [`attr`].
     pub attr: u16,
-    /// Its number on the disk.
-    pub id: u32,
 }
 
 impl Row {
     pub fn of(d: &Disk, hit: Hit) -> Row {
-        let m = d.meta(hit.entry);
-        Row { hit, path: d.path(hit.entry), name: d.name(hit.entry).into_owned(), size: d.size(hit.entry), time: m.time, made: m.made, attr: m.attr, id: m.id }
+        let m = d.meta_but_id(hit.entry);
+        Row { hit, path: d.path(hit.entry), name: d.name(hit.entry).into_owned(), size: d.size(hit.entry), time: m.time, made: m.made, attr: m.attr }
     }
 
     pub fn is_folder(&self) -> bool {
