@@ -130,7 +130,10 @@ impl Merger {
         let (kb, ko, kt) = (names(base), names(ours), names(theirs));
         // Lists of plain numbers (a point, a size) are one value, not a list of things.
         let atom = |v: &[Value]| !v.is_empty() && v.iter().all(Value::is_number);
-        if (atom(ours) || ours.is_empty()) && (atom(theirs) || theirs.is_empty()) {
+        // So are the points of a line: some of one side's and some of the other's would be neither.
+        let line = |v: &[Value]| !v.is_empty() && v.iter().all(|p| p.get("at").unwrap_or(p).as_array().is_some_and(|p| atom(p)));
+        let whole = |v: &[Value]| v.is_empty() || atom(v) || !self.saving && line(v);
+        if whole(ours) && whole(theirs) {
             let (kept, dropped) = if self.prefer == Prefer::Ours { (ours, theirs) } else { (theirs, ours) };
             self.conflicts.push(Conflict { at: at.into(), kept: Some(kept.into()), dropped: Some(dropped.into()) });
             return Some(Value::Array(kept.to_vec()));

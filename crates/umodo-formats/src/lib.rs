@@ -10,6 +10,7 @@ pub mod docs;
 pub mod fold;
 pub mod formula;
 pub mod history;
+pub mod ids;
 pub mod infos;
 pub mod json;
 pub mod keys;

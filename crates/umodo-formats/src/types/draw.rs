@@ -53,11 +53,12 @@ form! {
     Object {
         /// What it was drawn as.
         object: Kind,
-        /// Its name in the files, four or more small letters and digits. It never changes.
-        id: String,
         /// Its points, joined in this order: [x, y], or an object that says more about the point.
         points: Vec<Point>,
         ;
+        /// Its name in the files, four or more small letters and digits. It never changes. If it is missing, Umodo fills it
+        /// in.
+        id: Option<String>,
         /// Its name for people, like "circle-4".
         name: Option<String>,
         /// The user chose that name.
@@ -85,6 +86,8 @@ form! {
         locks: Vec<Lock>,
         /// Clicks go through it.
         untouchable: bool,
+        /// It stays on the screen and can be used while the drawing is otherwise put away.
+        sticky: bool,
         /// The picture or video that fills it.
         media: Option<Media>,
         /// Text that flows inside it.
@@ -140,7 +143,8 @@ form! {
 
     /// Something on the screen that an object points at.
     PointsAt {
-        /// Which of its ends: "start" or "end", or "inside" for what a closed one goes around.
+        /// Which part of it points there: the "start", the "middle" or the "end" of its line, or "inside" for what a closed
+        /// one goes around.
         by: String,
         at: [f64; 2],
         ;
@@ -152,6 +156,8 @@ form! {
         element: Option<String>,
         /// What that is: "button", "edit".
         r#type: Option<String>,
+        /// What it is in, if it has no name itself: "Toolbar".
+        within: Option<String>,
         /// Where it is: left, top, width, height.
         area: Option<[f64; 4]>,
         /// The object of this drawdoo that is there.
@@ -227,8 +233,8 @@ impl Drawing {
     pub fn check(&self, out: &mut Vec<Problem>) {
         let mut ids = HashSet::new();
         for (i, o) in self.objects.each() {
-            if !ids.insert(o.id.as_str()) {
-                out.push(Problem { grade: Grade::Wrong, at: format!("/objects/{i}/id"), say: format!("another object is called \"{}\" too", o.id) });
+            if let Some(id) = o.id.as_deref().filter(|id| !ids.insert(*id)) {
+                out.push(Problem { grade: Grade::Wrong, at: format!("/objects/{i}/id"), say: format!("another object is called \"{id}\" too") });
             }
             if o.points.is_empty() {
                 out.push(Problem { grade: Grade::Wrong, at: format!("/objects/{i}/points"), say: "an object needs a point at the least".into() });
@@ -244,14 +250,14 @@ impl Drawing {
             }
             // Something can't be inside of itself, however long the way.
             let (mut at, mut steps) = (p, 0);
-            while let Some(next) = self.objects.good().find(|x| x.id == at).and_then(|x| x.r#in.as_deref()) {
+            while let Some(next) = self.objects.good().find(|x| x.id.as_deref() == Some(at)).and_then(|x| x.r#in.as_deref()) {
                 steps += 1;
-                if at == o.id || steps > self.objects.len() {
+                if o.id.as_deref() == Some(at) || steps > self.objects.len() {
                     break;
                 }
                 at = next;
             }
-            if at == o.id {
+            if o.id.as_deref() == Some(at) {
                 out.push(Problem { grade: Grade::Wrong, at: format!("/objects/{i}/in"), say: "it is inside of itself".into() });
             }
         }

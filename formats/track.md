@@ -23,7 +23,7 @@ What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the h
 
 ```json
 {"umodo":"track/1","item":"Timeline.draw","kinds":{"draw.op":1}}
-{"t":1798276323000000,"seq":8,"k":"draw.op","by":"user","did":"drew","note":"drew arrow-4","changes":[{"id":"q8r1","added":{"object":"arrow","id":"q8r1","name":"arrow-4","arrow":true,"points":[[430,110],[430,180]],"color":"#ffffff","width":3},"place":{"list":"objects","after":"p3k1"}}],"path":[[430,110,0],[430,140,41],[430,180,96]]}
+{"t":1798276323000000,"seq":8,"k":"draw.op","by":"user","did":"drew","note":"drew arrow-4","changes":[{"id":"q8r1","added":{"object":"arrow","id":"q8r1","name":"arrow-4","arrow":true,"points":[[430,110],[430,180]],"color":"#ffffff","width":3},"place":{"list":"objects","after":"m2p7"}}],"path":[[430,110,-96],[430,140,-55],[430,180,0]]}
 {"t":1798276330500000,"seq":9,"k":"draw.op","by":"agent:claude","did":"renamed","note":"renamed arrow-4 to the train","changes":[{"id":"q8r1","was":{"name":"arrow-4","named":null},"now":{"name":"the train","named":true}}]}
 ```
 
@@ -65,7 +65,7 @@ What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the h
 | `did` | text | Histories: what was done, in a word or two: "drew", "moved". |
 | `note` | text | Histories: the same for people: "drew circle-4". |
 | `changes` | list of [Change](#change) | Histories: what changed in the file. |
-| `path` | list of 3 × number | Histories: the path of the pointer: x, y, and milliseconds since `t`. |
+| `path` | list of 3 × number | Histories: the path of the pointer that led to it: x, y, and how many milliseconds before `t` that was, as a number below 0. `t` is when it was done. |
 | `undoes` | whole number | Histories: it took back the change with this number. |
 | `redoes` | whole number | Histories: it did the change with this number again. |
 

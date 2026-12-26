@@ -90,7 +90,7 @@ fn main() {
         ["find", files, texts @ ..] => {
             let l: Vec<Disk> = files.split(',').map(|f| Disk::load(f.as_ref()).unwrap()).collect();
             let l: Vec<&Disk> = l.iter().collect();
-            for t in &texts {
+            for t in texts {
                 find(&l, t, if texts.len() == 1 { 20 } else { 100 });
             }
         }

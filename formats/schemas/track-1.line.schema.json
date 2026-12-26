@@ -40,7 +40,7 @@
     "path": {
       "type": "array",
       "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
-      "description": "Histories: the path of the pointer: x, y, and milliseconds since `t`."
+      "description": "Histories: the path of the pointer that led to it: x, y, and how many milliseconds before `t` that was, as a\nnumber below 0. `t` is when it was done."
     },
     "undoes": {
       "type": "integer",

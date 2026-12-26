@@ -84,7 +84,8 @@ form! {
         note: Option<String>,
         /// Histories: what changed in the file.
         changes: Vec<Change>,
-        /// Histories: the path of the pointer: x, y, and milliseconds since `t`.
+        /// Histories: the path of the pointer that led to it: x, y, and how many milliseconds before `t` that was, as a
+        /// number below 0. `t` is when it was done.
         path: Vec<[f64; 3]>,
         /// Histories: it took back the change with this number.
         undoes: Option<u64>,

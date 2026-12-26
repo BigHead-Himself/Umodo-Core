@@ -182,14 +182,14 @@
       "type": "object",
       "properties": {
         "object": {"$ref": "#/$defs/Kind", "description": "What it was drawn as."},
-        "id": {
-          "type": "string",
-          "description": "Its name in the files, four or more small letters and digits. It never changes."
-        },
         "points": {
           "type": "array",
           "items": {"$ref": "#/$defs/Point"},
           "description": "Its points, joined in this order: [x, y], or an object that says more about the point."
+        },
+        "id": {
+          "type": "string",
+          "description": "Its name in the files, four or more small letters and digits. It never changes. If it is missing, Umodo fills it\nin."
         },
         "name": {"type": "string", "description": "Its name for people, like \"circle-4\"."},
         "named": {"type": "boolean", "description": "The user chose that name."},
@@ -212,6 +212,10 @@
           "description": "What can't be changed about it."
         },
         "untouchable": {"type": "boolean", "description": "Clicks go through it."},
+        "sticky": {
+          "type": "boolean",
+          "description": "It stays on the screen and can be used while the drawing is otherwise put away."
+        },
         "media": {"description": "The picture or video that fills it.", "$ref": "#/$defs/Media"},
         "text": {"description": "Text that flows inside it.", "$ref": "#/$defs/Rich"},
         "comments": {"type": "array", "items": {"type": "string"}},
@@ -229,7 +233,7 @@
           "$ref": "#/$defs/LooksLike"
         }
       },
-      "required": ["object", "id", "points"],
+      "required": ["object", "points"],
       "description": "An object: its points, joined in their order."
     },
     "Kind": {
@@ -1015,13 +1019,14 @@
       "properties": {
         "by": {
           "type": "string",
-          "description": "Which of its ends: \"start\" or \"end\", or \"inside\" for what a closed one goes around."
+          "description": "Which part of it points there: the \"start\", the \"middle\" or the \"end\" of its line, or \"inside\" for what a closed\none goes around."
         },
         "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
         "window": {"type": "string", "description": "The title of the window there."},
         "program": {"type": "string", "description": "Its program."},
         "element": {"type": "string", "description": "The button, field or text there."},
         "type": {"type": "string", "description": "What that is: \"button\", \"edit\"."},
+        "within": {"type": "string", "description": "What it is in, if it has no name itself: \"Toolbar\"."},
         "area": {
           "type": "array",
           "items": {"type": "number"},

@@ -161,8 +161,8 @@ An object: its points, joined in their order.
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `object` (needed) | [Kind](#kind) | What it was drawn as. |
-| `id` (needed) | text | Its name in the files, four or more small letters and digits. It never changes. |
 | `points` (needed) | list of [Point](#point) | Its points, joined in this order: [x, y], or an object that says more about the point. |
+| `id` | text | Its name in the files, four or more small letters and digits. It never changes. If it is missing, Umodo fills it in. |
 | `name` | text | Its name for people, like "circle-4". |
 | `named` | yes or no | The user chose that name. |
 | `closed` | yes or no | The last point is joined to the first. |
@@ -177,6 +177,7 @@ An object: its points, joined in their order.
 | `takes-in` | yes or no | New objects drawn on it go into it. |
 | `locks` | list of [Lock](#lock) | What can't be changed about it. |
 | `untouchable` | yes or no | Clicks go through it. |
+| `sticky` | yes or no | It stays on the screen and can be used while the drawing is otherwise put away. |
 | `media` | [Media](#media) | The picture or video that fills it. |
 | `text` | [Rich](#rich) | Text that flows inside it. |
 | `comments` | list of text |  |
@@ -592,12 +593,13 @@ Something on the screen that an object points at.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `by` (needed) | text | Which of its ends: "start" or "end", or "inside" for what a closed one goes around. |
+| `by` (needed) | text | Which part of it points there: the "start", the "middle" or the "end" of its line, or "inside" for what a closed one goes around. |
 | `at` (needed) | 2 × number |  |
 | `window` | text | The title of the window there. |
 | `program` | text | Its program. |
 | `element` | text | The button, field or text there. |
 | `type` | text | What that is: "button", "edit". |
+| `within` | text | What it is in, if it has no name itself: "Toolbar". |
 | `area` | 4 × number | Where it is: left, top, width, height. |
 | `object` | text | The object of this drawdoo that is there. |
 

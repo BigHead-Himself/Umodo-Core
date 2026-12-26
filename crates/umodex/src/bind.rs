@@ -155,12 +155,12 @@ impl State {
     fn take(&mut self, n: u32) -> Place {
         let p = std::mem::take(&mut self.place[n as usize]);
         self.version += u64::from(p.stamp != 0);
-        if let Some(l) = self.on.iter_mut().find(|o| o.stamp == p.stamp) {
-            if let Some(v) = l.items.get_mut(&p.entry) {
-                v.retain(|x| *x != n);
-                if v.is_empty() {
-                    l.items.remove(&p.entry);
-                }
+        if let Some(l) = self.on.iter_mut().find(|o| o.stamp == p.stamp)
+            && let Some(v) = l.items.get_mut(&p.entry)
+        {
+            v.retain(|x| *x != n);
+            if v.is_empty() {
+                l.items.remove(&p.entry);
             }
         }
         p
@@ -210,6 +210,7 @@ impl State {
 
     fn find(&mut self, items: &[u32], disks: &[&Disk]) {
         use rayon::prelude::*;
+        #[allow(clippy::type_complexity)]
         let at: Vec<(u32, Option<String>, Option<(u64, u32)>)> = items
             .par_iter()
             .with_min_len(64)

@@ -207,7 +207,7 @@ fn term(rng: &mut fastrand::Rng, deep: usize) -> String {
         4 => format!("{word}*"),
         5 => format!("*{word}"),
         6 => name.replacen(|c: char| c.is_ascii_alphabetic(), "?", 1),
-        7 => format!("{}*{}", &name.chars().take(1).collect::<String>(), name.chars().last().unwrap()),
+        7 => format!("{}*{}", name.chars().take(1).collect::<String>(), name.chars().last().unwrap()),
         8 => rng.choice(&["work/", "/work", "umodo/a", "work/umodo", "C:/Work", "c:\\work\\", "/home", "rk/um", "Work/*", "work/*.png", "**/work/*", "work/**/a*", "/home/*", "C:/*", "*/a", "src/?", "/", "w*/u*", "work/**", "a**b", "/home/**/x", "**/x"]).unwrap().to_string(),
         9 => format!("size:{sizes}"),
         10 => format!("{}:{times}", rng.choice(&["dm", "dc", "modified"]).unwrap()),
