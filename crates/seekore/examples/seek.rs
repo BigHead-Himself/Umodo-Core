@@ -90,7 +90,9 @@ fn main() {
         ["find", files, texts @ ..] => {
             let l: Vec<Disk> = files.split(',').map(|f| Disk::load(f.as_ref()).unwrap()).collect();
             let l: Vec<&Disk> = l.iter().collect();
-            texts.iter().for_each(|t| drop(find(&l, t, if texts.len() == 1 { 20 } else { 100 })));
+            for t in &texts {
+                find(&l, t, if texts.len() == 1 { 20 } else { 100 });
+            }
         }
         // Everything in an index, as `find <root> -printf '%p\t%s\t%T@\n'` would say it, but folders without a size.
         ["list", file] => {

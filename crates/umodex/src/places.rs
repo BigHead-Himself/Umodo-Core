@@ -36,7 +36,7 @@ impl Places for Seen<'_> {
     fn volume(&self, id: &str) -> Option<PathBuf> {
         let id = number(id);
         // Windows only shows the second half of the number that an NTFS disk has.
-        let fits = |d: &str| d == id || id.len() == 8 && d.len() == 16 && d.ends_with(&id);
+        let fits = |d: &str| !d.is_empty() && d == id || id.len() == 8 && d.len() == 16 && d.ends_with(&id);
         self.0.disks.iter().find(|d| fits(&number(&d.0))).map(|d| PathBuf::from(&d.1))
     }
 }

@@ -292,7 +292,7 @@ fn open_and_in_order() {
     let before = told.load(Relaxed);
     say(&u, &d.path("music/All Blues.flac"), json!({"set": {"rating": 5}}));
     until_is("one more in the first group", ("5..6 2, 4..5 4, 3..4 2, - 1".into(), "All Blues,Sinnerman,Blue in Green".into()), see);
-    assert!(told.load(Relaxed) > before);
+    until("told of it", || told.load(Relaxed) > before);
     // Rows know that they are items.
     let r: Row = l.page(0..1).rows.remove(0);
     assert_eq!((r.kind.as_str(), r.id.is_some(), &r.infos["rating"], r.file.is_some()), ("song", true, &json!(5), true));

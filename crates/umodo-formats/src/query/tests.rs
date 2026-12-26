@@ -62,6 +62,39 @@ fn or_with_spaces_is_the_loosest_and_without_the_tightest() {
 }
 
 #[test]
+fn formulas_with_spaces() {
+    let f = |s: &str| Query::Formula(s.into());
+    let text = |s: &str| Query::Text(Pattern::text(s));
+    for (s, query) in [
+        ("=size / length > 5000", f("size / length > 5000")),
+        ("=size/length>5000 blue", Query::All(vec![f("size/length>5000"), text("blue")])),
+        ("=size / length > 5000 blue", Query::All(vec![f("size / length > 5000"), text("blue")])),
+        ("=rating >= 4 and not live blue", Query::All(vec![f("rating >= 4 and not live"), text("blue")])),
+        ("=(size / length) * 2 > 5kb | blue", Query::One(vec![f("(size / length) * 2 > 5kb"), text("blue")])),
+        ("=rating > 4 OR blue", Query::One(vec![f("rating > 4"), text("blue")])),
+        ("<=rating > 4 | blue> sky", Query::All(vec![Query::One(vec![f("rating > 4"), text("blue")]), text("sky")])),
+        ("<blue | =rating > 4> sky", Query::All(vec![Query::One(vec![text("blue"), f("rating > 4")]), text("sky")])),
+        ("<blue | =rating> 4", Query::All(vec![Query::One(vec![text("blue"), f("rating")]), text("4")])),
+        ("=size> 5mb", f("size> 5mb")),
+        ("!=live = 1", Query::Not(Box::new(f("live = 1")))),
+        // What can't be worked out is a text.
+        ("=> x", Query::All(vec![text("=>"), text("x")])),
+        ("=4zz", text("=4zz")),
+        ("=", Query::Any),
+        ("<=rating> - x", Query::All(vec![f("rating"), text("-"), text("x")])),
+        (r#"=[birth year] < 1980 & "a b" x"#, Query::All(vec![f(r#"[birth year] < 1980 & "a b""#), text("x")])),
+        // A sign that nothing follows is still being typed.
+        ("=size /", f("size")),
+        ("blue =rating > ", Query::All(vec![text("blue"), f("rating")])),
+        ("parent(=rating > 4)", Query::Near { relation: Relation::Parent, of: Box::new(f("rating > 4")) }),
+    ] {
+        let q = parse(s);
+        assert_eq!(q.query, query, "{s}");
+        assert_eq!(parse(&q.to_string()).query, query, "{s} -> {q}");
+    }
+}
+
+#[test]
 fn what_is_in_quotes_is_only_text() {
     let q = |s: &str| parse(s).query;
     assert_eq!(q(r#""a b""#), Query::Text(Pattern::text("a b")));
@@ -143,6 +176,12 @@ fn hints() {
     assert!(h("a >").contains("nothing was opened"));
     assert!(h("parent(count:3)").contains("whole search"));
     assert_eq!(h("size:huge dm:last7days dc:<2h"), "");
+    assert_eq!(h("=size / length > 5000 p.album.year:1965 https://a.example.com:80/x"), "");
+    assert!(h("=size / (length").is_empty() && h("=siz(3) x").contains("there is no function siz"));
+    assert!(h("=4zz").contains("isn't a unit"));
+    assert!(h("=size /").contains("has to follow"));
+    assert!(h("blue album.year:1965").contains("r.album.year:1965"));
+    assert!(h("album.year:>1965").contains("r.album.year:>1965"));
 }
 
 #[test]
@@ -176,7 +215,7 @@ fn any(rng: &mut fastrand::Rng, depth: usize) -> Query {
         }
         p
     };
-    match rng.u8(0..if depth > 3 { 5 } else { 9 }) {
+    match rng.u8(0..if depth > 3 { 6 } else { 10 }) {
         0 | 1 => Query::Text(pattern(rng)),
         2 => Query::Kind((0..rng.usize(1..3)).map(|_| word(rng)).collect()),
         3 => Query::Tag(vec![word(rng)]),
@@ -197,16 +236,17 @@ fn any(rng: &mut fastrand::Rng, depth: usize) -> Query {
                 .collect();
             Query::Key { key: ["rating", "birth-year", "size", "x1"][rng.usize(0..4)].into(), tests }
         }
-        5 => super::all((0..rng.usize(2..4)).map(|_| any(rng, depth + 1)).collect()),
-        6 => super::one((0..rng.usize(2..4)).map(|_| any(rng, depth + 1)).collect()),
-        7 => super::not(any(rng, depth + 1)),
+        5 => Query::Formula(["size", "size / 2 > 3", "not a", "a and not b", "(a / 2)", "a>b", "[birth year] = 1980"][rng.usize(0..7)].into()),
+        6 => super::all((0..rng.usize(2..4)).map(|_| any(rng, depth + 1)).collect()),
+        7 => super::one((0..rng.usize(2..4)).map(|_| any(rng, depth + 1)).collect()),
+        8 => super::not(any(rng, depth + 1)),
         _ => Query::Near { relation: Relation::ALL[rng.usize(0..6)], of: Box::new(any(rng, depth + 1)) },
     }
 }
 
 #[test]
 fn any_text_is_a_search() {
-    let bits = ["a", " ", "|", "!", "<", ">", "(", ")", "\"", ":", ";", "@", "#", "=", "*", "?", "..", "parent(", "size:", ">4", "é", "regex:", "\\", "/", "OR ", "path:", "file:", "case:", "1kb", "count:"];
+    let bits = ["a", " ", " ", " = ", " / ", "not", "mod", "-", "|", "!", "<", ">", "(", ")", "\"", ":", ";", "@", "#", "=", "*", "?", "..", "parent(", "size:", ">4", "é", "regex:", "\\", "/", "OR ", "path:", "file:", "case:", "1kb", "count:"];
     many(120_000, |rng| {
         let s: String = (0..rng.usize(0..12)).map(|_| bits[rng.usize(0..bits.len())]).collect();
         let q = parse(&s);

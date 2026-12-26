@@ -23,7 +23,7 @@ What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the h
 
 ```json
 {"umodo":"track/1","item":"Timeline.draw","kinds":{"draw.op":1}}
-{"t":1798276323000000,"seq":8,"k":"draw.op","by":"user","did":"drew","note":"drew arrow-4","changes":[{"id":"q8r1","added":{"object":"arrow","id":"q8r1","name":"arrow-4","arrow":true,"points":[[430,110],[430,180]],"color":"#ffffff","width":3}}],"path":[[430,110,0],[430,140,41],[430,180,96]]}
+{"t":1798276323000000,"seq":8,"k":"draw.op","by":"user","did":"drew","note":"drew arrow-4","changes":[{"id":"q8r1","added":{"object":"arrow","id":"q8r1","name":"arrow-4","arrow":true,"points":[[430,110],[430,180]],"color":"#ffffff","width":3},"place":{"list":"objects","after":"p3k1"}}],"path":[[430,110,0],[430,140,41],[430,180,96]]}
 {"t":1798276330500000,"seq":9,"k":"draw.op","by":"agent:claude","did":"renamed","note":"renamed arrow-4 to the train","changes":[{"id":"q8r1","was":{"name":"arrow-4","named":null},"now":{"name":"the train","named":true}}]}
 ```
 
@@ -61,10 +61,10 @@ What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the h
 | `by` | text | Who: "user", "app:drawdoo", "agent:claude", "rule:work", "import:fit". |
 | `of` | text | What it is about, if that isn't the whole file: a time span, an item. |
 | `src` | text | Where it came from, if there are several sources. |
+| `device` | text | The device that it happened on, if there are several in this file. |
 | `did` | text | Histories: what was done, in a word or two: "drew", "moved". |
 | `note` | text | Histories: the same for people: "drew circle-4". |
 | `changes` | list of [Change](#change) | Histories: what changed in the file. |
-| `order` | 2 × list of text | Histories: the order of the things in the file, before and after, by their ids. |
 | `path` | list of 3 × number | Histories: the path of the pointer: x, y, and milliseconds since `t`. |
 | `undoes` | whole number | Histories: it took back the change with this number. |
 | `redoes` | whole number | Histories: it did the change with this number again. |
@@ -77,15 +77,30 @@ One of: whole number, text.
 
 ### Change
 
-A change of one thing in a file: an object, a box, a clip, or the file itself.
+A change of one thing in a file: an object, a box, a clip, or the file itself. Things are found by their ids, wherever they are by then. In a page (`.stak`), the boxes are the list `page` of the file, and the lines of a box are its list `lines`.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `id` | text | The thing, by its id. Without it, the file as a whole. |
-| `was` | object | The keys that changed, with what they were. null: it wasn't there. |
+| `was` | object | The keys that changed, with what they were. null: it wasn't there. `view/name` is the key `name` in `view`. |
 | `now` | object | The same keys, with what they are now. null: it isn't there any more. |
 | `added` | any | The thing is new: all of it. |
 | `removed` | any | The thing is gone: all that it was. |
-| `line` | whole number | For a box: the lines after its own that changed, counted from 0. |
-| `lines-were` | list | Those lines before. |
-| `lines` | list | Those lines now. |
+| `place` | [Spot](#spot) | Where it was added, was before it was removed, or was moved to. |
+| `from` | [Spot](#spot) | Where it was moved away from. |
+| `list` | text | Of this list, whose entries have no ids, only some have changed. |
+| `at` | whole number | Which is the first of them, counted from 0. |
+| `after` | any | The entry before it, if some were only added or only removed. It helps to find the place again. |
+| `were` | list | What stood there. |
+| `are` | list | What stands there now. |
+
+### Spot
+
+A place in a list of things.
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `in` | text | The thing that has the list. Without it, the file. |
+| `list` | text | The key of the list: "objects". |
+| `after` | text | The thing before it. Without it, it is the first. |
+| `before` | text | The thing after it. Without it, it is the last. |

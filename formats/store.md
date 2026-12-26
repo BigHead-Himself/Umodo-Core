@@ -14,7 +14,7 @@ What was said about items on one device in one month, one line per act. The item
 
 ```json
 {"umodo":"store/1","device":"pc-main"}
-{"time":"2026-12-26T09:12:03.250001Z","by":"user","item":"0193f2a0-7c1e-7b3a-9d55-2f1e8c0a4b6d","is":"song","set":{"title":"Sinnerman"},"of":{"file":"C:/Music/Nina Simone/Pastel Blues (1965)/10 - Sinnerman.flac","ids":["ntfs:9C336BBD:0005000000012AB4"],"size":61203441,"quick":"qf1:3f9a0c55d17e2b84"}}
+{"time":"2026-12-26T09:12:03.250001Z","by":"user","item":"0193f2a0-7c1e-7b3a-9d55-2f1e8c0a4b6d","is":"song","set":{"title":"Sinnerman"},"of":{"file":"C:/Music/Nina Simone/Pastel Blues (1965)/10 - Sinnerman.flac","ids":["ntfs:60ce708e9c336bbd:5000000012ab4"],"size":61203441,"quick":"qf1:3f9a0c55d17e2b8461d0e7ca9b542f08","created":"2024-03-02T18:20:11Z"}}
 {"time":"2026-12-26T09:12:07.918334Z","by":"user","item":"0193f2a0-7c1e-7b3a-9d55-2f1e8c0a4b6d","set":{"rating":5},"add":{"tag":["live","1965"]}}
 {"time":"2026-12-26T09:13:00.000127Z","by":"app:curator","item":"0193f2a0-7c1e-7b3a-9d55-2f1e8c0a4b6d","drop":{"tag":["live"]},"ties":{"parent":["0193f2a0-9b20-7c44-8a10-5d6e7f809a1b"]}}
 ```

@@ -336,6 +336,50 @@ fn modifier(word: &str, p: &mut Pattern) -> bool {
     true
 }
 
+/// What stands behind a space in a formula that isn't in brackets.
+enum Behind {
+    /// Something that doesn't belong to it.
+    Other,
+    /// It goes on so many bytes later.
+    More(usize),
+    /// A sign, and nothing after it yet.
+    Sign(usize),
+}
+
+/// `said`: the formula so far. `next`: what follows the space. A sign that stands alone between spaces joins what is on its
+/// sides: `size / length > 5000`. In a group, a > that nothing follows closes the group.
+fn behind(said: &str, next: &str, group: bool) -> Behind {
+    const JOINS: &[&str] = &["+", "-", "*", "/", "^", "&", "=", "==", "!=", "<>", "<", "<=", ">", ">=", "mod", "and", "or"];
+    let over = |after: &str| after.is_empty() || after.starts_with(['|', ')', '>']);
+    if said.is_empty() || group && said.ends_with('>') {
+        return Behind::Other;
+    }
+    if said.ends_with(['+', '-', '*', '/', '^', '&', '=', '<', '>']) || said == "not" || said.ends_with(" not") {
+        return if over(next) { Behind::Other } else { Behind::More(0) };
+    }
+    let sign = next.split(char::is_whitespace).next().unwrap_or("");
+    let after = next[sign.len()..].trim_start();
+    match JOINS.contains(&sign) {
+        true if after.is_empty() && !(group && sign == ">") => Behind::Sign(sign.len()),
+        true if !over(after) => Behind::More(next.len() - after.len()),
+        _ => Behind::Other,
+    }
+}
+
+/// Would what stands behind this formula be read as a part of it?
+fn goes_on(formula: &str, next: &str) -> bool {
+    !matches!(behind(formula, next, false), Behind::Other)
+}
+
+/// `album.year:1965` is only a text, but was perhaps meant to be more.
+fn pathlike(s: &str) -> Option<String> {
+    let s = s.split(char::is_whitespace).next()?;
+    let (names, value) = s.split_once(':')?;
+    let word = |w: &str| w.len() > 1 && w.starts_with(char::is_alphabetic) && w.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'));
+    let path = names.contains('.') && names.split('.').all(word) && !value.is_empty() && !value.starts_with(['/', '\\']);
+    path.then(|| format!("this is searched as text; an info of what it is connected with is written r.{s}"))
+}
+
 struct Parser<'a> {
     s: &'a str,
     at: usize,
@@ -507,7 +551,17 @@ impl Parser<'_> {
                 self.part(from, Part::Tag);
                 if list.is_empty() { None } else { Some(Query::Tag(list)) }
             }
-            '=' => Some(self.formula()).filter(|q| !matches!(q, Query::Formula(f) if f.is_empty())),
+            '=' => match self.formula() {
+                Ok(q) => q,
+                Err(w) => {
+                    self.at = from;
+                    let mut p = Pattern::default();
+                    self.pattern(&mut p, false);
+                    self.part(from, Part::Text);
+                    self.hint(from..self.at, format!("searched as text, because it can't be worked out: {}", w.say));
+                    if p.is_empty() { None } else { Some(Query::Text(p)) }
+                }
+            },
             _ => {
                 if let Some(q) = self.call() {
                     return q;
@@ -518,6 +572,9 @@ impl Parser<'_> {
                 let mut p = Pattern::default();
                 self.pattern(&mut p, false);
                 self.part(from, Part::Text);
+                if let Some(say) = pathlike(&self.s[from..]) {
+                    self.hint(from..self.at, say);
+                }
                 if p.is_empty() { None } else { Some(Query::Text(p)) }
             }
         }
@@ -545,38 +602,63 @@ impl Parser<'_> {
         }
     }
 
-    /// `=` and then a formula: up to the next space, or in brackets with spaces in it.
-    fn formula(&mut self) -> Query {
+    /// `=` and then a formula: up to a space, but for those in brackets, and around signs that join what is on their sides.
+    fn formula(&mut self) -> Result<Option<Query>, crate::formula::Wrong> {
         let from = self.at;
         self.at += 1;
         let (mut depth, mut quote) = (0usize, None);
+        // A sign that nothing follows yet is still being typed.
+        let mut typing = 0;
         while let Some(c) = self.peek() {
             match (quote, c) {
                 (Some(q), c) if c == q => quote = None,
                 (Some(_), _) => {}
                 (None, '"' | '\'') => quote = Some(c),
+                (None, '[') => quote = Some(']'),
                 (None, '(') => depth += 1,
                 (None, ')') if depth == 0 => break,
                 (None, ')') => depth -= 1,
-                (None, c) if c.is_whitespace() && depth == 0 => break,
+                (None, c) if c.is_whitespace() && depth == 0 => {
+                    let next = self.rest().trim_start();
+                    let gap = self.rest().len() - next.len();
+                    match behind(&self.s[from + 1..self.at], next, self.groups > 0) {
+                        Behind::Other => break,
+                        Behind::More(n) => {
+                            self.at += gap + n;
+                            continue;
+                        }
+                        Behind::Sign(n) => {
+                            typing = gap + n;
+                            break;
+                        }
+                    }
+                }
                 _ => {}
             }
             self.at += c.len_utf8();
         }
         let mut f = self.s[from + 1..self.at].trim();
-        // The group's own closing sign isn't part of it.
-        if self.groups > 0 && f.ends_with('>') {
-            f = &f[..f.len() - 1];
-            self.at -= 1;
+        // The closing signs of the groups that it is in aren't part of it.
+        for _ in 0..self.groups {
+            if let Some(s) = f.strip_suffix('>') {
+                f = s;
+                self.at -= 1;
+            }
         }
         // What is still open is closed, so that the text means the same wherever it stands.
         let mut f = f.to_string();
-        if !f.is_empty() {
-            f.extend(quote);
-            f.extend(std::iter::repeat_n(')', depth));
+        if f.is_empty() {
+            return Ok(None);
+        }
+        f.extend(quote);
+        f.extend(std::iter::repeat_n(')', depth));
+        crate::formula::parse(&f)?;
+        if typing > 0 {
+            self.at += typing;
+            self.hint(self.at - 1..self.at, "something has to follow this sign");
         }
         self.part(from, Part::Formula);
-        Query::Formula(f)
+        Ok(Some(Query::Formula(f)))
     }
 
     /// `parent(…)`, `aggregate(…)`. None if it isn't one, `Some(None)` if there is nothing to look for in it.

@@ -223,9 +223,14 @@ pub fn about(root: &str) -> About {
     let on = mounts().into_iter().filter(|m| m.at == "/" || whole == m.at || whole.starts_with(&format!("{}/", m.at))).max_by_key(|m| m.at.len());
     if let Some(m) = on {
         a.number = named("by-uuid", &m.source).unwrap_or_else(|| {
-            // /storage/1A2B-3C4D: the card is known by this number.
+            // /storage/1A2B-3C4D: the card is known by this number. Otherwise the name of the device has to do, in a form that
+            // can stand in an address. What all apps share on Android has none.
             let l = m.at.rsplit('/').next().unwrap_or("");
-            if m.at.starts_with("/storage/") && l.len() == 9 { l.into() } else { m.source.clone() }
+            match m.source.strip_prefix("/dev/").unwrap_or(&m.source) {
+                _ if m.at.starts_with("/storage/") && l.len() == 9 => l.into(),
+                "fuse" => String::new(),
+                s => s.replace('/', "_"),
+            }
         });
         a.label = named("by-label", &m.source).unwrap_or_default();
         a.system = m.system;

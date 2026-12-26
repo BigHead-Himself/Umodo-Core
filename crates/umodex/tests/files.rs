@@ -262,9 +262,10 @@ fn changed_and_moved() {
     fs::rename(&a, d.path(to)).unwrap();
     let u = d.open("pc");
     until_is("found", vec![Some(d.path(to))], || rows(&u, "rating:1", "name").into_iter().map(|r| r.file.map(|f| f.path)).collect());
-    // Changed and moved while nobody was there: only the number can tell.
+    // Changed and moved while nobody was there: only the number can tell, together with the time when the file was made,
+    // which Android doesn't say.
     drop(u);
-    if to != "else/a.txt" {
+    if to != "else/a.txt" && text.contains("\"created\"") {
         fs::write(d.path(to), "and changed again").unwrap();
         fs::rename(d.path(to), d.path("y.bin")).unwrap();
         let u = d.open("pc");

@@ -29,7 +29,7 @@ fn quoted(s: &str) -> String {
 fn text(p: &Pattern, place: Place) -> String {
     if p.fit == Fit::Regex {
         let s = p.plain().unwrap_or("");
-        let plain = !s.is_empty() && !s.ends_with('\\') && !s.contains(['"', '>', ';', '|', ':']) && !s.contains(char::is_whitespace) && super::closing(&format!("{s})")) == Some(s.len());
+        let plain = !s.is_empty() && !s.starts_with("//") && !s.ends_with('\\') && !s.contains(['"', '>', ';', '|', ':']) && !s.contains(char::is_whitespace) && super::closing(&format!("{s})")) == Some(s.len());
         return if plain { s.to_string() } else { quoted(s) };
     }
     if p.pieces.is_empty() {
@@ -108,7 +108,15 @@ impl Query {
                     if i > 0 {
                         write!(f, " ")?;
                     }
-                    inner(q, f)?;
+                    // What follows must not become a part of a formula.
+                    let formula = match q {
+                        Query::Not(q) => q,
+                        q => q,
+                    };
+                    match formula {
+                        Query::Formula(s) if l.get(i + 1).is_some_and(|n| super::goes_on(s, &n.to_string())) => write!(f, "<{q}>")?,
+                        _ => inner(q, f)?,
+                    }
                 }
                 Ok(())
             }

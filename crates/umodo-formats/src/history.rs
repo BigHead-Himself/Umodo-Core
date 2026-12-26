@@ -1,0 +1,1077 @@
+//! What was changed in a file, by whom, and how to take it back: the same for drawings, pages, menus and everything else.
+//!
+//! The history of `plan.stak` is `plan.stak.tcore`, a track with one line per step. A step doesn't hold the whole file, but
+//! what is different: which keys of which thing, what was added, removed or moved, which lines of a box. Things are found
+//! by their `id`, wherever they are by then. So a step can be taken back although somebody else has changed the file
+//! since, and what doesn't fit any more is left as it is and is said.
+//!
+//! Everything here works on the JSON of a file, so it needs to know nothing about its type. A page (`.stak`) is seen as a
+//! tree: its boxes are the list `page`, and the lines of each box are its list `lines`. See [`page_tree`].
+
+use crate::doc::{Lines, NotRead};
+use crate::types::track::{Change, Moment, Record, Spot, TrackHead};
+use serde_json::{Map, Value};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// Something that couldn't be done, because the file was changed since.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Left {
+    /// The thing, by its id. None: the file itself.
+    pub id: Option<String>,
+    pub say: String,
+}
+
+fn id_of(v: &Value) -> Option<&str> {
+    v.get("id").and_then(Value::as_str)
+}
+
+/// A list of things that have ids.
+fn things(v: &Value) -> Option<&Vec<Value>> {
+    v.as_array().filter(|l| !l.is_empty() && l.iter().all(|x| id_of(x).is_some()))
+}
+
+/// Are there things in it?
+fn holds(v: &Value) -> bool {
+    things(v).is_some() || v.as_object().is_some_and(|m| m.values().any(holds))
+}
+
+/// `view/columns` is the key `columns` in `view`. A `/` in a key is written `~1`, and a `~` is `~0`.
+fn join(path: &str, key: &str) -> String {
+    let key = if key.contains(['~', '/']) { key.replace('~', "~0").replace('/', "~1") } else { key.into() };
+    if path.is_empty() { key } else { format!("{path}/{key}") }
+}
+
+fn plain(key: &str) -> Cow<'_, str> {
+    if key.contains('~') { key.replace("~1", "/").replace("~0", "~").into() } else { key.into() }
+}
+
+fn walk<'a>(v: &'a mut Value, path: &str) -> Option<&'a mut Value> {
+    path.split('/').try_fold(v, |v, k| v.get_mut(&*plain(k)))
+}
+
+/// Where the last key of a path is.
+fn holder<'a>(v: &'a mut Value, path: &str) -> Option<&'a mut Map<String, Value>> {
+    match path.rsplit_once('/') {
+        Some((p, _)) => walk(v, p)?,
+        None => v,
+    }
+    .as_object_mut()
+}
+
+fn last(path: &str) -> Cow<'_, str> {
+    plain(path.rsplit('/').next().unwrap_or(path))
+}
+
+/// A list of things, whose it is, and by which keys it is found there.
+struct Listed<'a> {
+    owner: Option<&'a str>,
+    path: String,
+    items: &'a Vec<Value>,
+}
+
+/// All lists of things in one, the outer ones first.
+fn lists<'a>(v: &'a Value, owner: Option<&'a str>, path: &str, out: &mut Vec<Listed<'a>>) {
+    for (k, x) in v.as_object().into_iter().flatten() {
+        if let Some(l) = things(x) {
+            out.push(Listed { owner, path: join(path, k), items: l });
+            l.iter().for_each(|x| lists(x, id_of(x), "", out));
+        } else if x.is_object() {
+            lists(x, owner, &join(path, k), out);
+        }
+    }
+}
+
+/// Where a thing is.
+#[derive(Clone, Debug)]
+struct Home {
+    owner: Option<String>,
+    list: String,
+    /// Which one it was there when that was looked up. Others may have come or gone since.
+    near: usize,
+}
+
+fn which(l: &[Value], id: &str, near: usize) -> Option<usize> {
+    let is = |i: &usize| l.get(*i).and_then(id_of) == Some(id);
+    Some(near).filter(is).or_else(|| (0..l.len()).find(is))
+}
+
+/// A file while it is being changed.
+struct Tree {
+    v: Value,
+    /// None: it has to be looked through again.
+    at: Option<HashMap<String, Home>>,
+}
+
+impl Tree {
+    fn new(v: Value) -> Tree {
+        Tree { v, at: None }
+    }
+
+    fn enter(v: &Value, owner: Option<&str>, out: &mut HashMap<String, Home>) {
+        let mut all = vec![];
+        lists(v, owner, "", &mut all);
+        for l in all {
+            for (near, x) in l.items.iter().enumerate() {
+                out.entry(id_of(x).unwrap().into()).or_insert_with(|| Home { owner: l.owner.map(Into::into), list: l.path.clone(), near });
+            }
+        }
+    }
+
+    fn index(&mut self) -> &mut HashMap<String, Home> {
+        self.at.get_or_insert_with(|| {
+            let mut out = HashMap::new();
+            Tree::enter(&self.v, None, &mut out);
+            out
+        })
+    }
+
+    fn has(&mut self, id: &str) -> bool {
+        self.index().contains_key(id)
+    }
+
+    /// The thing with this id, or the file.
+    fn thing(&mut self, id: Option<&str>) -> Option<&mut Value> {
+        let mut way = vec![];
+        let mut next = id.map(str::to_string);
+        while let Some(id) = next {
+            let h = self.index().get(&id)?.clone();
+            next = h.owner.clone();
+            way.push((id, h));
+        }
+        let at = &mut self.at;
+        way.into_iter().rev().try_fold(&mut self.v, |v, (id, h)| {
+            let l = walk(v, &h.list)?.as_array_mut()?;
+            let i = which(l, &id, h.near)?;
+            if i != h.near {
+                at.as_mut()?.get_mut(&id)?.near = i;
+            }
+            l.get_mut(i)
+        })
+    }
+
+    fn list(&mut self, owner: Option<&str>, path: &str) -> Option<&mut Vec<Value>> {
+        walk(self.thing(owner)?, path)?.as_array_mut()
+    }
+
+    /// Where a thing is, and which one it is there.
+    fn spot(&mut self, id: &str) -> Option<(Spot, usize)> {
+        let h = self.index().get(id)?.clone();
+        let l = self.list(h.owner.as_deref(), &h.list)?;
+        let i = which(l, id, h.near)?;
+        let near = |n: Option<usize>| n.and_then(|n| l.get(n)).and_then(id_of).map(str::to_string);
+        Some((Spot { after: near(i.checked_sub(1)), before: near(Some(i + 1)), r#in: h.owner, list: h.list, ..Default::default() }, i))
+    }
+
+    fn take(&mut self, id: &str) -> Option<(Value, Spot)> {
+        let (s, i) = self.spot(id)?;
+        let v = self.list(s.r#in.as_deref(), &s.list)?.remove(i);
+        let mut inner = vec![];
+        lists(&v, None, "", &mut inner);
+        let index = self.index();
+        index.remove(id);
+        inner.iter().flat_map(|l| l.items).filter_map(id_of).for_each(|id| drop(index.remove(id)));
+        Some((v, s))
+    }
+
+    /// Puts a thing beside those that it was beside, as far as they are still there.
+    fn insert(&mut self, v: Value, s: &Spot) -> bool {
+        let near = |t: &mut Tree, id: &Option<String>| id.as_ref().and_then(|id| t.index().get(id)).map_or(0, |h| h.near);
+        let (a, b) = (near(self, &s.after), near(self, &s.before));
+        let Some(l) = self.list(s.r#in.as_deref(), &s.list) else { return false };
+        let i = match (s.after.as_ref().and_then(|x| which(l, x, a)), s.before.as_ref().and_then(|x| which(l, x, b))) {
+            (Some(i), _) => i + 1,
+            (None, Some(i)) => i,
+            (None, None) if s.after.is_none() => 0,
+            _ => l.len(),
+        };
+        let mut new = HashMap::new();
+        let id = id_of(&v).map(str::to_string);
+        Tree::enter(&v, id.as_deref(), &mut new);
+        l.insert(i, v);
+        match id {
+            Some(id) => {
+                new.insert(id, Home { owner: s.r#in.clone(), list: s.list.clone(), near: i });
+                let index = self.index();
+                for (id, h) in new {
+                    index.entry(id).or_insert(h);
+                }
+            }
+            None => self.at = None,
+        }
+        true
+    }
+
+    /// Makes one change, or says why it can't be made.
+    fn change(&mut self, c: &Change, out: &mut Vec<Left>) {
+        let mut left = |say: String| out.push(Left { id: c.id.clone(), say });
+        let name = c.id.as_deref().unwrap_or("the file");
+        if let Some(v) = &c.added {
+            let id = id_of(v).unwrap_or_default().to_string();
+            if self.has(&id) {
+                left(format!("{id} is there already"));
+            } else if !c.place.as_ref().is_some_and(|p| self.insert(v.clone(), p)) {
+                left(format!("{id} has no place any more, because what it was in is gone"));
+            }
+            return;
+        }
+        if c.removed.is_some() {
+            if c.id.as_deref().and_then(|id| self.take(id)).is_none() {
+                left(format!("{name} isn't there any more"));
+            }
+            return;
+        }
+        if c.id.as_deref().is_some_and(|id| !self.has(id)) {
+            left(format!("{name} isn't there any more"));
+            return;
+        }
+        if let (Some(from), Some(to), Some(id)) = (&c.from, &c.place, c.id.as_deref()) {
+            match self.spot(id) {
+                Some((s, _)) if (&s.r#in, &s.list) == (&from.r#in, &from.list) => {
+                    let v = self.take(id).unwrap().0;
+                    // It never ends up inside of itself: then what it should go into isn't found.
+                    if !self.insert(v.clone(), to) {
+                        self.insert(v, &s);
+                        left(format!("{id} stays where it is, because what it was in is gone"));
+                    }
+                }
+                _ => left(format!("{id} was moved somewhere else since")),
+            }
+        }
+        let Some(thing) = self.thing(c.id.as_deref()) else { return };
+        let mut moved = false;
+        // What isn't there any more goes first. What a thing is stands in its first key; so what comes in the place of that
+        // one is the first again.
+        let mut headless: Option<&str> = None;
+        for gone in [true, false] {
+            for (path, now) in c.now.iter().filter(|x| x.1.is_null() == gone) {
+                let (up, key) = (path.rsplit_once('/').map_or("", |x| x.0), last(path));
+                let is = holder(thing, path).map(|m| m.get(&*key).cloned().unwrap_or(Value::Null));
+                if is.as_ref() == Some(now) || is.is_none() && gone {
+                    continue;
+                }
+                if is.as_ref() != Some(c.was.get(path).unwrap_or(&Value::Null)) {
+                    left(format!("{path} of {name} was changed since"));
+                    continue;
+                }
+                let m = holder(thing, path).unwrap();
+                moved |= holds(&is.unwrap()) || holds(now);
+                if gone {
+                    if m.keys().next().is_some_and(|k| *k == key) {
+                        headless = Some(up);
+                    }
+                    m.shift_remove(&*key);
+                } else if headless == Some(up) && !m.contains_key(&*key) {
+                    m.shift_insert(0, key.into(), now.clone());
+                    headless = None;
+                } else {
+                    m.insert(key.into(), now.clone());
+                }
+            }
+        }
+        if let Some(path) = &c.list {
+            let l = walk(thing, path);
+            moved |= l.as_ref().is_some_and(|l| holds(l));
+            match l.and_then(Value::as_array_mut).and_then(|l| Some((nearest(l, c)?, l))) {
+                Some((i, l)) => {
+                    l.splice(i..i + c.were.len(), c.are.iter().cloned());
+                    moved |= l.iter().all(|x| id_of(x).is_some());
+                }
+                None => left(format!("what stood in {path} of {name} was changed since")),
+            }
+        }
+        if moved {
+            self.at = None;
+        }
+    }
+}
+
+/// Where these entries of a list are now: as near as can be to where they were.
+fn nearest(l: &[Value], c: &Change) -> Option<usize> {
+    let at = c.at.unwrap_or(0) as usize;
+    if c.were.is_empty() {
+        let next = (0..=l.len()).filter(|i| i.checked_sub(1).map(|i| &l[i]) == c.after.as_ref()).min_by_key(|i| i.abs_diff(at));
+        return Some(next.unwrap_or(at.min(l.len())));
+    }
+    let last = l.len().checked_sub(c.were.len())?;
+    (0..=last).filter(|i| l[*i..*i + c.were.len()] == c.were).min_by_key(|i| i.abs_diff(at))
+}
+
+/// Makes these changes. Returns what couldn't be done, because somebody has changed the same since.
+pub fn apply(file: &mut Value, changes: &[Change]) -> Vec<Left> {
+    apply_all(file, std::iter::once(Cow::Borrowed(changes)))
+}
+
+fn apply_all<'a>(file: &mut Value, steps: impl Iterator<Item = Cow<'a, [Change]>>) -> Vec<Left> {
+    let mut t = Tree::new(std::mem::take(file));
+    let mut out = vec![];
+    for s in steps {
+        s.iter().for_each(|c| t.change(c, &mut out));
+    }
+    *file = t.v;
+    out
+}
+
+/// The changes that take these back.
+pub fn back(changes: &[Change]) -> Vec<Change> {
+    changes
+        .iter()
+        .rev()
+        .cloned()
+        .map(|c| Change {
+            was: c.now,
+            now: c.was,
+            place: if c.from.is_some() { c.from } else { c.place.clone() },
+            from: if c.added.is_none() && c.removed.is_none() { c.place } else { None },
+            added: c.removed,
+            removed: c.added,
+            were: c.are,
+            are: c.were,
+            ..c
+        })
+        .collect()
+}
+
+/// What is different between two versions of a file, step by step: `apply` with this makes the second of the first.
+pub fn diff(before: &Value, after: &Value) -> Vec<Change> {
+    if before == after {
+        return vec![];
+    }
+    let (out, got) = by_things(before, after);
+    if got == *after {
+        return out;
+    }
+    // Things that can't be told apart, such as two with the same id: whole keys of the file then.
+    let mut out = vec![];
+    keys(None, before, after, false, &mut out);
+    out
+}
+
+fn by_things(before: &Value, after: &Value) -> (Vec<Change>, Value) {
+    let mut t = Tree::new(before.clone());
+    let mut out = vec![];
+    let mut make = |t: &mut Tree, c: Change| {
+        t.change(&c, &mut vec![]);
+        out.push(c);
+    };
+    let mut all = vec![];
+    lists(after, None, "", &mut all);
+    let stays: HashSet<&str> = all.iter().flat_map(|l| l.items).filter_map(id_of).collect();
+    // From outside to inside: what is new, and what is somewhere else now.
+    for l in &all {
+        if t.list(l.owner, &l.path).is_none() {
+            // A list that wasn't there at all, or not even what it is in.
+            let Some(o) = t.thing(l.owner) else { continue };
+            let path: Vec<&str> = l.path.split('/').collect();
+            let there = (1..path.len()).take_while(|n| walk(o, &path[..*n].join("/")).is_some_and(|v| v.is_object())).count();
+            let key = path[..=there].join("/");
+            let was = walk(o, &key).cloned().unwrap_or(Value::Null);
+            let now = path[there + 1..].iter().rev().fold(Value::Array(vec![]), |v, k| Value::Object(one(&plain(k), v)));
+            make(&mut t, Change { id: l.owner.map(Into::into), was: one(&key, was), now: one(&key, now), ..Default::default() });
+        }
+        let want: Vec<&str> = l.items.iter().filter_map(id_of).collect();
+        let have: HashMap<String, usize> = t.list(l.owner, &l.path).into_iter().flatten().enumerate().filter_map(|(i, x)| Some((id_of(x)?.to_string(), i))).collect();
+        let still = longest(&want.iter().map(|id| have.get(*id).copied()).collect::<Vec<_>>());
+        for (i, id) in want.iter().enumerate().filter(|x| !still[x.0]) {
+            // Everything to the left of it is in its place already.
+            let after = i.checked_sub(1).map(|i| want[i].to_string());
+            let next = after.as_ref().and_then(|a| t.spot(a)).map_or(0, |s| s.1 + 1);
+            let before = t.list(l.owner, &l.path).and_then(|l| l.get(next..)?.iter().filter_map(id_of).find(|x| x != id).map(Into::into));
+            let place = Some(Spot { r#in: l.owner.map(Into::into), list: l.path.clone(), after, before, ..Default::default() });
+            let from = t.spot(id).map(|s| s.0);
+            let added = if from.is_none() { Some(without(&l.items[i], &mut |id| t.has(id))) } else { None };
+            make(&mut t, Change { id: Some(id.to_string()), added, from, place, ..Default::default() });
+        }
+    }
+    // What is gone, with everything in it.
+    loop {
+        let mut now = vec![];
+        lists(&t.v, None, "", &mut now);
+        let gone: Vec<String> = now.iter().flat_map(|l| l.items).filter_map(id_of).filter(|id| !stays.contains(id)).map(Into::into).collect();
+        if gone.is_empty() {
+            break;
+        }
+        for id in gone {
+            if let Some((place, i)) = t.spot(&id) {
+                let was = t.list(place.r#in.as_deref(), &place.list).unwrap()[i].clone();
+                make(&mut t, Change { id: Some(id), removed: Some(was), place: Some(place), ..Default::default() });
+            }
+        }
+    }
+    // Now both have the same things in the same places, and only their own keys are different.
+    let mut more = vec![];
+    keys(None, &t.v.clone(), after, true, &mut more);
+    more.drain(..).for_each(|c| make(&mut t, c));
+    for x in all.iter().flat_map(|l| l.items) {
+        let Some(have) = t.thing(id_of(x)) else { continue };
+        if have != x {
+            let have = have.clone();
+            keys(id_of(x), &have, x, true, &mut more);
+            more.drain(..).for_each(|c| make(&mut t, c));
+        }
+    }
+    (out, t.v)
+}
+
+fn one(key: &str, v: Value) -> Map<String, Value> {
+    Map::from_iter([(key.to_string(), v)])
+}
+
+/// What is different in the keys of one thing. `inner`: the things in it are compared by themselves.
+fn keys(id: Option<&str>, a: &Value, b: &Value, inner: bool, out: &mut Vec<Change>) {
+    let none = Map::new();
+    let mut c = Change { id: id.map(Into::into), ..Default::default() };
+    let mut parts = vec![];
+    maps("", a.as_object().unwrap_or(&none), b.as_object().unwrap_or(&none), inner, &mut c, &mut parts);
+    if !c.now.is_empty() {
+        out.push(c);
+    }
+    out.append(&mut parts);
+}
+
+fn maps(path: &str, a: &Map<String, Value>, b: &Map<String, Value>, inner: bool, c: &mut Change, parts: &mut Vec<Change>) {
+    for k in a.keys().chain(b.keys().filter(|k| !a.contains_key(*k))) {
+        let (x, y) = (a.get(k).unwrap_or(&Value::Null), b.get(k).unwrap_or(&Value::Null));
+        if x == y {
+            continue;
+        }
+        let path = join(path, k);
+        if let (Value::Object(p), Value::Object(q)) = (x, y) {
+            maps(&path, p, q, inner, c, parts);
+            continue;
+        }
+        if let (Value::Array(p), Value::Array(q)) = (x, y) {
+            if inner && things(x).zip(things(y)).is_some_and(|(x, y)| x.iter().map(id_of).eq(y.iter().map(id_of))) {
+                continue;
+            }
+            let same = p.iter().zip(q).take_while(|(x, y)| x == y).count();
+            let end = p[same..].iter().rev().zip(q[same..].iter().rev()).take_while(|(x, y)| x == y).count();
+            // Of a long list, only what is different.
+            if (same + end) * 2 >= p.len().max(q.len()) && same + end > 1 {
+                let (were, are) = (p[same..p.len() - end].to_vec(), q[same..q.len() - end].to_vec());
+                // If nothing stood there, or nothing does now, the one before it helps to find the place again.
+                let after = same.checked_sub(1).filter(|_| were.is_empty() || are.is_empty()).map(|i| p[i].clone());
+                parts.push(Change { id: c.id.clone(), list: Some(path), at: Some(same as u32), after, were, are, ..Default::default() });
+                continue;
+            }
+        }
+        c.was.insert(path.clone(), x.clone());
+        c.now.insert(path, y.clone());
+    }
+}
+
+/// The same without the things in it that are somewhere already.
+fn without(v: &Value, is: &mut dyn FnMut(&str) -> bool) -> Value {
+    match v {
+        Value::Array(l) => match things(v) {
+            Some(l) => l.iter().filter(|x| !is(id_of(x).unwrap())).cloned().collect::<Vec<_>>().iter().map(|x| without(x, is)).collect(),
+            None => Value::Array(l.clone()),
+        },
+        Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), without(x, is))).collect()),
+        v => v.clone(),
+    }
+}
+
+/// Which of these numbers can stay so that the fewest others have to move: the longest row of them that goes up.
+fn longest(l: &[Option<usize>]) -> Vec<bool> {
+    // For each length, the place where the row with the smallest end is; and for each place, the one before it.
+    let (mut ends, mut before): (Vec<usize>, Vec<Option<usize>>) = (vec![], vec![None; l.len()]);
+    for (i, n) in l.iter().enumerate() {
+        let Some(n) = n else { continue };
+        let k = ends.partition_point(|e| l[*e].unwrap() < *n);
+        before[i] = k.checked_sub(1).map(|k| ends[k]);
+        if k == ends.len() { ends.push(i) } else { ends[k] = i }
+    }
+    let mut out = vec![false; l.len()];
+    let mut at = ends.last().copied();
+    while let Some(i) = at {
+        out[i] = true;
+        at = before[i];
+    }
+    out
+}
+
+/// A page as a tree: the keys of its first line, `lines` for those before the first box, and its boxes as `page`, each with
+/// its own `lines`. The other way: [`page_lines`].
+pub fn page_tree(lines: &[Value]) -> Value {
+    let mut head = lines.first().and_then(Value::as_object).cloned().unwrap_or_default();
+    let (mut own, mut boxes): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
+    for l in lines.iter().skip(1) {
+        if l.get("box").is_some() {
+            boxes.push(l.clone());
+            continue;
+        }
+        match boxes.last_mut().and_then(Value::as_object_mut) {
+            Some(b) => b.entry("lines").or_insert_with(|| Value::Array(vec![])).as_array_mut().into_iter().for_each(|x| x.push(l.clone())),
+            None => own.push(l.clone()),
+        }
+    }
+    for (k, l) in [("lines", own), ("page", boxes)] {
+        if !l.is_empty() {
+            head.insert(k.into(), Value::Array(l));
+        }
+    }
+    Value::Object(head)
+}
+
+pub fn page_lines(tree: &Value) -> Vec<Value> {
+    let mut head = tree.as_object().cloned().unwrap_or_default();
+    let list = |v: Option<Value>| if let Some(Value::Array(l)) = v { l } else { vec![] };
+    let (own, boxes) = (list(head.shift_remove("lines")), list(head.shift_remove("page")));
+    let mut out = vec![Value::Object(head)];
+    out.extend(own);
+    for mut b in boxes {
+        let own = list(b.as_object_mut().and_then(|b| b.shift_remove("lines")));
+        out.push(b);
+        out.extend(own);
+    }
+    out
+}
+
+/// What came of taking a step back or doing it again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Done {
+    /// The step that says so. It has the note of the one that it is about.
+    pub step: Record,
+    pub left: Vec<Left>,
+}
+
+/// All that was done to a file.
+#[derive(Clone, Debug, Default)]
+pub struct History {
+    pub steps: Vec<Record>,
+    /// How many of them the file has already. None: it has to be written anew.
+    saved: Option<usize>,
+    item: String,
+    kind: Option<String>,
+}
+
+impl History {
+    /// `kind`: what the steps are called in the track, if the file holds other things too: "draw.op".
+    pub fn new(file: &str, kind: Option<&str>) -> History {
+        History { item: file.rsplit(['/', '\\']).next().unwrap_or(file).into(), kind: kind.map(Into::into), saved: Some(0), ..Default::default() }
+    }
+
+    /// `plan.stak` has its history in `plan.stak.tcore`.
+    pub fn beside(file: &Path) -> PathBuf {
+        let mut n = file.file_name().unwrap_or_default().to_os_string();
+        n.push(".tcore");
+        file.with_file_name(n)
+    }
+
+    /// The history of this file, empty if there is none yet.
+    pub fn load(file: &Path, kind: Option<&str>) -> Result<History, NotRead> {
+        let mut h = History::new(&file.to_string_lossy(), kind);
+        let at = Self::beside(file);
+        if at.exists() {
+            h.steps = Self::read(&crate::disk::read(&at).map_err(NotRead::Disk)?)?;
+            h.saved = Some(h.steps.len());
+        }
+        Ok(h)
+    }
+
+    /// The steps in the text of a history.
+    pub fn read(text: &str) -> Result<Vec<Record>, NotRead> {
+        Ok(Lines::<TrackHead>::read(text)?.rows.into_iter().filter_map(|r| r.data).filter(|r| r.seq.is_some()).collect())
+    }
+
+    /// Writes the new steps down.
+    pub fn save(&mut self, file: &Path) -> Result<(), String> {
+        let at = Self::beside(file);
+        let have = self.saved.filter(|_| at.exists());
+        let mut text = String::new();
+        if have.is_none() {
+            text = crate::json::line(&self.head()) + "\n";
+        }
+        for s in &self.steps[have.unwrap_or(0)..] {
+            text += &(crate::json::line(&serde_json::to_value(s).map_err(|e| e.to_string())?) + "\n");
+        }
+        match have {
+            Some(n) if n == self.steps.len() => {}
+            Some(_) => crate::disk::append(&at, &text)?,
+            None if self.steps.is_empty() && !at.exists() => {}
+            None => crate::disk::write(&at, &text)?,
+        }
+        self.saved = Some(self.steps.len());
+        Ok(())
+    }
+
+    fn head(&self) -> Value {
+        let mut v = serde_json::json!({"umodo": "track/1", "item": self.item});
+        if let Some(k) = &self.kind {
+            v["kinds"] = Value::Object(one(k, 1.into()));
+        }
+        v
+    }
+
+    /// Forgets all but the newest steps.
+    pub fn trim(&mut self, keep: usize) {
+        if self.steps.len() > keep {
+            self.steps.drain(..self.steps.len() - keep);
+            self.saved = None;
+        }
+    }
+
+    /// Takes in the steps of another history: that of the same file on another device, or of a drawing that was put into
+    /// this one. What both have stays once, and all get new numbers in the order of their times.
+    pub fn join(&mut self, other: &[Record]) {
+        let when = |r: &Record| (r.t.micros().unwrap_or(0), r.by.clone());
+        let mine: HashSet<_> = self.steps.iter().map(when).collect();
+        let first = self.steps.first().or(other.first()).and_then(|s| s.seq).unwrap_or(1);
+        let mut all: Vec<(bool, Record)> = std::mem::take(&mut self.steps).into_iter().map(|r| (true, r)).collect();
+        // The numbers of the steps that both have are those of this history.
+        let mut same: HashMap<u64, u64> = HashMap::new();
+        for r in other {
+            match all.iter().find(|x| x.0 && mine.contains(&when(r)) && when(&x.1) == when(r)) {
+                Some((_, m)) => drop(same.insert(r.seq.unwrap_or(0), m.seq.unwrap_or(0))),
+                None => all.push((false, r.clone())),
+            }
+        }
+        all.sort_by_key(|x| x.1.t.micros());
+        let numbers: HashMap<(bool, u64), u64> = all.iter().zip(first..).map(|((m, r), n)| ((*m, r.seq.unwrap_or(0)), n)).collect();
+        self.steps = all
+            .into_iter()
+            .map(|(m, r)| {
+                let to = |n: Option<u64>| n.and_then(|n| numbers.get(&(m, n)).or_else(|| numbers.get(&(true, *same.get(&n)?))).copied());
+                Record { seq: to(r.seq), undoes: to(r.undoes), redoes: to(r.redoes), k: self.kind.clone().or(r.k), ..r }
+            })
+            .collect();
+        self.saved = None;
+    }
+
+    /// Adds a step. Its number, its kind and the time are filled in.
+    pub fn add(&mut self, r: Record) -> &mut Record {
+        let last = self.steps.last();
+        let seq = last.and_then(|s| s.seq).unwrap_or(0) + 1;
+        // Two are never at the same moment, and none is before the last one, even if the clock was put back.
+        let t = crate::time::now().max(last.and_then(|s| s.t.micros()).unwrap_or(0) + 1);
+        self.steps.push(Record { t: Moment::Micros(t), k: self.kind.clone(), seq: Some(seq), ..r });
+        self.steps.last_mut().unwrap()
+    }
+
+    /// Notes what somebody did: "user", "drew", "drew circle-4". None: nothing is different.
+    pub fn note(&mut self, before: &Value, after: &Value, by: &str, did: &str, note: &str) -> Option<&mut Record> {
+        let changes = diff(before, after);
+        if changes.is_empty() {
+            return None;
+        }
+        Some(self.add(Record { by: Some(by.into()), did: Some(did.into()), note: Some(note.into()).filter(|n: &String| !n.is_empty()), changes, ..Default::default() }))
+    }
+
+    fn step(&self, seq: u64) -> Option<&Record> {
+        // Nearly always one after the other.
+        let first = self.steps.first()?.seq?;
+        let i = usize::try_from(seq.checked_sub(first)?).ok()?;
+        self.steps.get(i).filter(|s| s.seq == Some(seq)).or_else(|| self.steps.iter().find(|s| s.seq == Some(seq)))
+    }
+
+    /// The steps that hold, and those that were taken back and can be done again, each with the next one last. `by`: only
+    /// what this one did.
+    pub fn stacks(&self, by: Option<&str>) -> (Vec<u64>, Vec<u64>) {
+        let (mut done, mut undone) = (vec![], vec![]);
+        let of = |s: &Record| by.is_none() || s.by.as_deref() == by;
+        for s in &self.steps {
+            let seq = s.seq.unwrap_or(0);
+            let (from, to, n) = match (s.undoes, s.redoes) {
+                (Some(n), _) => (&mut done, &mut undone, n),
+                (_, Some(n)) => (&mut undone, &mut done, n),
+                _ => {
+                    if of(s) {
+                        done.push(seq);
+                        undone.clear();
+                    }
+                    continue;
+                }
+            };
+            // Whoever took it back: it counts for the one who had done it.
+            if self.step(n).is_some_and(of) {
+                from.retain(|x| *x != n);
+                to.push(n);
+            }
+        }
+        (done, undone)
+    }
+
+    /// Takes back the last step, or the last of this one's own.
+    pub fn undo(&mut self, file: &mut Value, by: &str, own: bool) -> Option<Done> {
+        let n = *self.stacks(own.then_some(by)).0.last()?;
+        self.undo_step(file, by, n)
+    }
+
+    /// Does again what was taken back last.
+    pub fn redo(&mut self, file: &mut Value, by: &str, own: bool) -> Option<Done> {
+        let n = *self.stacks(own.then_some(by)).1.last()?;
+        self.again(file, by, n, true)
+    }
+
+    /// Takes back any step, also if others came after it.
+    pub fn undo_step(&mut self, file: &mut Value, by: &str, seq: u64) -> Option<Done> {
+        self.again(file, by, seq, false)
+    }
+
+    fn again(&mut self, file: &mut Value, by: &str, seq: u64, redo: bool) -> Option<Done> {
+        let s = self.step(seq)?.clone();
+        let before = file.clone();
+        // What is noted is what really came of it, which can be less than what was meant, if something was in the way.
+        let left = apply(file, &if redo { s.changes } else { back(&s.changes) });
+        let (undoes, redoes) = if redo { (None, Some(seq)) } else { (Some(seq), None) };
+        let step = Record { by: Some(by.into()), did: Some(if redo { "did again" } else { "took back" }.into()), note: s.note.or(s.did), changes: diff(&before, file), undoes, redoes, ..Default::default() };
+        Some(Done { step: self.add(step).clone(), left })
+    }
+
+    /// The file as it was after this step (0: before the first one), made from how it is now.
+    pub fn at(&self, file: &Value, seq: u64) -> (Value, Vec<Left>) {
+        let mut v = file.clone();
+        let left = apply_all(&mut v, self.steps.iter().rev().take_while(|s| s.seq.is_none_or(|n| n > seq)).map(|s| back(&s.changes).into()));
+        (v, left)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn thing(rng: &mut fastrand::Rng, next: &mut u32, deep: u32) -> Value {
+        *next += 1;
+        let mut v = json!({"object": "line", "id": format!("i{next}"), "width": rng.u8(..4)});
+        if rng.bool() {
+            v["points"] = (0..rng.usize(..9)).map(|_| json!([rng.u8(..3), rng.u8(..3)])).collect();
+        }
+        if rng.u8(..4) == 0 {
+            v["style"] = json!({"color": rng.u8(..3), "more": {"x": 1}});
+        }
+        if rng.u8(..4) == 0 {
+            // Entries with ids among others without: they can't be told apart by their ids.
+            v["lines"] = (0..rng.usize(..5)).map(|_| if rng.bool() { json!({"text": rng.u8(..9)}) } else { *next += 1; json!({"embed": 1, "id": format!("i{next}")}) }).collect();
+        }
+        if deep > 0 && rng.u8(..3) == 0 {
+            v["objects"] = (0..rng.usize(..4)).map(|_| thing(rng, next, deep - 1)).collect();
+        }
+        if deep > 0 && rng.u8(..6) == 0 {
+            v["view"] = json!({"name": 1, "columns": (0..rng.usize(1..3)).map(|_| thing(rng, next, 0)).collect::<Vec<_>>()});
+        }
+        v
+    }
+
+    fn file(rng: &mut fastrand::Rng, next: &mut u32) -> Value {
+        json!({"umodo": "draw/1", "title": "T", "objects": (0..rng.usize(..7)).map(|_| thing(rng, next, 2)).collect::<Vec<_>>()})
+    }
+
+    /// Another version of a file: some things are gone, others are new, changed, or somewhere else.
+    fn changed(v: &Value, rng: &mut fastrand::Rng, next: &mut u32) -> Value {
+        fn all(v: &Value) -> Vec<String> {
+            let mut l = vec![];
+            lists(v, None, "", &mut l);
+            l.iter().flat_map(|l| l.items).filter_map(id_of).map(Into::into).collect()
+        }
+        let mut t = Tree::new(v.clone());
+        for _ in 0..rng.usize(1..6) {
+            let ids = all(&t.v);
+            let some = rng.choice(&ids).cloned();
+            match (rng.u8(..12), some) {
+                (9, Some(id)) => {
+                    // What it is changes, and with it its first key.
+                    let x = t.thing(Some(&id)).unwrap().as_object_mut().unwrap();
+                    let (k, to) = if x.contains_key("object") { ("object", "button") } else { ("button", "object") };
+                    if x.shift_remove(k).is_some() {
+                        x.shift_insert(0, to.into(), json!("new"));
+                    }
+                }
+                (10, Some(id)) => {
+                    if let Some(l) = t.thing(Some(&id)).unwrap().get_mut("lines").and_then(Value::as_array_mut) {
+                        if l.len() > 1 && rng.bool() {
+                            l.remove(rng.usize(..l.len()));
+                        } else {
+                            l.insert(rng.usize(..=l.len()), json!({"text": rng.u8(..9)}));
+                        }
+                    }
+                    t.at = None;
+                }
+                (11, Some(id)) => {
+                    if let Some(s) = t.thing(Some(&id)).unwrap().get_mut("style") {
+                        s["more"]["x"] = json!(rng.u8(..5));
+                        s["a/b~c"] = json!(rng.u8(..5));
+                    }
+                }
+                (0, Some(id)) => drop(t.take(&id)),
+                (1 | 2, Some(id)) => {
+                    let x = t.take(&id).unwrap();
+                    let owner = rng.choice(all(&t.v)).filter(|_| rng.bool());
+                    let o = t.thing(owner.as_deref()).unwrap();
+                    if o.get("objects").is_none_or(|l| !l.is_array()) {
+                        o["objects"] = json!([]);
+                    }
+                    let l = t.list(owner.as_deref(), "objects").unwrap();
+                    l.insert(rng.usize(..=l.len()), x.0);
+                    t.at = None;
+                }
+                (3, Some(id)) => t.thing(Some(&id)).unwrap()["width"] = json!(rng.u8(..9)),
+                (4, Some(id)) => {
+                    let x = t.thing(Some(&id)).unwrap();
+                    if let Some(l) = x.get_mut("points").and_then(Value::as_array_mut) {
+                        l.insert(rng.usize(..=l.len()), json!([7, rng.u8(..4)]));
+                    } else {
+                        x.as_object_mut().unwrap().shift_remove("style");
+                    }
+                    t.at = None;
+                }
+                (5, _) => t.v["title"] = json!(rng.u8(..3)),
+                (6, _) => {
+                    if let Some(l) = t.list(None, "objects") {
+                        rng.shuffle(l);
+                    }
+                    t.at = None;
+                }
+                _ => {
+                    let x = thing(rng, next, 2);
+                    match t.list(None, "objects") {
+                        Some(l) => l.insert(rng.usize(..=l.len()), x),
+                        None => t.v["objects"] = json!([x]),
+                    }
+                    t.at = None;
+                }
+            }
+        }
+        t.v
+    }
+
+    /// The first keys of all things.
+    fn heads(v: &Value) -> Vec<String> {
+        let mut l = vec![];
+        lists(v, None, "", &mut l);
+        l.iter().flat_map(|l| l.items).map(|x| x.as_object().unwrap().keys().next().unwrap().clone()).collect()
+    }
+
+    #[test]
+    fn there_and_back() {
+        let mut rng = fastrand::Rng::with_seed(11);
+        let mut whole = 0;
+        for round in 0..6000 {
+            let mut next = 0;
+            let a = file(&mut rng, &mut next);
+            let b = changed(&a, &mut rng, &mut next);
+            let c = diff(&a, &b);
+            whole += usize::from(c.iter().any(|c| c.id.is_none() && c.now.contains_key("objects") && c.was["objects"].as_array().is_some_and(|l| !l.is_empty())));
+            let mut x = a.clone();
+            assert_eq!(apply(&mut x, &c), [], "round {round}");
+            assert_eq!(x, b, "round {round}: {}", json!(c));
+            assert_eq!(heads(&x), heads(&b), "round {round}: {}", json!(c));
+            assert_eq!(apply(&mut x, &back(&c)), [], "round {round} back: {}", json!(c));
+            assert_eq!(x, a, "round {round} back: {}", json!(c));
+            assert_eq!(heads(&x), heads(&a), "round {round} back: {}", json!(c));
+        }
+        // Only if something goes into a list whose entries didn't all have ids before.
+        assert!(whole < 5, "the whole list {whole} times");
+    }
+
+    #[test]
+    fn as_little_as_possible() {
+        let list = |l: &[&str]| json!({"objects": l.iter().map(|i| json!({"object": "line", "id": i, "points": [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]})).collect::<Vec<_>>()});
+        let c = |a: &Value, b: &Value| serde_json::to_value(diff(a, b)).unwrap();
+        // The first one goes to the back: one move, and not three.
+        assert_eq!(c(&list(&["a", "b", "c", "d"]), &list(&["b", "c", "d", "a"])), json!([{"id": "a", "from": {"list": "objects", "before": "b"}, "place": {"list": "objects", "after": "d"}}]));
+        let mut b = list(&["a", "b"]);
+        b["objects"][1]["points"][2] = json!([3, 9]);
+        b["objects"][1]["width"] = json!(4);
+        assert_eq!(c(&list(&["a", "b"]), &b), json!([{"id": "b", "was": {"width": null}, "now": {"width": 4}}, {"id": "b", "list": "points", "at": 2, "were": [[3, 3]], "are": [[3, 9]]}]));
+        // Into a new group.
+        let a = list(&["a", "b", "c"]);
+        let g = json!({"objects": [{"object": "group", "id": "g", "objects": [a["objects"][0], a["objects"][2]]}, a["objects"][1]]});
+        let made = diff(&a, &g);
+        assert_eq!(made.len(), 3, "{made:?}");
+        assert_eq!(made[0].added, Some(json!({"object": "group", "id": "g", "objects": []})));
+    }
+
+    #[test]
+    fn two_with_the_same_id() {
+        let (a, b) = (json!({"l": [{"id": "x", "n": 1}, {"id": "x", "n": 2}], "m": 1}), json!({"l": [{"id": "x", "n": 1}, {"id": "x", "n": 3}], "m": 1}));
+        let c = diff(&a, &b);
+        let mut x = a.clone();
+        assert_eq!((apply(&mut x, &c), &x), (vec![], &b));
+        assert_eq!((apply(&mut x, &back(&c)), &x), (vec![], &a));
+    }
+
+    #[test]
+    fn pages() {
+        let lines = |s: &str| -> Vec<Value> { s.lines().map(|l| serde_json::from_str(l.trim()).unwrap()).collect() };
+        let a = lines(
+            r#"{"umodo":"stak/1","boxes":{"beside":["b1","b2"]}}
+            {"text":"before the first box"}
+            {"box":"Costs","id":"b1"}
+            {"text":"one"}
+            {"text":"two"}
+            {"text":"three"}
+            {"box":"Plan","id":"b2","level":2}
+            {"bullet":"go"}"#,
+        );
+        assert_eq!(page_lines(&page_tree(&a)), a);
+        let mut b = a.clone();
+        b[4] = json!({"text": "two, changed"});
+        b.swap(6, 2);
+        b[6]["tint"] = json!(3);
+        let c = diff(&page_tree(&a), &page_tree(&b));
+        let mut x = page_tree(&a);
+        assert_eq!(apply(&mut x, &c), []);
+        assert_eq!(page_lines(&x), b, "{}", json!(c));
+        assert_eq!(apply(&mut x, &back(&c)), []);
+        assert_eq!(page_lines(&x), a);
+        // One line of three.
+        let mut b = a.clone();
+        b[4] = json!({"text": "two, changed"});
+        assert_eq!(json!(diff(&page_tree(&a), &page_tree(&b))), json!([{"id": "b1", "list": "lines", "at": 1, "were": [{"text": "two"}], "are": [{"text": "two, changed"}]}]));
+    }
+
+    #[test]
+    fn undo_beside_somebody_else() {
+        let mut h = History::new("C:/a/Plan.draw", None);
+        let mut f = json!({"objects": []});
+        let act = |h: &mut History, f: &mut Value, by: &str, did: &str, how: &dyn Fn(&mut Value)| {
+            let before = f.clone();
+            how(f);
+            h.note(&before, f, by, did, "").map(|r| r.seq.unwrap())
+        };
+        act(&mut h, &mut f, "user", "drew a", &|f| f["objects"] = json!([{"id": "a", "width": 1, "color": "red"}]));
+        act(&mut h, &mut f, "agent:claude", "drew b", &|f| f["objects"].as_array_mut().unwrap().push(json!({"id": "b", "width": 1})));
+        act(&mut h, &mut f, "user", "made a thicker", &|f| f["objects"][0]["width"] = json!(5));
+        act(&mut h, &mut f, "agent:claude", "made a blue", &|f| f["objects"][0]["color"] = json!("blue"));
+        assert_eq!(act(&mut h, &mut f, "user", "nothing", &|_| {}), None);
+        // The user's own last step goes back, and what the agent did stays.
+        let d = h.undo(&mut f, "user", true).unwrap();
+        assert_eq!((d.step.undoes, d.step.note.as_deref(), d.left.len()), (Some(3), Some("made a thicker"), 0));
+        assert_eq!(f["objects"][0], json!({"id": "a", "width": 1, "color": "blue"}));
+        // Then the one before: the object is gone, with the color that the agent gave it, and comes back with it.
+        h.undo(&mut f, "user", true).unwrap();
+        assert_eq!(f["objects"], json!([{"id": "b", "width": 1}]));
+        assert_eq!(h.undo(&mut f, "user", true), None);
+        h.redo(&mut f, "user", true).unwrap();
+        assert_eq!(f["objects"][0]["id"], "a");
+        h.redo(&mut f, "user", true).unwrap();
+        assert_eq!(f["objects"][0]["width"], 5);
+        assert_eq!(h.redo(&mut f, "user", true), None);
+        // Everybody's last step.
+        act(&mut h, &mut f, "agent:claude", "made a thin", &|f| f["objects"][0]["width"] = json!(2));
+        let d = h.undo_step(&mut f, "user", 3).unwrap();
+        assert_eq!(d.left, [Left { id: Some("a".into()), say: "width of a was changed since".into() }]);
+        assert_eq!(f["objects"][0]["width"], 2);
+        assert_eq!(h.undo(&mut f, "user", false).unwrap().step.note.as_deref(), Some("made a thin"));
+        assert_eq!(f["objects"][0]["width"], 5);
+        // As it was at any time.
+        assert_eq!(h.at(&f, 2).0, json!({"objects": [{"id": "a", "width": 1, "color": "red"}, {"id": "b", "width": 1}]}));
+        assert_eq!(h.at(&f, 0), (json!({"objects": []}), vec![]));
+    }
+
+    #[test]
+    fn many_steps_and_the_file() {
+        many(5, false);
+        many(6, true);
+    }
+
+    /// `own`: some only take back what they did themselves, however much others did since.
+    fn many(seed: u64, own: bool) {
+        let d = std::env::temp_dir().join(format!("umodo-history-{}-{seed}", std::process::id()));
+        let path = d.join("A drawing.draw");
+        let mut rng = fastrand::Rng::with_seed(seed);
+        let mut next = 0;
+        let mut h = History::load(&path, Some("draw.op")).unwrap();
+        let first = file(&mut rng, &mut next);
+        let (mut f, mut versions) = (first.clone(), vec![first]);
+        for i in 0..400 {
+            match rng.u8(..6) {
+                0 => drop(h.undo(&mut f, "user", own && rng.bool())),
+                1 => drop(h.redo(&mut f, "user", own && rng.bool())),
+                _ => {
+                    let new = changed(&f, &mut rng, &mut next);
+                    h.note(&f, &new, *rng.choice(&["user", "agent:x"]).unwrap(), "changed", "");
+                    f = new;
+                }
+            }
+            while versions.len() <= h.steps.len() {
+                versions.push(f.clone());
+            }
+            if i % 50 == 0 {
+                h.save(&path).unwrap();
+                h = History::load(&path, Some("draw.op")).unwrap();
+            }
+        }
+        assert!(h.steps.len() > 200);
+        for seq in (0..=h.steps.len()).step_by(7) {
+            assert_eq!(h.at(&f, seq as u64), (versions[seq].clone(), vec![]), "after {seq}");
+        }
+        // All steps go back one after the other, and come again.
+        let (all, last) = (h.stacks(None).0.len(), f.clone());
+        let left: usize = (0..all).map(|_| h.undo(&mut f, "user", false).unwrap().left.len()).sum();
+        assert_eq!(h.undo(&mut f, "user", false), None);
+        if !own {
+            assert_eq!((left, &f), (0, &versions[0]));
+            assert!((0..all).all(|_| h.redo(&mut f, "user", false).unwrap().left.is_empty()));
+            assert_eq!(f, last);
+        }
+        h.save(&path).unwrap();
+        h.trim(20);
+        h.save(&path).unwrap();
+        let again = History::load(&path, None).unwrap();
+        assert_eq!((again.steps.len(), again.steps.last()), (20, h.steps.last()));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn two_histories_of_one_file() {
+        let line = |id: &str, w: u8| json!({"object": "line", "id": id, "width": w});
+        let (mut pc, mut f) = (History::new("a.draw", None), json!({"objects": []}));
+        let first = f.clone();
+        f["objects"] = json!([line("a", 1)]);
+        pc.note(&first, &f, "user", "drew a", "").unwrap().device = Some("pc".into());
+        let (mut phone, mut g) = (pc.clone(), f.clone());
+        let mut draw = |h: &mut History, f: &mut Value, id: &str| {
+            let before = f.clone();
+            f["objects"].as_array_mut().unwrap().push(line(id, 1));
+            h.note(&before, f, "user", &format!("drew {id}"), "");
+        };
+        draw(&mut pc, &mut f, "b");
+        draw(&mut phone, &mut g, "c");
+        phone.undo(&mut g, "user", true).unwrap();
+        phone.redo(&mut g, "user", true).unwrap();
+        draw(&mut pc, &mut f, "d");
+        // The file itself was joined by `merge`.
+        let mut both = crate::merge::merge(&json!({"objects": [line("a", 1)]}), &f, &g, crate::merge::Prefer::Ours).0;
+        let mut other = phone.clone();
+        pc.join(&phone.steps);
+        other.join(&[pc.steps.clone(), vec![]].concat());
+        assert_eq!(pc.steps.iter().map(|s| s.did.as_deref().unwrap()).collect::<Vec<_>>(), ["drew a", "drew b", "drew c", "took back", "did again", "drew d"]);
+        assert_eq!(pc.steps.iter().map(|s| s.seq.unwrap()).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+        assert_eq!((pc.steps[3].undoes, pc.steps[4].redoes), (Some(3), Some(3)));
+        assert_eq!(other.steps, pc.steps, "the same on both devices");
+        let once = pc.steps.clone();
+        pc.join(&phone.steps);
+        assert_eq!(pc.steps, once, "nothing twice");
+        for id in ["d", "c", "b", "a"] {
+            assert!(both["objects"].as_array().unwrap().iter().any(|x| x["id"] == id));
+            assert_eq!(pc.undo(&mut both, "user", true).unwrap().left, []);
+            assert!(!both["objects"].as_array().unwrap().iter().any(|x| x["id"] == id));
+        }
+    }
+
+    /// A thousand objects of a large drawing are changed at once, and then all are deleted.
+    #[test]
+    fn large() {
+        let mut f = json!({"objects": (0..5000).map(|i| json!({"object": "line", "id": format!("i{i}"), "points": [[i, 1], [i, 2], [i, 3]], "color": "#ffffff", "width": 3})).collect::<Vec<_>>()});
+        let a = f.clone();
+        for o in f["objects"].as_array_mut().unwrap().iter_mut().take(1000) {
+            o["points"] = json!([[1, 1], [2, 2]]);
+        }
+        for (b, n) in [(f, 1000), (json!({"objects": []}), 5000)] {
+            let s = std::time::Instant::now();
+            let c = diff(&a, &b);
+            let t = s.elapsed();
+            assert_eq!(c.len(), n);
+            let mut x = a.clone();
+            assert!(apply(&mut x, &c).is_empty() && x == b);
+            let u = s.elapsed();
+            assert!(apply(&mut x, &back(&c)).is_empty() && x == a);
+            println!("what is different: {t:?}, doing it: {:?}, taking it back: {:?}", u - t, s.elapsed() - u);
+            assert!(s.elapsed().as_secs() < 20);
+        }
+    }
+}

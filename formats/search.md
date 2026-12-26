@@ -22,7 +22,7 @@ The same text works in the search bar, in saved searches (`.seek`), in filters, 
 | `is:hidden`, `!is:system` | what the disk says about them |
 | `parent(@album year:1965)` | items whose parent is found by the search in brackets. Also `child`, `sibling`, `relative`, `ancestor`, `descendant`, or `p c s r` |
 | `p.album.year:1965`, `p.album:blues` | an info of the parent that is an album, or that album's title. `p` is a parent, `c` a child, `s` a sibling, `r` anything connected; the names can go on: `p.album.p.artist.country:US` |
-| `=size / length > 5000` | a formula over the infos that comes out true. With spaces in it, it stands in brackets: `=(size / length > 5000)` |
+| `=size / length > 5000` | a formula over the infos that comes out true. It ends at the first space that has no sign beside it: `=rating > 4 blue` also looks for blue |
 | `content:invoice` | files with this text in them. Slow, so the rest of the search goes first |
 | `case:Blue`, `word:sky`, `start:img`, `end:old`, `whole:readme`, `regex:^\d+$` | how a text is compared |
 | `count:200` | at most 200 |

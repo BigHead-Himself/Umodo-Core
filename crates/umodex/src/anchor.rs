@@ -51,7 +51,12 @@ pub fn whole(path: &str) -> std::io::Result<String> {
 pub fn target(path: &str) -> Option<Target> {
     let m = std::fs::metadata(path).ok()?;
     let mut t = Target { ids: seekore::sys::number_of(path).map(|n| n.to_string()).into_iter().collect(), ..Default::default() };
-    t.created = m.created().ok().map(|t| utc_text(micros(t)));
+    // Rust doesn't ask every system for it that knows it.
+    let made = || match seekore::sys::look(path.as_bytes()) {
+        seekore::sys::Look::There(m) if m.made != 0 => Some(m.made as i64 * 1_000_000),
+        _ => None,
+    };
+    t.created = m.created().ok().map(micros).or_else(made).map(utc_text);
     if m.is_dir() {
         t.folder = Some(path.into());
         return Some(t);

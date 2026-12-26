@@ -75,6 +75,8 @@ form! {
         of: Option<String>,
         /// Where it came from, if there are several sources.
         src: Option<String>,
+        /// The device that it happened on, if there are several in this file.
+        device: Option<String>,
 
         /// Histories: what was done, in a word or two: "drew", "moved".
         did: Option<String>,
@@ -82,8 +84,6 @@ form! {
         note: Option<String>,
         /// Histories: what changed in the file.
         changes: Vec<Change>,
-        /// Histories: the order of the things in the file, before and after, by their ids.
-        order: Option<[Vec<String>; 2]>,
         /// Histories: the path of the pointer: x, y, and milliseconds since `t`.
         path: Vec<[f64; 3]>,
         /// Histories: it took back the change with this number.
@@ -92,12 +92,14 @@ form! {
         redoes: Option<u64>,
     }
 
-    /// A change of one thing in a file: an object, a box, a clip, or the file itself.
+    /// A change of one thing in a file: an object, a box, a clip, or the file itself. Things are found by their ids, wherever
+    /// they are by then. In a page (`.stak`), the boxes are the list `page` of the file, and the lines of a box are its list
+    /// `lines`.
     Change {
         ;
         /// The thing, by its id. Without it, the file as a whole.
         id: Option<String>,
-        /// The keys that changed, with what they were. null: it wasn't there.
+        /// The keys that changed, with what they were. null: it wasn't there. `view/name` is the key `name` in `view`.
         was: Map<String, Value>,
         /// The same keys, with what they are now. null: it isn't there any more.
         now: Map<String, Value>,
@@ -105,12 +107,33 @@ form! {
         added: Option<Value>,
         /// The thing is gone: all that it was.
         removed: Option<Value>,
-        /// For a box: the lines after its own that changed, counted from 0.
-        line: Option<u32>,
-        /// Those lines before.
-        lines_were: Vec<Value>,
-        /// Those lines now.
-        lines: Vec<Value>,
+        /// Where it was added, was before it was removed, or was moved to.
+        place: Option<Spot>,
+        /// Where it was moved away from.
+        from: Option<Spot>,
+        /// Of this list, whose entries have no ids, only some have changed.
+        list: Option<String>,
+        /// Which is the first of them, counted from 0.
+        at: Option<u32>,
+        /// The entry before it, if some were only added or only removed. It helps to find the place again.
+        after: Option<Value>,
+        /// What stood there.
+        were: Vec<Value>,
+        /// What stands there now.
+        are: Vec<Value>,
+    }
+
+    /// A place in a list of things.
+    Spot {
+        ;
+        /// The thing that has the list. Without it, the file.
+        r#in: Option<String>,
+        /// The key of the list: "objects".
+        list: String,
+        /// The thing before it. Without it, it is the first.
+        after: Option<String>,
+        /// The thing after it. Without it, it is the last.
+        before: Option<String>,
     }
 }
 
