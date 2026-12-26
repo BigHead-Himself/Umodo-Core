@@ -310,6 +310,9 @@ form! {
         size: Option<u64>,
         /// When it was last changed.
         changed: Option<String>,
+        /// When it was made. Together with its number, it stays the same wherever the file goes on a disk, and however it is
+        /// changed.
+        created: Option<String>,
         /// A fast fingerprint, "qf1:3f9a…": BLAKE3 of the size and of the beginning, the middle and the end.
         quick: Option<String>,
         /// The fingerprint of the whole content, like "blake3:af13…".

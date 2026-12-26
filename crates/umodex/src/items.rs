@@ -193,15 +193,25 @@ impl<T: Clone> Last<T> {
     }
 }
 
+/// Where an item is on one device.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct At {
+    pub device: u32,
+    pub path: Last<String>,
+    /// Since when. That is later than when somebody said so if a folder above it was moved.
+    pub since: Stamp,
+}
+
 /// What an item is a file, folder or page of.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Of {
     /// The last place that anybody named, and whether it is a folder.
     pub file: Last<Option<(String, bool)>>,
     /// The place on each device.
-    pub paths: Vec<(u32, Last<String>)>,
+    pub paths: Vec<At>,
     pub size: Last<Option<u64>>,
-    pub changed: Last<Option<String>>,
+    pub changed: Last<Option<Micros>>,
+    pub created: Last<Option<Micros>>,
     pub quick: Last<Option<String>>,
     pub hash: Last<Option<String>>,
     pub part: Last<Option<String>>,
@@ -214,21 +224,50 @@ pub struct Of {
 impl Of {
     /// Where it is on this device, as far as anybody has said.
     pub fn path(&self, device: u32) -> Option<&str> {
-        self.paths.iter().find(|p| p.0 == device).map(|p| p.1.1.as_str())
+        self.at(device).map(|p| p.path.1.as_str())
+    }
+
+    pub fn at(&self, device: u32) -> Option<&At> {
+        self.paths.iter().find(|p| p.device == device)
     }
 
     /// Notes where something is that nobody has said anything about.
     pub(crate) fn put_here(&mut self, device: u32, at: Stamp, path: &str, folder: bool) {
-        self.put(device, at, path);
+        self.put(&At { device, path: Last(at, path.into()), since: at });
         self.file.put(at, &Some((path.into(), folder)));
     }
 
-    fn put(&mut self, device: u32, at: Stamp, path: &str) {
-        match self.paths.iter_mut().find(|p| p.0 == device) {
-            Some(p) if at > p.1.0 => p.1 = Last(at, path.into()),
+    fn put(&mut self, new: &At) {
+        match self.paths.iter_mut().find(|p| p.device == new.device) {
+            Some(p) if new.path.0 > p.path.0 => *p = new.clone(),
             Some(_) => {}
-            None => tight(&mut self.paths, (device, Last(at, path.into()))),
+            None => tight(&mut self.paths, new.clone()),
         }
+    }
+
+    /// A folder was moved on this device. Returns whether this was in it.
+    fn moved(&mut self, m: &Move, device: u32) -> bool {
+        let Some(p) = self.paths.iter_mut().find(|p| p.device == device && p.path.0 < m.at) else { return false };
+        let Some(to) = m.of(&p.path.1) else { return false };
+        // It is still as old as it was: what somebody said about the file itself since then counts more.
+        p.path.1 = to;
+        p.since = p.since.max(m.at);
+        true
+    }
+}
+
+/// A folder has another place.
+#[derive(Clone, Debug)]
+struct Move {
+    at: Stamp,
+    from: String,
+    to: String,
+}
+
+impl Move {
+    /// Where something is now that was here.
+    fn of(&self, path: &str) -> Option<String> {
+        below(path, &self.from).map(|rest| format!("{}{rest}", self.to))
     }
 }
 
@@ -308,7 +347,11 @@ pub struct Items {
     pub devices: Names,
     quiet: bool,
     /// Folders that were moved on each device, in that order.
-    moves: FxHashMap<u32, Vec<(Stamp, String, String)>>,
+    moves: FxHashMap<u32, Vec<Move>>,
+    /// For items that others were found to be the same as: those, and what was said about the item itself. The item in the
+    /// list has all of it.
+    same: FxHashMap<u32, Vec<u32>>,
+    own: FxHashMap<u32, Box<Item>>,
 }
 
 /// What an act has changed.
@@ -370,28 +413,79 @@ impl Items {
         let Some(id) = &a.item else { return if a.moved.is_some() { Ok(()) } else { Err("the item is missing".into()) } };
         let id = read_id(id).ok_or_else(|| format!("{id:?} is not the ID of an item"))?;
         let n = self.item(id);
+        if let Some(mut o) = self.own.remove(&n) {
+            std::mem::swap(&mut *o, &mut self.list[n as usize]);
+            self.say(n, a, at, dev);
+            std::mem::swap(&mut *o, &mut self.list[n as usize]);
+            self.own.insert(n, o);
+        }
         self.say(n, a, at, dev);
         told.items.push(n);
         // What was said about the other one holds for this one too.
-        if let Some(to) = a.same_as.as_deref().and_then(read_id).filter(|to| *to != id) {
-            self.list[n as usize].same.put(at, &Some(to));
-            let to = self.item(to);
-            self.join(n, to);
+        let to = self.real(n);
+        if to != n {
+            self.say(to, a, at, dev);
             told.items.push(to);
-            // That one may be the same as another one again.
-            let last = self.real(to);
-            if last != to {
-                self.join(to, last);
-                told.items.push(last);
-            }
-        } else if self.list[n as usize].same.1.is_some() {
-            let to = self.real(n);
-            if to != n {
-                self.say(to, a, at, dev);
-                told.items.push(to);
+        }
+        match a.same_as.as_deref() {
+            None => {}
+            Some("") => self.same_as(n, None, at, told),
+            Some(o) => {
+                let o = read_id(o).ok_or_else(|| format!("{o:?} is not the ID of an item"))?;
+                // Whoever says it: the older one of the two stays.
+                if o != id {
+                    let large = self.item(o.max(id));
+                    self.item(o.min(id));
+                    self.same_as(large, Some(o.min(id)), at, told);
+                }
             }
         }
         Ok(())
+    }
+
+    /// This item is the same as an older one, or is a thing of its own again.
+    fn same_as(&mut self, n: u32, to: Option<Id>, at: Stamp, told: &mut Told) {
+        let (was, before) = (self.list[n as usize].same.1, self.real(n));
+        self.list[n as usize].same.put(at, &to);
+        if let Some(o) = self.own.get_mut(&n) {
+            o.same.put(at, &to);
+        }
+        let now = self.list[n as usize].same.1;
+        if now == was {
+            return;
+        }
+        if let Some(l) = was.and_then(|w| self.same.get_mut(self.by_id.get(&w)?)) {
+            l.retain(|o| *o != n);
+        }
+        if let Some(o) = now.map(|id| self.item(id)) {
+            self.same.entry(o).or_default().push(n);
+        }
+        for x in [n, before, self.real(n)] {
+            self.put_together(x);
+            told.items.push(x);
+        }
+    }
+
+    /// What was said about an item, and about all others that are the same.
+    fn put_together(&mut self, n: u32) {
+        let mut others: Vec<u32> = vec![];
+        let mut open = vec![n];
+        while let Some(x) = open.pop() {
+            for o in self.same.get(&x).into_iter().flatten() {
+                if !others.contains(o) {
+                    others.push(*o);
+                    open.push(*o);
+                }
+            }
+        }
+        let own = if others.is_empty() { self.own.remove(&n) } else { Some(self.own.entry(n).or_insert_with(|| Box::new(self.list[n as usize].clone())).clone()) };
+        let Some(own) = own else { return };
+        let was = std::mem::replace(&mut self.list[n as usize], *own);
+        for o in others {
+            let x = self.own.get(&o).map_or_else(|| self.list[o as usize].clone(), |o| (**o).clone());
+            self.join(&x, n);
+        }
+        self.had(n, &was);
     }
 
     fn say(&mut self, n: u32, a: &Act, at: Stamp, dev: u32) {
@@ -470,32 +564,31 @@ impl Items {
 
     fn moved(&mut self, dev: u32, at: Stamp, from: &str, to: &str, told: &mut Told) {
         let l = self.moves.entry(dev).or_default();
-        if l.iter().any(|m| m.0 == at) {
+        if l.iter().any(|m| m.at == at) {
             return;
         }
-        l.push((at, from.into(), to.into()));
+        let m = Move { at, from: from.into(), to: to.into() };
+        l.insert(l.partition_point(|x| x.at < at), m.clone());
         for (n, i) in self.list.iter_mut().enumerate() {
-            if let Some(p) = i.of.as_mut().and_then(|o| o.paths.iter_mut().find(|p| p.0 == dev)).map(|p| &mut p.1).filter(|p| p.0 < at) {
-                if let Some(rest) = below(&p.1, from) {
-                    // It is still as old as it was: what somebody said about the file itself since then counts more.
-                    p.1 = format!("{to}{rest}");
-                    told.items.push(n as u32);
-                }
+            if i.of.as_mut().is_some_and(|o| o.moved(&m, dev)) {
+                told.items.push(n as u32);
             }
         }
-        told.moved.push((dev, from.into(), to.into()));
+        for o in self.own.values_mut().filter_map(|i| i.of.as_mut()) {
+            o.moved(&m, dev);
+        }
+        told.moved.push((dev, m.from, m.to));
     }
 
-    /// All that was said about `a` is said about `b` too.
-    fn join(&mut self, a: u32, b: u32) {
-        if a == b {
-            return;
-        }
-        let x = self.list[a as usize].clone();
+    /// The same move for an item that isn't in the list just now.
+    pub(crate) fn move_too(&self, i: &mut Item, a: &Act, device: &str) {
+        let (Some(m), Some(time), Some(dev), Some(o)) = (&a.moved, read_utc(&a.time), self.devices.find(device), &mut i.of) else { return };
+        o.moved(&Move { at: Stamp { time, device: code(device) }, from: m.from.clone(), to: m.to.clone() }, dev);
+    }
+
+    /// All that was said about `x` is said about `b` too.
+    fn join(&mut self, x: &Item, b: u32) {
         for (k, info) in &x.infos {
-            if self.list[b as usize].info(*k).is_none() {
-                self.having[*k as usize].push(b);
-            }
             let to = self.list[b as usize].info_mut(*k);
             to.replace(info.set);
             for s in &info.said {
@@ -513,19 +606,20 @@ impl Items {
         }
         let y = &mut self.list[b as usize];
         y.kind.put(x.kind.0, &x.kind.1);
-        for (r, to, on, off) in x.ties {
-            y.tie(r, to, on, true);
-            y.tie(r, to, off, false);
+        for (r, to, on, off) in &x.ties {
+            y.tie(*r, *to, *on, true);
+            y.tie(*r, *to, *off, false);
         }
-        if let Some(x) = x.of {
+        if let Some(x) = &x.of {
             let y = y.of.get_or_insert_default();
             y.file.put(x.file.0, &x.file.1);
             y.size.put(x.size.0, &x.size.1);
             y.changed.put(x.changed.0, &x.changed.1);
+            y.created.put(x.created.0, &x.created.1);
             y.quick.put(x.quick.0, &x.quick.1);
             y.hash.put(x.hash.0, &x.hash.1);
             y.part.put(x.part.0, &x.part.1);
-            x.paths.iter().for_each(|(d, p)| y.put(*d, p.0, &p.1));
+            x.paths.iter().for_each(|p| y.put(p));
             x.ids.iter().for_each(|(at, id)| number(&mut y.ids, *at, id));
             add(&mut y.names, &x.names);
             add(&mut y.web, &x.web);
@@ -565,25 +659,24 @@ fn number(ids: &mut Vec<(Stamp, String)>, at: Stamp, id: &str) {
     ids.sort_by(|a, b| a.1.cmp(&b.1));
 }
 
-fn of(o: &mut Of, t: &Target, at: Stamp, dev: u32, devices: &mut Names, moves: &FxHashMap<u32, Vec<(Stamp, String, String)>>) {
+fn of(o: &mut Of, t: &Target, at: Stamp, dev: u32, devices: &mut Names, moves: &FxHashMap<u32, Vec<Move>>) {
     // Where a file is by now that was here at that time.
-    let now = |dev: u32, p: &str| {
-        moves.get(&dev).into_iter().flatten().filter(|m| m.0 > at).fold(p.to_string(), |p, m| match below(&p, &m.1) {
-            Some(rest) => format!("{}{rest}", m.2),
+    let now = |device: u32, p: &str| {
+        moves.get(&device).into_iter().flatten().filter(|m| m.at > at).fold(At { device, path: Last(at, p.into()), since: at }, |p, m| match m.of(&p.path.1) {
+            Some(to) => At { device, path: Last(at, to), since: m.at },
             None => p,
         })
     };
     if let Some(p) = t.file.as_ref().map(|p| (p.clone(), false)).or_else(|| t.folder.as_ref().map(|p| (p.clone(), true))) {
         // A whole path is a place on the device that says it.
         if p.0.starts_with('/') || p.0.get(1..2) == Some(":") {
-            o.put(dev, at, &now(dev, &p.0));
+            o.put(&now(dev, &p.0));
         }
         o.file.put(at, &Some(p));
     }
     for (d, p) in &t.paths {
         if let Some(p) = p.as_str() {
-            let d = devices.add(d);
-            o.put(d, at, &now(d, p));
+            o.put(&now(devices.add(d), p));
         }
     }
     let put = |to: &mut Last<Option<String>>, v: &Option<String>| {
@@ -594,7 +687,11 @@ fn of(o: &mut Of, t: &Target, at: Stamp, dev: u32, devices: &mut Names, moves: &
     if t.size.is_some() {
         o.size.put(at, &t.size);
     }
-    put(&mut o.changed, &t.changed);
+    for (to, t) in [(&mut o.changed, &t.changed), (&mut o.created, &t.created)] {
+        if let Some(t) = t.as_deref().and_then(read_utc) {
+            to.put(at, &Some(t));
+        }
+    }
     put(&mut o.quick, &t.quick);
     put(&mut o.hash, &t.hash);
     put(&mut o.part, &t.part);

@@ -426,7 +426,7 @@ impl State {
                 }
                 let d = disk_of(disks, p)?;
                 let e = d.at_path(p)?;
-                let known = self.at(d, e).iter().copied().filter(|n| !self.is_made(*n)).min_by_key(|n| self.items.list[*n as usize].id);
+                let known = self.at(d, e).find(|n| !self.is_made(*n));
                 Some(known.unwrap_or_else(|| {
                     let n = self.items.item(made_id(&format!("file:{}", fold(p))));
                     let of = self.items.list[n as usize].of.get_or_insert_default();
@@ -485,20 +485,30 @@ impl State {
         }
     }
 
-    /// Something was written down about items that companions speak of too.
-    pub(crate) fn bare(&mut self, a: &Act, device: &str) {
-        let mut ids: Vec<Id> = a.item.as_deref().and_then(read_id).into_iter().collect();
-        ids.extend(a.same_as.as_deref().and_then(read_id));
-        for id in ids {
-            let Some(n) = self.items.by_id.get(&id).copied() else { continue };
-            if let Some(l) = self.companions.layers.get_mut(&n) {
-                let mut b = std::mem::take(&mut l.bare);
-                std::mem::swap(&mut b, &mut self.items.list[n as usize]);
-                let _ = self.items.act(a, device, &mut Told::default());
-                std::mem::swap(&mut b, &mut self.items.list[n as usize]);
-                self.companions.layers.get_mut(&n).unwrap().bare = b;
+    /// Takes in one act of a log. What companions say about the same items stays on top of it.
+    pub(crate) fn act(&mut self, a: &Act, device: &str, told: &mut Told) -> Result<(), String> {
+        if self.companions.layers.is_empty() {
+            return self.items.act(a, device, told);
+        }
+        let mut on: Vec<u32> = [&a.item, &a.same_as].into_iter().flatten().filter_map(|id| self.items.by_id.get(&read_id(id)?).copied()).collect();
+        on.extend(on.clone().into_iter().map(|n| self.items.real(n)));
+        on.retain(|n| self.companions.layers.contains_key(n));
+        on.sort_unstable();
+        on.dedup();
+        for n in &on {
+            self.items.list[*n as usize] = self.companions.layers[n].bare.clone();
+        }
+        let r = self.items.act(a, device, told);
+        for n in &on {
+            self.companions.layers.get_mut(n).unwrap().bare = self.items.list[*n as usize].clone();
+            self.layer(*n);
+        }
+        if a.moved.is_some() {
+            for l in self.companions.layers.values_mut() {
+                self.items.move_too(&mut l.bare, a, device);
             }
         }
+        r
     }
 
     /// How items of this kind are shown, and what their infos are, as far as a jinfo says so.

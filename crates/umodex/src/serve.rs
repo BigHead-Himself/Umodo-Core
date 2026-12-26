@@ -6,7 +6,7 @@
 //! ```json
 //! {"id": 1, "find": "@song rating:>4", "sort": "rating desc; title", "group": "genre", "show": "rating; p.album.year", "rows": [0, 50]}
 //! {"id": 2, "watch": "#work", "rows": [0, 50]}
-//! {"id": 3, "say": [{"file": "C:/Music/a.flac", "set": {"rating": 5}, "add": {"tag": "live"}}]}
+//! {"id": 3, "say": [{"file": "C:/Music/a.flac", "set": {"rating": 5}, "add": {"tag": "live"}}, {"file": "C:/a.pdf", "part": "page=3", "add": {"tag": "important"}}]}
 //! {"id": 4, "about": "C:/Music/a.flac"}
 //! {"id": 5, "follow": {"file": "../a.flac", "size": 1234}, "from": "C:/Links"}
 //! {"id": 6, "explain": "size:>1gb !ext:iso"}
@@ -42,10 +42,11 @@ use umodo_formats::types::info::{Act, Seek};
 pub fn read_act(u: &Umodex, v: &Json) -> Result<Act, String> {
     let mut o = v.as_object().cloned().ok_or("an act is an object")?;
     let path = o.shift_remove("file").or_else(|| o.shift_remove("folder"));
+    let part = o.shift_remove("part");
     o.entry("time").or_insert("".into());
     let mut a: Act = serde_json::from_value(Json::Object(o)).map_err(|e| e.to_string())?;
     if let Some(p) = path.as_ref().and_then(Json::as_str) {
-        let b = u.about(p)?;
+        let b = u.about_part(p, part.as_ref().and_then(Json::as_str).unwrap_or(""))?;
         (a.item, a.of) = (b.item, a.of.or(b.of));
     }
     if a.item.is_none() && a.moved.is_none() {

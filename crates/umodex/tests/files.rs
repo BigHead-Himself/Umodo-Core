@@ -162,6 +162,154 @@ fn two_devices() {
     until("the rest of the line", || found(&u, "rating:1") == ["a.txt"]);
 }
 
+/// Something was said about the same file on two devices before either knew of the other.
+#[test]
+fn said_on_two_devices() {
+    let d = Dir::new("said-twice");
+    let big = |c: &str| c.repeat(5000);
+    let (a, b) = (d.write("Music/a.flac", &big("a")), d.write("Music/b.flac", &big("b")));
+    d.write("Copies/b.flac", &big("b"));
+    let (small, one, two) = (d.write("Notes/empty.txt", ""), d.write("one.bin", &big("1")), d.write("two.bin", &big("2")));
+    let u = d.open("pc");
+    for (p, r) in [(&a, 1), (&b, 2), (&small, 3), (&one, 4)] {
+        say(&u, p, json!({"set": {"rating": r}, "add": {"tag": "pc"}}));
+    }
+    let (ours, theirs) = (u.id_of(&a).unwrap(), |n: u8| format!("019a0000-0000-7000-8000-00000000000{n}"));
+    let logs = d.0.join("logs/phone");
+    fs::create_dir_all(&logs).unwrap();
+    let line = |n: u8, path: &str, like: &str| {
+        let t = umodex::anchor::target(like).unwrap();
+        json!({"time": format!("2026-11-01T10:00:00.00000{n}Z"), "item": theirs(n), "add": {"tag": "phone", "year": 1960 + n as i32}, "of": {"file": format!("/storage/emulated/0/{path}"), "size": t.size, "quick": t.quick}}).to_string()
+    };
+    let lines = [
+        json!({"umodo": "store/1", "device": "phone"}).to_string(),
+        line(1, "Music/a.flac", &a),
+        line(2, "Music/b.flac", &b),
+        // Many files are empty and have a common name.
+        line(3, "Download/empty.txt", &small),
+        // The phone has it twice, and nobody can know which one it is.
+        line(4, "one.bin", &one),
+        line(5, "Copies/one.bin", &one),
+        // Nobody has said anything about this one here.
+        line(6, "two.bin", &two),
+    ];
+    fs::write(logs.join("2026-11.jsonl"), lines.join("\n") + "\n").unwrap();
+    until_is("the same", vec!["a.flac".to_string(), "b.flac".into()], || found(&u, "#pc #phone"));
+    assert_eq!(u.id_of(&a).unwrap(), ours.min(umodex::id(&theirs(1)).unwrap()));
+    assert_eq!(found(&u, "rating:1 year:1961"), ["a.flac"]);
+    until_is("only on the phone", vec!["two.bin".to_string()], || found(&u, "#phone !#pc @file").into_iter().filter(|n| n == "two.bin").collect());
+    assert_eq!(rows(&u, "#phone !#pc", "name").iter().filter(|r| r.file.is_none()).count(), 3, "the empty one, and the two copies");
+    // Said once, and not again and again.
+    u.catch_up();
+    u.catch_up();
+    let log: String = fs::read_dir(d.0.join("logs/pc")).unwrap().flatten().map(|f| fs::read_to_string(f.path()).unwrap()).collect();
+    assert_eq!(log.matches("same-as").count(), 2, "{log}");
+}
+
+/// A file with infos takes the place of another one with infos.
+#[test]
+fn one_over_another() {
+    let d = Dir::new("over");
+    let (a, b) = (d.write("a.txt", "first"), d.write("b.txt", "second one"));
+    let u = d.open("pc");
+    say(&u, &a, json!({"set": {"rating": 1}}));
+    say(&u, &b, json!({"set": {"rating": 2}}));
+    let (x, y) = (u.id_of(&a), u.id_of(&b));
+    fs::rename(&b, &a).unwrap();
+    let seen = |u: &umodex::Umodex| rows(u, "rating:1..2", "rating").into_iter().map(|r| (r.missing, r.file.map(|f| f.path))).collect::<Vec<_>>();
+    let numbered = seekore::sys::number_of(&a).is_some();
+    if numbered {
+        let want = vec![(true, None), (false, Some(a.clone()))];
+        until_is("the second one is there now", want.clone(), || seen(&u));
+        assert_eq!(u.id_of(&a), y);
+        until("written down", || u.state().path_of(1) == Some(a.clone()));
+        drop(u);
+        let u = d.open("pc");
+        assert_eq!(seen(&u), want, "after a new start");
+        // Something else in its place: that is still the second one, as programs save.
+        d.write("tmp", "third");
+        fs::rename(d.path("tmp"), &a).unwrap();
+        until("another file", || rows(&u, "rating:2", "name").iter().any(|r| r.file.as_ref().is_some_and(|f| f.size == 5)));
+        assert_eq!(seen(&u), want);
+        fs::rename(&a, &b).unwrap();
+        until_is("back", vec![(true, None), (false, Some(b.clone()))], || seen(&u));
+        d.write("a.txt", "first");
+        until_is("both", vec![(false, Some(a.clone())), (false, Some(b.clone()))], || seen(&u));
+        assert_eq!((u.id_of(&a), u.id_of(&b)), (x, y));
+    } else {
+        // Where files have no numbers, nobody can know that it isn't a new one.
+        until("the first one", || seen(&u).contains(&(false, Some(a.clone()))));
+    }
+}
+
+/// A file is changed, and is moved later while nobody is there to see it.
+#[test]
+fn changed_and_moved() {
+    let d = Dir::new("changed");
+    let (a, b) = (d.write("a.txt", "as it was"), d.write("b.txt", "never changed"));
+    let u = d.open("pc");
+    say(&u, &a, json!({"set": {"rating": 1}}));
+    say(&u, &b, json!({"set": {"rating": 2}}));
+    fs::write(&a, "it is longer now").unwrap();
+    until("seen", || rows(&u, "rating:1", "name").iter().any(|r| r.file.as_ref().is_some_and(|f| f.size == 16)));
+    drop(u);
+    let log = || -> String { fs::read_dir(d.0.join("logs/pc")).unwrap().flatten().map(|f| fs::read_to_string(f.path()).unwrap()).collect() };
+    let text = log();
+    assert_eq!((text.matches("\"size\":16").count(), text.lines().count()), (1, 4), "{text}");
+    // To another folder and with another name; where files have no numbers, only its old name helps.
+    let to = if seekore::sys::number_of(&a).is_some() { "else/z.bin" } else { "else/a.txt" };
+    fs::create_dir(d.path("else")).unwrap();
+    fs::rename(&a, d.path(to)).unwrap();
+    let u = d.open("pc");
+    until_is("found", vec![Some(d.path(to))], || rows(&u, "rating:1", "name").into_iter().map(|r| r.file.map(|f| f.path)).collect());
+    // Changed and moved while nobody was there: only the number can tell.
+    drop(u);
+    if to != "else/a.txt" {
+        fs::write(d.path(to), "and changed again").unwrap();
+        fs::rename(d.path(to), d.path("y.bin")).unwrap();
+        let u = d.open("pc");
+        until_is("by its number", vec![Some(d.path("y.bin"))], || rows(&u, "rating:1", "name").into_iter().map(|r| r.file.map(|f| f.path)).collect());
+    }
+}
+
+/// Something is said about a page of a file, and not about the file.
+#[test]
+fn parts() {
+    let d = Dir::new("parts");
+    let a = d.write("report.pdf", "%PDF");
+    let u = d.open("pc");
+    let page = |v| {
+        let v = umodex::serve::read_act(&u, &v).unwrap();
+        u.say(vec![v.clone()]).unwrap();
+        v.item.unwrap()
+    };
+    let id = page(json!({"file": a, "part": "page=3", "is": "place", "set": {"title": "The costs"}}));
+    assert_eq!(page(json!({"file": a, "part": "page=3", "set": {"rating": 5}})), id, "the same page again");
+    assert_ne!(page(json!({"file": a, "part": "page=4", "set": {"rating": 0}})), id);
+    let r = rows(&u, "rating:5", "name");
+    assert_eq!(r.iter().map(|r| (r.title.as_str(), r.file.is_some(), r.part.as_deref(), r.path.as_deref(), r.missing)).collect::<Vec<_>>(), [("The costs", false, Some("page=3"), Some(&a[..]), false)]);
+    assert_eq!(umodex::export::row(&r[0]), json!({"file": a, "part": "page=3", "id": id, "item": "place", "title": "The costs", "infos": {"rating": 5}}));
+    assert_eq!(u.id_of(&a), None, "the file itself is no item yet");
+    say(&u, &a, json!({"set": {"rating": 1}}));
+    assert_eq!(found(&u, "rating:1..5"), ["The costs", "report.pdf"]);
+    assert_ne!(u.id_of(&a), umodex::id(&id));
+    // The file is its parent, without anybody having said so.
+    assert_eq!(found(&u, "p.file.rating:1"), ["report.pdf, page 4", "The costs"]);
+    assert_eq!(found(&u, "c.place.rating:5"), ["report.pdf"]);
+    // Moved while nobody was there: the page isn't taken for the file.
+    drop(u);
+    fs::create_dir(d.path("else")).unwrap();
+    fs::rename(&a, d.path("else/report.pdf")).unwrap();
+    let u = d.open("pc");
+    until_is("found again", Some(d.path("else/report.pdf")), || rows(&u, "@place", "name")[0].path.clone().filter(|_| !rows(&u, "@place", "name")[0].missing));
+    until_is("the file too", vec!["report.pdf".to_string()], || rows(&u, "rating:1", "name").into_iter().filter_map(|r| r.file).map(|f| f.name).collect());
+    assert_eq!(found(&u, "p.file.rating:1"), ["report.pdf, page 4", "The costs"]);
+    fs::rename(d.path("else/report.pdf"), d.path("costs 2026.pdf")).unwrap();
+    until_is("moved with it", Some(d.path("costs 2026.pdf")), || rows(&u, "@place", "name")[0].path.clone());
+    fs::remove_file(d.path("costs 2026.pdf")).unwrap();
+    until("gone with it", || rows(&u, "@place", "name")[0].missing);
+}
+
 #[test]
 fn open_searches() {
     let d = Dir::new("live");

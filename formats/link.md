@@ -40,6 +40,7 @@ A link to a file, a folder or a page that still works after it was moved or rena
 | `ids` | list of text | The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in "ntfs:60ce708e9c336bbd:5000000012ab4". |
 | `size` | whole number | Bytes. |
 | `changed` | text | When it was last changed. |
+| `created` | text | When it was made. Together with its number, it stays the same wherever the file goes on a disk, and however it is changed. |
 | `quick` | text | A fast fingerprint, "qf1:3f9a…": BLAKE3 of the size and of the beginning, the middle and the end. |
 | `hash` | text | The fingerprint of the whole content, like "blake3:af13…". |
 | `names` | list of text | Names that it had before. |

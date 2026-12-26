@@ -91,10 +91,11 @@ impl Rank {
             Value::Number(n) | Value::Amount(n, _) => Rank::Number(*n),
             Value::Flag(b) => Rank::Number(f64::from(u8::from(*b))),
             Value::Duration(d) => Rank::Number(*d as f64),
-            Value::Time(..) | Value::Between(..) => time(v).unwrap_or(Rank::Text(v.say())),
+            Value::Time(..) | Value::Between(..) => time(v).unwrap_or(Rank::Text(fold(&v.say()))),
             // `2026-07` stands among days that are known better.
-            Value::Text(s) if s.len() == 7 && s.as_bytes()[4] == b'-' && s.as_bytes()[0].is_ascii_digit() => time(v).unwrap_or(Rank::Text(s.clone())),
-            v => Rank::Text(v.say()),
+            Value::Text(s) if s.len() == 7 && s.as_bytes()[4] == b'-' && s.as_bytes()[0].is_ascii_digit() => time(v).unwrap_or(Rank::Text(fold(s))),
+            // Capitals and accents don't matter for the order.
+            v => Rank::Text(fold(&v.say())),
         }
     }
 
@@ -165,14 +166,14 @@ impl<'a> See<'a> {
         match r.on {
             ITEM => Some(r.n),
             BUNDLE => None,
-            d => self.state.at(self.disks.get(d as usize)?, r.n).iter().copied().find(|n| self.state.items.list[*n as usize].is_there()),
+            d => self.state.at(self.disks.get(d as usize)?, r.n).find(|n| self.state.items.list[*n as usize].is_there()),
         }
     }
 
     /// An item as a result: as its file, if that is on one of the disks.
     pub fn of(&self, n: u32) -> Ref {
         let p = self.state.placed(n);
-        match self.disks.iter().position(|d| p.stamp != 0 && d.stamp == p.stamp) {
+        match self.disks.iter().position(|d| p.stamp != 0 && d.stamp == p.stamp && !self.state.is_part(n)) {
             Some(disk) => Ref::file(Hit { disk, entry: p.entry }),
             None => Ref::item(n),
         }
@@ -329,6 +330,11 @@ impl<'a> See<'a> {
         }
         if let Some(n) = self.item(r) {
             out.extend(self.state.tied(n, relation).into_iter().map(|o| self.of(o)).filter(fits));
+            // The file that it is a part of.
+            let p = self.state.placed(n);
+            if matches!(relation, Relation::Parent | Relation::Relative) && self.state.is_part(n) {
+                out.extend(self.disks.iter().position(|d| d.stamp == p.stamp).map(|disk| Ref::file(Hit { disk, entry: p.entry })).filter(fits));
+            }
         }
         if let Some(h) = r.hit() {
             let d = self.disks[h.disk];
@@ -336,8 +342,11 @@ impl<'a> See<'a> {
             if matches!(relation, Relation::Parent | Relation::Relative) {
                 out.extend(d.parent(h.entry).map(file).filter(fits));
             }
-            if matches!(relation, Relation::Child | Relation::Relative) && d.is_folder(h.entry) {
-                out.extend(d.kids(h.entry).into_iter().map(file).filter(fits));
+            if matches!(relation, Relation::Child | Relation::Relative) {
+                if d.is_folder(h.entry) {
+                    out.extend(d.kids(h.entry).into_iter().map(file).filter(fits));
+                }
+                out.extend(self.state.parts_at(d, h.entry).filter(|n| self.state.items.list[*n as usize].is_there()).map(Ref::item).filter(fits));
             }
             if relation == Relation::Sibling {
                 out.extend(d.parent(h.entry).into_iter().flat_map(|p| d.kids(p)).filter(|e| *e != h.entry).map(file).filter(fits));

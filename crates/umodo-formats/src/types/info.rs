@@ -261,7 +261,8 @@ form! {
         unties: Map<String, Value>,
         /// It is deleted. A later act brings it back.
         gone: bool,
-        /// It was the same as this other item, whose ID counts from now on.
+        /// It is the same as this other item. Of the two, the older ID counts from now on, for all that was said about either.
+        /// "" takes that back.
         same_as: Option<String>,
         /// The act was made in this app, or by this session of an agent.
         r#in: Option<String>,

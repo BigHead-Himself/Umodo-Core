@@ -40,7 +40,7 @@ What was said about items on one device in one month, one line per act. The item
 | `ties` | object | Connects it with other items: {"parent": ["0193…"], "copy-of": ["0193…"]}. |
 | `unties` | object | Takes connections away. |
 | `gone` | yes or no | It is deleted. A later act brings it back. |
-| `same-as` | text | It was the same as this other item, whose ID counts from now on. |
+| `same-as` | text | It is the same as this other item. Of the two, the older ID counts from now on, for all that was said about either. "" takes that back. |
 | `in` | text | The act was made in this app, or by this session of an agent. |
 | `moved` | [Moved](#moved) | On this device, a folder has another place now, with everything in it. So one line is enough for thousands of files. |
 
@@ -60,6 +60,7 @@ What a link points to, and every way to find it again. They are tried from the c
 | `ids` | list of text | The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in "ntfs:60ce708e9c336bbd:5000000012ab4". |
 | `size` | whole number | Bytes. |
 | `changed` | text | When it was last changed. |
+| `created` | text | When it was made. Together with its number, it stays the same wherever the file goes on a disk, and however it is changed. |
 | `quick` | text | A fast fingerprint, "qf1:3f9a…": BLAKE3 of the size and of the beginning, the middle and the end. |
 | `hash` | text | The fingerprint of the whole content, like "blake3:af13…". |
 | `names` | list of text | Names that it had before. |

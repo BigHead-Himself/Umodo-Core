@@ -17,7 +17,12 @@ pub fn row(r: &Row) -> Json {
         m.insert(if f.is_folder() { "folder" } else { "file" }.into(), f.path.trim_end_matches('/').into());
     } else if let Some(p) = &r.path {
         m.insert("file".into(), p.clone().into());
-        m.insert(if r.missing { "missing" } else { "elsewhere" }.into(), true.into());
+        if let Some(p) = &r.part {
+            m.insert("part".into(), p.clone().into());
+        }
+        if r.missing || r.part.is_none() {
+            m.insert(if r.missing { "missing" } else { "elsewhere" }.into(), true.into());
+        }
     }
     if let Some(id) = r.id {
         m.insert("id".into(), id_text(id).into());

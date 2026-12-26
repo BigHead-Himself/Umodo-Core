@@ -17,13 +17,17 @@ fn seen(i: &Items) -> Value {
         .iter()
         .map(|x| {
             let of = x.of.clone().unwrap_or_default();
-            let mut paths: Vec<String> = of.paths.iter().map(|p| format!("{}: {}", i.devices.name(p.0), p.1.1)).collect();
+            let mut paths: Vec<String> = of.paths.iter().map(|p| format!("{}: {} since {}", i.devices.name(p.device), p.path.1, p.since.time)).collect();
             paths.sort();
             let mut ties: Vec<String> = x.tied().map(|t| format!("{} {}", i.keys.name(t.0), id_text(t.1))).collect();
             ties.sort();
             let mut infos: Vec<(String, Value)> = infos_json(i, x).into_iter().map(|(k, v)| (umodo_formats::query::words::key_stem(&k), v)).collect();
             infos.sort_by(|a, b| a.0.cmp(&b.0));
-            (x.id, json!({"is": x.kind.1, "infos": infos, "there": x.is_there(), "paths": paths, "ties": ties, "ids": of.ids.iter().map(|i| &i.1).collect::<Vec<_>>(), "names": of.names, "size": of.size.1, "same": x.same.1.map(id_text)}))
+            // Of one that is the same as another one, only that matters.
+            if let Some(s) = x.same.1 {
+                return (x.id, json!({"same": id_text(s)}));
+            }
+            (x.id, json!({"is": x.kind.1, "infos": infos, "there": x.is_there(), "paths": paths, "ties": ties, "ids": of.ids.iter().map(|i| &i.1).collect::<Vec<_>>(), "names": of.names, "size": of.size.1}))
         })
         .collect();
     l.sort_by_key(|x| x.0);
@@ -48,7 +52,7 @@ fn acts(rng: &mut fastrand::Rng, n: usize) -> Vec<(String, Act)> {
             let key = *rng.choice(&["rating", "tag", "Birth Year", "birth-year"]).unwrap();
             let time = umodo_formats::time::utc_text(t);
             let mut v = json!({"time": time, "item": id});
-            match rng.u8(..12) {
+            match rng.u8(..14) {
                 0..=2 => v["set"] = json!({key: val(rng)}),
                 3 | 4 => v["add"] = json!({key: val(rng)}),
                 5 | 6 => v["drop"] = json!({key: if rng.u8(..4) == 0 { json!(true) } else { val(rng) }}),
@@ -56,6 +60,8 @@ fn acts(rng: &mut fastrand::Rng, n: usize) -> Vec<(String, Act)> {
                 8 => v["ties"] = json!({"parent": [rng.choice(&ids).unwrap()]}),
                 9 => v["unties"] = json!({"parent": [rng.choice(&ids).unwrap()]}),
                 10 => v["is"] = json!(rng.choice(&["song", "songs", "album"]).unwrap()),
+                11 => v["same-as"] = json!(rng.choice(&ids).unwrap()),
+                12 => v["same-as"] = json!(""),
                 _ => {
                     v["of"] = match rng.u8(..4) {
                         0 => json!({"file": format!("C:/Music/{}/{}.flac", rng.u8(..3), rng.u8(..3)), "size": rng.u8(..9), "ids": [format!("ntfs:{}:{}", rng.u8(..2), rng.u8(..9))]}),
@@ -105,7 +111,8 @@ fn the_order_does_not_matter() {
 #[test]
 fn what_is_said() {
     let (mut i, mut t) = (Items::default(), Told::default());
-    let (a, b) = (id_text(new_id(1)), id_text(new_id(2)));
+    // Of two that are the same, the older one stays.
+    let (a, b) = (id_text(new_id(1_000)), id_text(new_id(2_000)));
     let mut say = |v: Value| i.act(&act(v), "pc", &mut t).unwrap();
     say(json!({"time": "2026-01-01T00:00:01Z", "item": a, "is": "song", "set": {"rating": 4, "genre": ["jazz", "soul"]}}));
     say(json!({"time": "2026-01-01T00:00:02Z", "item": a, "add": {"genre": "blues"}, "drop": {"genre": "soul"}}));
@@ -120,6 +127,13 @@ fn what_is_said() {
     say(json!({"time": "2026-01-01T00:00:05Z", "item": b, "add": {"city": "Paris"}}));
     assert_eq!(json!(x(&i, &a)), json!({"rating": {"value": 5, "by": "me"}, "genre": ["jazz", "blues"], "year": 1965, "city": ["Rome", "Paris"]}));
     assert!(!i.list[i.by_id[&umodex::items::read_id(&b).unwrap()] as usize].is_there());
+    // They weren't: each has its own again, also what was said meanwhile.
+    let mut say = |v: Value| i.act(&act(v), "phone", &mut t).unwrap();
+    say(json!({"time": "2026-01-01T00:00:06Z", "item": a, "add": {"genre": "gospel"}}));
+    say(json!({"time": "2026-01-01T00:00:07Z", "item": b, "same-as": ""}));
+    assert_eq!(json!(x(&i, &a)), json!({"rating": 4, "genre": ["jazz", "blues", "gospel"], "year": 1965}));
+    assert_eq!(json!(x(&i, &b)), json!({"rating": {"value": 5, "by": "me"}, "city": ["Rome", "Paris"]}));
+    assert!(i.list[i.by_id[&umodex::items::read_id(&b).unwrap()] as usize].is_there());
 }
 
 struct Dir(PathBuf);

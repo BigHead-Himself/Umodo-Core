@@ -51,6 +51,7 @@ pub fn whole(path: &str) -> std::io::Result<String> {
 pub fn target(path: &str) -> Option<Target> {
     let m = std::fs::metadata(path).ok()?;
     let mut t = Target { ids: seekore::sys::number_of(path).map(|n| n.to_string()).into_iter().collect(), ..Default::default() };
+    t.created = m.created().ok().map(|t| utc_text(micros(t)));
     if m.is_dir() {
         t.folder = Some(path.into());
         return Some(t);
@@ -64,9 +65,12 @@ pub fn target(path: &str) -> Option<Target> {
 
 /// When a file was last changed, in microseconds since 1970.
 pub fn changed(m: &std::fs::Metadata) -> Option<i64> {
-    let t = m.modified().ok()?;
-    Some(match t.duration_since(std::time::UNIX_EPOCH) {
+    m.modified().ok().map(micros)
+}
+
+fn micros(t: std::time::SystemTime) -> i64 {
+    match t.duration_since(std::time::UNIX_EPOCH) {
         Ok(d) => d.as_micros() as i64,
         Err(e) => -(e.duration().as_micros() as i64),
-    })
+    }
 }

@@ -1,15 +1,15 @@
 //! Which files on this device are items, and finding them again after they were moved.
 //!
 //! An item knows the path of its file on each device, and more ([`crate::anchor`]) for when nothing is there any more. A
-//! file that is replaced by another one at the same path stays the same item: that is how most programs save.
+//! file that is replaced by another one at the same path stays the same item: that is how most programs save. But if that
+//! other one is an item too, it stays itself, and the one that was there before is missing.
 
-use crate::items::{Items, Last, Stamp, below};
+use crate::items::{Items, below};
 use rustc_hash::{FxHashMap, FxHashSet};
 use seekore::disk::{Disk, attr};
 use seekore::live::Changed;
 use seekore::sys::{Number, short};
 use umodo_formats::fold::fold;
-use umodo_formats::time::read_utc;
 use seekore::bits::Bits;
 
 /// The entries of one disk that are items.
@@ -56,6 +56,8 @@ pub struct State {
     pub companions: crate::companion::Companions,
     /// Another number whenever something is different: what was said, or where a file is.
     pub version: u64,
+    /// Items whose files were changed since it was noted by what they are found again.
+    pub stale: FxHashSet<u32>,
 }
 
 /// A file or folder that was found at another place.
@@ -98,6 +100,56 @@ impl State {
         self.version += 1;
         self.on(p.stamp).items.entry(p.entry).or_default().push(n);
         self.place[n as usize] = p;
+        self.is_as_noted(n);
+    }
+
+    /// Notes that its file isn't any more what the logs say.
+    fn is_as_noted(&mut self, n: u32) {
+        let p = self.place[n as usize];
+        let Some(o) = self.items.list[n as usize].of.as_ref().filter(|_| !self.is_made(n)) else { return };
+        let time = o.changed.1.map(|t| t.div_euclid(1_000_000));
+        if !p.folder && (o.size.1 != Some(p.size) || time != Some(p.time as i64)) {
+            self.stale.insert(n);
+        }
+    }
+
+    /// Which part of a file it is, like `page=3`. Empty for the file itself.
+    pub fn part_of(&self, n: u32) -> &str {
+        self.items.list[n as usize].of.as_ref().and_then(|o| o.part.1.as_deref()).unwrap_or("")
+    }
+
+    pub fn is_part(&self, n: u32) -> bool {
+        !self.part_of(n).is_empty()
+    }
+
+    /// Puts it where its file is, unless that file is another item by now: one that came to this place later. `was`: where
+    /// it was before.
+    fn settle(&mut self, d: &Disk, n: u32, p: Place, was: Place) -> bool {
+        let rival = |s: &State, n: u32| !s.is_made(n) && !s.is_part(n);
+        let l = if rival(self, n) { self.on(p.stamp).items.get(&p.entry).cloned().unwrap_or_default() } else { vec![] };
+        if let Some(o) = l.into_iter().find(|o| *o != n && rival(self, *o)) {
+            let path = plain(d, p.entry);
+            // One that came just now isn't said to be here yet.
+            let since = |n: u32| {
+                let at = self.items.list[n as usize].of.as_ref().and_then(|o| o.at(self.device));
+                (at.is_none_or(|a| a.path.1.trim_end_matches('/') != path), at.map(|a| a.since))
+            };
+            if since(n) <= since(o) {
+                self.take(n);
+                self.lose(Lost { item: n, was });
+                return false;
+            }
+            let was = self.take(o);
+            self.lose(Lost { item: o, was });
+        }
+        self.put(n, p);
+        true
+    }
+
+    fn lose(&mut self, l: Lost) {
+        if let Some(p) = self.path_here(l.item) {
+            self.lost.entry(fold(&p)).or_default().push(l);
+        }
     }
 
     fn take(&mut self, n: u32) -> Place {
@@ -136,11 +188,15 @@ impl State {
         self.version += u64::from(!items.is_empty());
         self.place.resize(self.items.list.len(), Place::default());
         for n in items {
-            let to: Vec<u32> = self.items.list[*n as usize].tied().filter_map(|t| self.items.by_id.get(&t.1).copied()).collect();
-            for o in to {
-                let l = self.back.entry(o).or_default();
-                if !l.contains(n) {
-                    l.push(*n);
+            let mut to: Vec<(u32, u32)> = self.items.list[*n as usize].tied().filter_map(|t| self.items.by_id.get(&t.1).map(|o| (*o, *n))).collect();
+            // What has a tie to this one has it to the one that it is the same as.
+            to.extend(self.back.get(n).into_iter().flatten().map(|x| (*n, *x)));
+            for (o, n) in to {
+                for o in [o, self.items.real(o)] {
+                    let l = self.back.entry(o).or_default();
+                    if !l.contains(&n) {
+                        l.push(n);
+                    }
                 }
             }
         }
@@ -169,13 +225,13 @@ impl State {
             let here: Vec<(u32, u32)> = at.iter().filter_map(|x| x.2.filter(|e| e.0 == d.stamp).map(|e| (x.0, e.1))).collect();
             let ids = d.ids_of(&here.iter().map(|x| x.1).collect::<Vec<_>>());
             for ((n, e), id) in here.into_iter().zip(ids) {
-                self.put(n, State::look(d, e, id));
+                self.settle(d, n, State::look(d, e, id), self.place[n as usize]);
             }
         }
         for (n, p, _) in at.into_iter().filter(|x| x.2.is_none()) {
             let was = self.take(n);
-            if let Some(p) = p {
-                self.lost.entry(fold(&p)).or_default().push(Lost { item: n, was });
+            if p.is_some() {
+                self.lose(Lost { item: n, was });
             }
         }
     }
@@ -193,38 +249,38 @@ impl State {
                 gone.extend(self.on(d.stamp).items.get(e).into_iter().flatten().copied());
             }
         }
-        let mut just: Vec<Lost> = gone.iter().map(|n| Lost { item: *n, was: self.take(*n) }).collect();
+        let just: Vec<Lost> = gone.iter().map(|n| Lost { item: *n, was: self.take(*n) }).collect();
+        let mut just: Vec<(Lost, Option<u32>)> = just.into_iter().map(|l| (l, self.path_here(l.item).and_then(|p| d.at_path(&p)))).collect();
+        // The same file in another place, if nothing is where it was.
+        just.retain(|(l, there)| match moved_to(d, &l.was).filter(|_| there.is_none()) {
+            Some(e) => {
+                if self.settle(d, l.item, Place { entry: e, ..l.was }, l.was) {
+                    out.push(Moved::Item(l.item, plain(d, e)));
+                }
+                false
+            }
+            None => true,
+        });
         // Another file in the same place: programs save like that.
-        just.retain(|l| match self.path_here(l.item).and_then(|p| d.at_path(&p)) {
-            Some(e) => {
-                let id = d.id(e);
-                self.put(l.item, State::look(d, e, id));
-                false
-            }
-            None => true,
-        });
-        // The same file in another place.
-        just.retain(|l| match moved_to(d, &l.was) {
-            Some(e) => {
-                self.put(l.item, Place { entry: e, ..l.was });
-                out.push(Moved::Item(l.item, plain(d, e)));
-                false
-            }
-            None => true,
-        });
-        for l in just {
-            if let Some(p) = self.path_here(l.item) {
-                self.lost.entry(fold(&p)).or_default().push(l);
+        for (l, there) in just {
+            match there {
+                Some(e) => {
+                    let id = d.id(e);
+                    self.settle(d, l.item, State::look(d, e, id), l.was);
+                }
+                None => self.lose(l),
             }
         }
         for e in c.came.iter().filter(|e| d.is_there(**e)) {
             self.came(d, *e, &mut out);
         }
-        for e in &c.other {
-            for n in self.on(d.stamp).items.get(e).cloned().unwrap_or_default() {
-                let was = self.place[n as usize];
-                self.place[n as usize] = State::look(d, *e, was.number);
+        let other: Vec<(u32, Vec<u32>)> = c.other.iter().filter_map(|e| Some((*e, self.on(d.stamp).items.get(e)?.clone()))).collect();
+        let ids = d.ids_of(&other.iter().map(|x| x.0).collect::<Vec<_>>());
+        for ((e, l), id) in other.into_iter().zip(ids) {
+            for n in l {
+                self.place[n as usize] = State::look(d, e, id);
                 self.version += 1;
+                self.is_as_noted(n);
             }
         }
         out
@@ -283,8 +339,11 @@ impl State {
             }
             if !here.is_empty() {
                 let id = d.id(e);
-                here.into_iter().for_each(|l| self.put(l.item, State::look(d, e, id)));
-                return;
+                let mut one = false;
+                here.into_iter().for_each(|l| one |= self.settle(d, l.item, State::look(d, e, id), l.was));
+                if one {
+                    return;
+                }
             }
         }
         // Moved, and only now reported at its new place.
@@ -300,15 +359,16 @@ impl State {
             v.retain(|l| {
                 let yes = like(l) && l.was.number == id;
                 if yes {
-                    found.push(l.item);
+                    found.push(*l);
                 }
                 !yes
             });
             !v.is_empty()
         });
-        for n in found {
-            self.put(n, State::look(d, e, id));
-            out.push(Moved::Item(n, path.to_string()));
+        for l in found {
+            if self.settle(d, l.item, State::look(d, e, id), l.was) {
+                out.push(Moved::Item(l.item, path.to_string()));
+            }
         }
     }
 
@@ -342,7 +402,7 @@ impl State {
                 }
             }
             let last = |p: &str| fold(p.trim_end_matches('/').rsplit('/').next().unwrap_or(""));
-            for name in o.paths.iter().map(|p| last(&p.1.1)).chain(o.file.1.iter().map(|f| last(&f.0))).chain(o.names.iter().map(|n| fold(n))) {
+            for name in o.paths.iter().map(|p| last(&p.path.1)).chain(o.file.1.iter().map(|f| last(&f.0))).chain(o.names.iter().map(|n| fold(n))) {
                 let l = names.entry(name).or_default();
                 if !l.contains(n) {
                     l.push(*n);
@@ -359,7 +419,8 @@ impl State {
             }
         }
         out.retain(|g| g.how > 0);
-        out.sort_by(|a, b| (a.item, std::cmp::Reverse(a.how)).cmp(&(b.item, std::cmp::Reverse(b.how))));
+        out.sort_by(|a, b| (a.item, b.how, b.tail, &a.path).cmp(&(b.item, a.how, a.tail, &b.path)));
+        out.dedup_by(|a, b| a.item == b.item && a.path == b.path);
         out
     }
 
@@ -367,28 +428,32 @@ impl State {
         let o = self.items.list[n as usize].of.as_ref().unwrap();
         let m = d.meta_but_id(e);
         let folder = m.attr & attr::FOLDER != 0;
-        let size = o.size.1 == Some(m.size);
-        let time = o.changed.1.as_deref().and_then(read_utc).is_some_and(|t| t.div_euclid(1_000_000) == m.time as i64);
+        let secs = |t: Option<i64>| t.map(|t| t.div_euclid(1_000_000));
+        let (size, time) = (o.size.1 == Some(m.size), secs(o.changed.1) == Some(m.time as i64));
+        let made = secs(o.created.1).filter(|_| m.made != 0).map(|t| t == m.made as i64);
         // What was a folder is no file.
         let kind = o.file.1.as_ref().is_some_and(|f| f.1 == folder);
-        let how = match (kind, numbered, folder) {
-            (false, ..) => 0,
-            (_, true, true) => 3,
-            (_, true, _) if size && time => 4,
-            (_, true, _) if size => 3,
-            (_, false, false) if size && time => 3,
-            (_, false, false) if size => 2,
-            // Changed since, but with its old number.
-            (_, true, false) => 1,
+        let how = match (kind, numbered) {
+            (false, _) => 0,
+            // Disks give the numbers of what is gone to something else, but that was made later.
+            (_, true) if made == Some(true) || size && time && !folder => 4,
+            (_, true) if made.is_none() && (size || folder) => 3,
+            _ if folder => 0,
+            _ if size && time => 3,
+            _ if size => 2,
+            (_, true) => 1,
             _ => 0,
         };
-        Guess { item: n, stamp: d.stamp, entry: e, path: plain(d, e), how }
+        let path = plain(d, e);
+        let tail = |p: &str| p.trim_end_matches('/').rsplit('/').zip(path.rsplit('/')).take_while(|(a, b)| a == b).count() as u32;
+        let tail = o.paths.iter().map(|p| tail(&p.path.1)).chain(o.file.1.iter().map(|f| tail(&f.0))).max().unwrap_or(0);
+        Guess { item: n, stamp: d.stamp, entry: e, path, how, tail }
     }
 
     /// The entries of a disk that these items are.
     pub fn entries(&self, d: &Disk, items: &Bits) -> Bits {
         let mut out = Bits::none(d.len());
-        for n in items.iter() {
+        for n in items.iter().filter(|n| !self.is_part(*n)) {
             if let Some(p) = self.place.get(n as usize).filter(|p| p.stamp == d.stamp && (p.entry as usize) < d.len()) {
                 out.set(p.entry);
             }
@@ -396,9 +461,18 @@ impl State {
         out
     }
 
-    /// Items of an entry.
-    pub fn at(&self, d: &Disk, e: u32) -> &[u32] {
-        self.on.iter().find(|o| o.stamp == d.stamp).and_then(|o| o.items.get(&e)).map_or(&[], Vec::as_slice)
+    /// What this entry is as an item, by the logs and by companions.
+    pub fn at(&self, d: &Disk, e: u32) -> impl Iterator<Item = u32> {
+        self.all_at(d, e).filter(|n| !self.is_part(*n))
+    }
+
+    /// Items that are parts of this entry.
+    pub fn parts_at(&self, d: &Disk, e: u32) -> impl Iterator<Item = u32> {
+        self.all_at(d, e).filter(|n| self.is_part(*n))
+    }
+
+    pub fn all_at(&self, d: &Disk, e: u32) -> impl Iterator<Item = u32> {
+        self.on.iter().find(|o| o.stamp == d.stamp).and_then(|o| o.items.get(&e)).into_iter().flatten().copied()
     }
 }
 
@@ -412,6 +486,8 @@ pub struct Guess {
     /// 4: sure. 3: only if the content is the same, but it can be taken for sure where that can't be read. 2: only if the
     /// content is the same. 1: the same number, but it was changed.
     pub how: u8,
+    /// How much of the end of its path is as it was: 2 for the same name in a folder of the same name.
+    pub tail: u32,
 }
 
 /// Where a file is that was at another place a moment ago.
@@ -431,10 +507,4 @@ fn plain(d: &Disk, e: u32) -> String {
         p.pop();
     }
     p
-}
-
-/// A path said by this device, for tests.
-#[doc(hidden)]
-pub fn last(p: &str) -> Last<String> {
-    Last(Stamp::default(), p.into())
 }

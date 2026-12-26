@@ -20,6 +20,7 @@ use std::cmp::Ordering;
 use std::ops::Range;
 use std::sync::Arc;
 use umodo_formats::arrange::{By, Step, What};
+use umodo_formats::fold::fold;
 use umodo_formats::query::{Search, Twins, natural};
 use umodo_formats::time::Now;
 use umodo_formats::value::Value;
@@ -36,8 +37,10 @@ pub struct Row {
     pub infos: Map<String, Json>,
     /// If it is a file or folder on this device.
     pub file: Option<seeker::Row>,
-    /// Where it was, or is on another device, if it isn't here.
+    /// Where it was, or is on another device, if it isn't here. Or what it is a part of.
     pub path: Option<String>,
+    /// If it is a part of a file: "page=3".
+    pub part: Option<String>,
     /// Its file was on this device, and is gone.
     pub missing: bool,
 }
@@ -139,12 +142,12 @@ pub fn index_sort(ask: &Ask) -> found::Sort {
 
 /// By name, or what else its title is.
 fn by_title(see: &See, l: &mut Vec<Ref>, down: bool) {
-    let mut t: Vec<(String, Ref)> = l.par_iter().with_min_len(256).map(|r| (see.title(*r), *r)).collect();
-    t.par_sort_by(|a, b| natural(&a.0, &b.0).then(a.1.cmp(&b.1)));
+    let mut t: Vec<(String, String, Ref)> = l.par_iter().with_min_len(256).map(|r| (see.title(*r), *r)).map(|(t, r)| (fold(&t), t, r)).collect();
+    t.par_sort_by(|a, b| natural(&a.0, &b.0).then_with(|| (&a.1, a.2).cmp(&(&b.1, b.2))));
     if down {
         t.reverse();
     }
-    *l = t.into_iter().map(|x| x.1).collect();
+    *l = t.into_iter().map(|x| x.2).collect();
 }
 
 /// The place of a result by one key: of several values the one that comes first.
@@ -325,7 +328,7 @@ impl State {
         let w = self.want(&s.query, now);
         // Files that aren't here only come up when it is about what is said, not in every search for a name.
         let said = w.asks_items();
-        let only = |n: u32| self.placed(n).stamp == 0 && (said || self.items.list[n as usize].of.as_ref().is_none_or(|o| o.file.1.is_none()));
+        let only = |n: u32| (self.placed(n).stamp == 0 || self.is_part(n)) && (said || self.items.list[n as usize].of.as_ref().is_none_or(|o| o.file.1.is_none()));
         self.some_items(&w, now, disks, only).iter().map(Ref::item).collect()
     }
 }
@@ -463,6 +466,7 @@ impl See<'_> {
             row.infos = infos_json(&self.state.items, i);
             if r.hit().is_none() {
                 (row.path, row.missing) = (self.state.path_of(n), self.state.is_missing(n));
+                row.part = i.of.as_ref().and_then(|o| o.part.1.clone());
             }
         }
         row.file = r.hit().map(|h| seeker::Row::of(self.disks[h.disk], h));

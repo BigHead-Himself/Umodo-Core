@@ -157,14 +157,14 @@ impl Logs {
     /// Writes acts to this device's log, each with a time of its own, and takes them in.
     pub fn say(&mut self, acts: Vec<Act>, items: &mut Items) -> Result<Told, String> {
         let acts = self.write(acts)?;
-        self.take_in(&acts, items)
+        self.take_in(&acts, &mut |a, device, told| items.act(a, device, told))
     }
 
-    /// Takes in what this device has just written.
-    pub fn take_in(&self, acts: &[Act], items: &mut Items) -> Result<Told, String> {
+    /// Hands what this device has just written to `act`.
+    pub fn take_in(&self, acts: &[Act], act: &mut dyn FnMut(&Act, &str, &mut Told) -> Result<(), String>) -> Result<Told, String> {
         let mut told = Told::default();
         for a in acts {
-            items.act(a, &self.device, &mut told)?;
+            act(a, &self.device, &mut told)?;
         }
         told.items.sort_unstable();
         told.items.dedup();

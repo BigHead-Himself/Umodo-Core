@@ -17,7 +17,7 @@ use umodo_formats::formula::{self, Formula};
 use umodo_formats::infos::InfoPath;
 use umodo_formats::query::words::{file_key, file_kind, is_disk, key_stem, kind_stem};
 use umodo_formats::query::{Matcher, Query, Relation, Test, TextMatcher};
-use umodo_formats::time::{Now, Time, utc_text};
+use umodo_formats::time::{Micros, Now, Time, utc_text};
 use umodo_formats::value::Value;
 
 /// An info that is asked for, looked up once for many items.
@@ -117,6 +117,7 @@ pub fn known(s: &State, n: u32, k: &Key) -> Vec<Value> {
     let i = &s.items.list[n as usize];
     let text = |s: String| vec![Value::Text(s)];
     let name = || s.name_of(n);
+    let time = |t: Option<Micros>| t.map(utc_text).and_then(|t| Some(Value::Time(Time::read(&t)?, t))).into_iter().collect();
     match k.file.unwrap_or(&k.stem) {
         "title" => text(s.title_of(n)),
         "name" => text(name()),
@@ -124,15 +125,13 @@ pub fn known(s: &State, n: u32, k: &Key) -> Vec<Value> {
         "ext" => name().rsplit_once('.').filter(|x| !x.0.is_empty()).map(|x| Value::Text(x.1.to_string())).into_iter().collect(),
         "path" | "in" => s.path_of(n).map(Value::Text).into_iter().collect(),
         "size" => i.of.as_ref().and_then(|o| o.size.1).map(|b| Value::Number(b as f64)).into_iter().collect(),
-        "modified" => i.of.as_ref().and_then(|o| o.changed.1.clone()).and_then(|t| Some(Value::Time(Time::read(&t)?, t))).into_iter().collect(),
+        "modified" => time(i.of.as_ref().and_then(|o| o.changed.1)),
+        "created" => time(i.of.as_ref().and_then(|o| o.created.1)),
         "name-length" => vec![Value::Number(name().chars().count() as f64)],
         "id" => text(crate::items::id_text(i.id)),
         "kind" => text(i.kind.1.clone()).into_iter().filter(|_| !i.kind.1.is_empty()).collect(),
         // When something was last said about it.
-        "said" => {
-            let t = utc_text(i.last.time);
-            Time::read(&t).map(|x| Value::Time(x, t)).into_iter().collect()
-        }
+        "said" => time(Some(i.last.time)),
         // Who has said something about it.
         "by" => {
             let l: FxHashSet<u32> = i.infos.iter().flat_map(|x| x.1.values()).map(|v| v.by).collect();
@@ -230,9 +229,9 @@ impl State {
     pub fn tied(&self, n: u32, r: Relation) -> Vec<u32> {
         let i = &self.items.list[n as usize];
         let fits = |x: Relation| r == Relation::Relative || x == r;
-        let mut l: Vec<u32> = i.tied().filter(|t| fits(relation(self.items.keys.name(t.0)))).filter_map(|t| self.items.by_id.get(&t.1).copied()).collect();
-        l.extend(self.back.get(&n).into_iter().flatten().copied().filter(|o| self.items.list[*o as usize].tied().any(|t| t.1 == i.id && fits(relation(self.items.keys.name(t.0)).back()))));
-        l.iter_mut().for_each(|o| *o = self.items.real(*o));
+        let to = |t: &(u32, crate::items::Id)| self.items.by_id.get(&t.1).map(|o| self.items.real(*o));
+        let mut l: Vec<u32> = i.tied().filter(|t| fits(relation(self.items.keys.name(t.0)))).filter_map(|t| to(&t)).collect();
+        l.extend(self.back.get(&n).into_iter().flatten().copied().filter(|o| self.items.list[*o as usize].tied().any(|t| to(&t) == Some(n) && fits(relation(self.items.keys.name(t.0)).back()))));
         l.retain(|o| *o != n && self.items.list[*o as usize].is_there());
         l.sort_unstable();
         l.dedup();
@@ -310,10 +309,9 @@ impl State {
     pub fn having(&self, k: &Key) -> Vec<u32> {
         let i: &Items = &self.items;
         let mut l: Vec<u32> = k.keys.iter().filter_map(|k| i.having.get(*k as usize)).flatten().copied().collect();
-        if k.keys.len() > 1 {
-            l.sort_unstable();
-            l.dedup();
-        }
+        // One that lost a key and got it again is in the list twice.
+        l.sort_unstable();
+        l.dedup();
         l
     }
 
@@ -340,6 +338,8 @@ impl State {
         let i: &Item = &self.items.list[n as usize];
         match self.items.keys.find("title").and_then(|k| i.info(k)).and_then(|x| x.values().next()) {
             Some(v) => Value::read(&v.value.core().json(), None).say(),
+            // `report.pdf, page 3`
+            None if self.is_part(n) => format!("{}, {}", self.name_of(n), self.part_of(n).replace('=', " ")),
             None => self.name_of(n),
         }
     }
@@ -396,12 +396,12 @@ impl Others for Say {
 
     fn one(&self, disk: &Disk, e: u32, q: &Query) -> bool {
         let (s, now) = (self.state(), Now::here());
-        let l = s.at(disk, e);
-        if l.is_empty() {
+        let mut l = s.at(disk, e).peekable();
+        if l.peek().is_none() {
             return or_none(q).is_some();
         }
         let w = s.want(q, &now);
-        l.iter().any(|n| s.items.list[*n as usize].is_there() && s.fits(*n, &w, &now, &[], &[disk]))
+        l.any(|n| s.items.list[n as usize].is_there() && s.fits(n, &w, &now, &[], &[disk]))
     }
 
     fn near(&self, disk: &Disk, r: Relation, of: &Query) -> Option<Bits> {
