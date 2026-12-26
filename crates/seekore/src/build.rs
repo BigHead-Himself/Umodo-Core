@@ -85,6 +85,11 @@ pub enum Numbers {
 /// Sorts everything into an index. `root` is the scanner's number for the topmost folder; that folder itself isn't in
 /// the batches.
 pub fn build(about: About, root: u32, root_meta: Meta, numbers: Numbers, batches: Vec<Batch>) -> Disk {
+    build_numbered(about, root, root_meta, numbers, batches).0
+}
+
+/// Also says which number each folder has in the index: `[scanner's number] -> number`.
+pub(crate) fn build_numbered(about: About, root: u32, root_meta: Meta, numbers: Numbers, batches: Vec<Batch>) -> (Disk, Vec<u32>) {
     let mut piles: Vec<Pile> = batches.into_par_iter().filter(|b| !b.is_empty()).map(Pile::of).collect();
     // The topmost folder, and the ones above it, which are only there for the paths.
     let most = piles.par_iter().map(|p| p.own.iter().filter(|o| **o != NONE).max().copied().unwrap_or(0)).max().unwrap_or(0).max(root);
@@ -107,7 +112,7 @@ pub fn build(about: About, root: u32, root_meta: Meta, numbers: Numbers, batches
 }
 
 /// `hidden`: how many entries of the last pile are only there for the paths.
-fn assemble(about: About, root: u32, numbers: Numbers, piles: Vec<Pile>, hidden: usize) -> Disk {
+fn assemble(about: About, root: u32, numbers: Numbers, piles: Vec<Pile>, hidden: usize) -> (Disk, Vec<u32>) {
     // All names in their order, each once.
     let mut refs: Vec<(u64, u64, u32, u32)> = piles
         .par_iter()
@@ -253,7 +258,7 @@ fn assemble(about: About, root: u32, numbers: Numbers, piles: Vec<Pile>, hidden:
     }
     let root = numbers_of[root as usize];
     let tops: Vec<u32> = piles.last().map(|p| p.name.len()).map(|n| place.last().unwrap()[..n.min(hidden)].to_vec()).unwrap_or_default();
-    drop((numbers_of, piles, place));
+    drop((piles, place));
 
     // Damaged disks have folders that lead nowhere or in a circle: what doesn't come up at the root isn't there.
     let depth = depths(&dirs, &parent, root);
@@ -300,7 +305,7 @@ fn assemble(about: About, root: u32, numbers: Numbers, piles: Vec<Pile>, hidden:
 
     let ranks = Ranks::new(&starts);
     let base = Part { names, first, starts, ranks, parent, size, time, made, attr: attrs, big, gone };
-    Disk::from_parts(about, base, dirs, base_dirs, kids_at, kids, below, ids, root)
+    (Disk::from_parts(about, base, dirs, base_dirs, kids_at, kids, below, ids, root), numbers_of)
 }
 
 /// How deep each folder is, from 1 for the topmost; 0 for those that don't come up at the root.
@@ -338,8 +343,9 @@ fn depths(dirs: &[u32], parent: &[u32], root: u32) -> Vec<u32> {
 }
 
 impl Disk {
-    /// Sorts what has changed in between the rest. The entries have other numbers afterwards.
-    pub fn tidy(&self) -> Disk {
+    /// Sorts what has changed in between the rest. The entries have other numbers afterwards. The second thing that comes
+    /// back is for watchers: the new number of each folder.
+    pub fn tidy(&self) -> (Disk, Vec<u32>) {
         let n = self.base.len();
         let mut ids = vec![0u32; self.len()];
         match &self.ids {
@@ -415,7 +421,7 @@ mod tests {
         assert_eq!(d.find_path("x:\\GOOD\\file").map(|e| d.size(e)), Some(1));
         assert_eq!(d.find_path("X:/a"), None);
         assert_eq!(d.kids(d.root()).len(), 2);
-        let t = d.tidy();
+        let t = d.tidy().0;
         assert_eq!((t.len(), t.count(), t.size(t.root())), (4, 4, (5 << 32) + 1));
     }
 }

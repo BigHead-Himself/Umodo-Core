@@ -141,7 +141,23 @@ fn random(seed: u64, root: &str, numbers: Numbers, steps: usize) {
             }
             _ => {
                 let stamp = d.stamp;
-                d = d.tidy();
+                d = d.tidy().0;
+                if rng.u8(..4) == 0 {
+                    // Through a file and back.
+                    let f = std::env::temp_dir().join(format!("seekore-{}-{seed}.idx", std::process::id()));
+                    d.save(&f).unwrap();
+                    d = Disk::load(&f).unwrap();
+                    let whole = std::fs::read(&f).unwrap();
+                    let mut bad = whole.clone();
+                    let i = rng.usize(..bad.len());
+                    bad[i] ^= 1 << rng.u8(..8);
+                    std::fs::write(&f, &bad).unwrap();
+                    // A change in the text of the first line can go unnoticed, if it is still good JSON.
+                    assert!(i < 6000 || Disk::load(&f).is_err(), "{what}: byte {i} of {}", bad.len());
+                    std::fs::write(&f, &whole[..i]).unwrap();
+                    assert!(Disk::load(&f).is_err());
+                    std::fs::remove_file(&f).unwrap();
+                }
                 assert!(d.stamp != stamp && d.untidy() == d.about.root.matches('/').count().saturating_sub(usize::from(d.about.root.ends_with('/'))));
             }
         }

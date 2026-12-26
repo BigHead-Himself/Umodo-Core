@@ -293,14 +293,18 @@ fn rows_in_every_order() {
                         continue;
                     }
                     let ext = |h: &Hit| if folder(h) { String::new() } else { fold(name(h).rsplit_once('.').filter(|x| !x.0.is_empty()).map_or("", |x| x.1)) };
-                    let up = |h: &Hit| disks[h.disk].parent(h.entry).map(|p| fold(&disks[h.disk].path(p))).unwrap_or_default();
+                    let up = |h: &Hit| disks[h.disk].parent(h.entry).map(|p| disks[h.disk].path(p)).unwrap_or_default();
                     let o = match by {
                         By::Name => umodo_formats::query::natural(&fold(&name(a)), &fold(&name(b))),
                         By::Size => x.size.cmp(&y.size),
                         By::Modified => x.time.cmp(&y.time),
                         By::Created => x.made.cmp(&y.made),
                         By::Ext => ext(a).cmp(&ext(b)),
-                        By::Path if a.disk == b.disk && !down => up(a).trim_end_matches('/').split('/').map(String::from).collect::<Vec<_>>().cmp(&up(b).trim_end_matches('/').split('/').map(String::from).collect::<Vec<_>>()),
+                        By::Path if a.disk == b.disk => {
+                            let (p, q) = (up(a), up(b));
+                            let (p, q): (Vec<&str>, Vec<&str>) = (p.trim_end_matches('/').split('/').collect(), q.trim_end_matches('/').split('/').collect());
+                            p.iter().zip(&q).map(|(x, y)| umodo_formats::query::natural(&fold(x), &fold(y)).then(x.cmp(y))).find(|o| o.is_ne()).unwrap_or(p.len().cmp(&q.len()))
+                        }
                         By::Path => std::cmp::Ordering::Equal,
                     };
                     assert!(if down { o.is_ge() } else { o.is_le() }, "seed {seed} {by:?} down {down} folders first {folders_first}: {} and {}", disks[a.disk].path(a.entry), disks[b.disk].path(b.entry));

@@ -8,6 +8,7 @@ pub mod found;
 pub mod live;
 pub mod names;
 pub mod plan;
+pub mod store;
 
 /// The path that the system opens, from the bytes that the index keeps.
 #[cfg(unix)]
