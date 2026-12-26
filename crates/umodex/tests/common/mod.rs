@@ -60,6 +60,17 @@ impl Dir {
     }
 }
 
+/// Moves a file or folder. Right after something was written, a virus scanner may have it open for a moment.
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> std::io::Result<()> {
+    let s = Instant::now();
+    loop {
+        match std::fs::rename(&from, &to) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && s.elapsed() < Duration::from_secs(5) => std::thread::sleep(Duration::from_millis(5)),
+            r => return r,
+        }
+    }
+}
+
 impl Drop for Dir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);

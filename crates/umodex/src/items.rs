@@ -362,6 +362,17 @@ pub struct Told {
     pub moved: Vec<(u32, String, String)>,
 }
 
+/// Whether an act can be taken in, whatever its time is.
+pub fn check(a: &Act) -> Result<(), String> {
+    let is_id = |id: &str| read_id(id).map(|_| ()).ok_or_else(|| format!("{id:?} is not the ID of an item"));
+    match &a.item {
+        Some(id) => is_id(id)?,
+        None if a.moved.is_some() => {}
+        None => return Err("the item is missing".into()),
+    }
+    a.same_as.as_deref().filter(|o| !o.is_empty()).map_or(Ok(()), is_id)
+}
+
 impl Items {
     pub fn key(&mut self, name: &str) -> u32 {
         let n = self.keys.add(&key_stem(name));

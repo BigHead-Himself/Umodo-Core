@@ -1,7 +1,7 @@
 //! Links that still lead to their files after these were moved.
 
 mod common;
-use common::{Dir, until};
+use common::{Dir, rename, until};
 use std::fs;
 use umodex::link::{Sure, To, Way};
 
@@ -26,7 +26,7 @@ fn links() {
     assert_eq!(go(&t[1], "links"), file("work/1.bin", Sure::Place, Way::Beside));
     // Moved and renamed on the same disk.
     fs::create_dir_all(d.path("else")).unwrap();
-    fs::rename(&files[2], d.path("else/two.bin")).unwrap();
+    rename(&files[2], d.path("else/two.bin")).unwrap();
     let numbered = !t[2].ids.is_empty();
     let way = if numbered { Way::Number } else { Way::Content };
     until("moved", || go(&t[2], "links") == file("else/two.bin", Sure::Same, way));

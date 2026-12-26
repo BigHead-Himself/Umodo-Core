@@ -194,7 +194,7 @@ impl Umodex {
         let s = self.state();
         t.paths.insert(s.items.devices.name(s.device).into(), path.clone().into());
         drop(s);
-        t.item = self.id_of(&path).filter(|id| id >> 76 & 0xf != 8).map(id_text);
+        t.item = self.id_of(&path).filter(crate::lasts).map(id_text);
         t.seen = Some(umodo_formats::time::utc_text(umodo_formats::time::now()));
         Ok(t)
     }

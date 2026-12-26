@@ -9,28 +9,35 @@ use rustc_hash::FxHashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 use umodo_formats::time::{Micros, now, read_utc, utc_text};
 use umodo_formats::types::info::Act;
 
 /// The time that acts get. It never goes back, never says the same twice, and is later than everything that this device
-/// has seen, so that an answer never seems to be older than what it answers, even if a clock is wrong.
-#[derive(Debug, Default)]
-pub struct Clock {
-    last: Micros,
-}
+/// has seen, so that an answer never seems to be older than what it answers, even if a clock is wrong. A copy is the same
+/// clock.
+#[derive(Clone, Debug, Default)]
+pub struct Clock(Arc<AtomicI64>);
 
 /// If another device's clock is further ahead than this, it isn't followed.
 const TOO_FAR: Micros = 24 * 3_600_000_000;
 
 impl Clock {
-    pub fn next(&mut self) -> Micros {
-        self.last = now().max(self.last + 1);
-        self.last
+    pub fn next(&self) -> Micros {
+        let mut last = self.0.load(SeqCst);
+        loop {
+            let next = now().max(last + 1);
+            match self.0.compare_exchange(last, next, SeqCst, SeqCst) {
+                Ok(_) => return next,
+                Err(l) => last = l,
+            }
+        }
     }
 
-    pub fn saw(&mut self, t: Micros) {
+    pub fn saw(&self, t: Micros) {
         if t < now() + TOO_FAR {
-            self.last = self.last.max(t);
+            self.0.fetch_max(t, SeqCst);
         }
     }
 }
@@ -171,13 +178,15 @@ impl Logs {
         Ok(told)
     }
 
-    /// Writes acts to this device's log. Returns them with the times that they have got.
+    /// Writes acts to this device's log. Returns them with the times that they have got, if they had none.
     pub fn write(&mut self, acts: Vec<Act>) -> Result<Vec<Act>, String> {
         let mut text: FxHashMap<String, String> = Default::default();
         let mut months = vec![];
         let mut done = vec![];
         for mut a in acts {
-            a.time = utc_text(self.clock.next());
+            if a.time.is_empty() {
+                a.time = utc_text(self.clock.next());
+            }
             let month = a.time[..7].to_string();
             if !months.contains(&month) {
                 months.push(month.clone());

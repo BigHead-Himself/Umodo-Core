@@ -97,10 +97,12 @@ fn in_order() {
     let p = get(&u, "@file", "size desc", "", "");
     assert_eq!(titles(&p)[..4], ["b.txt", "All Blues", "Freddie Freeloader", "So What"]);
     // Rows from the middle of the list are the same ones.
+    // Android may say a moment later when a folder was changed.
+    let which = |by: &str, r| u.search(Ask::from("").sort(by).unwrap(), r).rows.into_iter().map(|r| (r.title, r.file.map(|f| f.path))).collect::<Vec<_>>();
     for by in ["rating desc", "size desc", "p.album.year", "name", "rating; size desc"] {
-        let all = u.search(Ask::from("").sort(by).unwrap(), 0..1000).rows;
+        let all = which(by, 0..1000);
         for i in 0..all.len() {
-            assert_eq!(u.search(Ask::from("").sort(by).unwrap(), i..i + 3).rows, all[i..all.len().min(i + 3)], "{by} {i}");
+            assert_eq!(which(by, i..i + 3), all[i..all.len().min(i + 3)], "{by} {i}");
         }
     }
     // The first ones of an order.

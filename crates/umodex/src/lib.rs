@@ -24,7 +24,7 @@ pub mod see;
 pub mod serve;
 
 use ask::Ask;
-use bind::{Guess, Moved, State};
+use bind::{Guess, Noted, State};
 use find::Say;
 use items::{Id, id_text, new_id, read_id};
 use live::Live;
@@ -33,6 +33,7 @@ use places::Here;
 use results::{Page, Results};
 use seekore::disk::Disk;
 use seekore::seeker::{Event, Seeker, View};
+use serde_json::Value as Json;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
@@ -82,15 +83,17 @@ pub enum News {
     Items(Vec<Id>),
 }
 
-/// The items and their logs. Whoever needs several of these at once takes them in this order: the disks, the logs, the
-/// state.
+/// The items and their logs. Whoever needs several of these at once takes them in this order: `saying`, the disks, the logs,
+/// the state.
 struct Core {
+    /// Held from when something is said until it is known which files it is about.
+    saying: Mutex<()>,
     state: Arc<RwLock<State>>,
     places: Mutex<Here>,
     logs: Mutex<Logs>,
     lives: Mutex<Vec<Weak<Live>>>,
     /// To be written down by the worker.
-    moved: Mutex<Vec<Moved>>,
+    moved: Mutex<Noted>,
     /// The worker has something to do.
     work: Mutex<bool>,
     wake: Condvar,
@@ -119,9 +122,11 @@ impl Umodex {
         let places = Here { profile: setup.logs.parent().map(Into::into), umodo: setup.umodo, disks: vec![] };
         let mut state = State::new(&setup.device);
         let mut logs = Logs::new(&setup.logs, &setup.device);
+        state.clock = logs.clock.clone();
         let told = logs.refresh(&mut state.items);
         state.told(&told.items, &[]);
         let core = Arc::new(Core {
+            saying: Default::default(),
             state: Arc::new(RwLock::new(state)),
             places: Mutex::new(places),
             logs: Mutex::new(logs),
@@ -163,8 +168,12 @@ impl Umodex {
         self.seeker.wait(most)
     }
 
-    /// Says something about items: writes it down, and returns when it is safe on the disk.
-    pub fn say(&self, acts: Vec<Act>) -> Result<(), String> {
+    /// Says something about items: writes it down, and returns when it is safe on the disk. The answer is which items it is
+    /// about, in the same order. That is another one than the act says if somebody else has just made an item of the same
+    /// file.
+    pub fn say(&self, mut acts: Vec<Act>) -> Result<Vec<Option<String>>, String> {
+        // It is said now, whatever time stands there.
+        acts.iter_mut().for_each(|a| a.time.clear());
         self.core.say(acts, &self.seeker)
     }
 
@@ -185,8 +194,7 @@ impl Umodex {
         let read = l.len() <= 16;
         let mut found = side_by_side(8, l, |(path, part)| {
             let path = self.seeker.real_path(path);
-            // One that only a companion speaks of has no lasting ID yet.
-            if let Some(id) = self.id_of_part(&path, part).filter(|id| id >> 76 & 0xf != 8) {
+            if let Some(id) = self.core.id_at(&self.seeker, &path, part).filter(lasts) {
                 return Ok((path, Act { item: Some(id_text(id)), ..Default::default() }));
             }
             let mut of = anchor::target(&path, read).ok_or_else(|| format!("there is nothing at {path}"))?;
@@ -209,14 +217,7 @@ impl Umodex {
     }
 
     pub fn id_of_part(&self, path: &str, part: &str) -> Option<Id> {
-        let path = &self.seeker.real_path(path)[..];
-        self.seeker.with(|disks| {
-            let s = self.core.read();
-            let d = bind::disk_of(disks, path);
-            let found = d.and_then(|d| s.all_at(d, d.at_path(path)?).filter(|n| s.part_of(*n) == part && s.items.list[*n as usize].is_there()).min_by_key(|n| s.items.list[*n as usize].id));
-            // Where nothing is, or nothing is indexed, only what was said about the paths can tell.
-            found.or_else(|| s.missing_at(path, part, d)).map(|n| s.items.list[n as usize].id)
-        })
+        self.core.id_at(&self.seeker, &self.seeker.real_path(path), part)
     }
 
     /// Searches once, and shows these rows.
@@ -274,6 +275,7 @@ impl Drop for Umodex {
             let _ = w.join();
         }
         // Nobody sees where files go from now on.
+        self.core.write_moved(&self.seeker);
         self.core.note_again(&self.seeker, None);
     }
 }
@@ -309,26 +311,26 @@ impl Core {
     fn event(&self, e: &Event, v: View) {
         match e {
             Event::Changed(at, c) => {
-                let (moved, wake) = v.with(|disks| {
-                    let Some(d) = disks.get(*at) else { return (vec![], false) };
+                let wake = v.with(|disks| {
+                    let Some(d) = disks.get(*at) else { return false };
                     let mut s = self.write();
                     s.touched(c.came.iter().chain(&c.went).chain(&c.other).map(|e| d.path(*e)));
                     let version = s.version;
-                    let moved = s.changed(d, c);
+                    let noted = s.changed(d, c);
+                    // Before anybody can see that it was moved: he may be the last one, and end the program.
+                    let mut m = lock(&self.moved);
+                    m.acts.extend(noted.acts);
+                    m.items.extend(noted.items);
                     if s.version != version {
                         self.news.store(true, Relaxed);
                     }
-                    (moved, s.version != version || !s.companions.dirty.is_empty())
+                    s.version != version || !s.companions.dirty.is_empty()
                 });
                 if wake {
                     self.wake();
                 }
                 if !c.came.is_empty() {
                     self.search.store(true, Relaxed);
-                }
-                if !moved.is_empty() {
-                    lock(&self.moved).extend(moved);
-                    self.wake();
                 }
             }
             Event::Disks | Event::Again(_) => {
@@ -344,10 +346,24 @@ impl Core {
         }
     }
 
-    fn say(&self, acts: Vec<Act>, seeker: &Seeker) -> Result<(), String> {
+    /// The item, or the part of it, at a path as the index writes it.
+    fn id_at(&self, seeker: &Seeker, path: &str, part: &str) -> Option<Id> {
+        seeker.with(|disks| {
+            let s = self.read();
+            let d = bind::disk_of(disks, path);
+            let found = d.and_then(|d| s.all_at(d, d.at_path(path)?).filter(|n| s.part_of(*n) == part && s.items.list[*n as usize].is_there()).min_by_key(|n| s.items.list[*n as usize].id));
+            // Where nothing is, or nothing is indexed, only what was said about the paths can tell.
+            found.or_else(|| s.missing_at(path, part, d)).map(|n| s.items.list[n as usize].id)
+        })
+    }
+
+    fn say(&self, mut acts: Vec<Act>, seeker: &Seeker) -> Result<Vec<Option<String>>, String> {
         if acts.is_empty() {
-            return Ok(());
+            return Ok(vec![]);
         }
+        acts.iter().try_for_each(items::check)?;
+        let one = lock(&self.saying);
+        self.same_files(&mut acts, seeker);
         let mut logs = lock(&self.logs);
         // On the disk first: nobody should see what would be gone after a crash.
         let acts = logs.write(acts)?;
@@ -356,21 +372,55 @@ impl Core {
             logs.take_in(&acts, &mut |a, device, told| s.act(a, device, told))?
         };
         drop(logs);
-        self.told(told, seeker);
-        Ok(())
+        let ids = self.told(told, seeker);
+        drop(one);
+        self.items_changed(ids, seeker);
+        Ok(acts.into_iter().map(|a| a.item).collect())
     }
 
-    /// After something was said, here or on another device.
-    fn told(&self, told: items::Told, seeker: &Seeker) {
-        if told.items.is_empty() {
+    /// Two can speak of the same file at once, and each of them has made an item of it. Then it is the one that came first.
+    fn same_files(&self, acts: &mut [Act], seeker: &Seeker) {
+        let new: Vec<(String, String, String)> = {
+            let s = self.read();
+            let new = |a: &Act| {
+                let (id, of) = (a.item.as_deref()?, a.of.as_ref()?);
+                let path = of.file.as_ref().or(of.folder.as_ref()).filter(|_| !s.items.by_id.contains_key(&read_id(id).unwrap()))?;
+                Some((id.to_string(), path.clone(), of.part.clone().unwrap_or_default()))
+            };
+            acts.iter().filter_map(new).collect()
+        };
+        let is = |(id, path, part): (String, String, String)| Some((id, id_text(self.id_at(seeker, &path, &part).filter(lasts)?)));
+        let to: rustc_hash::FxHashMap<String, String> = new.into_iter().filter_map(is).collect();
+        if to.is_empty() {
             return;
         }
-        let ids = seeker.with(|disks| {
+        for a in acts {
+            if a.item.as_ref().is_some_and(|i| to.contains_key(i)) {
+                a.of = None;
+            }
+            let ties = a.ties.values_mut().chain(a.unties.values_mut()).flat_map(|v| match v {
+                Json::Array(l) => l.iter_mut().collect(),
+                v => vec![v],
+            });
+            let ties = ties.filter_map(|v| if let Json::String(s) = v { Some(s) } else { None });
+            for id in a.item.iter_mut().chain(&mut a.same_as).chain(ties) {
+                if let Some(t) = to.get(id) {
+                    *id = t.clone();
+                }
+            }
+        }
+    }
+
+    /// Something was taken in, from here or from another device: finds the files that it is about.
+    fn told(&self, told: items::Told, seeker: &Seeker) -> Vec<Id> {
+        if told.items.is_empty() {
+            return vec![];
+        }
+        seeker.with(|disks| {
             let mut s = self.write();
             s.told(&told.items, disks);
             told.items.iter().map(|n| s.items.list[*n as usize].id).collect()
-        });
-        self.items_changed(ids, seeker);
+        })
     }
 
     fn work(&self, seeker: &Seeker) {
@@ -389,31 +439,33 @@ impl Core {
         }
     }
 
+    /// Writes down what was moved.
+    fn write_moved(&self, seeker: &Seeker) {
+        let m = std::mem::take(&mut *lock(&self.moved));
+        if let Err(e) = self.say(m.acts, seeker) {
+            eprintln!("umodex: {e}");
+        }
+        self.items_changed(m.items, seeker);
+    }
+
     /// `all`: looks at the old logs too, which hardly ever change.
     fn round(&self, seeker: &Seeker, all: bool) {
-        let moved = std::mem::take(&mut *lock(&self.moved));
-        if !moved.is_empty() {
-            let acts = {
-                let s = self.read();
-                moved.into_iter().map(|m| moved_act(&s, m)).collect()
-            };
-            if let Err(e) = self.say(acts, seeker) {
-                eprintln!("umodex: {e}");
-            }
-        }
-        let told = {
-            let mut logs = lock(&self.logs);
-            let new = logs.new_lines(all);
-            if new.is_empty() {
-                None
-            } else {
+        self.write_moved(seeker);
+        let one = lock(&self.saying);
+        let mut logs = lock(&self.logs);
+        let new = logs.new_lines(all);
+        if !new.is_empty() {
+            let told = {
                 let mut s = self.write();
-                Some(logs.take(new, &mut |a, device, told| s.act(a, device, told)))
-            }
-        };
-        if let Some(t) = told {
-            self.told(t, seeker);
+                logs.take(new, &mut |a, device, told| s.act(a, device, told))
+            };
+            drop(logs);
+            let ids = self.told(told, seeker);
+            drop(one);
+            self.items_changed(ids, seeker);
             self.search.store(true, Relaxed);
+        } else {
+            drop((logs, one));
         }
         self.read_companions(seeker);
         if self.search.swap(false, Relaxed) {
@@ -479,12 +531,14 @@ impl Core {
             l.dedup();
             l.into_iter().map(|n| s.items.list[n as usize].id).collect::<Vec<_>>()
         });
-        if !ids.is_empty() {
-            self.items_changed(ids, seeker);
-        }
+        self.items_changed(ids, seeker);
     }
 
+    /// Whoever hears of this may say something himself, so none of the locks can be held.
     fn items_changed(&self, ids: Vec<Id>, seeker: &Seeker) {
+        if ids.is_empty() {
+            return;
+        }
         seeker.others_changed();
         self.lives().iter().for_each(|l| l.items_changed());
         (self.tell)(&News::Items(ids));
@@ -492,11 +546,11 @@ impl Core {
 
     /// Looks for the files of items that aren't where they were, or that only another device has said something about.
     fn find_missing(&self, seeker: &Seeker) {
-        let guesses = seeker.with(|disks| {
-            let s = self.read();
-            let l = s.searched();
-            if l.is_empty() { vec![] } else { s.guesses(&l, disks) }
-        });
+        let l = {
+            let _one = lock(&self.saying);
+            self.read().searched()
+        };
+        let guesses = if l.is_empty() { vec![] } else { seeker.with(|disks| self.read().guesses(&l, disks)) };
         let by = Some("umodex".to_string());
         let mut acts = vec![];
         // An item, one that is the same if nothing speaks against it, and how sure that is.
@@ -527,6 +581,10 @@ impl Core {
             let mut good = l.iter().zip(&taken).filter(|(g, t)| (t.is_none() || !was_here) && same(g));
             let Some((g, taken)) = good.next() else { continue };
             let Some((other, its)) = taken else {
+                // Meanwhile somebody may have said where it is.
+                if self.read().placed(g.item).stamp != 0 {
+                    continue;
+                }
                 acts.push(Act { item: Some(id_text(id)), by: by.clone(), of: anchor::target(&g.path, true), ..Default::default() });
                 continue;
             };
@@ -550,26 +608,13 @@ impl Core {
     }
 }
 
+/// An item that only a companion speaks of has an ID that isn't written down anywhere, until something is said about it.
+fn lasts(id: &Id) -> bool {
+    id >> 76 & 0xf != 8
+}
+
 const A_MINUTE: Micros = 60_000_000;
 const A_DAY: Micros = 24 * 60 * A_MINUTE;
-
-fn moved_act(s: &State, m: Moved) -> Act {
-    let by = Some("umodex".to_string());
-    match m {
-        Moved::Folder(from, to) => Act { by, moved: Some(umodo_formats::types::info::Moved { from, to, ..Default::default() }), ..Default::default() },
-        Moved::Item(n, path) => {
-            let i = &s.items.list[n as usize];
-            let old = i.of.as_ref().and_then(|o| o.path(s.device)).unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
-            let folder = s.placed(n).folder;
-            let mut of = Target::default();
-            if !old.is_empty() && path.rsplit('/').next() != Some(&old) {
-                of.names.push(old);
-            }
-            *(if folder { &mut of.folder } else { &mut of.file }) = Some(path);
-            Act { by, item: Some(id_text(i.id)), of: Some(of), ..Default::default() }
-        }
-    }
-}
 
 /// The ID in a text, if it is one.
 pub fn id(text: &str) -> Option<Id> {

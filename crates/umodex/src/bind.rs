@@ -4,15 +4,17 @@
 //! file that is replaced by another one at the same path stays the same item: that is how most programs save. But if that
 //! other one is an item too, it stays itself, and the one that was there before is missing.
 
-use crate::items::{Items, below};
+use crate::items::{Id, Items, Told, below, id_text};
+use crate::log::Clock;
 use rustc_hash::{FxHashMap, FxHashSet};
 use seekore::disk::{Disk, attr};
 use seekore::live::Changed;
 use seekore::sys::{Number, short};
 use seekore::bits::Bits;
 use umodo_formats::fold::fold;
-use umodo_formats::time::{Micros, read_utc};
+use umodo_formats::time::{Micros, read_utc, utc_text};
 use umodo_formats::types::common::Target;
+use umodo_formats::types::info::Act;
 
 /// The entries of one disk that are items.
 #[derive(Debug, Default)]
@@ -48,6 +50,8 @@ pub struct State {
     pub items: Items,
     /// This device, by its number in `items.devices`.
     pub device: u32,
+    /// The same as that of the logs.
+    pub clock: Clock,
     pub on: Vec<On>,
     /// For each item.
     pub place: Vec<Place>,
@@ -69,11 +73,19 @@ pub struct State {
 }
 
 /// A file or folder that was found at another place.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Moved {
+enum Moved {
     Item(u32, String),
     /// From where to where a folder was moved, with items in it.
     Folder(String, String),
+}
+
+/// What the disks have told about items.
+#[derive(Debug, Default)]
+pub struct Noted {
+    /// What was moved. The items know it already, but it has to be written down.
+    pub acts: Vec<Act>,
+    /// Items in folders that were moved.
+    pub items: Vec<Id>,
 }
 
 pub use seekore::seeker::disk_of;
@@ -269,9 +281,51 @@ impl State {
         }
     }
 
-    /// Something has changed on this disk. Returns what was moved, so that it can be written down.
-    pub fn changed(&mut self, d: &Disk, c: &Changed) -> Vec<Moved> {
-        let mut out = vec![];
+    /// Something was moved: the items know it from now on. Whoever waited until it is written down would take the next move for
+    /// one from the place before.
+    fn moved(&mut self, d: &Disk, m: Moved, out: &mut Noted) {
+        let by = Some("umodex".to_string());
+        let mut act = match m {
+            Moved::Folder(from, to) => Act { by, moved: Some(umodo_formats::types::info::Moved { from, to, ..Default::default() }), ..Default::default() },
+            Moved::Item(n, path) => {
+                let name = |p: &str| p.rsplit('/').next().unwrap_or("").to_string();
+                let old = self.path_here(n).map_or(String::new(), |p| name(&p));
+                let mut of = Target::default();
+                if !old.is_empty() && name(&path) != old {
+                    of.names.push(old);
+                }
+                *(if self.placed(n).folder { &mut of.folder } else { &mut of.file }) = Some(path);
+                Act { by, item: Some(id_text(self.items.list[n as usize].id)), of: Some(of), ..Default::default() }
+            }
+        };
+        act.time = utc_text(self.clock.next());
+        let (device, mut told) = (self.items.devices.name(self.device).to_string(), Told::default());
+        self.items.act(&act, &device, &mut told).expect("it has a time and an item");
+        self.version += 1;
+        if act.moved.is_some() {
+            // What was missing is there now, or it is missing at another place.
+            if !self.lost.is_empty() {
+                let told: FxHashSet<u32> = told.items.iter().copied().collect();
+                let mut there = vec![];
+                self.lost.retain(|_, l| {
+                    there.extend(l.extract_if(.., |x| told.contains(&x.item)));
+                    !l.is_empty()
+                });
+                for l in there {
+                    match self.path_here(l.item).and_then(|p| d.at_path(&p)) {
+                        Some(e) => _ = self.settle(d, l.item, State::look(d, e, d.id(e)), l.was),
+                        None => self.lose(l),
+                    }
+                }
+            }
+            out.items.extend(told.items.iter().map(|n| self.items.list[*n as usize].id));
+        }
+        out.acts.push(act);
+    }
+
+    /// Something has changed on this disk.
+    pub fn changed(&mut self, d: &Disk, c: &Changed) -> Noted {
+        let mut out = Noted::default();
         if !self.on.iter().any(|o| o.stamp == d.stamp) {
             return out;
         }
@@ -288,7 +342,7 @@ impl State {
         just.retain(|(l, there)| match moved_to(d, &l.was).filter(|_| there.is_none()) {
             Some(e) => {
                 if self.settle(d, l.item, Place { entry: e, ..l.was }, l.was) {
-                    out.push(Moved::Item(l.item, plain(d, e)));
+                    self.moved(d, Moved::Item(l.item, plain(d, e)), &mut out);
                 }
                 false
             }
@@ -323,7 +377,7 @@ impl State {
         self.items.list[n as usize].of.as_ref()?.path(self.device).map(|p| p.trim_end_matches('/').to_string())
     }
 
-    fn came(&mut self, d: &Disk, e: u32, out: &mut Vec<Moved>) {
+    fn came(&mut self, d: &Disk, e: u32, out: &mut Noted) {
         let i = self.on.iter().position(|o| o.stamp == d.stamp).unwrap();
         if self.on[i].items.is_empty() && self.lost.is_empty() {
             return;
@@ -333,34 +387,33 @@ impl State {
         if !d.is_folder(e) {
             return;
         }
-        // A folder that was moved comes with all that is in it, and only itself is reported.
-        let mut open = vec![(e, path)];
-        let mut from: Option<(String, String)> = None;
-        while let Some((f, path)) = open.pop() {
-            for k in d.kids(f) {
-                let p = format!("{path}/{}", d.name(k));
-                if let Some(n) = self.on[i].items.get(&k).and_then(|l| l.first().copied()) {
-                    if let Some(was) = self.path_here(n).filter(|w| *w != p) {
-                        let to = plain(d, e);
-                        if let Some(rest) = below(&p, &to).and_then(|r| was.strip_suffix(r)) {
-                            if from.is_none() {
-                                from = Some((rest.to_string(), to));
-                            }
-                        }
-                    }
-                } else {
-                    self.back_again(d, k, &p, out);
-                }
-                if d.is_folder(k) {
-                    open.push((k, p));
+        // A folder that was moved comes with all that is in it, and only itself is reported. Any item in it knows from where.
+        let mut from = None;
+        each_in(d, e, &path, &mut |k, p| {
+            let was = self.on[i].items.get(&k).and_then(|l| self.path_here(*l.first()?)).filter(|w| w != p);
+            // Not a whole disk.
+            from = was.and_then(|w| Some(w.strip_suffix(below(p, &path)?)?.to_string())).filter(|f| f.rfind('/').is_some_and(|i| i + 1 < f.len()));
+            from.is_none()
+        });
+        if let Some(from) = from {
+            self.moved(d, Moved::Folder(from, path.clone()), out);
+        }
+        each_in(d, e, &path, &mut |k, p| {
+            let here = self.on[i].items.get(&k).cloned().unwrap_or_default();
+            if here.is_empty() {
+                self.back_again(d, k, p, out);
+            }
+            for n in here {
+                if self.path_here(n).is_some_and(|w| w != p) {
+                    self.moved(d, Moved::Item(n, p.into()), out);
                 }
             }
-        }
-        out.extend(from.map(|(a, b)| Moved::Folder(a, b)));
+            true
+        });
     }
 
     /// Is this a file that was missing?
-    fn back_again(&mut self, d: &Disk, e: u32, path: &str, out: &mut Vec<Moved>) {
+    fn back_again(&mut self, d: &Disk, e: u32, path: &str, out: &mut Noted) {
         if self.lost.is_empty() {
             return;
         }
@@ -400,7 +453,7 @@ impl State {
         });
         for l in found {
             if self.settle(d, l.item, State::look(d, e, id), l.was) {
-                out.push(Moved::Item(l.item, path.to_string()));
+                self.moved(d, Moved::Item(l.item, path.to_string()), out);
             }
         }
     }
@@ -540,6 +593,22 @@ fn moved_to(d: &Disk, was: &Place) -> Option<u32> {
         let m = d.meta_but_id(*e);
         (m.attr & attr::FOLDER != 0) == was.folder && m.time == was.time && (was.folder || m.size == was.size)
     })
+}
+
+/// Everything in a folder that is at this path, as long as `f` wants more.
+fn each_in(d: &Disk, folder: u32, path: &str, f: &mut dyn FnMut(u32, &str) -> bool) {
+    let mut open = vec![(folder, path.to_string())];
+    while let Some((e, path)) = open.pop() {
+        for k in d.kids(e) {
+            let p = format!("{path}/{}", d.name(k));
+            if !f(k, &p) {
+                return;
+            }
+            if d.is_folder(k) {
+                open.push((k, p));
+            }
+        }
+    }
 }
 
 fn seconds(t: Option<Micros>) -> Option<i64> {

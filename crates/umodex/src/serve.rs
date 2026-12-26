@@ -192,8 +192,9 @@ impl Server {
         }
         if let Some(l) = q.get("say") {
             let acts = read_acts(u, l.as_array().map_or(std::slice::from_ref(l), Vec::as_slice));
+            let good: Vec<usize> = acts.iter().enumerate().filter(|a| a.1.is_ok()).map(|a| a.0).collect();
+            let mut said = vec![Json::Null; acts.len()];
             let mut o = Map::new();
-            o.insert("said".into(), acts.iter().map(|a| a.as_ref().ok()?.item.clone()).collect());
             let failed: Vec<Json> = acts.iter().enumerate().filter_map(|(i, a)| Some(json!({"act": i, "why": a.as_ref().err()?}))).collect();
             if !failed.is_empty() {
                 if failed.len() == acts.len() {
@@ -202,7 +203,10 @@ impl Server {
                 }
                 o.insert("failed".into(), failed.into());
             }
-            u.say(acts.into_iter().flatten().collect())?;
+            for (i, id) in good.into_iter().zip(u.say(acts.into_iter().flatten().collect())?) {
+                said[i] = id.into();
+            }
+            o.insert("said".into(), said.into());
             return Ok(Some(o.into()));
         }
         if let Some(p) = text("about") {

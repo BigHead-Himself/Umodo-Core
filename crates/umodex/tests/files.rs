@@ -1,7 +1,7 @@
 //! Files that are items: what is said about them stays with them, whatever happens to the files.
 
 mod common;
-use common::{Dir, act, found, rows, say, until, until_is};
+use common::{Dir, act, found, rename, rows, say, until, until_is};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -53,18 +53,18 @@ fn files_that_move() {
     let id = u.id_of(&a).unwrap();
     let at = |u: &umodex::Umodex, text: &str| rows(u, text, "name").into_iter().filter_map(|r| r.file).map(|f| f.path.trim_end_matches('/').to_string()).collect::<Vec<_>>();
     // Renamed.
-    fs::rename(&a, d.path("one/new name.txt")).unwrap();
+    rename(&a, d.path("one/new name.txt")).unwrap();
     until("renamed", || at(&u, "rating:4") == [d.path("one/new name.txt")]);
     // Into another folder.
     fs::create_dir(d.path("two")).unwrap();
-    fs::rename(d.path("one/new name.txt"), d.path("two/c.txt")).unwrap();
+    rename(d.path("one/new name.txt"), d.path("two/c.txt")).unwrap();
     until("moved", || at(&u, "rating:4") == [d.path("two/c.txt")]);
     // The folder of another one.
-    fs::rename(d.path("one"), d.path("two/one")).unwrap();
+    rename(d.path("one"), d.path("two/one")).unwrap();
     until("with its folder", || at(&u, "rating:2") == [d.path("two/one/sub/b.txt")] && at(&u, "rating:1") == [d.path("two/one")]);
     // Written anew by a program that puts another file in its place.
     d.write("two/tmp", "longer than it was");
-    fs::rename(d.path("two/tmp"), d.path("two/c.txt")).unwrap();
+    rename(d.path("two/tmp"), d.path("two/c.txt")).unwrap();
     until("replaced", || rows(&u, "rating:4", "name").iter().any(|r| r.file.as_ref().is_some_and(|f| f.size == 18)));
     assert_eq!(u.id_of(&d.path("two/c.txt")), Some(id));
     // Everything that happened is written down.
@@ -120,11 +120,11 @@ fn found_again() {
     drop(u);
     fs::create_dir(d.path("else")).unwrap();
     // Another name, so only its number or its content can tell; and another file with its name and size.
-    fs::rename(&a, d.path("else/z.bin")).unwrap();
+    rename(&a, d.path("else/z.bin")).unwrap();
     d.write("else/2/b.txt", "wax");
     fs::copy(&b, d.path("else/b.txt")).unwrap();
     fs::remove_file(&b).unwrap();
-    fs::rename(d.path("folder"), d.path("else/folder")).unwrap();
+    rename(d.path("folder"), d.path("else/folder")).unwrap();
     let u = d.open("pc");
     let at = |text: &str| rows(&u, text, "name").into_iter().map(|r| r.file.map(|f| f.path)).collect::<Vec<_>>();
     let numbered = seekore::sys::number_of(&d.path("else/z.bin")).is_some();
@@ -133,6 +133,42 @@ fn found_again() {
     }
     until("by name and content", || at("rating:2") == [Some(d.path("else/b.txt"))]);
     until("in its folder", || at("rating:3") == [Some(d.path("else/folder/c.txt"))]);
+}
+
+/// A file that goes into a new folder doesn't take the others with it, and what is moved twice in a row is where it is at
+/// last.
+#[test]
+fn into_a_new_folder() {
+    let d = Dir::new("new");
+    let names = ["a", "b", "c", "d"];
+    let files: Vec<String> = names.iter().map(|n| d.write(&format!("old/{n}.txt"), &format!("this is {n}"))).collect();
+    if seekore::sys::number_of(&files[0]).is_none() {
+        return;
+    }
+    let u = d.open("pc");
+    files.iter().enumerate().for_each(|(i, f)| say(&u, f, json!({"set": {"rating": i}})));
+    // Where the items are, as far as they know.
+    let at = |u: &umodex::Umodex| (0..4).map(|i| u.state().path_of(i).unwrap().strip_prefix(&d.path("")).unwrap()[1..].to_string()).collect::<Vec<_>>();
+    let there = |u: &umodex::Umodex| (0..4).all(|i| !u.state().is_missing(i));
+    drop(u);
+    fs::create_dir(d.path("one")).unwrap();
+    rename(&files[0], d.path("one/a.txt")).unwrap();
+    let u = d.open("pc");
+    until_is("moved while it was off", ["one/a.txt", "old/b.txt", "old/c.txt", "old/d.txt"].map(String::from).to_vec(), || at(&u));
+    fs::create_dir(d.path("two")).unwrap();
+    rename(&files[1], d.path("two/b.txt")).unwrap();
+    rename(d.path("two"), d.path("three")).unwrap();
+    rename(d.path("old"), d.path("other")).unwrap();
+    rename(d.path("other/c.txt"), d.path("three/x.txt")).unwrap();
+    rename(d.path("other"), d.path("three/last")).unwrap();
+    let want = ["one/a.txt", "three/b.txt", "three/x.txt", "three/last/d.txt"].map(String::from).to_vec();
+    until_is("moved", want.clone(), || at(&u));
+    until("all there", || there(&u));
+    assert_eq!(found(&u, "rating:0..3"), ["a.txt", "b.txt", "d.txt", "x.txt"]);
+    drop(u);
+    let u = d.open("pc");
+    assert_eq!(at(&u), want, "by the logs alone");
+    until("all there again", || there(&u));
 }
 
 /// The same files on two devices, whose logs are kept in step.
@@ -215,7 +251,7 @@ fn one_over_another() {
     say(&u, &a, json!({"set": {"rating": 1}}));
     say(&u, &b, json!({"set": {"rating": 2}}));
     let (x, y) = (u.id_of(&a), u.id_of(&b));
-    fs::rename(&b, &a).unwrap();
+    rename(&b, &a).unwrap();
     let seen = |u: &umodex::Umodex| rows(u, "rating:1..2", "rating").into_iter().map(|r| (r.missing, r.file.map(|f| f.path))).collect::<Vec<_>>();
     let numbered = seekore::sys::number_of(&a).is_some();
     if numbered {
@@ -228,10 +264,10 @@ fn one_over_another() {
         assert_eq!(seen(&u), want, "after a new start");
         // Something else in its place: that is still the second one, as programs save.
         d.write("tmp", "third");
-        fs::rename(d.path("tmp"), &a).unwrap();
+        rename(d.path("tmp"), &a).unwrap();
         until("another file", || rows(&u, "rating:2", "name").iter().any(|r| r.file.as_ref().is_some_and(|f| f.size == 5)));
         assert_eq!(seen(&u), want);
-        fs::rename(&a, &b).unwrap();
+        rename(&a, &b).unwrap();
         until_is("back", vec![(true, None), (false, Some(b.clone()))], || seen(&u));
         d.write("a.txt", "first");
         until_is("both", vec![(false, Some(a.clone())), (false, Some(b.clone()))], || seen(&u));
@@ -259,7 +295,7 @@ fn changed_and_moved() {
     // To another folder and with another name; where files have no numbers, only its old name helps.
     let to = if seekore::sys::number_of(&a).is_some() { "else/z.bin" } else { "else/a.txt" };
     fs::create_dir(d.path("else")).unwrap();
-    fs::rename(&a, d.path(to)).unwrap();
+    rename(&a, d.path(to)).unwrap();
     let u = d.open("pc");
     until_is("found", vec![Some(d.path(to))], || rows(&u, "rating:1", "name").into_iter().map(|r| r.file.map(|f| f.path)).collect());
     // Changed and moved while nobody was there: only the number can tell, together with the time when the file was made,
@@ -267,7 +303,7 @@ fn changed_and_moved() {
     drop(u);
     if to != "else/a.txt" && text.contains("\"created\"") {
         fs::write(d.path(to), "and changed again").unwrap();
-        fs::rename(d.path(to), d.path("y.bin")).unwrap();
+        rename(d.path(to), d.path("y.bin")).unwrap();
         let u = d.open("pc");
         until_is("by its number", vec![Some(d.path("y.bin"))], || rows(&u, "rating:1", "name").into_iter().map(|r| r.file.map(|f| f.path)).collect());
     }
@@ -333,6 +369,38 @@ fn said_at_once() {
     assert_eq!(got.recv().unwrap(), json!({"id": 2, "error": format!("there is nothing at {none}")}));
 }
 
+/// Two programs say something about the same new file at the same moment: it is one item, and has both.
+#[test]
+fn two_at_once() {
+    let d = Dir::new("two");
+    let u = d.open("pc");
+    let start = std::sync::Barrier::new(2);
+    for i in 0..20 {
+        let f = d.write(&format!("{i}.txt"), &i.to_string());
+        let say = |what: Value| {
+            let mut a = act(what);
+            a.of = u.about(&f).unwrap().of;
+            // As if none of them had seen the item of the other one.
+            a.item = Some(umodex::items::id_text(umodex::items::new_id(umodo_formats::time::now())));
+            let mut song = act(json!({"item": umodex::items::id_text(umodex::items::new_id(5)), "is": "song"}));
+            song.ties.insert("parent".into(), a.item.clone().unwrap().into());
+            start.wait();
+            u.say(vec![a, song]).unwrap()
+        };
+        let (a, b) = std::thread::scope(|s| {
+            let a = s.spawn(|| say(json!({"set": {"rating": i}})));
+            let b = say(json!({"set": {"year": 2000 + i}}));
+            (a.join().unwrap(), b)
+        });
+        assert_eq!(a[0], b[0], "{i}");
+        assert_eq!(u.id_of(&f).map(umodex::items::id_text), a[0]);
+        assert_eq!(found(&u, &format!("rating:{i} year:{}", 2000 + i)), [format!("{i}.txt")]);
+        assert_eq!(found(&u, &format!("@song p.rating:{i}")).len(), 2, "what is tied to it knows it too");
+    }
+    assert!(u.say(vec![act(json!({"item": "nothing", "set": {"rating": 1}}))]).is_err());
+    assert!(u.say(vec![act(json!({"set": {"rating": 1}}))]).is_err());
+}
+
 /// Something is said about a page of a file, and not about the file.
 #[test]
 fn parts() {
@@ -360,12 +428,12 @@ fn parts() {
     // Moved while nobody was there: the page isn't taken for the file.
     drop(u);
     fs::create_dir(d.path("else")).unwrap();
-    fs::rename(&a, d.path("else/report.pdf")).unwrap();
+    rename(&a, d.path("else/report.pdf")).unwrap();
     let u = d.open("pc");
     until_is("found again", Some(d.path("else/report.pdf")), || rows(&u, "@place", "name")[0].path.clone().filter(|_| !rows(&u, "@place", "name")[0].missing));
     until_is("the file too", vec!["report.pdf".to_string()], || rows(&u, "rating:1", "name").into_iter().filter_map(|r| r.file).map(|f| f.name).collect());
     assert_eq!(found(&u, "p.file.rating:1"), ["report.pdf, page 4", "The costs"]);
-    fs::rename(d.path("else/report.pdf"), d.path("costs 2026.pdf")).unwrap();
+    rename(d.path("else/report.pdf"), d.path("costs 2026.pdf")).unwrap();
     until_is("moved with it", Some(d.path("costs 2026.pdf")), || rows(&u, "@place", "name")[0].path.clone());
     fs::remove_file(d.path("costs 2026.pdf")).unwrap();
     until("gone with it", || rows(&u, "@place", "name")[0].missing);
@@ -385,7 +453,7 @@ fn open_searches() {
     say(&u, &files[0], json!({"set": {"rating": 5}}));
     until("one more", || l.total() == 3);
     fs::remove_file(&files[4]).unwrap();
-    fs::rename(&files[3], d.path("three.txt")).unwrap();
+    rename(&files[3], d.path("three.txt")).unwrap();
     let names = || l.rows(0..10).into_iter().map(|r| (r.title, r.missing)).collect::<Vec<_>>();
     until_is("moved and missing", vec![("4.txt".to_string(), true), ("0.txt".to_string(), false), ("three.txt".to_string(), false)], names);
     // Something that is no file.

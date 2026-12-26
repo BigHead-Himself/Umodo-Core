@@ -1,7 +1,7 @@
 //! Infos that stand in files: in jinfos and in Umodo's own files.
 
 mod common;
-use common::{Dir, found, rows, say, until};
+use common::{Dir, found, rename, rows, say, until};
 use serde_json::json;
 use std::fs;
 
@@ -30,9 +30,9 @@ fn beside_a_file() {
     assert_eq!(rows(&u, "a.flac", "name").len(), 2, "the file and its jinfo, each once");
     assert!(found(&u, "rating:2").is_empty());
     // The file goes elsewhere without its jinfo, and what was said goes with it.
-    fs::rename(d.path("a.flac"), d.path("trip/b.flac")).unwrap();
+    rename(d.path("a.flac"), d.path("trip/b.flac")).unwrap();
     until("moved", || found(&u, "rating:5") == ["b.flac"] && found(&u, "@song").is_empty());
-    fs::rename(d.path("trip/b.flac"), d.path("a.flac")).unwrap();
+    rename(d.path("trip/b.flac"), d.path("a.flac")).unwrap();
     until("and back", || found(&u, "rating:5 @song") == ["a.flac"]);
     fs::remove_file(&j).unwrap();
     until("only what was said", || found(&u, "@song").is_empty() && found(&u, "rating:5") == ["a.flac"]);
@@ -70,7 +70,7 @@ fn many_at_once() {
     d.write("Music/Nina Simone/Pastel Blues (1965)/9 - Strange Fruit.flac", "a");
     fs::remove_file(d.path("Music/Nina Simone/Pastel Blues (1965)/10 - Sinnerman.flac")).unwrap();
     until("the new one", || found(&u, "parent(@album year:1965) @song") == ["1 - Be My Husband.flac", "9 - Strange Fruit.flac"]);
-    fs::rename(d.path("Music/Nina Simone/Pastel Blues (1965)"), d.path("Music/Nina Simone/Pastel Blues (1966)")).unwrap();
+    rename(d.path("Music/Nina Simone/Pastel Blues (1965)"), d.path("Music/Nina Simone/Pastel Blues (1966)")).unwrap();
     until("another year", || found(&u, "@album year:1966") == ["Pastel Blues (1966)"] && found(&u, "@album year:1965").is_empty());
     fs::remove_file(j).unwrap();
     until("nothing", || found(&u, "@song | @album | @artist").is_empty());
