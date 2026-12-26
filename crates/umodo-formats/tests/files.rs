@@ -302,3 +302,12 @@ fn spoil(v: &mut Value, rng: &mut fastrand::Rng) {
         v => *v = rng.choice(&[json!(5), json!("word"), json!([]), json!({}), json!(true), json!(-1.5), json!(["a", 1]), json!({"button": 1}), json!(400)]).unwrap().clone(),
     }
 }
+
+/// The type is its first key, also if nobody gave it one.
+#[test]
+fn a_new_file_says_what_it_is() {
+    let idek = umodo_formats::types::own::Idek { id: "x".into(), ..Default::default() };
+    assert_eq!(File::new(idek).json(), json!({"umodo": "idek/1", "id": "x"}));
+    let lines = Lines::new(umodo_formats::types::track::TrackHead::default(), vec![]);
+    assert_eq!(lines.text(), "{\"umodo\":\"track/1\"}\n");
+}

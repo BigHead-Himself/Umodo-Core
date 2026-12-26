@@ -50,7 +50,8 @@ fn norm(o: &Object) -> Object {
     o.color = color(o.color);
     o.fill = o.fill.map(color);
     if let Some(p) = &mut o.picture {
-        p.hsv = [round(p.hsv[0], 4), round(p.hsv[1], 3), round(p.hsv[2], 3)];
+        // (The file has degrees.)
+        p.hsv = [round((p.hsv[0] - 0.5) * 360.0, 2), round(p.hsv[1], 3), round(p.hsv[2], 3)];
         p.opacity = round(p.opacity, 2);
         p.frame = p.frame.map(|f| f.map(|p| p.map(|x| round(x, 2))));
         p.tex = if p.tex.len() == o.points.len() { p.tex.iter().map(|p| p.map(|x| round(x, 2))).collect() } else { vec![] };
@@ -508,6 +509,12 @@ fn many_at_once() {
     });
 }
 
+#[test]
+#[ignore = "one round: SEED=307"]
+fn one_round() {
+    together(std::env::var("SEED").unwrap().parse().unwrap());
+}
+
 fn together(seed: u64) {
     let rng = &mut Rng::with_seed(seed);
     let d = folder(&format!("many-{seed}"));
@@ -562,12 +569,15 @@ fn together(seed: u64) {
             }
         }
     }
-    // Everybody saves until there is nothing new for anybody.
+    // Everybody saves, and then again until there is nothing new for anybody.
+    programs.iter_mut().for_each(|p| drop(save(p)));
     let mut n = 0;
     while programs.iter_mut().map(&save).filter(|j| *j).count() > 0 {
         n += 1;
         assert!(n < 9, "seed {seed}: it never ends");
     }
+    // (What a program did itself can hold a change that is smaller than what the file says.)
+    programs.iter_mut().for_each(|(open, doc, all)| *all = open.ops(doc));
     let (first, others) = programs.split_first().unwrap();
     for (i, p) in others.iter().enumerate() {
         assert_same(&called(&p.1.objects, &p.0), &called(&first.1.objects, &first.0), format_args!("seed {seed}, program {}", i + 2));

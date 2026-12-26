@@ -138,5 +138,16 @@ The text of a search is the same in the search bar, in a [seek](seek.md), in tri
 
 - UTF-8, lines end with `\n`, two spaces per level. What fits on a line of 110 letters stays on one, so that a thing can be read at a glance and a change shows as one line.
 - A new file is written beside the old one and then takes its place, so nobody ever sees half a file.
-- If somebody else saved the file meanwhile, both changes are joined. Things in lists are matched by their `id`, or else by their first key and its value.
+- If somebody else saved the file meanwhile, both changes are joined: by the steps, if the file has a [history](#histories), or else by comparing. Things in lists are matched by their `id`, or else by their first key and its value.
 - Files from people and AIs may have comments, a comma too many, single quotes, `\` in paths or a missing bracket. They are read, and written tidily the next time.
+
+## Histories
+
+What was done to a file lies beside it: `plan.stak.tcore`, a [track](track.md) with one line per step. Umodo writes it.
+
+- **Whoever changes a file by hand, person or AI, leaves its history alone.** The next time that Umodo opens or saves the file, it notes what is different as a step (`"by": "unknown"`), which can be taken back like any other. A file that has no history yet gets a first step that says what is there (`"did": "found"`).
+- A step holds only what changed: the keys of a thing, with what they were and what they are now, or the thing that was added, removed or moved. So it can be taken back although others have changed the file since.
+- A program writes the step first and the file after it. The file's `seq` is the number of the last step that is in it. If a crash comes between the two, the step is done again when the file is opened.
+- If several have changed a file at the same time, all their steps count as done one after the other, in the order of their times (then of `by`, `did` and `note`). Of two that changed the same, the later one counts. So everybody who has the same steps has the same file. Where a step came out otherwise than it was meant, `changes` says what came of it, and `meant` what was meant.
+
+Programs also note down what happens on a device: which program was in front, what was drawn. Which kinds there are, and what their values hold: [kinds.md](kinds.md).

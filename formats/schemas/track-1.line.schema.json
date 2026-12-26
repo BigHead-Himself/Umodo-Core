@@ -37,6 +37,11 @@
       "items": {"$ref": "#/$defs/Change"},
       "description": "Histories: what changed in the file."
     },
+    "meant": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/Change"},
+      "description": "Histories: the changes as they were meant, if they came out otherwise, because somebody else had changed the same."
+    },
     "path": {
       "type": "array",
       "items": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},

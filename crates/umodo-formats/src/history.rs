@@ -465,8 +465,9 @@ fn by_things(before: &Value, after: &Value) -> (Vec<Change>, Value) {
     (out, t.v)
 }
 
-fn size(p: &Path) -> Option<u64> {
-    std::fs::metadata(p).ok().map(|m| m.len())
+/// How long a file is, and when it was written last.
+fn size(p: &Path) -> Option<(u64, i64)> {
+    std::fs::metadata(p).ok().map(|m| (m.len(), written(p).unwrap_or(0)))
 }
 
 /// When a file was written last.
@@ -626,10 +627,11 @@ fn key(r: &Record) -> (i64, &str, &str, &str) {
 /// The numbers of steps that aren't in this history yet begin here.
 const STRANGE: u64 = 1 << 40;
 
-/// What was changed by somebody who left no step, such as an AI that changed the file by hand. `t`: when.
-pub fn by_hand(changes: Vec<Change>, t: i64) -> Record {
+/// What was changed by somebody who left no step, such as an AI that changed the file by hand. `t`: when the file was
+/// written. `since`: when the last step was done that was in it already.
+pub fn by_hand(changes: Vec<Change>, t: i64, since: i64) -> Record {
     let text = |s: &str| Some(s.to_string());
-    Record { t: Moment::Micros(t.min(crate::time::now())), by: text("unknown"), did: text("changed"), note: text("changed by another program"), changes, seq: Some(STRANGE), ..Default::default() }
+    Record { t: Moment::Micros(t.min(crate::time::now()).max(since + 1)), by: text("unknown"), did: text("changed"), note: text("changed by another program"), changes, seq: Some(STRANGE), ..Default::default() }
 }
 
 /// What came of taking a step back or doing it again.
@@ -672,8 +674,8 @@ pub struct History {
     pub steps: Vec<Record>,
     /// How many of them the file has already. None: it has to be written anew.
     saved: Option<usize>,
-    /// How long the file was when it was read or written last.
-    size: u64,
+    /// How long the file was when it was read or written last, and when it had been written.
+    seen: (u64, i64),
     item: String,
     kind: Option<String>,
 }
@@ -702,7 +704,7 @@ impl History {
         let at = Self::beside(file);
         if let Some(size) = size(&at) {
             h.steps = Self::read(&crate::disk::read(&at).map_err(NotRead::Disk)?)?;
-            (h.saved, h.size) = (Some(h.steps.len()), size);
+            (h.saved, h.seen) = (Some(h.steps.len()), size);
         }
         Ok(h)
     }
@@ -715,9 +717,9 @@ impl History {
     /// All steps in the file, if somebody else has written there since.
     pub fn reread(&mut self, file: &Path) -> Result<Option<Vec<Record>>, String> {
         let at = Self::beside(file);
-        let Some(now) = size(&at).filter(|n| *n != self.size) else { return Ok(None) };
+        let Some(now) = size(&at).filter(|n| *n != self.seen) else { return Ok(None) };
         let all = Self::read(&crate::disk::read(&at)?).map_err(|e| e.to_string())?;
-        self.size = now;
+        self.seen = now;
         // If they were written anew with other numbers, or there are others between them, all of it has to be written again.
         let same = self.steps.len() >= all.len() && self.steps.iter().zip(&all).all(|(a, b)| key(a) == key(b) && a.seq == b.seq);
         self.saved = same.then_some(all.len());
@@ -734,7 +736,7 @@ impl History {
 
     /// Writes the new steps down, but not if somebody else has written there since. Then it returns false.
     pub fn save_alone(&mut self, file: &Path) -> Result<bool, String> {
-        if size(&Self::beside(file)).is_some_and(|n| n != self.size) {
+        if size(&Self::beside(file)).is_some_and(|n| n != self.seen) {
             return Ok(false);
         }
         self.write(file).map(|()| true)
@@ -751,19 +753,22 @@ impl History {
         for s in &self.steps[have.unwrap_or(0)..] {
             text += &(crate::json::line(&serde_json::to_value(s).map_err(|e| e.to_string())?) + "\n");
         }
-        // (Not how long it is now: somebody may have added something at the same moment.)
-        self.size = match have {
-            Some(n) if n == self.steps.len() => self.size,
+        let long = match have {
+            Some(n) if n == self.steps.len() => None,
             Some(_) => {
                 crate::disk::append(&at, &text)?;
-                now.unwrap_or(0) + text.len() as u64
+                Some(now.map_or(0, |n| n.0) + text.len() as u64)
             }
-            None if self.steps.is_empty() && now.is_none() => 0,
+            None if self.steps.is_empty() && now.is_none() => None,
             None => {
                 crate::disk::write(&at, &text)?;
-                text.len() as u64
+                Some(text.len() as u64)
             }
         };
+        // (Not how long it is now: somebody may have added something at the same moment.)
+        if let Some(long) = long {
+            self.seen = (long, written(&at).unwrap_or(0));
+        }
         self.saved = Some(self.steps.len());
         Ok(())
     }
@@ -807,8 +812,9 @@ impl History {
         let from = self.steps.partition_point(|s| key(s) < first);
         let before = self.steps.first().and_then(|s| s.seq).unwrap_or(1) + from as u64;
         let mut all = self.steps.split_off(from);
-        let mut now = file.as_ref().map(|f| {
-            let mut t = Tree::new((**f).clone());
+        let old = file.as_ref().map(|f| bare(f));
+        let mut now = old.clone().map(|f| {
+            let mut t = Tree::new(f);
             all.iter().rev().flat_map(|s| back(&s.changes)).for_each(|c| t.change(&c, &mut vec![]));
             t.v
         });
@@ -816,8 +822,8 @@ impl History {
         all.sort_by(|a, b| key(a).cmp(&key(b)));
         let numbers: HashMap<u64, u64> = all.iter().zip(before..).filter_map(|(r, n)| Some((r.seq?, n))).collect();
         let to = |n: Option<u64>| n.map(|n| numbers.get(&n).copied().unwrap_or(n)).filter(|n| *n < STRANGE);
-        for mut r in all {
-            (r.seq, r.undoes, r.redoes, r.k) = (to(r.seq), to(r.undoes), to(r.redoes), self.kind.clone().or(r.k));
+        for (mut r, n) in all.into_iter().zip(before..) {
+            (r.seq, r.undoes, r.redoes, r.k) = (Some(n), to(r.undoes), to(r.redoes), self.kind.clone().or(r.k));
             if let Some(v) = &mut now {
                 let was = v.clone();
                 let meant = std::mem::take(if r.meant.is_empty() { &mut r.changes } else { &mut r.meant });
@@ -835,8 +841,9 @@ impl History {
             }
             self.steps.push(r);
         }
-        if let (Some(f), Some(v)) = (file, now) {
-            *f = v;
+        // What follows from the rest stays with what wasn't changed.
+        if let (Some(f), Some(old), Some(now)) = (file, old, now) {
+            apply(f, &diff(&old, &now));
         }
         self.saved = None;
     }
@@ -847,7 +854,7 @@ impl History {
     }
 
     fn clone_empty(&self) -> History {
-        History { steps: vec![], saved: None, size: 0, item: self.item.clone(), kind: self.kind.clone() }
+        History { steps: vec![], saved: None, seen: (0, 0), item: self.item.clone(), kind: self.kind.clone() }
     }
 
     /// Adds a step. Its number and its kind are filled in, and if it has no time yet, now.
@@ -900,7 +907,7 @@ impl History {
         if changes.is_empty() {
             return false;
         }
-        self.add(by_hand(changes, t));
+        self.add(by_hand(changes, t, self.last_time()));
         true
     }
 
@@ -1322,6 +1329,47 @@ mod tests {
         let f = json!({"umodo": "draw/1", "seq": 4, "changed": "2026", "infos": {"changed": 1}, "objects": [{"id": "a", "looks": {"like": "a line"}, "changed": "2026", "text": ["looks"]}, 5]});
         assert_eq!(bare(&f), json!({"umodo": "draw/1", "infos": {"changed": 1}, "objects": [{"id": "a", "text": ["looks"]}, 5]}));
         assert_eq!(bare(&json!({"umodo": "stak/1", "seq": 1, "page": [{"looks": 1}]})), json!({"umodo": "stak/1", "page": [{"looks": 1}]}));
+    }
+
+    /// Of two who have changed the same, the later one counts, in whatever order their steps arrive.
+    #[test]
+    fn steps_arrive_late() {
+        let start = json!({"objects": [{"id": "a", "width": 1, "points": [[0, 0], [1, 1], [2, 2]]}, {"id": "b"}]});
+        let step = |t: i64, by: &str, f: &dyn Fn(&mut Value)| {
+            let mut v = start.clone();
+            f(&mut v);
+            Record { t: Moment::Micros(t), by: Some(by.into()), did: Some("changed".into()), changes: diff(&start, &v), seq: Some(STRANGE + t as u64), ..Default::default() }
+        };
+        let all = [
+            step(10, "x", &|v| v["objects"][0]["width"] = json!(2)),
+            step(20, "y", &|v| v["objects"][0]["width"] = json!(3)),
+            step(20, "z", &|v| drop(v["objects"].as_array_mut().unwrap().remove(1))),
+            step(30, "x", &|v| v["objects"][1]["width"] = json!(9)),
+            step(40, "y", &|v| v["objects"].as_array_mut().unwrap().push(json!({"id": "c"}))),
+            step(50, "z", &|v| v["objects"].as_array_mut().unwrap().push(json!({"id": "d"}))),
+            step(60, "x", &|v| v["objects"][0]["points"][1] = json!([5, 5])),
+        ];
+        let mut rng = fastrand::Rng::with_seed(1);
+        let mut first: Option<(Value, Vec<Value>)> = None;
+        for _ in 0..200 {
+            let mut order = all.to_vec();
+            rng.shuffle(&mut order);
+            let (mut h, mut v) = (History::new("a", None), start.clone());
+            while !order.is_empty() {
+                let some = order.split_off(rng.usize(..order.len()));
+                h.take_in(Some(&mut v), some);
+            }
+            let steps: Vec<Value> = h.steps.iter().map(|s| serde_json::to_value(s).unwrap()).collect();
+            // And all the way back.
+            assert_eq!(h.at(&v, 0), (start.clone(), vec![]));
+            let (v0, s0) = first.get_or_insert_with(|| (v.clone(), steps.clone()));
+            assert_eq!((&v, &steps), (&*v0, &*s0));
+        }
+        let (v, steps) = first.unwrap();
+        assert_eq!(v, json!({"objects": [{"id": "a", "width": 3, "points": [[0, 0], [5, 5], [2, 2]]}, {"id": "c"}, {"id": "d"}]}));
+        let numbers: Vec<_> = steps.iter().map(|s| (s["seq"].as_u64().unwrap(), s["changes"].as_array().map_or(0, Vec::len), s.get("meant").is_some())).collect();
+        // What was meant for the thing that is gone had no effect.
+        assert_eq!(numbers, [(1, 1, false), (2, 1, true), (3, 1, false), (4, 0, true), (5, 1, true), (6, 1, true), (7, 1, false)]);
     }
 
     /// Two programs have the same drawing open, and both write to its history.

@@ -624,3 +624,4 @@ How an object was when it was made.
 | `length` | number | The length of its line. |
 | `on` | text | The picture that it was drawn on, by its object's id, and where on it, in pixels of the picture: left, top, width, height. |
 | `on-area` | 4 × number |  |
+| `on-points` | list of 2 × number | Its points there, if they are few: where an arrow in a screenshot begins, and where it points. |

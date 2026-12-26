@@ -352,7 +352,7 @@ impl Open {
                     // Whoever changed it by hand left no step.
                     let changes = history::diff(&told, &bare(&now));
                     if !changes.is_empty() {
-                        by_hand = Some(history::by_hand(changes, written.max(before.last_time() + 1)));
+                        by_hand = Some(history::by_hand(changes, written, before.last_time()));
                         before.add(by_hand.clone().unwrap());
                     }
                     self.take_looks(&now);

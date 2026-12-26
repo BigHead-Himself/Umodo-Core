@@ -1070,7 +1070,12 @@
           "type": "string",
           "description": "The picture that it was drawn on, by its object's id, and where on it, in pixels of the picture: left, top,\nwidth, height."
         },
-        "on-area": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}
+        "on-area": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+        "on-points": {
+          "type": "array",
+          "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+          "description": "Its points there, if they are few: where an arrow in a screenshot begins, and where it points."
+        }
       }
     }
   }

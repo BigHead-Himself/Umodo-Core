@@ -65,6 +65,7 @@ What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the h
 | `did` | text | Histories: what was done, in a word or two: "drew", "moved". |
 | `note` | text | Histories: the same for people: "drew circle-4". |
 | `changes` | list of [Change](#change) | Histories: what changed in the file. |
+| `meant` | list of [Change](#change) | Histories: the changes as they were meant, if they came out otherwise, because somebody else had changed the same. |
 | `path` | list of 3 × number | Histories: the path of the pointer that led to it: x, y, and how many milliseconds before `t` that was, as a number below 0. `t` is when it was done. |
 | `undoes` | whole number | Histories: it took back the change with this number. |
 | `redoes` | whole number | Histories: it did the change with this number again. |
