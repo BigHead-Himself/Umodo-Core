@@ -6,8 +6,12 @@
 //! * [`line`]: one line of a JSONL file, without spaces.
 //! * [`read`]: strict JSON first; if that fails, a forgiving reader that understands the usual slips (comments,
 //!   trailing or missing commas, single or curly quotes, Windows paths with single backslashes, a Markdown fence
-//!   around the whole) and says what it had to repair. Nothing is guessed silently.
+//!   around the whole, a bracket or a quote that is missing somewhere) and says what it had to repair. Nothing is guessed
+//!   silently.
 
+mod mend;
+
+use mend::LEFT_OPEN;
 use serde_json::{Map, Number, Value};
 use std::fmt::Write;
 
@@ -178,6 +182,8 @@ fn put(v: &Value, indent: usize, used: usize, top: bool, out: &mut String) {
 pub struct Repair {
     pub line: usize,
     pub what: String,
+    /// It was guessed, or something was left out: somebody should look at it, and the text as it was is worth keeping.
+    pub unsure: bool,
 }
 
 /// Text that isn't JSON even with goodwill.
@@ -200,8 +206,27 @@ pub fn read_strict(text: &str) -> Result<Value, Broken> {
     serde_json::from_str(text).map_err(|e| Broken { line: e.line(), column: e.column(), what: e.to_string() })
 }
 
+/// JSON with the usual slips, but not with one that nobody can read without guessing. For a look at what a text is.
+pub fn glance(text: &str) -> Result<Value, Broken> {
+    slips(text).map(|r| r.0)
+}
+
+/// The same with what had to be repaired.
+pub(crate) fn slips(text: &str) -> Result<(Value, Vec<Repair>), Broken> {
+    match read_strict(text) {
+        Ok(v) if !suspicious_path(text) => Ok((v, vec![])),
+        _ => Reader::new(text).read(),
+    }
+}
+
 /// JSON as it comes, with what had to be repaired.
 pub fn read(text: &str) -> Result<(Value, Vec<Repair>), Broken> {
+    read_as(text, &|_| 0)
+}
+
+/// The same for a certain type of file. `faults`: how much of a value doesn't fit that type. It decides where a missing
+/// bracket goes if that isn't clear otherwise.
+pub fn read_as(text: &str, faults: &dyn Fn(&Value) -> usize) -> Result<(Value, Vec<Repair>), Broken> {
     // Fast and exact when the text is right, which it nearly always is. Paths with single backslashes can be valid
     // JSON by accident ("C:\new" has a line break in it), so a text with a suspicious one takes the careful way.
     if !suspicious_path(text)
@@ -209,17 +234,7 @@ pub fn read(text: &str) -> Result<(Value, Vec<Repair>), Broken> {
     {
         return Ok((v, vec![]));
     }
-    let mut r = Reader { s: text.as_bytes(), text, at: 0, repairs: vec![], depth: 0 };
-    r.start();
-    let v = r.value()?;
-    r.space()?;
-    r.end_fence();
-    r.space()?;
-    if r.at < r.s.len() {
-        // A second value after the first: JSONL handed in as JSON is a different mistake, so say it plainly.
-        return Err(r.broken("there is more text after the end of the JSON (is this a JSONL file, one object per line?)"));
-    }
-    Ok((v, r.repairs))
+    mend::mend(text, faults)
 }
 
 /// `"C:\` or `"\\server\` written with single backslashes.
@@ -240,15 +255,54 @@ fn memfind(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).position(|w| w == n)
 }
 
+/// A number, and whether JSON writes it so. `+5`, `.5` and `007` are numbers too.
+fn read_number(w: &str) -> Option<(Number, bool)> {
+    if let Ok(n) = serde_json::from_str::<Number>(w) {
+        return Some((n, true));
+    }
+    let w = w.strip_prefix('+').unwrap_or(w);
+    if !w.bytes().all(|c| b"0123456789+-.eE".contains(&c)) {
+        return None;
+    }
+    let n = w.parse::<f64>().ok()?;
+    let whole = n.fract() == 0. && n.abs() < 9e15 && !w.contains('.');
+    Some((if whole { Number::from(n as i64) } else { Number::from_f64(n)? }, false))
+}
+
 struct Reader<'a> {
     s: &'a [u8],
     text: &'a str,
     at: usize,
     repairs: Vec<Repair>,
     depth: usize,
+    /// For `mend`: where words and signs begin and end, and where the last value within each open bracket begins.
+    borders: Vec<usize>,
+    starts: Vec<usize>,
 }
 
 impl Reader<'_> {
+    fn new(text: &str) -> Reader<'_> {
+        Reader { s: text.as_bytes(), text, at: 0, repairs: vec![], depth: 0, borders: vec![], starts: vec![] }
+    }
+
+    fn read(mut self) -> Result<(Value, Vec<Repair>), Broken> {
+        let v = self.whole()?;
+        Ok((v, self.repairs))
+    }
+
+    fn whole(&mut self) -> Result<Value, Broken> {
+        self.start();
+        let v = self.value()?;
+        self.space()?;
+        self.end_fence();
+        self.space()?;
+        if self.at < self.s.len() {
+            // A second value after the first: JSONL handed in as JSON is a different mistake, so say it plainly.
+            return Err(self.broken("there is more text after the end of the JSON (is this a JSONL file, one object per line?)"));
+        }
+        Ok(v)
+    }
+
     fn place(&self, at: usize) -> (usize, usize) {
         let before = &self.s[..at.min(self.s.len())];
         let line = before.iter().filter(|&&c| c == b'\n').count() + 1;
@@ -265,7 +319,15 @@ impl Reader<'_> {
         let line = self.place(at).0;
         // One entry per line and kind is enough to find it.
         if !self.repairs.iter().any(|r| r.line == line && r.what == what) {
-            self.repairs.push(Repair { line, what: what.into() });
+            self.repairs.push(Repair { line, what: what.into(), unsure: false });
+        }
+    }
+
+    /// The same for something that was guessed, or that isn't in what was read.
+    fn guessed(&mut self, at: usize, what: &str) {
+        self.fixed(at, what);
+        if let Some(r) = self.repairs.iter_mut().rfind(|r| r.what == what) {
+            r.unsure = true;
         }
     }
 
@@ -299,17 +361,24 @@ impl Reader<'_> {
     }
 
     fn space(&mut self) -> Result<(), Broken> {
+        self.borders.push(self.at);
+        let done = self.skip();
+        self.borders.push(self.at);
+        done
+    }
+
+    fn skip(&mut self) -> Result<(), Broken> {
         loop {
             match self.peek() {
                 Some(b' ' | b'\t' | b'\r' | b'\n') => self.at += 1,
                 Some(b'/') if self.starts("//") => {
-                    self.fixed(self.at, "dropped a // comment (use an \"about\" key instead: it is kept)");
+                    self.guessed(self.at, "dropped a // comment (use an \"about\" key instead: it is kept)");
                     while !matches!(self.peek(), None | Some(b'\n')) {
                         self.at += 1;
                     }
                 }
                 Some(b'/') if self.starts("/*") => {
-                    self.fixed(self.at, "dropped a /* */ comment (use an \"about\" key instead: it is kept)");
+                    self.guessed(self.at, "dropped a /* */ comment (use an \"about\" key instead: it is kept)");
                     match memfind(&self.s[self.at..], b"*/") {
                         Some(p) => self.at += p + 2,
                         None => return Err(self.broken("a comment that never ends")),
@@ -332,28 +401,46 @@ impl Reader<'_> {
             Some(b'[') => self.array(),
             Some(b'"' | b'\'') => Ok(Value::String(self.string()?)),
             Some(0xE2) if self.starts("“") || self.starts("”") || self.starts("‘") || self.starts("’") => Ok(Value::String(self.string()?)),
-            Some(b'-' | b'+' | b'.' | b'0'..=b'9') => self.number(),
-            Some(c) if c.is_ascii_alphabetic() => {
-                let from = self.at;
-                let w = self.word();
-                let v = match w {
-                    "true" => return Ok(Value::Bool(true)),
-                    "false" => return Ok(Value::Bool(false)),
-                    "null" => return Ok(Value::Null),
-                    "True" | "yes" | "TRUE" => Value::Bool(true),
-                    "False" | "no" | "FALSE" => Value::Bool(false),
-                    "None" | "undefined" | "NaN" | "Infinity" | "NULL" => Value::Null,
-                    _ => {
-                        self.at = from;
-                        return Err(self.broken("text needs quotes around it"));
-                    }
-                };
-                let what = format!("read {w} as {v}");
-                self.fixed(from, &what);
-                Ok(v)
-            }
+            Some(c) if c.is_ascii_alphanumeric() || b"-+.#_".contains(&c) => self.bare(),
             Some(_) => Err(self.broken("this can't start a value")),
         }
+    }
+
+    /// A value without quotes: a number, yes or no, or a word whose quotes were forgotten.
+    fn bare(&mut self) -> Result<Value, Broken> {
+        let from = self.at;
+        while self
+            .peek()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || b"-+.#_%".contains(&c) || c == b':' && self.s.get(self.at + 1).is_some_and(u8::is_ascii_digit))
+        {
+            self.at += 1;
+        }
+        let w = &self.text[from..self.at];
+        let v = match w {
+            "true" => return Ok(Value::Bool(true)),
+            "false" => return Ok(Value::Bool(false)),
+            "null" => return Ok(Value::Null),
+            "True" | "yes" | "TRUE" => Value::Bool(true),
+            "False" | "no" | "FALSE" => Value::Bool(false),
+            "None" | "undefined" | "NaN" | "Infinity" | "NULL" => Value::Null,
+            _ => match read_number(w) {
+                Some((n, true)) => return Ok(Value::Number(n)),
+                Some((n, false)) => Value::Number(n),
+                None if w.as_bytes().windows(2).any(|x| x.iter().all(|c| b"-+.".contains(c))) => {
+                    self.at = from;
+                    return Err(self.broken("not a number"));
+                }
+                None => {
+                    let what = format!("put quotes around {w}");
+                    let v = Value::String(w.into());
+                    self.guessed(from, &what);
+                    return Ok(v);
+                }
+            },
+        };
+        let what = format!("read {w} as {v}");
+        self.fixed(from, &what);
+        Ok(v)
     }
 
     fn word(&mut self) -> &str {
@@ -362,29 +449,6 @@ impl Reader<'_> {
             self.at += 1;
         }
         &self.text[from..self.at]
-    }
-
-    fn number(&mut self) -> Result<Value, Broken> {
-        let from = self.at;
-        while self.peek().is_some_and(|c| matches!(c, b'-' | b'+' | b'.' | b'0'..=b'9' | b'e' | b'E')) {
-            self.at += 1;
-        }
-        let raw = &self.text[from..self.at];
-        if let Ok(n) = serde_json::from_str::<Number>(raw) {
-            return Ok(Value::Number(n));
-        }
-        let tidy = raw.trim_start_matches('+');
-        match tidy.parse::<f64>().ok().and_then(Number::from_f64) {
-            Some(n) => {
-                let what = format!("read {raw} as the number {n}");
-                self.fixed(from, &what);
-                Ok(Value::Number(n))
-            }
-            None => {
-                self.at = from;
-                Err(self.broken("not a number"))
-            }
-        }
     }
 
     fn string(&mut self) -> Result<String, Broken> {
@@ -527,7 +591,7 @@ impl Reader<'_> {
                 Ok(false)
             }
             None => {
-                self.fixed(self.at, "closed a bracket that was left open at the end");
+                self.guessed(self.at, LEFT_OPEN);
                 Ok(false)
             }
             Some(b'"' | b'{' | b'[' | b'-' | b'0'..=b'9' | b't' | b'f' | b'n') => {
@@ -541,12 +605,14 @@ impl Reader<'_> {
     fn array(&mut self) -> Result<Value, Broken> {
         self.at += 1;
         self.depth += 1;
+        self.starts.push(self.at);
         let mut out = vec![];
         self.space()?;
         if self.peek() == Some(b']') {
             self.at += 1;
         } else {
             loop {
+                self.begins();
                 out.push(self.value()?);
                 if !self.next(b']')? {
                     break;
@@ -554,12 +620,22 @@ impl Reader<'_> {
             }
         }
         self.depth -= 1;
+        self.starts.pop();
         Ok(Value::Array(out))
+    }
+
+    /// The next value begins here, or after the space that follows.
+    fn begins(&mut self) {
+        let gap = self.s[self.at..].iter().take_while(|c| c.is_ascii_whitespace()).count();
+        if let Some(s) = self.starts.last_mut() {
+            *s = self.at + gap;
+        }
     }
 
     fn object(&mut self) -> Result<Value, Broken> {
         self.at += 1;
         self.depth += 1;
+        self.starts.push(self.at);
         let mut out = Map::new();
         self.space()?;
         if self.peek() == Some(b'}') {
@@ -587,10 +663,20 @@ impl Reader<'_> {
                     }
                     _ => return Err(self.broken("expected a : after the key")),
                 }
+                self.begins();
+                self.space()?;
+                if matches!(self.peek(), Some(b',' | b'}')) {
+                    let what = format!("left out \"{key}\", which has no value");
+                    self.guessed(from, &what);
+                    if !self.next(b'}')? {
+                        break;
+                    }
+                    continue;
+                }
                 let v = self.value()?;
                 if out.contains_key(&key) {
                     let what = format!("the key \"{key}\" is there twice; kept the last one");
-                    self.fixed(from, &what);
+                    self.guessed(from, &what);
                 }
                 out.insert(key, v);
                 if !self.next(b'}')? {
@@ -599,6 +685,7 @@ impl Reader<'_> {
             }
         }
         self.depth -= 1;
+        self.starts.pop();
         Ok(Value::Object(out))
     }
 }
@@ -637,7 +724,7 @@ mod tests {
             assert_eq!(print(&back), text);
             assert_eq!(read_strict(&line(&v)).unwrap(), back);
             // The careful reader reads right JSON exactly like the strict one.
-            let mut r = Reader { s: text.as_bytes(), text: &text, at: 0, repairs: vec![], depth: 0 };
+            let mut r = Reader::new(&text);
             assert_eq!(r.value().unwrap(), back);
             assert_eq!(r.repairs, vec![]);
         }
@@ -680,8 +767,8 @@ mod tests {
 
     #[test]
     fn what_cannot_be_read_says_where() {
-        let e = read("{\n  \"a\": 1,\n  \"b\": hello\n}").unwrap_err();
-        assert_eq!((e.line, e.what.contains("quotes")), (3, true));
+        let e = read("{\n  \"a\": 1,\n  \"b\": so many words without quotes\n}").unwrap_err();
+        assert_eq!((e.line, e.what.contains("comma")), (3, true), "{e}");
         assert!(read("{\"a\":1}\n{\"b\":2}\n").unwrap_err().what.contains("JSONL"));
         assert!(read(&"[".repeat(5000)).is_err());
         assert_eq!(read("{\"a\": [1, 2").unwrap().0, json!({"a":[1,2]}));

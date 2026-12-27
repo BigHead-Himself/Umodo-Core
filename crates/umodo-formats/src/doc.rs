@@ -104,7 +104,11 @@ fn open<T: Format>(v: &Value) -> Result<Opened, NotRead> {
         }),
         Some(Some((name, version))) => {
             if name != T::TYPE {
-                return Err(NotRead::Other(format!("this is a file of the type {name}, not {}", T::TYPE)));
+                let slip = crate::registry::by_name(name).is_none() && crate::query::words::closest(name, [T::TYPE]).is_some();
+                if !slip {
+                    return Err(NotRead::Other(format!("this is a file of the type {name}, not {}", T::TYPE)));
+                }
+                o.notes.push(Problem { grade: Grade::Odd, at: "/umodo".into(), say: format!("read {name} as {}", T::TYPE) });
             }
             if version > T::VERSION {
                 o.access = Access::Look(format!("the file is {name}/{version}, but this Umodo only knows {name}/{}; update it to change the file", T::VERSION));
@@ -126,14 +130,28 @@ fn salvage_file<T: Format>(v: &Value, notes: &mut Vec<Problem>) -> Option<T> {
     if let Ok(t) = T::deserialize(v) {
         return Some(t);
     }
-    let (needs, empty, mut all) = (schemars::schema_for!(T).to_value(), value(&T::default()), v.clone());
-    for k in needs["required"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        if let Some(e) = empty.get(k).filter(|_| all.get(k).is_none()) {
-            all[k] = e.clone();
-            notes.push(Problem { grade: Grade::Wrong, at: String::new(), say: format!("\"{k}\" is missing") });
+    let (schema, empty, mut all) = (schemars::schema_for!(T).to_value(), value(&T::default()), v.clone());
+    let main = schema["$ref"].as_str().and_then(|r| schema.pointer(r.trim_start_matches('#'))).unwrap_or(&schema);
+    let needs: Vec<&str> = main["required"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    // Taking out what is wrong can take a main key along.
+    for round in 0..=needs.len() {
+        for k in &needs {
+            if let Some(e) = empty.get(*k).filter(|_| all.get(*k).is_none()) {
+                all[*k] = e.clone();
+                if round == 0 {
+                    notes.push(Problem { grade: Grade::Wrong, at: String::new(), say: format!("\"{k}\" is missing") });
+                }
+            }
+        }
+        let left = all.as_object().map_or(0, |m| m.len());
+        if let Some(t) = salvage_from(&schema, &mut all, notes) {
+            return Some(t);
+        }
+        if all.as_object().map_or(0, |m| m.len()) == left {
+            break;
         }
     }
-    salvage(&all, notes)
+    None
 }
 
 /// Reads what can be read. What can't be is taken out one by one, the smallest part that is wrong each time.
@@ -141,10 +159,15 @@ fn salvage<T: DeserializeOwned + JsonSchema>(v: &Value, notes: &mut Vec<Problem>
     if let Ok(t) = T::deserialize(v) {
         return Some(t);
     }
-    let schema = schemars::schema_for!(T).to_value();
-    let mut left = v.clone();
+    salvage_from(&schemars::schema_for!(T).to_value(), &mut v.clone(), notes)
+}
+
+fn salvage_from<T: DeserializeOwned>(schema: &Value, left: &mut Value, notes: &mut Vec<Problem>) -> Option<T> {
+    if let Ok(t) = T::deserialize(&*left) {
+        return Some(t);
+    }
     for _ in 0..1000 {
-        let mut wrong: Vec<Problem> = schema::check(&schema, &left).into_iter().filter(|p| p.grade == Grade::Wrong && !p.at.is_empty()).collect();
+        let mut wrong: Vec<Problem> = schema::check(schema, left).into_iter().filter(|p| p.grade == Grade::Wrong && !p.at.is_empty()).collect();
         // From the back, so that the places of the others in a list stay right.
         wrong.sort_by(|a, b| b.at.cmp(&a.at));
         let Some(p) = wrong.first() else { break };
@@ -162,7 +185,7 @@ fn salvage<T: DeserializeOwned + JsonSchema>(v: &Value, notes: &mut Vec<Problem>
             _ => break,
         }
         notes.push(p.clone());
-        if let Ok(t) = T::deserialize(&left) {
+        if let Ok(t) = T::deserialize(&*left) {
             return Some(t);
         }
     }
@@ -182,6 +205,23 @@ pub struct File<T> {
     old: Option<u32>,
     /// The whole file as `put` was given it, and what `data` was then.
     put: Option<(Value, Value)>,
+    /// Something in it had to be guessed.
+    guessed: bool,
+}
+
+/// The JSON of a file or a line of this type. A bracket that is missing goes where the rest fits the type best.
+pub(crate) fn read_json<T: JsonSchema>(text: &str) -> Result<(Value, Vec<json::Repair>), Broken> {
+    let schema = std::cell::LazyCell::new(|| schemars::schema_for!(T).to_value());
+    json::read_as(text, &|v| schema::check(&schema, v).iter().map(|p| if p.grade == Grade::Wrong { 3 } else { 1 }).sum())
+}
+
+/// The text of a JSON file, but not half of one that another program is writing.
+fn whole_json(path: &Path) -> Result<String, String> {
+    crate::disk::read_whole(path, |t| json::read_strict(t).is_ok())
+}
+
+fn whole_lines(path: &Path) -> Result<String, String> {
+    crate::disk::read_whole(path, |t| t.ends_with('\n') || t.lines().last().is_some_and(|l| json::read_strict(l).is_ok()))
 }
 
 fn value<T: Serialize>(t: &T) -> Value {
@@ -199,11 +239,13 @@ impl<T: Format> File<T> {
             seen: String::new(),
             old: None,
             put: None,
+            guessed: false,
         }
     }
 
     pub fn read(text: &str) -> Result<File<T>, NotRead> {
-        let (mut raw, repairs) = json::read(text).map_err(NotRead::Broken)?;
+        let (mut raw, repairs) = read_json::<T>(text).map_err(NotRead::Broken)?;
+        let guessed = repairs.iter().any(|r| r.unsure);
         if !raw.is_object() {
             return Err(NotRead::Other(format!("a {} file is one object {{ }}", T::TYPE)));
         }
@@ -217,7 +259,7 @@ impl<T: Format> File<T> {
             raw.get("umodo").filter(|_| matches!(o.access, Access::Look(_))).cloned().unwrap_or_else(|| format!("{}/{}", T::TYPE, T::VERSION).into());
         let data: T = salvage_file(&raw, &mut notes).ok_or_else(|| NotRead::Other(format!("this can't be read as a {} file", T::TYPE)))?;
         let before = value(&data);
-        Ok(File { data, access: o.access, notes, raw, before, seen: text.into(), old: o.old, put: None })
+        Ok(File { data, access: o.access, notes, raw, before, seen: text.into(), old: o.old, put: None, guessed })
     }
 
     /// The whole file, with the changes in it and everything else as it was.
@@ -265,13 +307,13 @@ impl<T: Format> File<T> {
     }
 
     pub fn load(path: &Path) -> Result<File<T>, NotRead> {
-        Self::read(&crate::disk::read(path).map_err(NotRead::Disk)?)
+        Self::read(&whole_json(path).map_err(NotRead::Disk)?)
     }
 
     /// Reads what somebody else has saved since. None: nobody has, or it can't be read. Then the good one replaces it.
     fn theirs(&self, disk: Option<&str>) -> Result<Option<(Value, Option<u32>)>, String> {
         let Some(text) = disk.filter(|d| *d != self.seen && !self.seen.is_empty()) else { return Ok(None) };
-        let Ok((mut v, _)) = json::read(text) else { return Ok(None) };
+        let Ok((mut v, _)) = read_json::<T>(text) else { return Ok(None) };
         // One of another type isn't replaced.
         let o = open::<T>(&v).map_err(|e| e.to_string())?;
         if let Access::Look(why) = o.access {
@@ -286,7 +328,7 @@ impl<T: Format> File<T> {
     /// For programs that know better than `save` how to bring both together: if somebody else has saved the file since, it is
     /// `on_disk` now, and what that was before is returned. What is to be saved then comes with `put`.
     pub fn reread(&mut self, path: &Path) -> Result<Option<Value>, String> {
-        let disk = path.exists().then(|| crate::disk::read(path)).transpose()?;
+        let disk = path.exists().then(|| whole_json(path)).transpose()?;
         let theirs = self.theirs(disk.as_deref())?;
         if let Some(disk) = disk.filter(|_| !self.seen.is_empty()) {
             self.seen = disk;
@@ -299,7 +341,7 @@ impl<T: Format> File<T> {
 
     /// Saves it, but not if somebody else has done so since. Then it returns None.
     pub fn save_alone(&mut self, path: &Path) -> Result<Option<Saved>, String> {
-        let disk = path.exists().then(|| crate::disk::read(path)).transpose()?;
+        let disk = path.exists().then(|| whole_json(path)).transpose()?;
         if !self.seen.is_empty() && disk.as_ref().is_some_and(|d| *d != self.seen) {
             return Ok(None);
         }
@@ -309,7 +351,7 @@ impl<T: Format> File<T> {
     /// Saves it. If somebody else has done so since, both changes are in it then.
     pub fn save(&mut self, path: &Path) -> Result<Saved, String> {
         let mut done = Saved::default();
-        let disk = path.exists().then(|| crate::disk::read(path)).transpose()?;
+        let disk = path.exists().then(|| whole_json(path)).transpose()?;
         if let Some((theirs, _)) = self.theirs(disk.as_deref())? {
             let (v, conflicts) = merge::merge(&self.raw, &self.json(), &theirs, Prefer::Ours);
             if !self.put(v) {
@@ -330,24 +372,39 @@ impl<T: Format> File<T> {
             done.same = true;
             return Ok(done);
         }
-        done.copy = keep_old(path, T::TYPE, self.old, &self.seen)?;
+        done.copy = keep_old(path, T::TYPE, self.old, self.guessed, &self.seen)?;
         crate::disk::write(path, &text)?;
         self.before = value(&self.data);
-        (self.raw, self.seen, self.old, self.put) = (v, text, None, None);
+        (self.raw, self.seen, self.old, self.put, self.guessed) = (v, text, None, None, false);
         Ok(done)
     }
 }
 
-/// Before a file of an older version is replaced, a copy of it goes to `_saves` beside it.
-fn keep_old(path: &Path, kind: &str, old: Option<u32>, seen: &str) -> Result<Option<PathBuf>, String> {
-    let Some(old) = old.filter(|_| path.exists()) else { return Ok(None) };
+/// Before a file of an older version is replaced, or one in which something had to be guessed, a copy of it goes to `_saves`
+/// beside it.
+fn keep_old(path: &Path, kind: &str, old: Option<u32>, guessed: bool, seen: &str) -> Result<Option<PathBuf>, String> {
+    let why = match old {
+        Some(v) => format!("{kind} {v}"),
+        None if guessed => "as it was".into(),
+        None => return Ok(None),
+    };
+    if !path.exists() {
+        return Ok(None);
+    }
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(kind);
     let (stem, ext) = name.split_once('.').unwrap_or((name, kind));
-    let copy = path.with_file_name("_saves").join(format!("{stem} ({kind} {old}).{ext}"));
-    if !copy.exists() {
-        crate::disk::write(&copy, seen)?;
+    for n in 1.. {
+        let number = if n > 1 { format!(" {n}") } else { String::new() };
+        let copy = path.with_file_name("_saves").join(format!("{stem} ({why}{number}).{ext}"));
+        match crate::disk::read(&copy) {
+            Err(_) if !copy.exists() => crate::disk::write(&copy, seen)?,
+            // One of an older version that is there already is the one to go back to.
+            Ok(t) if t == seen || old.is_some() => {}
+            _ => continue,
+        }
+        return Ok(Some(copy));
     }
-    Ok(Some(copy))
+    Ok(None)
 }
 
 /// A line of a JSONL file.
@@ -361,27 +418,33 @@ pub struct Row<L> {
     text: String,
     raw: Value,
     before: Value,
+    /// Something in it had to be guessed.
+    guessed: bool,
 }
 
 impl<L: Serialize + DeserializeOwned + JsonSchema + PartialEq> Row<L> {
     pub fn new(data: L) -> Row<L> {
-        Row { data: Some(data), line: 0, text: String::new(), raw: Value::Object(Default::default()), before: Value::Object(Default::default()) }
+        let nothing = || Value::Object(Default::default());
+        Row { data: Some(data), line: 0, text: String::new(), raw: nothing(), before: nothing(), guessed: false }
     }
 
-    fn read(line: &str, n: usize, notes: &mut Vec<Problem>, bring_up: impl Fn(&mut Value)) -> Row<L> {
+    /// `mend`: also look for a bracket or a quote that is missing.
+    fn read(line: &str, n: usize, mend: bool, notes: &mut Vec<Problem>, bring_up: impl Fn(&mut Value)) -> Row<L> {
         let at = |say: String, grade| Problem { grade, at: format!("line {n}"), say };
-        let (mut raw, repaired) = match json::read(line) {
+        let mut guessed = false;
+        let (mut raw, repaired) = match if mend { read_json::<L>(line) } else { json::slips(line) } {
             Ok((v, r)) if v.is_object() => {
                 notes.extend(r.iter().map(|r| at(r.what.clone(), Grade::Odd)));
+                guessed = r.iter().any(|r| r.unsure);
                 (v, !r.is_empty())
             }
             Ok(_) => {
                 notes.push(at("a line is one object { }; this one is kept as it is".into(), Grade::Wrong));
-                return Row { data: None, line: n, text: line.into(), raw: Value::Null, before: Value::Null };
+                return Row { data: None, line: n, text: line.into(), raw: Value::Null, before: Value::Null, guessed };
             }
             Err(e) => {
                 notes.push(at(format!("can't be read, and is kept as it is: {}", e.what), Grade::Wrong));
-                return Row { data: None, line: n, text: line.into(), raw: Value::Null, before: Value::Null };
+                return Row { data: None, line: n, text: line.into(), raw: Value::Null, before: Value::Null, guessed };
             }
         };
         let was = raw.clone();
@@ -395,7 +458,7 @@ impl<L: Serialize + DeserializeOwned + JsonSchema + PartialEq> Row<L> {
         let before = data.as_ref().map(value).unwrap_or(Value::Null);
         // A line that was put right is written anew. One that can't be used stays letter by letter.
         let text = if data.is_some() && (repaired || raw != was) { String::new() } else { line.to_string() };
-        Row { data, line: n, text, raw, before }
+        Row { data, line: n, text, raw, before, guessed }
     }
 
     pub fn json(&self) -> Value {
@@ -442,10 +505,12 @@ impl<H: Lined> Lines<H> {
         let mut lines: Vec<(usize, &str)> = (1..).zip(text_.lines()).filter(|l| !l.1.trim().is_empty()).collect();
         let mut notes = vec![];
         // The first line says what the file is. Without it, the file is still read.
-        let mut first = lines.first().and_then(|l| json::read(l.1).ok()).map(|r| r.0);
+        let mut first = lines.first().and_then(|l| json::glance(l.1).ok());
         // Somebody printed the whole file over many lines, or as one list.
-        if first.is_none() && json::read(text_).is_ok_and(|(v, _)| v.is_array()) {
-            let (v, _) = json::read(text_).unwrap();
+        if first.is_none()
+            && let Ok(v) = json::glance(text_)
+            && v.is_array()
+        {
             let again: String = v.as_array().into_iter().flatten().map(|l| json::line(l) + "\n").collect();
             let mut l = Self::read(&again)?;
             l.notes.insert(0, Problem { grade: Grade::Odd, at: String::new(), say: "the file is one list, but should have one object per line".into() });
@@ -461,7 +526,7 @@ impl<H: Lined> Lines<H> {
         // It can have slipped a little further down.
         let is_head = |v: &Value| v.get("umodo").and_then(Value::as_str).and_then(read_type).is_some_and(|t| t.0 == H::TYPE);
         if !first.as_ref().is_some_and(|v| v.get("umodo").is_some()) {
-            let found = lines.iter().take(10).enumerate().find_map(|(i, l)| Some((i, json::read(l.1).ok()?.0)).filter(|x| is_head(&x.1)));
+            let found = lines.iter().take(10).enumerate().find_map(|(i, l)| Some((i, json::glance(l.1).ok()?)).filter(|x| is_head(&x.1)));
             first = found.map(|(i, v)| {
                 let l = lines.remove(i);
                 if i > 0 {
@@ -482,7 +547,7 @@ impl<H: Lined> Lines<H> {
         let head = if headed {
             let (n, l) = lines.remove(0);
             let look = matches!(o.access, Access::Look(_));
-            Row::read(l, n, &mut notes, |v| {
+            Row::read(l, n, true, &mut notes, |v| {
                 (version..H::VERSION).for_each(|f| H::migrate(f, v));
                 if !look {
                     v["umodo"] = format!("{}/{}", H::TYPE, H::VERSION).into();
@@ -490,12 +555,19 @@ impl<H: Lined> Lines<H> {
             })
         } else {
             let v = serde_json::json!({"umodo": format!("{}/{}", H::TYPE, H::VERSION)});
-            Row { data: salvage(&v, &mut vec![]), line: 0, text: String::new(), before: Value::Object(Default::default()), raw: v }
+            Row { data: salvage(&v, &mut vec![]), line: 0, text: String::new(), before: Value::Object(Default::default()), raw: v, guessed: false }
         };
         if head.data.is_none() {
             return Err(NotRead::Other(format!("the first line can't be read as that of a {} file", H::TYPE)));
         }
-        let rows = lines.into_iter().map(|(n, l)| Row::read(l, n, &mut notes, |v| (version..H::VERSION).for_each(|f| H::migrate_line(f, v)))).collect();
+        // Something else than such a file has nothing but faults. Looking for each of them would take long.
+        let mut faults = 0;
+        let row = |(n, l)| {
+            let r = Row::read(l, n, faults < 100, &mut notes, |v| (version..H::VERSION).for_each(|f| H::migrate_line(f, v)));
+            faults += usize::from(r.guessed || r.raw.is_null());
+            r
+        };
+        let rows = lines.into_iter().map(row).collect();
         Ok(Lines { head, rows, access: o.access, notes, seen: text.into(), old: o.old })
     }
 
@@ -529,7 +601,7 @@ impl<H: Lined> Lines<H> {
     }
 
     pub fn load(path: &Path) -> Result<Lines<H>, NotRead> {
-        Self::read(&crate::disk::read(path).map_err(NotRead::Disk)?)
+        Self::read(&whole_lines(path).map_err(NotRead::Disk)?)
     }
 
     pub fn save(&mut self, path: &Path) -> Result<Saved, String> {
@@ -537,7 +609,7 @@ impl<H: Lined> Lines<H> {
             return Err(why.clone());
         }
         let mut done = Saved::default();
-        let disk = path.exists().then(|| crate::disk::read(path)).transpose()?;
+        let disk = path.exists().then(|| whole_lines(path)).transpose()?;
         let mut text = self.text();
         if let Some(theirs) = disk.as_deref().filter(|d| *d != self.seen && !self.seen.is_empty()) {
             let t = Lines::<H>::read(theirs).map_err(|e| e.to_string())?;
@@ -568,7 +640,7 @@ impl<H: Lined> Lines<H> {
             done.same = true;
             return Ok(done);
         }
-        done.copy = keep_old(path, H::TYPE, self.old, &self.seen)?;
+        done.copy = keep_old(path, H::TYPE, self.old, self.head.guessed || self.rows.iter().any(|r| r.guessed), &self.seen)?;
         crate::disk::write(path, &text)?;
         let notes = std::mem::take(&mut self.notes);
         *self = Self::read(&text).map_err(|e| e.to_string())?;

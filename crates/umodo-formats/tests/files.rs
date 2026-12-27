@@ -227,6 +227,107 @@ fn two_writers_of_one_file() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// What had to be guessed can be looked up: the file as it was is kept beside the one that was saved. So are comments.
+#[test]
+fn a_damaged_file_is_kept() {
+    let d = std::env::temp_dir().join(format!("umodo-damaged-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let saves = || std::fs::read_dir(d.join("_saves")).map_or(0, |l| l.count());
+    let menu = d.join("Files.umenu");
+    let good = "{\n  \"umodo\": \"menu/1\",\n  \"layout\": {\"column\": [{\"button\": \"Copy\"}, {\"button\": \"Paste\"}]}\n}\n";
+    for (n, (bad, unsure)) in [
+        (good.replace("\"Copy\"}", "\"Copy\""), true),
+        (good.replace("\"Copy\"}", "\"Copy\", }"), false),
+        (good.replace("\"Copy\"}", "\"Copy\"} /* the first one */"), true),
+        // The very same again.
+        (good.replace("\"Copy\"}", "\"Copy\""), true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        std::fs::write(&menu, &bad).unwrap();
+        let before = saves();
+        let mut f = File::<Menu>::load(&menu).unwrap();
+        assert!(!f.notes.is_empty());
+        f.data.head.title = Some(format!("Menu {n}"));
+        let done = f.save(&menu).unwrap();
+        assert_eq!(done.copy.is_some(), unsure, "{bad}");
+        if let Some(c) = done.copy {
+            assert_eq!(std::fs::read_to_string(c).unwrap(), bad);
+        }
+        assert_eq!(saves(), before + usize::from(unsure && n < 3), "{bad}");
+        let now = File::<Menu>::load(&menu).unwrap();
+        assert!(now.notes.is_empty() && now.data.layout == File::<Menu>::read(good).unwrap().data.layout);
+        // Once it is in order, no more copies come.
+        f.data.head.title = None;
+        assert!(f.save(&menu).unwrap().copy.is_none());
+    }
+    let stak = d.join("a.stak");
+    let bad = "{\"umodo\":\"stak/1\"}\n{\"text\":\"one\"}\n{\"box\":\"Costs,\"id\":\"c7k2\",\"level\":1}\n{\"text\":\"two\"}\n";
+    std::fs::write(&stak, bad).unwrap();
+    let mut s = Lines::<Stak>::load(&stak).unwrap();
+    assert_eq!(s.good().len(), 3);
+    assert_eq!(s.text().lines().nth(2), Some("{\"box\":\"Costs\",\"id\":\"c7k2\",\"level\":1}"));
+    let copy = s.save(&stak).unwrap().copy.unwrap();
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), bad);
+    assert!(s.save(&stak).unwrap().same);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Another program writes a file in pieces, with time between them. Nobody takes a piece for the whole.
+#[test]
+fn half_written() {
+    let d = std::env::temp_dir().join(format!("umodo-half-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let (menu, stak) = (d.join("Files.umenu"), d.join("a.stak"));
+    let text = |n: usize| {
+        let buttons: Vec<Value> = (0..50).map(|i| json!({"button": format!("{n}-{i}")})).collect();
+        let lines: String = (0..50).map(|i| format!("{{\"text\":\"{n}-{i}\"}}\n")).collect();
+        (j::print(&json!({"umodo": "menu/1", "layout": {"column": buttons}})), format!("{{\"umodo\":\"stak/1\"}}\n{lines}"))
+    };
+    std::fs::write(&menu, text(0).0).unwrap();
+    std::fs::write(&stak, text(0).1).unwrap();
+    let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = std::thread::spawn({
+        let (over, menu, stak) = (over.clone(), menu.clone(), stak.clone());
+        move || {
+            use std::io::Write;
+            let mut rng = fastrand::Rng::with_seed(1);
+            for n in 1..15 {
+                let (a, b) = text(n);
+                for (path, text) in [(&menu, a), (&stak, b)] {
+                    let mut f = std::fs::File::create(path).unwrap();
+                    // In a line, not between two.
+                    let mut at = 0;
+                    while at < text.len() {
+                        let mut to = (at + rng.usize(200..900)).min(text.len());
+                        while to < text.len() && text.as_bytes()[to - 1] == b'\n' {
+                            to -= 1;
+                        }
+                        f.write_all(&text.as_bytes()[at..to]).unwrap();
+                        at = to;
+                        std::thread::sleep(std::time::Duration::from_millis(rng.u64(1..25)));
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(rng.u64(20..120)));
+            }
+            over.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    let mut read = 0;
+    while !over.load(std::sync::atomic::Ordering::Relaxed) {
+        let m = File::<Menu>::load(&menu).unwrap();
+        let whole = m.json()["layout"]["column"].as_array().unwrap().len();
+        assert_eq!((whole, m.notes.len()), (50, 0));
+        let s = Lines::<Stak>::load(&stak).unwrap();
+        assert_eq!((s.good().len(), s.notes.len()), (50, 0));
+        read += 1;
+    }
+    writer.join().unwrap();
+    assert!(read > 5, "{read}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// Files that were damaged at random never make anything crash, and what is written afterwards can always be read.
 #[test]
 fn damaged_files() {
@@ -277,6 +378,81 @@ fn damaged_files() {
         .collect();
     let read: usize = threads.into_iter().map(|t| t.join().unwrap()).sum();
     assert!(read > 100 * more, "only {read} of the damaged files could be read");
+}
+
+/// All places in a value with what stands there: `a/0/b = 5`.
+fn places(v: &Value, at: String, out: &mut std::collections::HashSet<String>) {
+    match v {
+        Value::Object(m) if !m.is_empty() => m.iter().for_each(|(k, v)| places(v, format!("{at}/{k}"), out)),
+        Value::Array(l) if !l.is_empty() => l.iter().enumerate().for_each(|(i, v)| places(v, format!("{at}/{i}"), out)),
+        v => drop(out.insert(format!("{at} = {v}"))),
+    }
+}
+
+/// Every example, each time with another letter missing, or there twice: how many still open, and how much of them is as it
+/// was. `ALL=1 cargo test -p umodo-formats --test files one_letter -- --nocapture` does so for every letter and tells the
+/// numbers; with `TELL=1` also the worst.
+#[test]
+fn one_letter_missing_or_too_many() {
+    let tell = std::env::var_os("TELL").is_some();
+    let step = if std::env::var_os("ALL").is_some() { 8 } else { 104 };
+    let all: Vec<(String, String)> = examples().into_iter().filter(|(_, x)| registry::by_text(x).is_some_and(|t| !t.lines)).collect();
+    for twice in [false, true] {
+        let parts: Vec<_> = (0..8)
+            .map(|part| {
+                let all = all.clone();
+                std::thread::spawn(move || {
+                    let (mut tries, mut usual, mut opens, mut kept) = (0, 0, 0, 0.);
+                    for (name, text) in &all {
+                        let mut whole = Default::default();
+                        places(&serde_json::from_str(text).unwrap(), String::new(), &mut whole);
+                        for (i, c) in text.char_indices().filter(|x| !x.1.is_whitespace()).skip(part).step_by(step) {
+                            let to = i + c.len_utf8();
+                            let bad = if twice { format!("{}{c}{}", &text[..to], &text[to..]) } else { format!("{}{}", &text[..i], &text[to..]) };
+                            let fine = serde_json::from_str::<Value>(&bad).is_ok();
+                            tries += 1;
+                            usual += usize::from(fine);
+                            let place = || {
+                                format!(
+                                    "{name}: {:?} [{c}] {:?}",
+                                    &text[text[..i].rfind('\n').map_or(0, |n| n + 1)..i],
+                                    text[to..].lines().next().unwrap_or("")
+                                )
+                            };
+                            let (_, repairs) = umodo_formats::json::read(&bad).unwrap_or_default();
+                            assert!(!repairs.is_empty() || fine, "{name}: read without a word\n{bad}");
+                            match registry::tidy(&bad, Some(name)) {
+                                Ok(tidy) => {
+                                    let mut left = Default::default();
+                                    places(&serde_json::from_str(&tidy).unwrap(), String::new(), &mut left);
+                                    let share = whole.intersection(&left).count() as f64 / whole.len() as f64;
+                                    if tell && share < 0.8 {
+                                        println!("{:.0} % {}\n     {:?}", share * 100., place(), repairs.iter().map(|r| &r.what).collect::<Vec<_>>());
+                                    }
+                                    opens += 1;
+                                    kept += share;
+                                }
+                                Err(e) if tell => println!("not read: {}\n     {e}", place()),
+                                Err(_) => {}
+                            }
+                        }
+                    }
+                    (tries, usual, opens, kept)
+                })
+            })
+            .collect();
+        let n = parts.into_iter().map(|t| t.join().unwrap()).fold((0, 0, 0, 0.), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2, a.3 + b.3));
+        let share = |x: f64| 100. * x / n.0 as f64;
+        let what = if twice { "twice" } else { "missing" };
+        println!(
+            "one letter {what}: {} tries. Open: {:.1} %, in a usual reader {:.1} %. As it was: {:.1} %",
+            n.0,
+            share(n.2 as f64),
+            share(n.1 as f64),
+            share(n.3)
+        );
+        assert!(share(n.2 as f64) > 99. && share(n.3) > 95.);
+    }
 }
 
 /// The checker of this crate says the same as the usual one, for good files and for broken ones.

@@ -12,6 +12,8 @@ fn beside_a_file() {
     let j = d.write("a.flac.jinfo", r#"{"umodo":"jinfo/1","item":"song","title":"Sinnerman","tags":["live"],"infos":{"rating":4,"city":["Rome","Florence"]}}"#);
     d.write("trip/_.jinfo", r#"{"umodo":"jinfo/1","item":"trip","infos":{"country":"Italy"},"items":[{"item":"day","title":"First day","infos":{"date":"2026-07-15"},"items":[{"item":"meal","title":"Pizza"}]}]}"#);
     d.write("plan.umenu", r#"{"umodo":"menu/1","title":"Work","tags":["office"],"items":[]}"#);
+    // What it was before says nothing any more.
+    d.write("_saves/plan (as it was).umenu", r#"{"umodo":"menu/1","title":"Work","tags":["office"],"items":[]}"#);
     d.write("broken.txt.jinfo", "{\"umodo\":\"jinfo/1\",");
     let u = d.open("pc");
     until("read", || found(&u, "@song") == ["a.flac"]);

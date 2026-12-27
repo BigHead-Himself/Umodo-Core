@@ -121,11 +121,13 @@ pub fn all(disks: &[&Disk]) -> Vec<(String, u32)> {
     ext.sort_unstable();
     ext.dedup();
     let plan = Plan::read(&format!("@file ext:{}", ext.join(";")), &Now::here());
-    disks.iter().flat_map(|d| d.find(&plan).iter().map(|e| (d.path(e), d.meta_but_id(e).time)).collect::<Vec<_>>()).collect()
+    let one = |d: &Disk| d.find(&plan).iter().map(|e| (d.path(e), d.meta_but_id(e).time)).filter(|c| is_companion(&c.0)).collect::<Vec<_>>();
+    disks.iter().flat_map(|d| one(d)).collect()
 }
 
+/// Copies of old files that Umodo keeps in `_saves` say nothing.
 fn is_companion(path: &str) -> bool {
-    path.rsplit_once('.').is_some_and(|(_, e)| with_heads().iter().any(|x| x.eq_ignore_ascii_case(e)))
+    path.rsplit_once('.').is_some_and(|(_, e)| with_heads().iter().any(|x| x.eq_ignore_ascii_case(e))) && !path.contains("/_saves/")
 }
 
 /// The same ID each time for the same thing in the same place. Nobody writes it down.

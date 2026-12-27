@@ -76,7 +76,7 @@ Only `umodo` has to be there. In a file with one object per line, all of this is
 4. **Unknown keys, words and lines are kept.** A program that changes a file leaves everything alone that it doesn't know. So old and new versions of Umodo, and plugins, can work on the same file.
 5. **A plugin's keys have its name and a colon**: `"mindoo:from": "recodoo-12"`. Keys without a colon belong to Umodo.
 6. **The version only goes up when old files would mean something else.** New keys don't raise it. A program opens files of older versions by bringing them up to date, and keeps a copy of the old one in `_saves` when it saves. Files of newer versions are only shown.
-7. **One wrong part doesn't spoil the rest.** What can't be read stays in the file, is reported with its line, and everything else opens. In files with one object per line, a bad line loses only itself.
+7. **One wrong part doesn't spoil the rest.** What can't be read stays in the file, is reported with its line, and everything else opens. In files with one object per line, a bad line loses only itself. A bracket, a quote or a comma that is missing somewhere, or one too many, is put right: how the lines are indented says where it belongs, and what fits the type of the file.
 8. **Things that others speak of have an `id`**: four or more small letters and digits, unique in the file, chosen at random, so that things added on two devices don't get the same one. Whoever writes a file by hand can leave it out; Umodo fills it in.
 
 ## Values
@@ -161,7 +161,8 @@ Umodex knows files, folders, web pages, parts of files, and things that are none
 - UTF-8, lines end with `\n`, two spaces per level. What fits on a line of 110 letters stays on one, so that a thing can be read at a glance and a change shows as one line.
 - A new file is written beside the old one and then takes its place, so nobody ever sees half a file.
 - If somebody else saved the file meanwhile, both changes are joined: by the steps, if the file has a [history](#histories), or else by comparing. Things in lists are matched by their `id`, or else by their first key and its value.
-- Files from people and AIs may have comments, a comma too many, single quotes, `\` in paths or a missing bracket. They are read, and written tidily the next time.
+- Files from people and AIs may have comments, a comma too many, single quotes, `\` in paths, words without quotes, or a bracket or a quote missing anywhere. They are read, and written tidily the next time. If something had to be guessed for that, or a comment was dropped, a copy of the file as it was goes to `_saves` beside it.
+- A file that another program is just writing is only read when it is whole.
 
 ## Histories
 

@@ -78,6 +78,23 @@ pub fn read(path: &Path) -> Result<String, String> {
     decode(&b).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The same for a file that another program may be writing right now, without doing it in one step as `write` does. One that
+/// isn't `whole` is read again until it is, or until nothing has happened to it for a moment.
+pub fn read_whole(path: &Path, whole: impl Fn(&str) -> bool) -> Result<String, String> {
+    let mut text = read(path)?;
+    let mut quiet = 0;
+    for _ in 0..50 {
+        if quiet == 4 || whole(&text) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let now = read(path)?;
+        quiet = if now == text { quiet + 1 } else { 0 };
+        text = now;
+    }
+    Ok(text)
+}
+
 pub fn decode(b: &[u8]) -> Result<String, String> {
     let wide = |le: bool| {
         let u: Vec<u16> =

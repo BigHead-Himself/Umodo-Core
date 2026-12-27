@@ -151,7 +151,7 @@ impl Lined for own::EntryHead {
 fn check_json<T: Format>(text: &str) -> Result<Checked, NotRead> {
     let f = File::<T>::read(text)?;
     let mut problems = f.problems();
-    let v = json::read(text).map(|r| r.0).unwrap_or(Value::Null);
+    let v = crate::doc::read_json::<T>(text).map(|r| r.0).unwrap_or(Value::Null);
     add(&mut problems, schema::check(&schema_of::<T>(), &v), "");
     // Places are easier to find by their lines.
     for p in problems.iter_mut().filter(|p| p.at.starts_with('/')) {
@@ -168,7 +168,7 @@ fn check_lines<H: Lined>(text: &str) -> Result<Checked, NotRead> {
     let (head, line) = (schema_of::<H>(), schema_of::<H::Line>());
     let mut first = true;
     for (n, l) in text.lines().enumerate().filter(|l| !l.1.trim().is_empty()) {
-        let Ok((v, _)) = json::read(l) else { continue };
+        let Ok(v) = json::glance(l) else { continue };
         let s = if first && v.get("umodo").is_some() {
             first = false;
             &head
@@ -275,10 +275,18 @@ pub fn by_file(name: &str) -> Option<&'static Type> {
 pub fn by_text(text: &str) -> Option<&'static Type> {
     let first = |v: &Value| v.get("umodo").and_then(Value::as_str).and_then(read_type).and_then(|t| by_name(t.0));
     let line = text.trim_start_matches('\u{feff}').lines().find(|l| !l.trim().is_empty())?;
-    if let Ok((v, _)) = json::read(line) {
+    if let Ok(v) = json::glance(line) {
         return first(&v);
     }
-    json::read(text).ok().and_then(|(v, _)| first(&v))
+    match json::glance(text) {
+        Ok(v) => first(&v),
+        // Something is wrong in it, but the word is there.
+        Err(_) => {
+            let (_, rest) = text.split_once("umodo")?;
+            let name = rest.trim_start_matches(['"', ':', ' ']).split(['"', ',', '\n']).next()?;
+            read_type(name).and_then(|t| by_name(t.0))
+        }
+    }
 }
 
 /// Checks a file. Its name only counts if its content doesn't say what it is.
