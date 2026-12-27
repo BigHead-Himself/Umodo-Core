@@ -74,7 +74,13 @@ pub fn whole(path: &str) -> std::io::Result<String> {
 /// Everything by which this file or folder is found again. None: there is nothing at this path. `read`: its content too.
 /// That takes by far the longest for a file that wasn't opened for a while: virus scanners look at the whole of it first.
 pub fn target(path: &str, read: bool) -> Option<Target> {
-    let m = std::fs::metadata(path).ok()?;
+    let mut m = std::fs::metadata(path);
+    if cfg!(target_os = "android") && m.is_err() {
+        // The shared storage sometimes says that a file isn't there while others beside it are being renamed.
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        m = std::fs::metadata(path);
+    }
+    let m = m.ok()?;
     let mut t = Target { ids: seekore::sys::number_of(path).map(|n| n.to_string()).into_iter().collect(), ..Default::default() };
     // Rust doesn't ask every system for it that knows it.
     let made = || match seekore::sys::look(path.as_bytes()) {
