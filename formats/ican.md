@@ -130,7 +130,7 @@ What a link points to, and every way to find it again. They are tried from the c
 | `title` | text | The name to show. |
 | `paths` | object | Where it was last found on each device: the device's name and the whole path. |
 | `idek` | text | The idek that the path starts from, by its id, for files that are passed from one idek to another. |
-| `ids` | list of text | The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in "ntfs:60ce708e9c336bbd:5000000012ab4". |
+| `ids` | list of text | The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in "ntfs:60ce708e9c336bbd:5000000012ab4". Linux gives the number of a deleted file to the next one: behind a dot follows which file it is that has this number, as in "ext4:0e1b3a77c2d4f689:24409e.6d7c39a0". |
 | `size` | whole number | Bytes. |
 | `changed` | text | When it was last changed. |
 | `created` | text | When it was made. Together with its number, it stays the same wherever the file goes on a disk, and however it is changed. |

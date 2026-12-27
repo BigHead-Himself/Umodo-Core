@@ -225,6 +225,7 @@ fn points(list: &[f::Point], width: Option<f64>, curve: Option<f64>, ids: &mut I
                 n.thickness = m.width.unwrap_or(n.thickness);
                 n.curvature = m.curve.unwrap_or(n.curvature);
                 n.even = m.even;
+                n.hidden = m.hidden;
                 n.round = m.round.unwrap_or_default();
                 if m.turn.is_some() || m.reach.is_some() {
                     n.handles = Some(Handles { turn: m.turn.unwrap_or_default().map(f64::to_radians), len: m.reach.unwrap_or([n.curvature; 2]) });
@@ -369,6 +370,7 @@ fn put_points(all: &[Point], tex: &[[f64; 2]], more: impl Fn(&Point) -> Option<f
                 turn: p.handles.map(|h| pair(h.turn.map(f64::to_degrees), 2)),
                 reach: p.handles.map(|h| pair(h.len, 3)),
                 pixel: tex.get(i).filter(|_| tex.len() == all.len()).map(|t| pair(*t, 2)),
+                hidden: p.hidden,
                 id: old.id,
             };
             if m == (f::PointMore { at, ..Default::default() }) { f::Point::At(at) } else { f::Point::More(Box::new(m)) }

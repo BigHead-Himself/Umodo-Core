@@ -13,6 +13,8 @@ older versions are not read.
 - `Op::by`: who did it. `Op::back`: the step backwards. `ops::stacks`: what can be undone and done again. `Op::order` is only
   there if the order isn't what follows from the changes. `record` takes who did it.
 - `Object::points_at`: what an object points at is a part of it, no longer a "targets" step with data.
+- `Point::hidden`: its marks don't show, and nothing selects it. Steps called "hid" and "showed" are no edits: undo passes
+  them over.
 - `Object::sticky` only: `is_sticky`, `set_sticky` and `Picture::pinned` are gone.
 - `Doc::on_disk` instead of `Doc::number`, and no `Doc::format`. `Doc::name` is the name of its file. `Space::on` instead of
   `Space::kind`.

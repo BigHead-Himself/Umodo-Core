@@ -86,7 +86,7 @@
         "ids": {
           "type": "array",
           "items": {"type": "string"},
-          "description": "The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in\n\"ntfs:60ce708e9c336bbd:5000000012ab4\"."
+          "description": "The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in\n\"ntfs:60ce708e9c336bbd:5000000012ab4\". Linux gives the number of a deleted file to the next one: behind a dot\nfollows which file it is that has this number, as in \"ext4:0e1b3a77c2d4f689:24409e.6d7c39a0\"."
         },
         "size": {"type": "integer", "description": "Bytes.", "minimum": 0},
         "changed": {"type": "string", "description": "When it was last changed."},

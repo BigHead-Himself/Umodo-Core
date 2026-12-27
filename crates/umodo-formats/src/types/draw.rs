@@ -119,6 +119,8 @@ form! {
         reach: Option<[f64; 2]>,
         /// For a picture that goes with its points: the pixel of the picture that is here.
         pixel: Option<[f64; 2]>,
+        /// Nothing shows where it is, and nobody can take hold of it. The line stays as it is.
+        hidden: bool,
         /// Its name, if something else speaks of it.
         id: Option<String>,
     }

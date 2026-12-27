@@ -42,12 +42,14 @@ pub struct Point {
     /// Roundness: how far the rounded corner reaches back along the incoming side and on along the
     /// outgoing one, in pixels; [0, 0]: not rounded.
     pub round: [f64; 2],
+    /// Its marks don't show, and nothing selects it (Drawdoo: vkC0+H). Its line stays as it is.
+    pub hidden: bool,
 }
 
 impl Point {
     /// A new point: automatic handles, not rounded. `curvature`: -1 to 1 (0 a sharp corner, 1 smooth).
     pub fn new(id: Id, x: f64, y: f64, thickness: f64, curvature: f64, now: i64) -> Point {
-        Point { id, x, y, thickness, curvature, created: now, modified: now, even: false, handles: None, round: [0.0; 2] }
+        Point { id, x, y, thickness, curvature, created: now, modified: now, even: false, handles: None, round: [0.0; 2], hidden: false }
     }
 }
 
@@ -63,7 +65,7 @@ pub enum Kind {
     Circle,
     Free,
     Shape,
-    /// A picture (P, CapsLock+P): a rectangle filled with an image file of the idex.
+    /// A picture (P, CapsLock+P): a rectangle filled with an image file of the idek.
     Picture,
     /// D or S with V and the wheel: 3, 5, 6 points, or more.
     Triangle,
@@ -153,7 +155,7 @@ pub struct Born {
 /// from the image's top left, clockwise.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
-    /// The image file, relative to the idex's folder.
+    /// The image file, relative to the idek's folder.
     pub file: String,
     /// The image's size in pixels.
     pub w: u32,

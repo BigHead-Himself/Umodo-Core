@@ -102,6 +102,7 @@ fn point(rng: &mut Rng, ids: &mut Ids, t: i64) -> Point {
         0 => p.curvature = number(rng, -1.0, 1.0),
         1 => (p.curvature, p.round, p.even) = (0.0, [number(rng, 0.0, 50.0), number(rng, 0.0, 50.0)], rng.bool()),
         2 => p.handles = Some(Handles { turn: [rng.f64() - 0.5, rng.f64() - 0.5], len: [rng.f64() * 2.0, 1.0] }),
+        3 => p.hidden = true,
         _ => {}
     }
     p
@@ -137,7 +138,7 @@ fn object(rng: &mut Rng, ids: &mut Ids, t: i64) -> Object {
 fn change(rng: &mut Rng, o: &mut Object, ids: &mut Ids, t: i64) {
     o.modified = t;
     let i = rng.usize(..o.points.len());
-    match rng.u8(..16) {
+    match rng.u8(..17) {
         0 => o.points.iter_mut().for_each(|p| (p.x, p.y) = (p.x + 10.0, p.y - 3.5)),
         1 => o.points[i].x = number(rng, 0.0, 900.0),
         2 => o.points.insert(i, point(rng, ids, t)),
@@ -151,6 +152,7 @@ fn change(rng: &mut Rng, o: &mut Object, ids: &mut Ids, t: i64) {
         10 => o.arrow ^= true,
         11 => o.closed ^= true,
         12 => o.points.reverse(),
+        13 => o.points[i].hidden ^= true,
         _ => match &mut o.picture {
             Some(p) => match rng.u8(..7) {
                 0 => p.lock_scale ^= true,

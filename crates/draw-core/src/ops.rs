@@ -41,9 +41,9 @@ pub struct Op {
 }
 
 impl Op {
-    /// Whether it changed the drawing by itself (not an undo, a redo, a lookup or a file event).
+    /// Whether it changed the drawing by itself (not an undo, a redo, a lookup, points hidden or shown, or a file event).
     pub fn is_edit(&self) -> bool {
-        !matches!(self.action.as_str(), "undo" | "redo" | "targets" | "file" | "found") && (!self.changes.is_empty() || self.order.is_some())
+        !matches!(self.action.as_str(), "undo" | "redo" | "targets" | "file" | "found" | "hid" | "showed") && (!self.changes.is_empty() || self.order.is_some())
     }
 
     /// The same step backwards.

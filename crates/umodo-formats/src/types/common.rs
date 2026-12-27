@@ -311,7 +311,8 @@ form! {
         /// The idek that the path starts from, by its id, for files that are passed from one idek to another.
         idek: Option<String>,
         /// The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in
-        /// "ntfs:60ce708e9c336bbd:5000000012ab4".
+        /// "ntfs:60ce708e9c336bbd:5000000012ab4". Linux gives the number of a deleted file to the next one: behind a dot
+        /// follows which file it is that has this number, as in "ext4:0e1b3a77c2d4f689:24409e.6d7c39a0".
         ids: Vec<String>,
         /// Bytes.
         size: Option<u64>,
