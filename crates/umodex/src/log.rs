@@ -85,7 +85,8 @@ impl Logs {
     fn files(&self) -> Vec<(String, Vec<PathBuf>)> {
         let mut out = vec![];
         for d in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
-            let mut l: Vec<PathBuf> = std::fs::read_dir(d.path()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "jsonl")).collect();
+            let mut l: Vec<PathBuf> =
+                std::fs::read_dir(d.path()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "jsonl")).collect();
             // A sync program may leave copies like `2026-12.sync-conflict-….jsonl`: they hold lines too, and what is taken
             // in twice does no harm.
             l.sort();

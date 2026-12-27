@@ -203,7 +203,14 @@ impl Table {
         let mut v = [0u8; 512];
         ioctl(&disk, GET_VOLUME_DATA, &[], &mut v).map_err(|_| No::NotHere)?;
         let cluster = u32_at(&v, 44) as u64;
-        let mut t = Table { disk, cluster, record: u32_at(&v, 48) as usize, valid: u64_at(&v, 56), runs: vec![(Some(u64_at(&v, 64) * cluster), cluster.max(4096))], map: None };
+        let mut t = Table {
+            disk,
+            cluster,
+            record: u32_at(&v, 48) as usize,
+            valid: u64_at(&v, 56),
+            runs: vec![(Some(u64_at(&v, 64) * cluster), cluster.max(4096))],
+            map: None,
+        };
         if !(512..=65536).contains(&t.record) || cluster == 0 {
             return Err(No::Broken(format!("{letter} has records of {} bytes in clusters of {cluster}", t.record)));
         }
@@ -216,7 +223,11 @@ impl Table {
         let r = self.first(0)?;
         let (mut found, mut map) = (vec![], None);
         let mut list = None;
-        attributes(&r, |kind, a, b| if kind == 0x20 { list = Some((a, b)) });
+        attributes(&r, |kind, a, b| {
+            if kind == 0x20 {
+                list = Some((a, b))
+            }
+        });
         let mut take = |t: &Table, r: &[u8]| {
             let mut all = vec![];
             attributes(r, |kind, a, b| all.push((kind, a, b)));

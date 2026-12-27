@@ -153,7 +153,23 @@ impl Step {
         }
         if l.iter().all(|v| matches!(v, Value::Time(..) | Value::Between(..) | Value::Duration(_))) {
             use Unit::*;
-            let steps = [(1, Second), (5, Second), (15, Second), (1, Minute), (5, Minute), (15, Minute), (1, Hour), (6, Hour), (1, Day), (1, Week), (1, Month), (3, Month), (1, Year), (10, Year), (100, Year)];
+            let steps = [
+                (1, Second),
+                (5, Second),
+                (15, Second),
+                (1, Minute),
+                (5, Minute),
+                (15, Minute),
+                (1, Hour),
+                (6, Hour),
+                (1, Day),
+                (1, Week),
+                (1, Month),
+                (3, Month),
+                (1, Year),
+                (10, Year),
+                (100, Year),
+            ];
             return steps.into_iter().map(|(n, u)| Step::Time(n, u)).find(few).unwrap_or(Step::Time(1000, Year));
         }
         Step::Each
@@ -186,7 +202,9 @@ impl What {
         let t = text.trim();
         match t.strip_prefix('=') {
             Some(f) => formula::parse(f).map(|f| What::Formula(Box::new(f))).map_err(|e| format!("the formula can't be read: {}", e.say)),
-            None => InfoPath::read(t).map(What::Info).ok_or_else(|| if t.is_empty() { "no info is named".into() } else { format!("{t} isn't the path of an info, such as rating or p.album.year") }),
+            None => InfoPath::read(t)
+                .map(What::Info)
+                .ok_or_else(|| if t.is_empty() { "no info is named".into() } else { format!("{t} isn't the path of an info, such as rating or p.album.year") }),
         }
     }
 }
@@ -269,7 +287,22 @@ mod tests {
 
     #[test]
     fn steps() {
-        for (text, tidy) in [("0.1", "0.1"), ("10mb", "10485760"), ("month", "month"), ("3 months", "3 months"), ("quarter", "3 months"), ("1h", "hour"), ("1.5h", "90 minutes"), ("15m", "15 minutes"), ("1 week", "week"), ("letter", "letter"), ("2 letters", "2 letters"), ("off", "each"), ("decade", "10 years"), ("days", "day")] {
+        for (text, tidy) in [
+            ("0.1", "0.1"),
+            ("10mb", "10485760"),
+            ("month", "month"),
+            ("3 months", "3 months"),
+            ("quarter", "3 months"),
+            ("1h", "hour"),
+            ("1.5h", "90 minutes"),
+            ("15m", "15 minutes"),
+            ("1 week", "week"),
+            ("letter", "letter"),
+            ("2 letters", "2 letters"),
+            ("off", "each"),
+            ("decade", "10 years"),
+            ("days", "day"),
+        ] {
             let s = Step::read(text).unwrap();
             assert_eq!(s.to_string(), tidy, "{text}");
             assert_eq!(Step::read(tidy), Some(s), "{tidy}");
@@ -281,7 +314,9 @@ mod tests {
 
     #[test]
     fn bundles() {
-        let of = |s: &str, v: serde_json::Value| Step::read(s).unwrap().of(&Value::read(&v, None), &now()).map(|(a, b)| (a.say(), b.map_or(String::new(), |b| b.say())));
+        let of = |s: &str, v: serde_json::Value| {
+            Step::read(s).unwrap().of(&Value::read(&v, None), &now()).map(|(a, b)| (a.say(), b.map_or(String::new(), |b| b.say())))
+        };
         let is = |a: &str, b: &str| Some((a.to_string(), b.to_string()));
         assert_eq!(of("0.1", json!(0.3)), is("0.3", "0.4"));
         assert_eq!(of("0.1", json!(0.7)), is("0.7", "0.8"));

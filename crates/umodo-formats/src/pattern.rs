@@ -136,13 +136,23 @@ mod tests {
     fn paths_with_holes() {
         let p = Paths::read("{artist}/{album} ({year})/{track} - {title}.flac").unwrap();
         let f = p.fits("Nina Simone/Pastel Blues (1965)/10 - Sinnerman.FLAC").unwrap();
-        assert_eq!((f["artist"].as_str(), f["album"].as_str(), f["year"].as_str(), f["track"].as_str(), f["title"].as_str()), ("Nina Simone", "Pastel Blues", "1965", "10", "Sinnerman"));
+        assert_eq!(
+            (f["artist"].as_str(), f["album"].as_str(), f["year"].as_str(), f["track"].as_str(), f["title"].as_str()),
+            ("Nina Simone", "Pastel Blues", "1965", "10", "Sinnerman")
+        );
         assert_eq!((f["folder"].as_str(), f["stem"].as_str(), f["ext"].as_str()), ("Pastel Blues (1965)", "10 - Sinnerman", "FLAC"));
         assert_eq!(fill("{Title} by {artist} {what}", &f), "Sinnerman by Nina Simone {what}");
         assert!(p.fits("Nina Simone/10 - Sinnerman.flac").is_none());
         for (pat, path, fits) in [
-            ("**/*.jpg", "a.jpg", true), ("**/*.jpg", "x/y/a.JPG", true), ("*.jpg", "x/a.jpg", false), ("x/**", "x/y/z", true), ("img?.png", "img1.png", true),
-            ("img?.png", "img12.png", false), ("a.b", "axb", false), ("*/", "Trips", true), ("**/Trips/*/", "A/Trips/Rome", true),
+            ("**/*.jpg", "a.jpg", true),
+            ("**/*.jpg", "x/y/a.JPG", true),
+            ("*.jpg", "x/a.jpg", false),
+            ("x/**", "x/y/z", true),
+            ("img?.png", "img1.png", true),
+            ("img?.png", "img12.png", false),
+            ("a.b", "axb", false),
+            ("*/", "Trips", true),
+            ("**/Trips/*/", "A/Trips/Rome", true),
         ] {
             assert_eq!(Paths::read(pat).unwrap().fits(path).is_some(), fits, "{pat} {path}");
         }

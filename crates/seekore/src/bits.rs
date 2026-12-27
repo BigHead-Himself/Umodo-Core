@@ -21,9 +21,10 @@ impl Bits {
     /// Bits behind the end stay 0, so that they are never counted.
     fn trim(&mut self) {
         if !self.len.is_multiple_of(64)
-            && let Some(w) = self.words.last_mut() {
-                *w &= (1 << (self.len % 64)) - 1;
-            }
+            && let Some(w) = self.words.last_mut()
+        {
+            *w &= (1 << (self.len % 64)) - 1;
+        }
     }
 
     pub fn from_words(words: Vec<u64>, len: usize) -> Bits {

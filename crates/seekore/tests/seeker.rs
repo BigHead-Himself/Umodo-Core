@@ -17,8 +17,37 @@ use std::time::{Duration, Instant};
 use umodo_formats::time::Now;
 
 const SEARCHES: &[&str] = &[
-    "a", "png", "ext:png", "file:", "folder:", "empty:", "folder: size:>2kb", "size:>3kb", "size:<1kb file:", "path:work", "work png", "!a", "one two", "\"long name\"", "日本", "cafe", "hidden:", "d1 | d2",
-    "dupe:name", "unique:name", "count:5 d", "regex:^d[0-9]+$", "dm:today file:", "parent:(empty:)", "child:(ext:png)", "path:hidden size:>1kb", "depth:>9", "len:>20", "children:>2", "path:a/b", "!folder: !ext:png",
+    "a",
+    "png",
+    "ext:png",
+    "file:",
+    "folder:",
+    "empty:",
+    "folder: size:>2kb",
+    "size:>3kb",
+    "size:<1kb file:",
+    "path:work",
+    "work png",
+    "!a",
+    "one two",
+    "\"long name\"",
+    "日本",
+    "cafe",
+    "hidden:",
+    "d1 | d2",
+    "dupe:name",
+    "unique:name",
+    "count:5 d",
+    "regex:^d[0-9]+$",
+    "dm:today file:",
+    "parent:(empty:)",
+    "child:(ext:png)",
+    "path:hidden size:>1kb",
+    "depth:>9",
+    "len:>20",
+    "children:>2",
+    "path:a/b",
+    "!folder: !ext:png",
 ];
 
 #[test]
@@ -36,9 +65,14 @@ fn open_searches() {
         .enumerate()
         .map(|(i, text)| {
             let t = told.clone();
-            s.live(|now: &Now| Plan::read(text, now), Sort { by: sorts[i % 5], down: i % 3 == 0, folders_first: i % 4 == 0 }, Arc::new(OnlyFiles), move |_| {
-                t.fetch_add(1, Relaxed);
-            })
+            s.live(
+                |now: &Now| Plan::read(text, now),
+                Sort { by: sorts[i % 5], down: i % 3 == 0, folders_first: i % 4 == 0 },
+                Arc::new(OnlyFiles),
+                move |_| {
+                    t.fetch_add(1, Relaxed);
+                },
+            )
         })
         .collect();
     let mut times = vec![];
@@ -61,7 +95,15 @@ fn open_searches() {
                     let want: BTreeSet<String> = s.with(|d| new.rows(d, 0..usize::MAX).unwrap_or_default().iter().map(|h| d[h.disk].path(h.entry)).collect());
                     // Which five of them are shown depends on the order.
                     let ok = l.total() == new.total && all.len() == new.total && (shown == want || text.starts_with("count:"));
-                    (!ok).then(|| format!("{text}: {} shown, {} fit; not shown {:?}; wrongly shown {:?}", l.total(), new.total, want.difference(&shown).take(3).collect::<Vec<_>>(), shown.difference(&want).take(3).collect::<Vec<_>>()))
+                    (!ok).then(|| {
+                        format!(
+                            "{text}: {} shown, {} fit; not shown {:?}; wrongly shown {:?}",
+                            l.total(),
+                            new.total,
+                            want.difference(&shown).take(3).collect::<Vec<_>>(),
+                            shown.difference(&want).take(3).collect::<Vec<_>>()
+                        )
+                    })
                 })
                 .collect();
             if wrong.is_empty() {
@@ -86,7 +128,13 @@ fn open_searches() {
         }
     }
     times.sort_unstable();
-    println!("{} open searches: right after {} ms (half of the times), {} ms (the slowest); they were told {} times", lives.len(), times[times.len() / 2], times.last().unwrap(), told.load(Relaxed));
+    println!(
+        "{} open searches: right after {} ms (half of the times), {} ms (the slowest); they were told {} times",
+        lives.len(),
+        times[times.len() / 2],
+        times.last().unwrap(),
+        told.load(Relaxed)
+    );
     drop(lives);
     drop(s);
     // The next time, what was known is there at once.

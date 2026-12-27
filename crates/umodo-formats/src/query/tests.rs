@@ -154,7 +154,42 @@ fn everything_habits() {
 
 #[test]
 fn still_being_typed() {
-    for s in ["", " ", "!", "@", "#", "size:", "size:>", "<", "< ", "a |", "parent(", "parent(@web", "\"abc", "a b (", "=", "=(", "@song rating:", "|", "regex:", "path:regex:", "a:b:c:", ">", ")", "r(p(", "\"\"", "@\"", "!<", "count:", "aggregate(", "range(>", "..", "x:..", "\"a\":", "file:folder:"] {
+    for s in [
+        "",
+        " ",
+        "!",
+        "@",
+        "#",
+        "size:",
+        "size:>",
+        "<",
+        "< ",
+        "a |",
+        "parent(",
+        "parent(@web",
+        "\"abc",
+        "a b (",
+        "=",
+        "=(",
+        "@song rating:",
+        "|",
+        "regex:",
+        "path:regex:",
+        "a:b:c:",
+        ">",
+        ")",
+        "r(p(",
+        "\"\"",
+        "@\"",
+        "!<",
+        "count:",
+        "aggregate(",
+        "range(>",
+        "..",
+        "x:..",
+        "\"a\":",
+        "file:folder:",
+    ] {
         let q = parse(s);
         let _ = explain(&q, &now());
         assert_eq!(parse(&q.to_string()).query, q.query, "{s} -> {q}");
@@ -199,7 +234,31 @@ fn the_tidy_form_is_the_same_search() {
 }
 
 fn any(rng: &mut fastrand::Rng, depth: usize) -> Query {
-    let words = ["a", "foo", "my file", "x|y", "a;b", "say \"hi\"", "*", "é", "C:/x y", "OR", "!no", "@at", "#tag", "k:v", "<g>", "f(1)", ")", "a..b", "=1", ">4", "\\", "\"", "size>5"];
+    let words = [
+        "a",
+        "foo",
+        "my file",
+        "x|y",
+        "a;b",
+        "say \"hi\"",
+        "*",
+        "é",
+        "C:/x y",
+        "OR",
+        "!no",
+        "@at",
+        "#tag",
+        "k:v",
+        "<g>",
+        "f(1)",
+        ")",
+        "a..b",
+        "=1",
+        ">4",
+        "\\",
+        "\"",
+        "size>5",
+    ];
     let word = |rng: &mut fastrand::Rng| words[rng.usize(0..words.len())].to_string();
     let pattern = |rng: &mut fastrand::Rng| {
         let mut p = Pattern::text(&word(rng));
@@ -211,7 +270,11 @@ fn any(rng: &mut fastrand::Rng, depth: usize) -> Query {
             p.fit = [Fit::Whole, Fit::Word, Fit::Start, Fit::End][rng.usize(0..4)];
             p.exact.case = rng.bool();
         } else if rng.u8(0..8) == 0 {
-            p = Pattern { pieces: vec![Piece::Text(["^a$", "(x|y) z", "a;b", "\\d+\"", "[a-z]>"][rng.usize(0..5)].into())], fit: Fit::Regex, exact: Default::default() };
+            p = Pattern {
+                pieces: vec![Piece::Text(["^a$", "(x|y) z", "a;b", "\\d+\"", "[a-z]>"][rng.usize(0..5)].into())],
+                fit: Fit::Regex,
+                exact: Default::default(),
+            };
         }
         p
     };
@@ -246,7 +309,10 @@ fn any(rng: &mut fastrand::Rng, depth: usize) -> Query {
 
 #[test]
 fn any_text_is_a_search() {
-    let bits = ["a", " ", " ", " = ", " / ", "not", "mod", "-", "|", "!", "<", ">", "(", ")", "\"", ":", ";", "@", "#", "=", "*", "?", "..", "parent(", "size:", ">4", "é", "regex:", "\\", "/", "OR ", "path:", "file:", "case:", "1kb", "count:"];
+    let bits = [
+        "a", " ", " ", " = ", " / ", "not", "mod", "-", "|", "!", "<", ">", "(", ")", "\"", ":", ";", "@", "#", "=", "*", "?", "..", "parent(", "size:", ">4",
+        "é", "regex:", "\\", "/", "OR ", "path:", "file:", "case:", "1kb", "count:",
+    ];
     many(120_000, |rng| {
         let s: String = (0..rng.usize(0..12)).map(|_| bits[rng.usize(0..bits.len())]).collect();
         let q = parse(&s);
@@ -266,17 +332,57 @@ fn comparing_values() {
         tests.iter().any(|t| Matcher::new(t, &now()).matches(&Value::read(&v, kind)))
     };
     for (test, v) in [
-        (">4", json!(4.5)), ("4", json!(4.0)), ("4", json!("4 seasons")), ("dylan", json!("Bob Dylan")), ("=dylan", json!("Dylan")), ("cafe", json!("Café")), ("bob*", json!("Bob Dylan")),
-        ("3..5", json!(5)), ("true", json!(true)), ("yes", json!(true)), ("2026-07", json!("2026-07-15")), (">2026-07", json!("2026-08-01")), (">=2026-07", json!("2026-07-01")), ("today", json!("2026-12-26T10:00Z")),
-        ("<7d", json!("2026-12-24")), (">7d", json!("2026-12-01")), (">7d", json!("9 days")), (">1h", json!({"duration":"90m"})), ("rome;florence", json!(["Rome", "Pisa"])), (">1000", json!({"amount":1250,"unit":"EUR"})),
-        ("2026-07-18", json!({"from":"2026-07-15","to":"2026-07-20"})), ("*", json!("x")), ("\"\"", json!("")), (">1980", json!(1998)), (">1980", json!("1998")), ("word:bob", json!("bob-dylan")), ("case:Bob", json!("Bob")), (">apple", json!("banana")),
-        ("regex:^b.b", json!("Bob Dylan")), ("dune", json!({"item":"0193","title":"Dune"})), ("pic23", json!({"file":"../Album/pic23.png"})), ("<=2026-12", json!("2026-12-31")),
+        (">4", json!(4.5)),
+        ("4", json!(4.0)),
+        ("4", json!("4 seasons")),
+        ("dylan", json!("Bob Dylan")),
+        ("=dylan", json!("Dylan")),
+        ("cafe", json!("Café")),
+        ("bob*", json!("Bob Dylan")),
+        ("3..5", json!(5)),
+        ("true", json!(true)),
+        ("yes", json!(true)),
+        ("2026-07", json!("2026-07-15")),
+        (">2026-07", json!("2026-08-01")),
+        (">=2026-07", json!("2026-07-01")),
+        ("today", json!("2026-12-26T10:00Z")),
+        ("<7d", json!("2026-12-24")),
+        (">7d", json!("2026-12-01")),
+        (">7d", json!("9 days")),
+        (">1h", json!({"duration":"90m"})),
+        ("rome;florence", json!(["Rome", "Pisa"])),
+        (">1000", json!({"amount":1250,"unit":"EUR"})),
+        ("2026-07-18", json!({"from":"2026-07-15","to":"2026-07-20"})),
+        ("*", json!("x")),
+        ("\"\"", json!("")),
+        (">1980", json!(1998)),
+        (">1980", json!("1998")),
+        ("word:bob", json!("bob-dylan")),
+        ("case:Bob", json!("Bob")),
+        (">apple", json!("banana")),
+        ("regex:^b.b", json!("Bob Dylan")),
+        ("dune", json!({"item":"0193","title":"Dune"})),
+        ("pic23", json!({"file":"../Album/pic23.png"})),
+        ("<=2026-12", json!("2026-12-31")),
     ] {
         assert!(yes(test, v.clone(), None), "{test} should find {v}");
     }
     for (test, v) in [
-        (">4", json!(4)), ("4", json!(14)), ("=dylan", json!("Bob Dylan")), ("bob*", json!("My Bob")), ("true", json!(false)), ("2026-07", json!("2026-08-01")), (">2026-07", json!("2026-07-31")),
-        ("<7d", json!("2026-12-01")), ("<7d", json!("2027-02-01")), ("*", json!(null)), ("\"\"", json!("x")), ("word:bob", json!("bobby")), ("case:bob", json!("Bob")), (">7d", json!("3 days")), ("<2026-07", json!("2026-07-01")),
+        (">4", json!(4)),
+        ("4", json!(14)),
+        ("=dylan", json!("Bob Dylan")),
+        ("bob*", json!("My Bob")),
+        ("true", json!(false)),
+        ("2026-07", json!("2026-08-01")),
+        (">2026-07", json!("2026-07-31")),
+        ("<7d", json!("2026-12-01")),
+        ("<7d", json!("2027-02-01")),
+        ("*", json!(null)),
+        ("\"\"", json!("x")),
+        ("word:bob", json!("bobby")),
+        ("case:bob", json!("Bob")),
+        (">7d", json!("3 days")),
+        ("<2026-07", json!("2026-07-01")),
     ] {
         assert!(!yes(test, v.clone(), None), "{test} should not find {v}");
     }
@@ -291,7 +397,10 @@ fn in_plain_words() {
     let e = |s: &str| explain(&parse(s), &now());
     for (s, say) in [
         ("@song rating:>4 !artist:dylan", "Songs whose rating is above 4 and without “dylan” in the artist."),
-        ("creative @comment rating:>4 parent(url:* bookmark:true)", "Comments with “creative” in the name, whose rating is above 4 and with a parent among things that have a url and whose bookmark is true."),
+        (
+            "creative @comment rating:>4 parent(url:* bookmark:true)",
+            "Comments with “creative” in the name, whose rating is above 4 and with a parent among things that have a url and whose bookmark is true.",
+        ),
         ("a|b c", "Things with “a” or “b” in the name and with “c” in the name."),
         ("@photo dm:last-week", "Photos changed from Mon 14 Dec 2026 to Sun 20 Dec 2026."),
         ("dm:>1y city:rome;florence", "Things changed more than 1y ago (before Fri 26 Dec 2025, 13:45:10) and with “rome” or “florence” in the city."),
@@ -300,9 +409,24 @@ fn in_plain_words() {
     }
     // Printed for reading: cargo test in_plain_words -- --nocapture
     for s in [
-        "@song rating:>4 !artist:dylan", "creative @comment rating:>4 parent(url:* bookmark:true)", "@disk size:>100mb depth:3 ext:blend;aep", r#"<@file !"!" | @folder size:>50mb> path:WORKSPACE count:200"#,
-        "@app-span app:blender.exe dc:last7days", "dm:last-week *.jpg", "dm:>1y size:1mb", "@folder child(ext:flac) !child(ext:mp3)", "@photo #trip|#family dm:2026-07", "report !draft|old", "ext:jpg dupe:size;name", "@movies !rating:*", "case:README",
-        "dm:<2h", "a|b c", "in:C:/Music is:hidden", "content:invoice dm:2026-01..2026-03", "@kiips p(@website youtube)",
+        "@song rating:>4 !artist:dylan",
+        "creative @comment rating:>4 parent(url:* bookmark:true)",
+        "@disk size:>100mb depth:3 ext:blend;aep",
+        r#"<@file !"!" | @folder size:>50mb> path:WORKSPACE count:200"#,
+        "@app-span app:blender.exe dc:last7days",
+        "dm:last-week *.jpg",
+        "dm:>1y size:1mb",
+        "@folder child(ext:flac) !child(ext:mp3)",
+        "@photo #trip|#family dm:2026-07",
+        "report !draft|old",
+        "ext:jpg dupe:size;name",
+        "@movies !rating:*",
+        "case:README",
+        "dm:<2h",
+        "a|b c",
+        "in:C:/Music is:hidden",
+        "content:invoice dm:2026-01..2026-03",
+        "@kiips p(@website youtube)",
     ] {
         println!("{s}\n    {}", e(s));
     }
@@ -315,7 +439,10 @@ fn stretches_of_numbers_and_times() {
     use crate::value::Value;
     let now = Now::fixed("2026-12-26T12:00:00Z");
     let mut n = 0;
-    for t in ["1kb", "=1kb", ">1kb", "<1.5kb", ">=0", "<=1536", "<=1536.5", "=1536.5", "1kb..2kb", "0", "=0", ">-5", "<-5", "<=-5", "=-5", "*", "\"\"", "empty", "tiny", "1536", "1.5kb", ">1.5mb", "5..3"] {
+    for t in [
+        "1kb", "=1kb", ">1kb", "<1.5kb", ">=0", "<=1536", "<=1536.5", "=1536.5", "1kb..2kb", "0", "=0", ">-5", "<-5", "<=-5", "=-5", "*", "\"\"", "empty",
+        "tiny", "1536", "1.5kb", ">1.5mb", "5..3",
+    ] {
         let s = parse(&format!("size:{t}"));
         let Query::Key { tests, .. } = &s.query else { panic!("{t}: {:?}", s.query) };
         let m = Matcher::new(&tests[0], &now);
@@ -326,7 +453,26 @@ fn stretches_of_numbers_and_times() {
         }
     }
     let day = 86_400_000_000i64;
-    for t in ["today", "yesterday", "last-week", "last7days", "<2h", ">2h", "2026", "2026-12", "=2026-12", ">2026-12-24", "<2026-12-24", ">=2026-12-24", "<=2026-12-24", "2026-12-20..2026-12-24", ">1y", "<=3d", "*", "2026-12-26T11:59"] {
+    for t in [
+        "today",
+        "yesterday",
+        "last-week",
+        "last7days",
+        "<2h",
+        ">2h",
+        "2026",
+        "2026-12",
+        "=2026-12",
+        ">2026-12-24",
+        "<2026-12-24",
+        ">=2026-12-24",
+        "<=2026-12-24",
+        "2026-12-20..2026-12-24",
+        ">1y",
+        "<=3d",
+        "*",
+        "2026-12-26T11:59",
+    ] {
         let s = parse(&format!("dm:{t}"));
         let Query::Key { tests, .. } = &s.query else { panic!("{t}") };
         let m = Matcher::new(&tests[0], &now);
@@ -386,5 +532,9 @@ fn infos_of_what_is_connected() {
     }
     let path = crate::infos::InfoPath::read("p.album.p.artist.genre").unwrap();
     let Query::Key { tests, .. } = parse("genre:jazz").query else { panic!() };
-    assert_eq!(Query::near(&path, &tests).to_string(), "parent(@album parent(@artist genre:jazz | relative(@genre jazz)))".replace("parent(@artist genre:jazz | relative(@genre jazz))", "parent(@artist <genre:jazz | relative(@genre jazz)>)"));
+    assert_eq!(
+        Query::near(&path, &tests).to_string(),
+        "parent(@album parent(@artist genre:jazz | relative(@genre jazz)))"
+            .replace("parent(@artist genre:jazz | relative(@genre jazz))", "parent(@artist <genre:jazz | relative(@genre jazz)>)")
+    );
 }

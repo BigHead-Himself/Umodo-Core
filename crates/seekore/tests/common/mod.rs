@@ -13,7 +13,15 @@ pub type Said = BTreeMap<String, (u64, u32, u16)>;
 pub const SEEN: u16 = attr::FOLDER | attr::HIDDEN | attr::READ_ONLY | attr::LINK;
 
 pub fn index(d: &Disk) -> Said {
-    (0..d.len() as u32).filter(|e| d.is_there(*e) && *e != d.root()).map(|e| (d.path(e), { let m = d.meta(e); (if d.is_folder(e) { 0 } else { m.size }, if d.is_folder(e) { 0 } else { m.time }, m.attr & SEEN) })).collect()
+    (0..d.len() as u32)
+        .filter(|e| d.is_there(*e) && *e != d.root())
+        .map(|e| {
+            (d.path(e), {
+                let m = d.meta(e);
+                (if d.is_folder(e) { 0 } else { m.size }, if d.is_folder(e) { 0 } else { m.time }, m.attr & SEEN)
+            })
+        })
+        .collect()
 }
 
 /// What is really there, asked in another way than the index does.
@@ -88,7 +96,23 @@ impl Drop for Place {
     }
 }
 
-pub const NAMES: &[&str] = &["a", "b", "c", "Work", "work.txt", "Café", "日本語", "one two", ".hidden", "x.png", "y.PNG", "long name with many letters and spaces.tar.gz", "d1", "d2", "d3"];
+pub const NAMES: &[&str] = &[
+    "a",
+    "b",
+    "c",
+    "Work",
+    "work.txt",
+    "Café",
+    "日本語",
+    "one two",
+    ".hidden",
+    "x.png",
+    "y.PNG",
+    "long name with many letters and spaces.tar.gz",
+    "d1",
+    "d2",
+    "d3",
+];
 
 pub fn all(dir: &Path, folders: bool) -> Vec<PathBuf> {
     let mut out = vec![];
@@ -115,7 +139,9 @@ pub fn step(p: &Place, rng: &mut fastrand::Rng) -> String {
     dirs.push(p.root.clone());
     let files = all(&p.root, false);
     let dir = rng.choice(&dirs).unwrap().clone();
-    let name = |rng: &mut fastrand::Rng| if rng.u8(..3) == 0 { format!("{}{}", rng.choice(NAMES).unwrap(), rng.u8(..30)) } else { rng.choice(NAMES).unwrap().to_string() };
+    let name = |rng: &mut fastrand::Rng| {
+        if rng.u8(..3) == 0 { format!("{}{}", rng.choice(NAMES).unwrap(), rng.u8(..30)) } else { rng.choice(NAMES).unwrap().to_string() }
+    };
     let to = dir.join(name(rng));
     let any = |rng: &mut fastrand::Rng, folders: bool| rng.choice(if folders { &dirs[..dirs.len() - 1] } else { &files }).cloned();
     let some = vec![7u8; rng.usize(..5000)];
@@ -259,7 +285,16 @@ pub fn agree(k: &Kept, p: &Place, what: &[String]) -> Duration {
         if read.is_some_and(|t| t.elapsed() > Duration::from_secs(12)) || start.elapsed() > Duration::from_secs(200) {
             let more: Vec<_> = i.iter().filter(|(p, m)| d.get(*p) != Some(m)).take(8).collect();
             let less: Vec<_> = d.iter().filter(|(p, m)| i.get(*p) != Some(m)).take(8).collect();
-            panic!("{} {} index {} disk {} state {:?}, all was read after {:?} ms\nonly in the index: {more:#?}\nonly on the disk: {less:#?}\nafter:\n{}", p.real, k.root, i.len(), d.len(), k.state(), read.map(|t| (t - start).as_millis()), what.join("\n"));
+            panic!(
+                "{} {} index {} disk {} state {:?}, all was read after {:?} ms\nonly in the index: {more:#?}\nonly on the disk: {less:#?}\nafter:\n{}",
+                p.real,
+                k.root,
+                i.len(),
+                d.len(),
+                k.state(),
+                read.map(|t| (t - start).as_millis()),
+                what.join("\n")
+            );
         }
         std::thread::sleep(Duration::from_millis(20));
     }

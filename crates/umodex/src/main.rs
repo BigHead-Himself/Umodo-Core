@@ -67,9 +67,20 @@ fn whole(p: &str) -> Result<String, String> {
 
 fn options() -> Result<Options, String> {
     let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
-    let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).or_else(|_| std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()));
+    let name = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .or_else(|_| std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()));
     let clean = |s: &str| s.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect::<String>();
-    let mut o = Options { profile: Path::new(&home).join(".umodo"), device: clean(&name.unwrap_or("this".into())), roots: vec![], index: None, ask: Ask::default(), count: 50, form: Form::Text, rest: vec![] };
+    let mut o = Options {
+        profile: Path::new(&home).join(".umodo"),
+        device: clean(&name.unwrap_or("this".into())),
+        roots: vec![],
+        index: None,
+        ask: Ask::default(),
+        count: 50,
+        form: Form::Text,
+        rest: vec![],
+    };
     let mut a = std::env::args().skip(1);
     while let Some(x) = a.next() {
         let mut next = || a.next().ok_or(format!("{x} needs a value"));
@@ -103,7 +114,12 @@ fn options() -> Result<Options, String> {
 }
 
 fn line(r: &Row) -> String {
-    let place = r.file.as_ref().map(|f| f.path.trim_end_matches('/').to_string()).or_else(|| r.path.as_ref().map(|p| format!("{p} ({})", if r.missing { "missing" } else { "elsewhere" }))).unwrap_or_else(|| r.title.clone());
+    let place = r
+        .file
+        .as_ref()
+        .map(|f| f.path.trim_end_matches('/').to_string())
+        .or_else(|| r.path.as_ref().map(|p| format!("{p} ({})", if r.missing { "missing" } else { "elsewhere" })))
+        .unwrap_or_else(|| r.title.clone());
     let kind = if r.kind.is_empty() { String::new() } else { format!("  @{}", r.kind) };
     let infos: Vec<String> = r.infos.iter().map(|(k, v)| format!("{k}={}", v.as_str().map_or_else(|| v.to_string(), str::to_string))).collect();
     format!("{place}{kind}{}{}", if infos.is_empty() { "" } else { "  " }, infos.join(" "))
@@ -206,7 +222,11 @@ fn run() -> Result<(), String> {
     let setup = Setup {
         logs: o.profile.join("your-stuff/umodex"),
         device: o.device.clone(),
-        files: seekore::seeker::Setup { dir: Some(o.index.clone().unwrap_or_else(|| o.profile.join("local/index"))), roots: o.roots.clone(), ..Default::default() },
+        files: seekore::seeker::Setup {
+            dir: Some(o.index.clone().unwrap_or_else(|| o.profile.join("local/index"))),
+            roots: o.roots.clone(),
+            ..Default::default()
+        },
         umodo: Some(o.profile.clone()),
     };
     let start = Instant::now();
@@ -218,7 +238,9 @@ fn run() -> Result<(), String> {
             eprintln!("{} files and folders, ready after {} ms", u.files().count(), start.elapsed().as_millis());
         }
     }
-    let show = |p: &str| u.row_of(p).map(|r| print(&o.ask, None, &Page { total: 1, rows: vec![r], ..Default::default() }, o.form)).ok_or(format!("there is nothing at {p}"));
+    let show = |p: &str| {
+        u.row_of(p).map(|r| print(&o.ask, None, &Page { total: 1, rows: vec![r], ..Default::default() }, o.form)).ok_or(format!("there is nothing at {p}"))
+    };
     match command {
         "find" | "seek" => {
             let (mut ask, mut seek) = (o.ask.clone(), None);
@@ -263,7 +285,11 @@ fn run() -> Result<(), String> {
             let p = whole(&one()?)?;
             let to = whole(&o.rest.get(2).cloned().unwrap_or(format!("{p}.ulink")))?;
             let t = u.link_to(&p, to.rsplit_once('/').map_or("", |x| x.0))?;
-            let mut f = umodo_formats::doc::File::new(umodo_formats::types::info::LinkFile { head: umodo_formats::types::common::Head::new("link", 1), to: t, ..Default::default() });
+            let mut f = umodo_formats::doc::File::new(umodo_formats::types::info::LinkFile {
+                head: umodo_formats::types::common::Head::new("link", 1),
+                to: t,
+                ..Default::default()
+            });
             f.save(Path::new(&to))?;
             println!("{to}");
         }

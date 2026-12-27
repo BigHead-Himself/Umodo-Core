@@ -84,7 +84,10 @@ fn main() {
                 println!("loaded in {} ms", ms(t));
                 say(&d);
             }
-            println!("memory of the program: {:?} MB", { let (a, b) = seekore::sys::memory(); (mb(a), mb(b)) });
+            println!("memory of the program: {:?} MB", {
+                let (a, b) = seekore::sys::memory();
+                (mb(a), mb(b))
+            });
         }
         // seek find <index files, with commas> <searches…>
         ["find", files, texts @ ..] => {
@@ -133,7 +136,9 @@ fn main() {
             let (a, b) = (read(root, &o), read(root, &Options { by_folders: true, ..o.clone() }));
             compare(&a, &b);
         }
-        _ => println!("seek disks | scan <root> [<index file>] | find <index files> <searches…> | list <index file> | same <root> | watch <root> <seconds> [<let go after>]\n  --folders --threads=<n> --skip=<folder>"),
+        _ => println!(
+            "seek disks | scan <root> [<index file>] | find <index files> <searches…> | list <index file> | same <root> | watch <root> <seconds> [<let go after>]\n  --folders --threads=<n> --skip=<folder>"
+        ),
     }
 }
 
@@ -154,7 +159,15 @@ fn compare(a: &Disk, b: &Disk) {
             println!("  {p}: {m:?} and {n:?}");
         }
     }
-    println!("only in the first {}, only in the second {}; different size {}, time {}, made {}, attributes {}", only_a.len(), only_b.len(), other[0], other[1], other[2], other[3]);
+    println!(
+        "only in the first {}, only in the second {}; different size {}, time {}, made {}, attributes {}",
+        only_a.len(),
+        only_b.len(),
+        other[0],
+        other[1],
+        other[2],
+        other[3]
+    );
     only_a.iter().take(5).for_each(|p| println!("  first: {p}"));
     only_b.iter().take(5).for_each(|p| println!("  second: {p}"));
 }

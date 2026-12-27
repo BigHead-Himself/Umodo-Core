@@ -205,25 +205,29 @@ impl PathTest {
                 *s = s.replace('\\', "/");
             }
         }
-        if folder
-            && let Some(Piece::Text(s)) = p.pieces.last_mut() {
-                let n = s.trim_end_matches('/').len();
-                // "/" alone is the root.
-                s.truncate(n);
-            }
+        if folder && let Some(Piece::Text(s)) = p.pieces.last_mut() {
+            let n = s.trim_end_matches('/').len();
+            // "/" alone is the root.
+            s.truncate(n);
+        }
         let plain = !p.has_wildcards() && p.fit == Fit::In && !folder;
         // `/work/*.png`: a folder that is called work, wherever it lies, as in `/work`. Whole paths of folders begin with a
         // `/` too (`in:/etc`), and those are meant.
-        if !plain && !folder && p.fit == Fit::In
-            && let Some(Piece::Text(s)) = p.pieces.first_mut() {
-                *s = s.trim_start_matches('/').to_string();
-                if s.is_empty() && p.pieces.len() > 1 {
-                    p.pieces.remove(0);
-                }
+        if !plain
+            && !folder
+            && p.fit == Fit::In
+            && let Some(Piece::Text(s)) = p.pieces.first_mut()
+        {
+            *s = s.trim_start_matches('/').to_string();
+            if s.is_empty() && p.pieces.len() > 1 {
+                p.pieces.remove(0);
             }
+        }
         let start = if let Some(Piece::Text(s)) = p.pieces.first() { s.as_str() } else { "" };
-        let drive = start.len() >= 2 && start.as_bytes()[0].is_ascii_alphabetic() && start.as_bytes()[1] == b':' && start.as_bytes().get(2).is_none_or(|c| *c == b'/');
-        let rooted = !plain && (start.starts_with('/') || drive || matches!(p.fit, Fit::Whole | Fit::Start)) || (folder && start.is_empty() && !p.has_wildcards());
+        let drive =
+            start.len() >= 2 && start.as_bytes()[0].is_ascii_alphabetic() && start.as_bytes()[1] == b':' && start.as_bytes().get(2).is_none_or(|c| *c == b'/');
+        let rooted =
+            !plain && (start.starts_with('/') || drive || matches!(p.fit, Fit::Whole | Fit::Start)) || (folder && start.is_empty() && !p.has_wildcards());
 
         // The parts between the separators.
         let mut parts: Vec<Vec<Piece>> = vec![vec![]];
@@ -277,7 +281,11 @@ impl PathTest {
             }
             if !rooted {
                 // From any folder on: the text that is tried has a / in front.
-                q = Pattern { pieces: [Piece::Any, Piece::Text("/".into())].into_iter().chain(p.pieces.clone()).collect(), fit: if p.fit == Fit::Whole { Fit::In } else { p.fit }, exact: p.exact };
+                q = Pattern {
+                    pieces: [Piece::Any, Piece::Text("/".into())].into_iter().chain(p.pieces.clone()).collect(),
+                    fit: if p.fit == Fit::Whole { Fit::In } else { p.fit },
+                    exact: p.exact,
+                };
             }
             TextMatcher::new(&q)
         };
@@ -451,7 +459,9 @@ fn of_key(key: &str, t: &Test, now: &Now) -> Node {
                 *s = s.trim_start_matches('.').to_string();
             }
             match p.plain() {
-                Some(s) if p.exact == Exact::default() && matches!(p.fit, Fit::In | Fit::Whole) => Node::Ext([fold(s).into_bytes().into()].into_iter().collect()),
+                Some(s) if p.exact == Exact::default() && matches!(p.fit, Fit::In | Fit::Whole) => {
+                    Node::Ext([fold(s).into_bytes().into()].into_iter().collect())
+                }
                 _ => {
                     if p.fit == Fit::In && !p.has_wildcards() {
                         p.fit = Fit::Whole;
@@ -497,7 +507,13 @@ pub(crate) fn cost(n: &Node, d: &Disk) -> u32 {
         Node::Name(t) if t.find.is_some() => 2,
         Node::Key(Key::Size | Key::Modified | Key::Created, m) if m.whole_numbers().is_some() || m.moments().is_some() => 1,
         Node::Key(Key::Depth | Key::Children, _) | Node::Ext(_) => 3,
-        Node::Path(p) | Node::In(p) => if p.slow { 200 } else { 4 + p.steps.len() as u32 },
+        Node::Path(p) | Node::In(p) => {
+            if p.slow {
+                200
+            } else {
+                4 + p.steps.len() as u32
+            }
+        }
         Node::And(l) | Node::Or(l) => l.iter().map(|n| cost(n, d)).sum(),
         Node::Not(n) => cost(n, d),
         Node::Near(_, n, _) => 5 + cost(n, d),

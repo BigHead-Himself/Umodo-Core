@@ -270,7 +270,18 @@ impl Fps {
 
 impl Clip {
     pub fn kinds(&self) -> Vec<&'static str> {
-        [("media", self.media.is_some()), ("text", self.text.is_some()), ("draw", self.draw.is_some()), ("edit", self.edit.is_some()), ("gap", self.gap.is_some()), ("transition", self.transition.is_some())].into_iter().filter(|x| x.1).map(|x| x.0).collect()
+        [
+            ("media", self.media.is_some()),
+            ("text", self.text.is_some()),
+            ("draw", self.draw.is_some()),
+            ("edit", self.edit.is_some()),
+            ("gap", self.gap.is_some()),
+            ("transition", self.transition.is_some()),
+        ]
+        .into_iter()
+        .filter(|x| x.1)
+        .map(|x| x.0)
+        .collect()
     }
 }
 
@@ -302,7 +313,14 @@ impl Edit {
                 let at = format!("/tracks/{i}/clips/{j}");
                 let kinds = c.kinds();
                 if kinds.len() != 1 {
-                    out.push(Problem { grade: Grade::Wrong, at: at.clone(), say: format!("needs one of media, text, draw, edit, gap, transition{}", if kinds.is_empty() { String::new() } else { format!(", but has {}", kinds.join(" and ")) }) });
+                    out.push(Problem {
+                        grade: Grade::Wrong,
+                        at: at.clone(),
+                        say: format!(
+                            "needs one of media, text, draw, edit, gap, transition{}",
+                            if kinds.is_empty() { String::new() } else { format!(", but has {}", kinds.join(" and ")) }
+                        ),
+                    });
                     continue;
                 }
                 if c.gap.is_none() && c.length.is_none() && self.length != Some(0.0) {
@@ -310,7 +328,11 @@ impl Edit {
                 }
                 if let Some(now) = time {
                     if let Some(b) = before.filter(|b| now.0 < b.1 - 1e-6) {
-                        out.push(Problem { grade: Grade::Wrong, at: at.clone(), say: format!("begins at {} s, before the clip before it ends at {} s; clips that overlap need two tracks", now.0, b.1) });
+                        out.push(Problem {
+                            grade: Grade::Wrong,
+                            at: at.clone(),
+                            say: format!("begins at {} s, before the clip before it ends at {} s; clips that overlap need two tracks", now.0, b.1),
+                        });
                     }
                     before = Some(now);
                 }
@@ -342,7 +364,11 @@ impl Kiips {
         }
         for (n, m) in &self.media {
             if m.ids.is_empty() && m.web.is_empty() && m.sounds_like.is_empty() && m.file.is_none() && m.item.is_none() {
-                out.push(Problem { grade: Grade::Wrong, at: format!("/media/{n}"), say: "nothing says how to find it: `ids`, `web`, `sounds-like` or `file` is needed".into() });
+                out.push(Problem {
+                    grade: Grade::Wrong,
+                    at: format!("/media/{n}"),
+                    say: "nothing says how to find it: `ids`, `web`, `sounds-like` or `file` is needed".into(),
+                });
             }
         }
     }

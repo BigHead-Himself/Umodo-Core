@@ -17,9 +17,10 @@ pub fn all(formats: &Path) -> Vec<(String, String)> {
         out.push((format!("{}.md", t.name), page(t, formats)));
     }
     if let Ok(readme) = crate::disk::read(&formats.join("README.md"))
-        && let (Some(a), Some(b)) = (readme.find("-->\n"), readme.find("<!-- end -->")) {
-            out.push(("README.md".into(), format!("{}{}{}", &readme[..a + 4], table(), &readme[b..])));
-        }
+        && let (Some(a), Some(b)) = (readme.find("-->\n"), readme.find("<!-- end -->"))
+    {
+        out.push(("README.md".into(), format!("{}{}{}", &readme[..a + 4], table(), &readme[b..])));
+    }
     out
 }
 
@@ -47,10 +48,26 @@ pub fn table() -> String {
 
 fn page(t: &Type, formats: &Path) -> String {
     let mut s = format!("# {} (`{}/{}`)\n\n{}\n\n", t.title, t.name, t.version, t.about);
-    let _ = writeln!(s, "- Files: {}\n- Used by: {}\n- Kind: {}", files(t), t.app, if t.lines { "one JSON object per line (JSONL); the first line describes the file" } else { "one JSON object" });
-    let schemas = if t.lines { format!("[first line](schemas/{0}-{1}.head.schema.json), [other lines](schemas/{0}-{1}.line.schema.json)", t.name, t.version) } else { format!("[schema](schemas/{}-{}.schema.json)", t.name, t.version) };
+    let _ = writeln!(
+        s,
+        "- Files: {}\n- Used by: {}\n- Kind: {}",
+        files(t),
+        t.app,
+        if t.lines { "one JSON object per line (JSONL); the first line describes the file" } else { "one JSON object" }
+    );
+    let schemas = if t.lines {
+        format!("[first line](schemas/{0}-{1}.head.schema.json), [other lines](schemas/{0}-{1}.line.schema.json)", t.name, t.version)
+    } else {
+        format!("[schema](schemas/{}-{}.schema.json)", t.name, t.version)
+    };
     let _ = writeln!(s, "- JSON Schema: {schemas}\n- What all files share, and how values, times, colors and addresses are written: [README](README.md)\n");
-    let mut examples: Vec<_> = std::fs::read_dir(formats.join("examples")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| crate::disk::read(p).ok().and_then(|x| crate::registry::by_text(&x)).is_some_and(|x| x.name == t.name)).collect();
+    let mut examples: Vec<_> = std::fs::read_dir(formats.join("examples"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| crate::disk::read(p).ok().and_then(|x| crate::registry::by_text(&x)).is_some_and(|x| x.name == t.name))
+        .collect();
     examples.sort();
     for (i, p) in examples.iter().enumerate() {
         let name = p.file_name().unwrap().to_string_lossy();

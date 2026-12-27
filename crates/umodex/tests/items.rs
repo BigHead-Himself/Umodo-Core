@@ -168,7 +168,11 @@ fn two_devices() {
     for round in 0..41 {
         for d in &mut dev {
             let n = rng.usize(..5);
-            let l: Vec<Act> = (0..n).map(|_| act(json!({"time": "", "item": rng.choice(&ids).unwrap(), "set": {"rating": rng.u8(..5)}, "add": {"tag": [format!("t{}", rng.u8(..9))]}}))).collect();
+            let l: Vec<Act> = (0..n)
+                .map(|_| {
+                    act(json!({"time": "", "item": rng.choice(&ids).unwrap(), "set": {"rating": rng.u8(..5)}, "add": {"tag": [format!("t{}", rng.u8(..9))]}}))
+                })
+                .collect();
             d.0.say(l, &mut d.1).unwrap();
         }
         let part = if round % 3 == 0 { rng.f64() } else { 1.0 };
@@ -222,7 +226,10 @@ fn many() {
         let id = &ids[k % ids.len()];
         let t = umodo_formats::time::utc_text(1_760_000_000_000_000 + k as i64);
         text += &match k * 4 / n {
-            0 => format!("{{\"time\":\"{t}\",\"by\":\"user\",\"item\":\"{id}\",\"is\":\"song\",\"set\":{{\"title\":\"Song {k}\"}},\"of\":{{\"file\":\"C:/Music/{}/{k}.flac\",\"size\":{k}}}}}\n", k % 1000),
+            0 => format!(
+                "{{\"time\":\"{t}\",\"by\":\"user\",\"item\":\"{id}\",\"is\":\"song\",\"set\":{{\"title\":\"Song {k}\"}},\"of\":{{\"file\":\"C:/Music/{}/{k}.flac\",\"size\":{k}}}}}\n",
+                k % 1000
+            ),
             1 => format!("{{\"time\":\"{t}\",\"by\":\"user\",\"item\":\"{id}\",\"set\":{{\"rating\":{}}}}}\n", k % 5),
             2 => format!("{{\"time\":\"{t}\",\"by\":\"app:curator\",\"item\":\"{id}\",\"add\":{{\"tag\":[\"t{}\",\"live\"]}}}}\n", k % 50),
             _ => format!("{{\"time\":\"{t}\",\"by\":\"user\",\"item\":\"{id}\",\"set\":{{\"genre\":[\"jazz\",\"soul\"],\"year\":{}}}}}\n", 1950 + k % 70),
@@ -233,7 +240,10 @@ fn many() {
     let (mut l, mut i) = (Logs::new(&d.0, "pc"), Items::default());
     let s = Instant::now();
     l.refresh(&mut i);
-    println!("{n} acts about {} items ({} MB) read in {} ms; memory {:?} MB", i.list.len(), text.len() / 1_000_000, s.elapsed().as_millis(), { let m = seekore::sys::memory(); (m.0 / 1_000_000, m.1 / 1_000_000) });
+    println!("{n} acts about {} items ({} MB) read in {} ms; memory {:?} MB", i.list.len(), text.len() / 1_000_000, s.elapsed().as_millis(), {
+        let m = seekore::sys::memory();
+        (m.0 / 1_000_000, m.1 / 1_000_000)
+    });
     assert_eq!(i.list.len(), ids.len());
     assert!(l.bad.is_empty(), "{:?}", &l.bad[..1]);
 }

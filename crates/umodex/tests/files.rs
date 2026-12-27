@@ -51,7 +51,9 @@ fn files_that_move() {
     say(&u, &d.path("one/sub/b.txt"), json!({"set": {"rating": 2}}));
     say(&u, &d.path("one"), json!({"set": {"rating": 1}}));
     let id = u.id_of(&a).unwrap();
-    let at = |u: &umodex::Umodex, text: &str| rows(u, text, "name").into_iter().filter_map(|r| r.file).map(|f| f.path.trim_end_matches('/').to_string()).collect::<Vec<_>>();
+    let at = |u: &umodex::Umodex, text: &str| {
+        rows(u, text, "name").into_iter().filter_map(|r| r.file).map(|f| f.path.trim_end_matches('/').to_string()).collect::<Vec<_>>()
+    };
     // Renamed.
     rename(&a, d.path("one/new name.txt")).unwrap();
     until("renamed", || at(&u, "rating:4") == [d.path("one/new name.txt")]);
@@ -250,7 +252,9 @@ fn paths_elsewhere() {
     let logs = d.0.join("logs/phone");
     fs::create_dir_all(&logs).unwrap();
     let paths = ["Work/Umodo/plan.txt", "Work/Umodo old/list.txt", "Notes/Work/picture.png", "Notes/Work/more/last.png", "Notes/homework/none.png"];
-    let line = |(i, p): (usize, &&str)| json!({"time": format!("2026-11-01T10:00:0{i}Z"), "item": format!("019a0000-0000-7000-8000-00000000000{i}"), "add": {"tag": "phone"}, "of": {"file": format!("/storage/emulated/0/{p}")}}).to_string();
+    let line = |(i, p): (usize, &&str)| {
+        json!({"time": format!("2026-11-01T10:00:0{i}Z"), "item": format!("019a0000-0000-7000-8000-00000000000{i}"), "add": {"tag": "phone"}, "of": {"file": format!("/storage/emulated/0/{p}")}}).to_string()
+    };
     let lines: Vec<String> = std::iter::once(json!({"umodo": "store/1", "device": "phone"}).to_string()).chain(paths.iter().enumerate().map(line)).collect();
     fs::write(logs.join("2026-11.jsonl"), lines.join("\n") + "\n").unwrap();
     // The same ones are here too, and nobody has said anything about them.
@@ -375,7 +379,11 @@ fn read_later() {
     fs::write(&files[8], "number X").unwrap();
     old(&files[8], 5);
     let state = |i: usize| u.state().placed(i as u32).time;
-    until("seen", || [7, 8].into_iter().all(|i| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 - i64::from(state(i)) < 6 * 3600));
+    until("seen", || {
+        [7, 8]
+            .into_iter()
+            .all(|i| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 - i64::from(state(i)) < 6 * 3600)
+    });
     u.catch_up();
     assert_eq!((log().lines().count(), quick(8)), (81, before));
     drop(u);
@@ -459,7 +467,10 @@ fn parts() {
     assert_eq!(page(json!({"file": a, "part": "page=3", "set": {"rating": 5}})), id, "the same page again");
     assert_ne!(page(json!({"file": a, "part": "page=4", "set": {"rating": 0}})), id);
     let r = rows(&u, "rating:5", "name");
-    assert_eq!(r.iter().map(|r| (r.title.as_str(), r.file.is_some(), r.part.as_deref(), r.path.as_deref(), r.missing)).collect::<Vec<_>>(), [("The costs", false, Some("page=3"), Some(&a[..]), false)]);
+    assert_eq!(
+        r.iter().map(|r| (r.title.as_str(), r.file.is_some(), r.part.as_deref(), r.path.as_deref(), r.missing)).collect::<Vec<_>>(),
+        [("The costs", false, Some("page=3"), Some(&a[..]), false)]
+    );
     assert_eq!(umodex::export::row(&r[0]), json!({"file": a, "part": "page=3", "id": id, "item": "place", "title": "The costs", "infos": {"rating": 5}}));
     assert_eq!(u.id_of(&a), None, "the file itself is no item yet");
     say(&u, &a, json!({"set": {"rating": 1}}));
@@ -513,7 +524,11 @@ fn connected() {
     let u = d.open("pc");
     let album = umodex::items::id_text(umodex::items::new_id(5));
     let artist = umodex::items::id_text(umodex::items::new_id(6));
-    u.say(vec![act(json!({"item": artist, "is": "artist", "set": {"title": "Nina Simone", "country": "US"}})), act(json!({"item": album, "is": "album", "set": {"title": "Pastel Blues", "year": 1965}, "ties": {"parent": [artist]}}))]).unwrap();
+    u.say(vec![
+        act(json!({"item": artist, "is": "artist", "set": {"title": "Nina Simone", "country": "US"}})),
+        act(json!({"item": album, "is": "album", "set": {"title": "Pastel Blues", "year": 1965}, "ties": {"parent": [artist]}})),
+    ])
+    .unwrap();
     say(&u, &a, json!({"is": "song", "ties": {"parent": [album]}}));
     say(&u, &b, json!({"is": "song", "set": {"year": 1970}}));
     for (text, want) in [

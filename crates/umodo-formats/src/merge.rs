@@ -104,7 +104,13 @@ impl Merger {
                     (Some(_), None) if self.saving => return None,
                     (None, t) => (t, None),
                     (o, None) => (o, None),
-                    (o, t) => if self.prefer == Prefer::Ours { (o, t) } else { (t, o) },
+                    (o, t) => {
+                        if self.prefer == Prefer::Ours {
+                            (o, t)
+                        } else {
+                            (t, o)
+                        }
+                    }
                 };
                 self.conflicts.push(Conflict { at: at.into(), kept: kept.cloned(), dropped: dropped.cloned() });
                 kept.cloned()
@@ -310,7 +316,11 @@ impl Merger {
                     out.push(t.clone());
                 }
             }
-            self.conflicts.push(Conflict { at: format!("after line {}", out.len().saturating_sub(ours.len())), kept: Some(ours.into()), dropped: Some(theirs.into()) });
+            self.conflicts.push(Conflict {
+                at: format!("after line {}", out.len().saturating_sub(ours.len())),
+                kept: Some(ours.into()),
+                dropped: Some(theirs.into()),
+            });
         }
     }
 }
@@ -374,7 +384,8 @@ mod tests {
             json!({"umodo":"keys/1","mood":"new","hotkeys":[
                 {"hotkey":"Ctrl+G","does":"c.py","glow":3},
                 {"hotkey":"Ctrl+J","does":"n.py"},
-                {"hotkey":"Ctrl+H","mindoo:from":"recodoo-12","does":"b.py","title":"B"}]}).to_string()
+                {"hotkey":"Ctrl+H","mindoo:from":"recodoo-12","does":"b.py","title":"B"}]})
+            .to_string()
         );
     }
 
@@ -415,19 +426,43 @@ mod tests {
         theirs.insert(3, json!({"bullet":"new"}));
         theirs[4] = json!({"box":"B","id":"b","level":2});
         let (v, c) = merge_lines(&base, &ours, &theirs, Prefer::Ours);
-        assert_eq!(v, [json!({"box":"A","id":"a"}), json!({"text":"one, changed"}), json!({"text":"two"}), json!({"bullet":"new"}), json!({"box":"B, renamed","id":"b","level":2}), json!({"text":"three"})]);
+        assert_eq!(
+            v,
+            [
+                json!({"box":"A","id":"a"}),
+                json!({"text":"one, changed"}),
+                json!({"text":"two"}),
+                json!({"bullet":"new"}),
+                json!({"box":"B, renamed","id":"b","level":2}),
+                json!({"text":"three"})
+            ]
+        );
         assert!(c.is_empty(), "{c:?}");
     }
 
     #[test]
     fn saving_lines_keeps_strange_lines_and_keys() {
-        let raw = [json!({"umodo":"stak/1","new":1}), json!({"text":"one"}), json!({"hologram":7}), json!({"box":"B","id":"b","glow":2}), json!({"text":"two"}), json!({"text":"three","p:x":1})];
+        let raw = [
+            json!({"umodo":"stak/1","new":1}),
+            json!({"text":"one"}),
+            json!({"hologram":7}),
+            json!({"box":"B","id":"b","glow":2}),
+            json!({"text":"two"}),
+            json!({"text":"three","p:x":1}),
+        ];
         let before = [json!({"umodo":"stak/1"}), json!({"text":"one"}), json!({"box":"B","id":"b"}), json!({"text":"two"}), json!({"text":"three"})];
         let after = [json!({"umodo":"stak/1"}), json!({"text":"zero"}), json!({"text":"one"}), json!({"box":"Bee","id":"b"}), json!({"text":"three!"})];
         let out = patch_lines(&raw, &before, &after);
         assert_eq!(
             out,
-            [json!({"umodo":"stak/1","new":1}), json!({"text":"zero"}), json!({"text":"one"}), json!({"hologram":7}), json!({"box":"Bee","id":"b","glow":2}), json!({"text":"three!"})]
+            [
+                json!({"umodo":"stak/1","new":1}),
+                json!({"text":"zero"}),
+                json!({"text":"one"}),
+                json!({"hologram":7}),
+                json!({"box":"Bee","id":"b","glow":2}),
+                json!({"text":"three!"})
+            ]
         );
         assert_eq!(patch_lines(&raw, &before, &before), raw);
     }
@@ -449,7 +484,10 @@ mod tests {
         m.insert("id".into(), json!(format!("i{}", rng.u32(..))));
         for k in ["a", "b", "c"] {
             if rng.bool() {
-                m.insert(k.into(), if depth < 2 && rng.bool() { Value::Array((0..rng.usize(0..4)).map(|_| thing(rng, depth + 1)).collect()) } else { json!(rng.u8(0..5)) });
+                m.insert(
+                    k.into(),
+                    if depth < 2 && rng.bool() { Value::Array((0..rng.usize(0..4)).map(|_| thing(rng, depth + 1)).collect()) } else { json!(rng.u8(0..5)) },
+                );
             }
         }
         Value::Object(m)

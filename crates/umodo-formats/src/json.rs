@@ -205,9 +205,10 @@ pub fn read(text: &str) -> Result<(Value, Vec<Repair>), Broken> {
     // Fast and exact when the text is right, which it nearly always is. Paths with single backslashes can be valid
     // JSON by accident ("C:\new" has a line break in it), so a text with a suspicious one takes the careful way.
     if !suspicious_path(text)
-        && let Ok(v) = read_strict(text) {
-            return Ok((v, vec![]));
-        }
+        && let Ok(v) = read_strict(text)
+    {
+        return Ok((v, vec![]));
+    }
     let mut r = Reader { s: text.as_bytes(), text, at: 0, repairs: vec![], depth: 0 };
     r.start();
     let v = r.value()?;
@@ -389,7 +390,13 @@ impl Reader<'_> {
     fn string(&mut self) -> Result<String, Broken> {
         let from = self.at;
         let curly = self.s[self.at] == 0xE2;
-        let close: &[&str] = if curly { &["”", "“", "’", "‘", "\""] } else if self.s[self.at] == b'\'' { &["'"] } else { &["\""] };
+        let close: &[&str] = if curly {
+            &["”", "“", "’", "‘", "\""]
+        } else if self.s[self.at] == b'\'' {
+            &["'"]
+        } else {
+            &["\""]
+        };
         if curly {
             self.fixed(from, "read curly quotes as straight ones");
             self.at += 3;

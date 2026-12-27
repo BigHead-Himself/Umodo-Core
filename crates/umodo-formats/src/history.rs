@@ -422,7 +422,8 @@ fn by_things(before: &Value, after: &Value) -> (Vec<Change>, Value) {
             make(&mut t, Change { id: l.owner.map(Into::into), was: one(&key, was), now: one(&key, now), ..Default::default() });
         }
         let want: Vec<&str> = l.items.iter().filter_map(id_of).collect();
-        let have: HashMap<String, usize> = t.list(l.owner, &l.path).into_iter().flatten().enumerate().filter_map(|(i, x)| Some((id_of(x)?.to_string(), i))).collect();
+        let have: HashMap<String, usize> =
+            t.list(l.owner, &l.path).into_iter().flatten().enumerate().filter_map(|(i, x)| Some((id_of(x)?.to_string(), i))).collect();
         let still = longest(&want.iter().map(|id| have.get(*id).copied()).collect::<Vec<_>>());
         for (i, id) in want.iter().enumerate().filter(|x| !still[x.0]) {
             // Everything to the left of it is in its place already.
@@ -634,7 +635,15 @@ const STRANGE: u64 = 1 << 40;
 /// written. `since`: when the last step was done that was in it already.
 pub fn by_hand(changes: Vec<Change>, t: i64, since: i64) -> Record {
     let text = |s: &str| Some(s.to_string());
-    Record { t: Moment::Micros(t.min(crate::time::now()).max(since + 1)), by: text("unknown"), did: text("changed"), note: text("changed by another program"), changes, seq: Some(STRANGE), ..Default::default() }
+    Record {
+        t: Moment::Micros(t.min(crate::time::now()).max(since + 1)),
+        by: text("unknown"),
+        did: text("changed"),
+        note: text("changed by another program"),
+        changes,
+        seq: Some(STRANGE),
+        ..Default::default()
+    }
 }
 
 /// What came of taking a step back or doing it again.
@@ -877,7 +886,13 @@ impl History {
         if changes.is_empty() {
             return None;
         }
-        Some(self.add(Record { by: Some(by.into()), did: Some(did.into()), note: Some(note.into()).filter(|n: &String| !n.is_empty()), changes, ..Default::default() }))
+        Some(self.add(Record {
+            by: Some(by.into()),
+            did: Some(did.into()),
+            note: Some(note.into()).filter(|n: &String| !n.is_empty()),
+            changes,
+            ..Default::default()
+        }))
     }
 
     /// Looks whether somebody changed the file without a step while nobody had it open, and notes that. `now`: the file as it
@@ -980,7 +995,15 @@ impl History {
         // What is noted is what really came of it, which can be less than what was meant, if something was in the way.
         let left = apply(file, &if redo { s.changes } else { back(&s.changes) });
         let (undoes, redoes) = if redo { (None, Some(seq)) } else { (Some(seq), None) };
-        let step = Record { by: Some(by.into()), did: Some(if redo { "did again" } else { "took back" }.into()), note: s.note.or(s.did), changes: diff(&before, file), undoes, redoes, ..Default::default() };
+        let step = Record {
+            by: Some(by.into()),
+            did: Some(if redo { "did again" } else { "took back" }.into()),
+            note: s.note.or(s.did),
+            changes: diff(&before, file),
+            undoes,
+            redoes,
+            ..Default::default()
+        };
         Some(Done { step: self.add(step).clone(), left })
     }
 
@@ -1008,7 +1031,16 @@ mod tests {
         }
         if rng.u8(..4) == 0 {
             // Entries with ids among others without: they can't be told apart by their ids.
-            v["lines"] = (0..rng.usize(..5)).map(|_| if rng.bool() { json!({"text": rng.u8(..9)}) } else { *next += 1; json!({"embed": 1, "id": format!("i{next}")}) }).collect();
+            v["lines"] = (0..rng.usize(..5))
+                .map(|_| {
+                    if rng.bool() {
+                        json!({"text": rng.u8(..9)})
+                    } else {
+                        *next += 1;
+                        json!({"embed": 1, "id": format!("i{next}")})
+                    }
+                })
+                .collect();
         }
         if deep > 0 && rng.u8(..3) == 0 {
             v["objects"] = (0..rng.usize(..4)).map(|_| thing(rng, next, deep - 1)).collect();
@@ -1117,7 +1149,8 @@ mod tests {
             let a = file(&mut rng, &mut next);
             let b = changed(&a, &mut rng, &mut next);
             let c = diff(&a, &b);
-            whole += usize::from(c.iter().any(|c| c.id.is_none() && c.now.contains_key("objects") && c.was["objects"].as_array().is_some_and(|l| !l.is_empty())));
+            whole +=
+                usize::from(c.iter().any(|c| c.id.is_none() && c.now.contains_key("objects") && c.was["objects"].as_array().is_some_and(|l| !l.is_empty())));
             let mut x = a.clone();
             assert_eq!(apply(&mut x, &c), [], "round {round}");
             assert_eq!(x, b, "round {round}: {}", json!(c));
@@ -1135,11 +1168,17 @@ mod tests {
         let list = |l: &[&str]| json!({"objects": l.iter().map(|i| json!({"object": "line", "id": i, "points": [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]})).collect::<Vec<_>>()});
         let c = |a: &Value, b: &Value| serde_json::to_value(diff(a, b)).unwrap();
         // The first one goes to the back: one move, and not three.
-        assert_eq!(c(&list(&["a", "b", "c", "d"]), &list(&["b", "c", "d", "a"])), json!([{"id": "a", "from": {"list": "objects", "before": "b"}, "place": {"list": "objects", "after": "d"}}]));
+        assert_eq!(
+            c(&list(&["a", "b", "c", "d"]), &list(&["b", "c", "d", "a"])),
+            json!([{"id": "a", "from": {"list": "objects", "before": "b"}, "place": {"list": "objects", "after": "d"}}])
+        );
         let mut b = list(&["a", "b"]);
         b["objects"][1]["points"][2] = json!([3, 9]);
         b["objects"][1]["width"] = json!(4);
-        assert_eq!(c(&list(&["a", "b"]), &b), json!([{"id": "b", "was": {"width": null}, "now": {"width": 4}}, {"id": "b", "list": "points", "at": 2, "were": [[3, 3]], "are": [[3, 9]]}]));
+        assert_eq!(
+            c(&list(&["a", "b"]), &b),
+            json!([{"id": "b", "was": {"width": null}, "now": {"width": 4}}, {"id": "b", "list": "points", "at": 2, "were": [[3, 3]], "are": [[3, 9]]}])
+        );
         // Into a new group.
         let a = list(&["a", "b", "c"]);
         let g = json!({"objects": [{"object": "group", "id": "g", "objects": [a["objects"][0], a["objects"][2]]}, a["objects"][1]]});
@@ -1184,7 +1223,10 @@ mod tests {
         // One line of three.
         let mut b = a.clone();
         b[4] = json!({"text": "two, changed"});
-        assert_eq!(json!(diff(&page_tree(&a), &page_tree(&b))), json!([{"id": "b1", "list": "lines", "at": 1, "were": [{"text": "two"}], "are": [{"text": "two, changed"}]}]));
+        assert_eq!(
+            json!(diff(&page_tree(&a), &page_tree(&b))),
+            json!([{"id": "b1", "list": "lines", "at": 1, "were": [{"text": "two"}], "are": [{"text": "two, changed"}]}])
+        );
     }
 
     #[test]
@@ -1320,7 +1362,10 @@ mod tests {
     #[test]
     fn numbers_are_the_same_however_they_are_written() {
         let v = |s: &str| serde_json::from_str::<Value>(s).unwrap();
-        let (a, b) = (v(r#"{"objects": [{"id": "a", "points": [[1, 2.0], [3, 4]], "width": 3}]}"#), v(r#"{"objects": [{"id": "a", "points": [[1.0, 2], [3.0, 4]], "width": 3.0}]}"#));
+        let (a, b) = (
+            v(r#"{"objects": [{"id": "a", "points": [[1, 2.0], [3, 4]], "width": 3}]}"#),
+            v(r#"{"objects": [{"id": "a", "points": [[1.0, 2], [3.0, 4]], "width": 3.0}]}"#),
+        );
         assert_eq!(diff(&a, &b), []);
         let mut c = b.clone();
         c["objects"][0]["width"] = json!(4.0);
@@ -1345,7 +1390,14 @@ mod tests {
         let step = |t: i64, by: &str, f: &dyn Fn(&mut Value)| {
             let mut v = start.clone();
             f(&mut v);
-            Record { t: Moment::Micros(t), by: Some(by.into()), did: Some("changed".into()), changes: diff(&start, &v), seq: Some(STRANGE + t as u64), ..Default::default() }
+            Record {
+                t: Moment::Micros(t),
+                by: Some(by.into()),
+                did: Some("changed".into()),
+                changes: diff(&start, &v),
+                seq: Some(STRANGE + t as u64),
+                ..Default::default()
+            }
         };
         let all = [
             step(10, "x", &|v| v["objects"][0]["width"] = json!(2)),
@@ -1374,7 +1426,8 @@ mod tests {
         }
         let (v, steps) = first.unwrap();
         assert_eq!(v, json!({"objects": [{"id": "a", "width": 3, "points": [[0, 0], [5, 5], [2, 2]]}, {"id": "c"}, {"id": "d"}]}));
-        let numbers: Vec<_> = steps.iter().map(|s| (s["seq"].as_u64().unwrap(), s["changes"].as_array().map_or(0, Vec::len), s.get("meant").is_some())).collect();
+        let numbers: Vec<_> =
+            steps.iter().map(|s| (s["seq"].as_u64().unwrap(), s["changes"].as_array().map_or(0, Vec::len), s.get("meant").is_some())).collect();
         // What was meant for the thing that is gone had no effect.
         assert_eq!(numbers, [(1, 1, false), (2, 1, true), (3, 1, false), (4, 0, true), (5, 1, true), (6, 1, true), (7, 1, false)]);
     }

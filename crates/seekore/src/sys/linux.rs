@@ -54,7 +54,13 @@ fn stat_old(fd: i32, path: &std::ffi::CStr, name: &[u8]) -> Result<Stat, Fail> {
         let dev = s.st_dev as libc::dev_t;
         let dev = (libc::major(dev) as u32, libc::minor(dev) as u32);
         Ok(Stat {
-            meta: Meta { size: if a & attr::FOLDER != 0 { 0 } else { s.st_size as u64 }, time: secs(s.st_mtime as i64), made: 0, attr: a, id: number(s.st_ino as u64, dev) },
+            meta: Meta {
+                size: if a & attr::FOLDER != 0 { 0 } else { s.st_size as u64 },
+                time: secs(s.st_mtime as i64),
+                made: 0,
+                attr: a,
+                id: number(s.st_ino as u64, dev),
+            },
             dev,
             top: false,
             ino: s.st_ino as u64,
@@ -157,7 +163,10 @@ pub(super) fn mounts() -> Vec<Mount> {
         .collect()
 }
 
-const DISKS: &[&str] = &["ext2", "ext3", "ext4", "btrfs", "xfs", "zfs", "f2fs", "jfs", "bcachefs", "vfat", "exfat", "ntfs", "ntfs3", "fuseblk", "hfsplus", "apfs", "udf", "iso9660", "reiserfs", "nilfs2"];
+const DISKS: &[&str] = &[
+    "ext2", "ext3", "ext4", "btrfs", "xfs", "zfs", "f2fs", "jfs", "bcachefs", "vfat", "exfat", "ntfs", "ntfs3", "fuseblk", "hfsplus", "apfs", "udf", "iso9660",
+    "reiserfs", "nilfs2",
+];
 const FAR: &[&str] = &["nfs", "nfs4", "cifs", "smb3", "fuse.sshfs", "fuse.rclone", "9p", "virtiofs", "vboxsf", "davfs", "fuse.davfs2"];
 
 impl Mount {
@@ -170,7 +179,9 @@ impl Mount {
         ["/run/media/", "/media/", "/mnt/"].iter().any(|p| self.at.starts_with(p)) || {
             let sys = format!("/sys/dev/block/{}", self.dev);
             let one = |p: String| std::fs::read_to_string(p).is_ok_and(|s| s.trim() == "1");
-            one(format!("{sys}/removable")) || one(format!("{sys}/../removable")) || std::fs::canonicalize(&sys).is_ok_and(|p| p.to_string_lossy().contains("/usb"))
+            one(format!("{sys}/removable"))
+                || one(format!("{sys}/../removable"))
+                || std::fs::canonicalize(&sys).is_ok_and(|p| p.to_string_lossy().contains("/usb"))
         }
     }
 
@@ -215,7 +226,11 @@ impl Mounts {
 /// The name under which `/dev/disk/<kind>` has the device.
 fn named(kind: &str, source: &str) -> Option<String> {
     let dev = std::fs::canonicalize(source).ok()?;
-    std::fs::read_dir(format!("/dev/disk/{kind}")).ok()?.flatten().find(|e| std::fs::canonicalize(e.path()).is_ok_and(|p| p == dev)).map(|e| e.file_name().to_string_lossy().replace("\\x20", " "))
+    std::fs::read_dir(format!("/dev/disk/{kind}"))
+        .ok()?
+        .flatten()
+        .find(|e| std::fs::canonicalize(e.path()).is_ok_and(|p| p == dev))
+        .map(|e| e.file_name().to_string_lossy().replace("\\x20", " "))
 }
 
 /// What is known about the disk that a folder is on.
@@ -245,7 +260,11 @@ pub fn about(root: &str) -> About {
 pub fn disks() -> Vec<Place> {
     if cfg!(target_os = "android") {
         let mut l = vec!["/storage/emulated/0".to_string()];
-        l.extend(mounts().into_iter().map(|m| m.at).filter(|p| p.starts_with("/storage/") && !p.starts_with("/storage/emulated") && !p.starts_with("/storage/self") && p.matches('/').count() == 2));
+        l.extend(
+            mounts().into_iter().map(|m| m.at).filter(|p| {
+                p.starts_with("/storage/") && !p.starts_with("/storage/emulated") && !p.starts_with("/storage/self") && p.matches('/').count() == 2
+            }),
+        );
         l.dedup();
         return l
             .into_iter()

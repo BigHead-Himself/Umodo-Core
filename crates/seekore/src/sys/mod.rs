@@ -15,13 +15,13 @@ mod unix;
 
 #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios")))]
 pub use here::{At, Dir, Opener, look, number_of, path_of, short};
-pub use here::{about, disks, memory, stamp};
-#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
-pub use unix::{At, Dir, Opener, look, number_of, path_of, short};
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) use unix::id_of;
 #[cfg(windows)]
 pub(crate) use here::{Handle, NtfsFile, by_number, ioctl, last_error, open, read_at, secs, u16_at, u32_at, u64_at, what};
+pub use here::{about, disks, memory, stamp};
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) use unix::id_of;
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))]
+pub use unix::{At, Dir, Opener, look, number_of, path_of, short};
 
 /// What came out of looking at one file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

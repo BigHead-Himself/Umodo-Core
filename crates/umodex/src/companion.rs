@@ -17,11 +17,11 @@ use umodo_formats::address::{Address, path_text};
 use umodo_formats::doc::File;
 use umodo_formats::fold::fold;
 use umodo_formats::pattern::{Paths, fill, holes};
+use umodo_formats::query::words::{key_stem, kind_stem};
 use umodo_formats::registry::{Role, TYPES};
 use umodo_formats::time::{Now, utc_text};
 use umodo_formats::types::common::{Head, Infos, Link, Things};
 use umodo_formats::types::info::{Act, Each, Item as Listed, Jinfo};
-use umodo_formats::query::words::{key_stem, kind_stem};
 use umodo_formats::value::{Kind, Value};
 
 /// What a companion speaks of.
@@ -80,7 +80,8 @@ impl Companions {
                     to.dedup();
                 }
                 if let Some(t) = k.value.r#type {
-                    let of = if k.of.is_empty() { j.item.iter().map(|i| kind_stem(i)).collect() } else { k.of.iter().map(|i| kind_stem(i)).collect::<Vec<_>>() };
+                    let of =
+                        if k.of.is_empty() { j.item.iter().map(|i| kind_stem(i)).collect() } else { k.of.iter().map(|i| kind_stem(i)).collect::<Vec<_>>() };
                     let of = if of.is_empty() { vec![String::new()] } else { of };
                     all.iter().for_each(|a| self.types.entry(a.clone()).or_default().extend(of.iter().map(|o| (o.clone(), t))));
                 }
@@ -151,9 +152,10 @@ fn says(a: &Act) -> bool {
 /// The place that a link in this folder leads to.
 fn place(l: &Link, folder: &str, here: &Here) -> Option<Whom> {
     if let Link::More(t) = l
-        && let Some(id) = t.item.as_deref().and_then(read_id) {
-            return Some(Whom::Item(id));
-        }
+        && let Some(id) = t.item.as_deref().and_then(read_id)
+    {
+        return Some(Whom::Item(id));
+    }
     let p = Address::read(l.address()?).path(Path::new(folder), &Seen(here, Path::new(folder)))?;
     Some(Whom::Path(path_text(&p).trim_end_matches('/').to_string()))
 }
@@ -254,7 +256,8 @@ fn filled(v: &Json, with: &BTreeMap<String, String>) -> Json {
 pub fn spread(r: &Read, disks: &[&Disk]) -> Vec<(Whom, Act)> {
     let Some(d) = disk_of(disks, &r.folder) else { return vec![] };
     let Some(top) = d.at_path(&r.folder) else { return vec![] };
-    let rules: Vec<(&Each, Paths, Vec<Paths>)> = r.each.iter().filter_map(|e| Some((e, Paths::read(&e.files).ok()?, e.except.iter().filter_map(|x| Paths::read(x).ok()).collect()))).collect();
+    let rules: Vec<(&Each, Paths, Vec<Paths>)> =
+        r.each.iter().filter_map(|e| Some((e, Paths::read(&e.files).ok()?, e.except.iter().filter_map(|x| Paths::read(x).ok()).collect()))).collect();
     let mut open = vec![(top, String::new())];
     let mut files: Vec<(String, bool)> = vec![];
     while let Some((f, path)) = open.pop() {
@@ -280,7 +283,8 @@ pub fn spread(r: &Read, disks: &[&Disk]) -> Vec<(Whom, Act)> {
                 let with = files.fits(p)?;
                 let infos = Infos(e.infos.0.iter().map(|(k, v)| (k.clone(), filled(v, &with))).collect());
                 let a = act(&e.item, &e.title.as_ref().map(|t| fill(t, &with)), &infos, &e.tags.iter().map(|t| fill(t, &with)).collect::<Vec<_>>());
-                let parents = e.parent.0.iter().filter_map(|(k, v)| Some((k.clone(), Value::read(&filled(v, &with), None).say())).filter(|x| !x.1.is_empty())).collect();
+                let parents =
+                    e.parent.0.iter().filter_map(|(k, v)| Some((k.clone(), Value::read(&filled(v, &with), None).say())).filter(|x| !x.1.is_empty())).collect();
                 Some((Whom::Path(format!("{}/{p}", r.folder.trim_end_matches('/'))), a, parents))
             })
         })
@@ -337,10 +341,13 @@ impl State {
 
     /// The companions that were touched since they were read, with the times when they were written.
     pub fn dirty(&mut self, disks: &[&Disk]) -> Vec<(String, u32)> {
-        std::mem::take(&mut self.companions.dirty).into_iter().map(|p| {
-            let t = disk_of(disks, &p).and_then(|d| Some(d.meta_but_id(d.at_path(&p)?).time)).unwrap_or(0);
-            (p, t)
-        }).collect()
+        std::mem::take(&mut self.companions.dirty)
+            .into_iter()
+            .map(|p| {
+                let t = disk_of(disks, &p).and_then(|d| Some(d.meta_but_id(d.at_path(&p)?).time)).unwrap_or(0);
+                (p, t)
+            })
+            .collect()
     }
 
     /// Companions that are new, or were written since they were read.
@@ -379,9 +386,10 @@ impl State {
                 // Ties to files, now that their items are known.
                 for v in a.ties.values_mut().filter_map(Json::as_array_mut).flatten() {
                     if let Some(p) = v.as_str().and_then(|s| s.strip_prefix("path:")).map(str::to_string)
-                        && let Some(o) = self.whom(&Whom::Path(p), &r.path, disks) {
-                            *v = Json::String(id_text(self.items.list[o as usize].id));
-                        }
+                        && let Some(o) = self.whom(&Whom::Path(p), &r.path, disks)
+                    {
+                        *v = Json::String(id_text(self.items.list[o as usize].id));
+                    }
                 }
                 a.time = utc_text(at.time);
                 let bare = &self.items.list[n as usize];
@@ -444,7 +452,16 @@ impl State {
             if p.stamp == 0 || self.is_made(*n) {
                 continue;
             }
-            let made: Vec<u32> = self.on.iter().find(|o| o.stamp == p.stamp).and_then(|o| o.items.get(&p.entry)).into_iter().flatten().copied().filter(|m| self.is_made(*m) && self.companions.layers.contains_key(m)).collect();
+            let made: Vec<u32> = self
+                .on
+                .iter()
+                .find(|o| o.stamp == p.stamp)
+                .and_then(|o| o.items.get(&p.entry))
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|m| self.is_made(*m) && self.companions.layers.contains_key(m))
+                .collect();
             for m in made {
                 let said = std::mem::take(&mut self.companions.layers.get_mut(&m).unwrap().said);
                 for (c, ..) in &said {

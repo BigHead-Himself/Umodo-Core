@@ -235,7 +235,8 @@ impl Doo {
         check_holds(&self.metal, &self.inputs, &self.outputs, out);
         if let Some(r) = &self.runs {
             for (i, c) in r.command.iter().enumerate() {
-                for h in crate::pattern::holes(c).into_iter().filter(|h| !["doo", "folder"].contains(&h.as_str()) && !self.inputs.iter().any(|x| x.input == *h)) {
+                for h in crate::pattern::holes(c).into_iter().filter(|h| !["doo", "folder"].contains(&h.as_str()) && !self.inputs.iter().any(|x| x.input == *h))
+                {
                     out.push(Problem { grade: Grade::Wrong, at: format!("/runs/command/{i}"), say: format!("no input is called \"{h}\"") });
                 }
             }
@@ -254,7 +255,11 @@ impl Doos {
         twice(self.nodes.good().map(|n| n.node.as_str()), "node", "/nodes", out);
         for (i, n) in self.nodes.each() {
             if n.node == "in" || n.node == "out" || n.node.contains('.') {
-                out.push(Problem { grade: Grade::Wrong, at: format!("/nodes/{i}/node"), say: "\"in\" and \"out\" are the group itself, and a name can't have a dot".into() });
+                out.push(Problem {
+                    grade: Grade::Wrong,
+                    at: format!("/nodes/{i}/node"),
+                    say: "\"in\" and \"out\" are the group itself, and a name can't have a dot".into(),
+                });
             }
             if let Some(d) = &n.does {
                 check_does(d, &format!("/nodes/{i}/does"), out);
@@ -302,7 +307,11 @@ impl Keys {
             // The same keys can do several things only if their contexts or their types differ.
             let name = format!("{name} {:?}", k.r#type.unwrap_or_default());
             if let Some((_, _, j)) = seen.iter().find(|s| s.0 == name && s.1 == &k.when) {
-                out.push(Problem { grade: Grade::Odd, at: format!("/keys/{i}"), say: format!("the same keys in the same contexts as /keys/{j}; only the first of them runs") });
+                out.push(Problem {
+                    grade: Grade::Odd,
+                    at: format!("/keys/{i}"),
+                    say: format!("the same keys in the same contexts as /keys/{j}; only the first of them runs"),
+                });
             }
             seen.push((name, &k.when, i));
         }
@@ -313,9 +322,27 @@ impl Keys {
 impl When {
     pub fn check(&self, out: &mut Vec<Problem>) {
         let o = &self.on;
-        let kinds: Vec<&str> = [("at", o.at.is_some()), ("every", o.every.is_some()), ("track", o.track.is_some()), ("finds", o.finds.is_some()), ("event", o.event.is_some()), ("program", o.program.is_some())].into_iter().filter(|x| x.1).map(|x| x.0).collect();
+        let kinds: Vec<&str> = [
+            ("at", o.at.is_some()),
+            ("every", o.every.is_some()),
+            ("track", o.track.is_some()),
+            ("finds", o.finds.is_some()),
+            ("event", o.event.is_some()),
+            ("program", o.program.is_some()),
+        ]
+        .into_iter()
+        .filter(|x| x.1)
+        .map(|x| x.0)
+        .collect();
         if kinds.len() != 1 {
-            out.push(Problem { grade: Grade::Wrong, at: "/on".into(), say: format!("needs exactly one of at, every, track, finds, event, program{}", if kinds.is_empty() { String::new() } else { format!(", but has {}", kinds.join(" and ")) }) });
+            out.push(Problem {
+                grade: Grade::Wrong,
+                at: "/on".into(),
+                say: format!(
+                    "needs exactly one of at, every, track, finds, event, program{}",
+                    if kinds.is_empty() { String::new() } else { format!(", but has {}", kinds.join(" and ")) }
+                ),
+            });
         }
         if o.track.is_some() != o.is.is_some() {
             out.push(Problem { grade: Grade::Wrong, at: "/on".into(), say: "`track` and `is` belong together: the track, and what its value must be".into() });

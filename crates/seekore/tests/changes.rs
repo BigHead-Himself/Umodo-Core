@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 type Plain = BTreeMap<String, Meta>;
 
 fn name(rng: &mut fastrand::Rng) -> String {
-    let words = ["a", "B", "Readme", "readme", "README", "img1", "img10", "img2", "Café", "cafe", "x.png", "Ünï.TXT", "日本", "one two", ".hidden", "z9", "z09"];
+    let words =
+        ["a", "B", "Readme", "readme", "README", "img1", "img10", "img2", "Café", "cafe", "x.png", "Ünï.TXT", "日本", "one two", ".hidden", "z9", "z09"];
     match rng.u8(..4) {
         0 => format!("{}{}", rng.choice(words).unwrap(), rng.u32(..5)),
         _ => rng.choice(words).unwrap().to_string(),
@@ -21,7 +22,13 @@ fn meta(rng: &mut fastrand::Rng, folder: bool) -> Meta {
         1 => u32::MAX as u64,
         _ => rng.u64(..100_000),
     };
-    Meta { size: if folder { 0 } else { size }, time: rng.u32(1..2_000_000_000), made: rng.u32(1..2_000_000_000), attr: u16::from(folder) | rng.u16(..8) << 1, id: rng.u32(1..500) }
+    Meta {
+        size: if folder { 0 } else { size },
+        time: rng.u32(1..2_000_000_000),
+        made: rng.u32(1..2_000_000_000),
+        attr: u16::from(folder) | rng.u16(..8) << 1,
+        id: rng.u32(1..500),
+    }
 }
 
 /// Everything that the index says, against the list.
@@ -88,7 +95,9 @@ fn random(seed: u64, root: &str, numbers: Numbers, steps: usize) {
 
     for step in 0..steps {
         let mut out = Changed::default();
-        let some = |rng: &mut fastrand::Rng, p: &Plain, folder: bool| -> Option<String> { rng.choice(p.iter().filter(|x| !folder || x.1.attr & 1 == 1).map(|x| x.0.clone()).collect::<Vec<_>>()) };
+        let some = |rng: &mut fastrand::Rng, p: &Plain, folder: bool| -> Option<String> {
+            rng.choice(p.iter().filter(|x| !folder || x.1.attr & 1 == 1).map(|x| x.0.clone()).collect::<Vec<_>>())
+        };
         let act = rng.u8(..10);
         let before = d.count();
         match act {
@@ -135,7 +144,11 @@ fn random(seed: u64, root: &str, numbers: Numbers, steps: usize) {
                     assert_eq!(got.is_none(), into_itself, "{what}: {x} to {to}");
                     if !into_itself && to != x {
                         p.retain(|q, _| *q != to && !q.starts_with(&format!("{to}/")));
-                        let moved: Vec<(String, Meta)> = p.iter().filter(|(q, _)| **q == x || q.starts_with(&format!("{x}/"))).map(|(q, m)| (format!("{to}{}", &q[x.len()..]), *m)).collect();
+                        let moved: Vec<(String, Meta)> = p
+                            .iter()
+                            .filter(|(q, _)| **q == x || q.starts_with(&format!("{x}/")))
+                            .map(|(q, m)| (format!("{to}{}", &q[x.len()..]), *m))
+                            .collect();
                         p.retain(|q, _| *q != x && !q.starts_with(&format!("{x}/")));
                         p.extend(moved);
                     }

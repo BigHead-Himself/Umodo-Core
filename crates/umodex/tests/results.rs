@@ -25,7 +25,9 @@ fn music(d: &Dir) -> Umodex {
         act(json!({"item": pastel, "is": "album", "set": {"title": "Pastel Blues", "year": 1965}, "ties": {"parent": [nina]}})),
         act(json!({"item": wild, "is": "album", "set": {"title": "Wild Is the Wind", "year": 1966}, "ties": {"parent": [nina]}})),
         act(json!({"item": blue, "is": "album", "set": {"title": "Kind of Blue", "year": 1959}, "ties": {"parent": [miles]}})),
-        act(json!({"item": new(6), "is": "song", "set": {"title": "Blue in Green", "rating": 4.5, "length": {"duration": "5m37s"}}, "ties": {"parent": [blue]}})),
+        act(
+            json!({"item": new(6), "is": "song", "set": {"title": "Blue in Green", "rating": 4.5, "length": {"duration": "5m37s"}}, "ties": {"parent": [blue]}}),
+        ),
     ];
     // Name, album, rating, length, tags, when it was added.
     let songs: [(&str, &str, Option<f64>, &str, &[&str], &str); 8] = [
@@ -69,7 +71,17 @@ fn titles(p: &Page) -> Vec<&str> {
 
 /// "jazz 3[1959 3]"
 fn groups(l: &[Group]) -> String {
-    l.iter().map(|g| format!("{} {}{}", if g.title.is_empty() { "-" } else { &g.title }, g.count, if g.groups.is_empty() { String::new() } else { format!("[{}]", groups(&g.groups)) })).collect::<Vec<_>>().join(", ")
+    l.iter()
+        .map(|g| {
+            format!(
+                "{} {}{}",
+                if g.title.is_empty() { "-" } else { &g.title },
+                g.count,
+                if g.groups.is_empty() { String::new() } else { format!("[{}]", groups(&g.groups)) }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// What an info bundle has: its title and how many.
@@ -83,10 +95,22 @@ fn in_order() {
     let u = music(&d);
     let sorted = |by: &str| titles(&get(&u, "@song", by, "", "")).into_iter().map(str::to_string).collect::<Vec<_>>();
     // Without a rating they come last, both ways, and those with the same stand by their names.
-    assert_eq!(sorted("rating desc"), ["Sinnerman", "Blue in Green", "So What", "Lilac Wine", "Strange Fruit", "Be My Husband", "Freddie Freeloader", "All Blues", "Four Women"]);
-    assert_eq!(sorted("rating"), ["Be My Husband", "Freddie Freeloader", "Lilac Wine", "Strange Fruit", "Blue in Green", "So What", "Sinnerman", "All Blues", "Four Women"]);
-    assert_eq!(sorted("length"), ["Be My Husband", "Strange Fruit", "Lilac Wine", "Four Women", "Blue in Green", "So What", "Freddie Freeloader", "Sinnerman", "All Blues"]);
-    assert_eq!(sorted("p.album.year; rating desc"), ["Blue in Green", "So What", "Freddie Freeloader", "All Blues", "Sinnerman", "Strange Fruit", "Be My Husband", "Lilac Wine", "Four Women"]);
+    assert_eq!(
+        sorted("rating desc"),
+        ["Sinnerman", "Blue in Green", "So What", "Lilac Wine", "Strange Fruit", "Be My Husband", "Freddie Freeloader", "All Blues", "Four Women"]
+    );
+    assert_eq!(
+        sorted("rating"),
+        ["Be My Husband", "Freddie Freeloader", "Lilac Wine", "Strange Fruit", "Blue in Green", "So What", "Sinnerman", "All Blues", "Four Women"]
+    );
+    assert_eq!(
+        sorted("length"),
+        ["Be My Husband", "Strange Fruit", "Lilac Wine", "Four Women", "Blue in Green", "So What", "Freddie Freeloader", "Sinnerman", "All Blues"]
+    );
+    assert_eq!(
+        sorted("p.album.year; rating desc"),
+        ["Blue in Green", "So What", "Freddie Freeloader", "All Blues", "Sinnerman", "Strange Fruit", "Be My Husband", "Lilac Wine", "Four Women"]
+    );
     assert_eq!(sorted("p.album.p.artist.birth year desc; =rating * 10 desc; title desc")[..4], ["Sinnerman", "Strange Fruit", "Lilac Wine", "Be My Husband"]);
     assert_eq!(sorted("added by month desc; title")[..3], ["Four Women", "Lilac Wine", "Strange Fruit"]);
     // By something that the index knows, with others in front.
@@ -221,7 +245,10 @@ fn infos_themselves() {
     let p = u.search("@info of:song", 0..1000);
     assert_eq!(titles(&p), ["added", "length", "rating", "tag", "title"]);
     let r = &p.rows[2];
-    assert_eq!((r.kind.as_str(), &r.infos["count"], &r.infos["type"], &r.infos["of"], &r.infos["depth"]), ("info", &json!(7), &json!("number"), &json!(["song"]), &json!(1)));
+    assert_eq!(
+        (r.kind.as_str(), &r.infos["count"], &r.infos["type"], &r.infos["of"], &r.infos["depth"]),
+        ("info", &json!(7), &json!("number"), &json!(["song"]), &json!(1))
+    );
     let two = u.search("@info of:song depth:<=3", 0..1000);
     let paths: Vec<&str> = two.rows.iter().map(|r| r.infos["path"].as_str().unwrap()).collect();
     assert!(["p.album.year", "p.album.p.artist.genre", "p.album.p.artist.birth year", "rating"].iter().all(|p| paths.contains(p)), "{paths:?}");

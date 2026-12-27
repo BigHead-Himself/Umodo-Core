@@ -45,9 +45,15 @@ pub enum Query {
     /// A plain word.
     Text(Pattern),
     /// `key:value;value`
-    Key { key: String, tests: Vec<Test> },
+    Key {
+        key: String,
+        tests: Vec<Test>,
+    },
     /// `parent(…)`
-    Near { relation: Relation, of: Box<Query> },
+    Near {
+        relation: Relation,
+        of: Box<Query>,
+    },
     /// `=size/children > 1mb`
     Formula(String),
 }
@@ -276,7 +282,13 @@ pub enum Part {
 
 /// Reads a search.
 pub fn parse(text: &str) -> Search {
-    let mut p = Parser { s: text, at: 0, groups: 0, calls: 0, out: Search { query: Query::Any, count: None, twins: None, aggregate: None, range: None, hints: vec![], parts: vec![] } };
+    let mut p = Parser {
+        s: text,
+        at: 0,
+        groups: 0,
+        calls: 0,
+        out: Search { query: Query::Any, count: None, twins: None, aggregate: None, range: None, hints: vec![], parts: vec![] },
+    };
     let mut found = vec![];
     loop {
         if let Some(q) = p.any() {
@@ -586,12 +598,16 @@ impl Parser<'_> {
         loop {
             let mut p = Pattern::default();
             self.pattern(&mut p, true);
-            let name: String = p.pieces.iter().map(|x| match x {
-                Piece::Text(s) => s.as_str(),
-                Piece::Some => "*",
-                Piece::Any => "**",
-                Piece::One => "?",
-            }).collect();
+            let name: String = p
+                .pieces
+                .iter()
+                .map(|x| match x {
+                    Piece::Text(s) => s.as_str(),
+                    Piece::Some => "*",
+                    Piece::Any => "**",
+                    Piece::One => "?",
+                })
+                .collect();
             if !name.trim().is_empty() {
                 out.push(name.trim().to_string());
             }
@@ -778,7 +794,11 @@ impl Parser<'_> {
         };
         if name.is_empty() {
             let start = self.at;
-            if how.fit == Fit::Regex { self.regex(&mut how) } else { self.pattern(&mut how, false) }
+            if how.fit == Fit::Regex {
+                self.regex(&mut how)
+            } else {
+                self.pattern(&mut how, false)
+            }
             self.part(start, Part::Value);
             return Some(with(if how.is_empty() { None } else { Some(Query::Text(how)) }));
         }
@@ -814,7 +834,9 @@ impl Parser<'_> {
 
     /// Keys that mean something for the search itself.
     fn finish_key(&mut self, key: String, tests: Vec<Test>, at: Range<usize>, value: &str) -> Option<Query> {
-        let list = |tests: &[Test]| -> Vec<String> { tests.iter().filter_map(|t| if let Test::Like(p) = t { p.plain().map(words::key_stem) } else { None }).collect() };
+        let list = |tests: &[Test]| -> Vec<String> {
+            tests.iter().filter_map(|t| if let Test::Like(p) = t { p.plain().map(words::key_stem) } else { None }).collect()
+        };
         match key.as_str() {
             "count" | "max" | "limit" => {
                 match value.trim().parse::<usize>() {
@@ -856,10 +878,19 @@ impl Parser<'_> {
                     if let Some(s) = words::STATES.iter().find(|s| s.0 == w || s.1.contains(&w.as_str())) {
                         each.push(Query::Key { key: "is".into(), tests: vec![Test::Like(Pattern::text(s.0))] });
                     } else if !w.is_empty() && w.chars().all(|c| words::STATES.iter().any(|s| s.2 == c)) {
-                        each.push(all(w.chars().map(|c| Query::Key { key: "is".into(), tests: vec![Test::Like(Pattern::text(words::STATES.iter().find(|s| s.2 == c).unwrap().0))] }).collect()));
+                        each.push(all(w
+                            .chars()
+                            .map(|c| Query::Key {
+                                key: "is".into(),
+                                tests: vec![Test::Like(Pattern::text(words::STATES.iter().find(|s| s.2 == c).unwrap().0))],
+                            })
+                            .collect()));
                     } else if !w.is_empty() {
                         let near = words::closest(&w, words::STATES.iter().map(|s| s.0)).map_or(String::new(), |c| format!("; did you mean {c}?"));
-                        self.hint(at.clone(), format!("{w} isn't one of the states a file can have ({}){near}", words::STATES.iter().map(|s| s.0).collect::<Vec<_>>().join(", ")));
+                        self.hint(
+                            at.clone(),
+                            format!("{w} isn't one of the states a file can have ({}){near}", words::STATES.iter().map(|s| s.0).collect::<Vec<_>>().join(", ")),
+                        );
                     }
                 }
                 // Several plain states are one test with alternatives.
@@ -941,17 +972,20 @@ impl Parser<'_> {
             // p.album.year: an info of what it is connected with. Its names can stand in quotes.
             let mut quoted = false;
             let mut dot = false;
-            end = r.char_indices().find(|(_, c)| {
-                let ends = match c {
-                    '"' if quoted || dot => {
-                        quoted = !quoted;
-                        false
-                    }
-                    c => !quoted && !word(*c) && *c != '.',
-                };
-                dot = *c == '.';
-                ends
-            })?.0;
+            end = r
+                .char_indices()
+                .find(|(_, c)| {
+                    let ends = match c {
+                        '"' if quoted || dot => {
+                            quoted = !quoted;
+                            false
+                        }
+                        c => !quoted && !word(*c) && *c != '.',
+                    };
+                    dot = *c == '.';
+                    ends
+                })?
+                .0;
             InfoPath::read_key(&r[..end])?;
         }
         // One letter before the colon is a drive.
@@ -971,7 +1005,8 @@ impl Parser<'_> {
             return if p.is_empty() { None } else { Some(Test::Like(p)) };
         }
         let r = self.rest();
-        let op = [("<=", Op::LessOrSame), (">=", Op::MoreOrSame), ("<", Op::Less), (">", Op::More), ("=", Op::Same)].into_iter().find(|(s, _)| r.starts_with(s));
+        let op =
+            [("<=", Op::LessOrSame), (">=", Op::MoreOrSame), ("<", Op::Less), (">", Op::More), ("=", Op::Same)].into_iter().find(|(s, _)| r.starts_with(s));
         if let Some((sign, op)) = op {
             // `<a size:>` : nothing follows, so the sign closes the group.
             let next = r[sign.len()..].chars().next();
@@ -1006,18 +1041,20 @@ impl Parser<'_> {
         // a..b, but not ../x or a../b
         if !p.has_wildcards()
             && let Some(text) = p.plain().filter(|_| !raw.contains('"'))
-                && let Some((a, b)) = text.split_once("..") {
-                    let edge = |c: Option<char>| c.is_none_or(|c| !matches!(c, '/' | '\\' | '.'));
-                    // A colon belongs to a time of day here, 9:30, and not to another key.
-                    let plain = |s: &str| s.chars().all(|c| c.is_alphanumeric() || "-+.:%$€_".contains(c)) && (!s.contains(':') || s.starts_with(|c: char| c.is_ascii_digit()));
-                    if edge(a.chars().next_back()) && edge(b.chars().next()) && plain(a) && plain(b) && !(a.is_empty() && b.is_empty()) {
-                        return Some(match (a.is_empty(), b.is_empty()) {
-                            (true, _) => Test::Compare(Op::LessOrSame, b.to_string()),
-                            (_, true) => Test::Compare(Op::MoreOrSame, a.to_string()),
-                            _ => Test::Between(a.to_string(), b.to_string()),
-                        });
-                    }
-                }
+            && let Some((a, b)) = text.split_once("..")
+        {
+            let edge = |c: Option<char>| c.is_none_or(|c| !matches!(c, '/' | '\\' | '.'));
+            // A colon belongs to a time of day here, 9:30, and not to another key.
+            let plain =
+                |s: &str| s.chars().all(|c| c.is_alphanumeric() || "-+.:%$€_".contains(c)) && (!s.contains(':') || s.starts_with(|c: char| c.is_ascii_digit()));
+            if edge(a.chars().next_back()) && edge(b.chars().next()) && plain(a) && plain(b) && !(a.is_empty() && b.is_empty()) {
+                return Some(match (a.is_empty(), b.is_empty()) {
+                    (true, _) => Test::Compare(Op::LessOrSame, b.to_string()),
+                    (_, true) => Test::Compare(Op::MoreOrSame, a.to_string()),
+                    _ => Test::Between(a.to_string(), b.to_string()),
+                });
+            }
+        }
         if p.is_empty() { None } else { Some(Test::Like(p)) }
     }
 

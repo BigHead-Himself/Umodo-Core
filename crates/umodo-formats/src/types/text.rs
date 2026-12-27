@@ -111,7 +111,11 @@ impl<'de> Deserialize<'de> for Piece {
                 match style {
                     Some(s) => {
                         let text = m.shift_remove(s.word()).unwrap();
-                        Ok(Piece::Styled(s, serde_json::from_value(text).map_err(D::Error::custom)?, serde_json::from_value(Value::Object(m)).map_err(D::Error::custom)?))
+                        Ok(Piece::Styled(
+                            s,
+                            serde_json::from_value(text).map_err(D::Error::custom)?,
+                            serde_json::from_value(Value::Object(m)).map_err(D::Error::custom)?,
+                        ))
                     }
                     None => Ok(Piece::Part(Box::new(serde_json::from_value(Value::Object(m)).map_err(D::Error::custom)?))),
                 }
@@ -152,12 +156,15 @@ impl Rich {
     pub fn plain(&self) -> String {
         match self {
             Rich::Plain(s) => s.clone(),
-            Rich::Pieces(l) => l.iter().map(|p| match p {
-                Piece::Text(s) => s.clone(),
-                Piece::Styled(Style::Note | Style::Info, ..) => String::new(),
-                Piece::Styled(_, r, _) => r.plain(),
-                Piece::Part(p) => p.more.title.clone().or(p.what.as_ref().and_then(|w| w.1.as_str().map(String::from))).unwrap_or_default(),
-            }).collect(),
+            Rich::Pieces(l) => l
+                .iter()
+                .map(|p| match p {
+                    Piece::Text(s) => s.clone(),
+                    Piece::Styled(Style::Note | Style::Info, ..) => String::new(),
+                    Piece::Styled(_, r, _) => r.plain(),
+                    Piece::Part(p) => p.more.title.clone().or(p.what.as_ref().and_then(|w| w.1.as_str().map(String::from))).unwrap_or_default(),
+                })
+                .collect(),
         }
     }
 }
@@ -301,8 +308,19 @@ pub const LINE_KINDS: &[&str] = &["box", "text", "bullet", "numbered", "quote", 
 impl Line {
     pub fn kinds(&self) -> Vec<&'static str> {
         let there = [
-            self.r#box.is_some(), self.text.is_some(), self.bullet.is_some(), self.numbered.is_some(), self.quote.is_some(), self.code.is_some(), self.table.is_some(),
-            self.divider.is_some(), self.metal.is_some(), self.panes.is_some(), self.embed.is_some(), self.wire.is_some(), self.empty.is_some(),
+            self.r#box.is_some(),
+            self.text.is_some(),
+            self.bullet.is_some(),
+            self.numbered.is_some(),
+            self.quote.is_some(),
+            self.code.is_some(),
+            self.table.is_some(),
+            self.divider.is_some(),
+            self.metal.is_some(),
+            self.panes.is_some(),
+            self.embed.is_some(),
+            self.wire.is_some(),
+            self.empty.is_some(),
         ];
         LINE_KINDS.iter().zip(there).filter(|x| x.1).map(|x| *x.0).collect()
     }
@@ -325,7 +343,8 @@ pub fn check_page(head: &PageHead, lines: &[(usize, Line)], single: bool, out: &
     let mut ids: HashSet<&str> = HashSet::new();
     let mut slots: Option<Vec<String>> = None;
     let mut level = 0;
-    let say = |n: usize, key: &str, grade, say: String| Problem { grade, at: if key.is_empty() { format!("line {n}") } else { format!("line {n}/{key}") }, say };
+    let say =
+        |n: usize, key: &str, grade, say: String| Problem { grade, at: if key.is_empty() { format!("line {n}") } else { format!("line {n}/{key}") }, say };
     for (n, l) in lines {
         let n = *n;
         let kinds = l.kinds();
@@ -370,9 +389,10 @@ pub fn check_page(head: &PageHead, lines: &[(usize, Line)], single: bool, out: &
             slots.get_or_insert_default().extend(names);
         }
         if let Some(s) = &l.slot
-            && !slots.as_ref().is_some_and(|o| o.contains(s)) {
-                out.push(say(n, "slot", Grade::Wrong, format!("no `panes` line of this box names the slot \"{s}\"; the line goes below the panes")));
-            }
+            && !slots.as_ref().is_some_and(|o| o.contains(s))
+        {
+            out.push(say(n, "slot", Grade::Wrong, format!("no `panes` line of this box names the slot \"{s}\"; the line goes below the panes")));
+        }
         if let Some(m) = &l.metal {
             let mut inner = vec![];
             check_metal(m, "", &mut inner);

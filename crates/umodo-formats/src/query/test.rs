@@ -32,7 +32,8 @@ impl TextMatcher {
     pub fn new(p: &Pattern) -> TextMatcher {
         let exact = p.exact;
         if p.fit == Fit::Regex {
-            let how = regex::RegexBuilder::new(p.plain().unwrap_or("")).case_insensitive(!exact.case).size_limit(20 << 20).build().map_or(How::Never, How::Regex);
+            let how =
+                regex::RegexBuilder::new(p.plain().unwrap_or("")).case_insensitive(!exact.case).size_limit(20 << 20).build().map_or(How::Never, How::Regex);
             return TextMatcher { exact, how };
         }
         if p.has_wildcards() {
@@ -270,10 +271,28 @@ impl Matcher {
             // With a step (1 KB, July) the bound is a stretch: more than it is past its end, less is before its start.
             match op {
                 Op::Less => x < a,
-                Op::More => if step { x >= b } else { x > b },
-                Op::LessOrSame => if step { x < b } else { x <= b },
+                Op::More => {
+                    if step {
+                        x >= b
+                    } else {
+                        x > b
+                    }
+                }
+                Op::LessOrSame => {
+                    if step {
+                        x < b
+                    } else {
+                        x <= b
+                    }
+                }
                 Op::MoreOrSame => x >= a,
-                Op::Same => if step { a <= x && x < b } else { x == a },
+                Op::Same => {
+                    if step {
+                        a <= x && x < b
+                    } else {
+                        x == a
+                    }
+                }
             }
         }
         match v {
@@ -295,25 +314,26 @@ impl Matcher {
             _ => {}
         }
         if (!matches!(v, Value::Text(_)) || r.number.is_none())
-            && let Some(t) = v.span(&self.now.zone) {
-                if let Some(want) = r.time {
-                    return match op {
-                        Op::Less => t.from < want.from,
-                        Op::More => t.to > want.to,
-                        Op::LessOrSame => t.from < want.to,
-                        Op::MoreOrSame => t.to > want.from,
-                        Op::Same => want.from <= t.from && t.to <= want.to,
-                    };
-                }
-                if let Some(a) = r.age {
-                    // How old it is, so more is earlier.
-                    return match op {
-                        Op::More | Op::MoreOrSame => t.from < a,
-                        Op::Less | Op::LessOrSame => t.to > a && t.from <= self.now.at,
-                        Op::Same => t.has(a),
-                    };
-                }
+            && let Some(t) = v.span(&self.now.zone)
+        {
+            if let Some(want) = r.time {
+                return match op {
+                    Op::Less => t.from < want.from,
+                    Op::More => t.to > want.to,
+                    Op::LessOrSame => t.from < want.to,
+                    Op::MoreOrSame => t.to > want.from,
+                    Op::Same => want.from <= t.from && t.to <= want.to,
+                };
             }
+            if let Some(a) = r.age {
+                // How old it is, so more is earlier.
+                return match op {
+                    Op::More | Op::MoreOrSame => t.from < a,
+                    Op::Less | Op::LessOrSame => t.to > a && t.from <= self.now.at,
+                    Op::Same => t.has(a),
+                };
+            }
+        }
         if let (Some(x), Some((a, b))) = (v.number(), r.number) {
             return by(op, x, a, b, false);
         }

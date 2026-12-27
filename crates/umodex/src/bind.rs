@@ -7,10 +7,10 @@
 use crate::items::{Id, Items, Told, below, id_text};
 use crate::log::Clock;
 use rustc_hash::{FxHashMap, FxHashSet};
+use seekore::bits::Bits;
 use seekore::disk::{Disk, attr};
 use seekore::live::Changed;
 use seekore::sys::{Number, short};
-use seekore::bits::Bits;
 use umodo_formats::fold::fold;
 use umodo_formats::time::{Micros, read_utc, utc_text};
 use umodo_formats::types::common::Target;

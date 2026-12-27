@@ -105,7 +105,17 @@ words! {
 
 impl Thing {
     pub fn kinds(&self) -> Vec<&'static str> {
-        [("box", self.r#box.is_some()), ("ui", self.ui.is_some()), ("draws", !self.draws.is_empty()), ("frame", self.frame.is_some()), ("other", self.other.is_some())].into_iter().filter(|x| x.1).map(|x| x.0).collect()
+        [
+            ("box", self.r#box.is_some()),
+            ("ui", self.ui.is_some()),
+            ("draws", !self.draws.is_empty()),
+            ("frame", self.frame.is_some()),
+            ("other", self.other.is_some()),
+        ]
+        .into_iter()
+        .filter(|x| x.1)
+        .map(|x| x.0)
+        .collect()
     }
     /// What others call it by.
     pub fn name(&self) -> Option<&str> {
@@ -120,7 +130,14 @@ impl Canvas {
             let at = format!("/things/{i}");
             let kinds = t.kinds();
             if kinds.len() != 1 {
-                out.push(Problem { grade: Grade::Wrong, at: at.clone(), say: format!("needs one of box, ui, draws, frame, other{}", if kinds.is_empty() { String::new() } else { format!(", but has {}", kinds.join(" and ")) }) });
+                out.push(Problem {
+                    grade: Grade::Wrong,
+                    at: at.clone(),
+                    say: format!(
+                        "needs one of box, ui, draws, frame, other{}",
+                        if kinds.is_empty() { String::new() } else { format!(", but has {}", kinds.join(" and ")) }
+                    ),
+                });
             }
             if let Some(n) = t.name() {
                 if !names.insert(n) {

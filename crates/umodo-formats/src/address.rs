@@ -225,7 +225,9 @@ impl fmt::Display for Address {
 pub fn bad_name(name: &str) -> Option<&'static str> {
     let stem = name.split('.').next().unwrap_or("").trim_end();
     let device = ["con", "prn", "aux", "nul", "conin$", "conout$"].iter().any(|d| stem.eq_ignore_ascii_case(d))
-        || (stem.chars().count() == 4 && stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("com") || s.eq_ignore_ascii_case("lpt")) && stem.chars().nth(3).is_some_and(|c| matches!(c, '1'..='9' | '¹' | '²' | '³')));
+        || (stem.chars().count() == 4
+            && stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("com") || s.eq_ignore_ascii_case("lpt"))
+            && stem.chars().nth(3).is_some_and(|c| matches!(c, '1'..='9' | '¹' | '²' | '³')));
     if name.is_empty() || name == "." || name == ".." {
         Some("a file needs a name")
     } else if name.chars().any(|c| matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')) {
@@ -253,7 +255,21 @@ mod tests {
 
     #[test]
     fn every_kind_is_read_and_written_back() {
-        for t in ["cover.jpg", "../Album/pic1.png", "C:/Users/me/a.txt", "C:/", "/home/me/a", "//server/share/a.txt", "idek:/drawings/a.draw", "profile:/assets", "item:0193f2a0", "https://example.org/a?b=c#d", "volume:9C33-6BBD/films/a.mkv", "./a:b/c", "."] {
+        for t in [
+            "cover.jpg",
+            "../Album/pic1.png",
+            "C:/Users/me/a.txt",
+            "C:/",
+            "/home/me/a",
+            "//server/share/a.txt",
+            "idek:/drawings/a.draw",
+            "profile:/assets",
+            "item:0193f2a0",
+            "https://example.org/a?b=c#d",
+            "volume:9C33-6BBD/films/a.mkv",
+            "./a:b/c",
+            ".",
+        ] {
             assert_eq!(a(t), t);
             assert_eq!(Address::read(&a(t)), Address::read(t));
         }

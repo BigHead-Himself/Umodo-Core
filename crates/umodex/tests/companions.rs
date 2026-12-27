@@ -15,7 +15,17 @@ fn beside_a_file() {
     d.write("broken.txt.jinfo", "{\"umodo\":\"jinfo/1\",");
     let u = d.open("pc");
     until("read", || found(&u, "@song") == ["a.flac"]);
-    for (text, want) in [("rating:>3", vec!["a.flac"]), ("#live city:florence", vec!["a.flac"]), ("@trip", vec!["trip"]), ("country:italy", vec!["trip"]), ("#office", vec!["plan.umenu"]), ("@day", vec!["First day"]), ("parent(@day)", vec!["Pizza"]), ("child(@day) country:*", vec!["trip"]), ("date:2026-07", vec!["First day"])] {
+    for (text, want) in [
+        ("rating:>3", vec!["a.flac"]),
+        ("#live city:florence", vec!["a.flac"]),
+        ("@trip", vec!["trip"]),
+        ("country:italy", vec!["trip"]),
+        ("#office", vec!["plan.umenu"]),
+        ("@day", vec!["First day"]),
+        ("parent(@day)", vec!["Pizza"]),
+        ("child(@day) country:*", vec!["trip"]),
+        ("date:2026-07", vec!["First day"]),
+    ] {
         assert_eq!(found(&u, text), want, "{text}");
     }
     assert_eq!(rows(&u, "@song", "name")[0].title, "Sinnerman");

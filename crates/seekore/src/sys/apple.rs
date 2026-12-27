@@ -34,7 +34,9 @@ impl Mounts {
 fn flags(f: u32) -> u16 {
     /// The contents are only in iCloud.
     const DATALESS: u32 = 0x4000_0000;
-    u16::from(f & libc::UF_HIDDEN != 0) * attr::HIDDEN | u16::from(f & libc::UF_COMPRESSED != 0) * attr::COMPRESSED | u16::from(f & DATALESS != 0) * attr::OFFLINE
+    u16::from(f & libc::UF_HIDDEN != 0) * attr::HIDDEN
+        | u16::from(f & libc::UF_COMPRESSED != 0) * attr::COMPRESSED
+        | u16::from(f & DATALESS != 0) * attr::OFFLINE
 }
 
 pub(super) fn stat(fd: i32, path: &CStr, name: &[u8]) -> Result<Stat, Fail> {
@@ -46,7 +48,13 @@ pub(super) fn stat(fd: i32, path: &CStr, name: &[u8]) -> Result<Stat, Fail> {
         let a = what(s.st_mode as u32, s.st_nlink as u64, name) | flags(s.st_flags);
         let dev = (s.st_dev as u32, 0);
         Ok(Stat {
-            meta: Meta { size: if a & attr::FOLDER != 0 { 0 } else { s.st_size as u64 }, time: secs(s.st_mtime), made: secs(s.st_birthtime), attr: a, id: number(s.st_ino, dev) },
+            meta: Meta {
+                size: if a & attr::FOLDER != 0 { 0 } else { s.st_size as u64 },
+                time: secs(s.st_mtime),
+                made: secs(s.st_birthtime),
+                attr: a,
+                id: number(s.st_ino, dev),
+            },
             dev,
             top: false,
             ino: s.st_ino,
@@ -132,7 +140,15 @@ fn bulk(d: &Dir, fd: i32, each: &mut dyn FnMut(Item)) -> Result<(), Fail> {
     const ERROR: u32 = 0x2000_0000;
     let mut want: libc::attrlist = unsafe { std::mem::zeroed() };
     want.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
-    want.commonattr = libc::ATTR_CMN_RETURNED_ATTRS | ERROR | libc::ATTR_CMN_NAME | libc::ATTR_CMN_OBJTYPE | libc::ATTR_CMN_CRTIME | libc::ATTR_CMN_MODTIME | libc::ATTR_CMN_ACCESSMASK | libc::ATTR_CMN_FLAGS | libc::ATTR_CMN_FILEID;
+    want.commonattr = libc::ATTR_CMN_RETURNED_ATTRS
+        | ERROR
+        | libc::ATTR_CMN_NAME
+        | libc::ATTR_CMN_OBJTYPE
+        | libc::ATTR_CMN_CRTIME
+        | libc::ATTR_CMN_MODTIME
+        | libc::ATTR_CMN_ACCESSMASK
+        | libc::ATTR_CMN_FLAGS
+        | libc::ATTR_CMN_FILEID;
     want.fileattr = libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_DATALENGTH;
     let mut buf = vec![0u64; 1 << 15];
     let mut z = vec![];
@@ -180,12 +196,23 @@ fn bulk(d: &Dir, fd: i32, each: &mut dyn FnMut(Item)) -> Result<(), Fail> {
             }
             let Ok(path) = CStr::from_bytes_until_nul(&z) else { continue };
             let name = path.to_bytes();
-            let all = libc::ATTR_CMN_OBJTYPE | libc::ATTR_CMN_CRTIME | libc::ATTR_CMN_MODTIME | libc::ATTR_CMN_ACCESSMASK | libc::ATTR_CMN_FLAGS | libc::ATTR_CMN_FILEID;
+            let all = libc::ATTR_CMN_OBJTYPE
+                | libc::ATTR_CMN_CRTIME
+                | libc::ATTR_CMN_MODTIME
+                | libc::ATTR_CMN_ACCESSMASK
+                | libc::ATTR_CMN_FLAGS
+                | libc::ATTR_CMN_FILEID;
             let known = common & all == all && file == want.fileattr && (common & ERROR == 0 || u32_at(e, error) == 0);
             // 1: a file. Folders can be the place of another disk, and links have a size of their own: these are asked.
             if known && u32_at(e, kind) == 1 {
                 let a = what(u32_at(e, mode) & 0o7777 | libc::S_IFREG as u32, u32_at(e, links) as u64, name) | flags(u32_at(e, flag));
-                let meta = Meta { size: u64_at(e, size), time: secs(u64_at(e, time) as i64), made: secs(u64_at(e, made) as i64), attr: a, id: number(u64_at(e, ino), d.dev) };
+                let meta = Meta {
+                    size: u64_at(e, size),
+                    time: secs(u64_at(e, time) as i64),
+                    made: secs(u64_at(e, made) as i64),
+                    attr: a,
+                    id: number(u64_at(e, ino), d.dev),
+                };
                 each(Item { name, meta, enter: false });
             } else if let Ok(s) = stat(d.fd.as_raw_fd(), path, name) {
                 give(d, name, s, each);
@@ -231,7 +258,8 @@ fn uuid(at: &str) -> Option<String> {
     let mut b = [0u8; 64];
     let path = std::ffi::CString::new(at).ok()?;
     let ok = unsafe { libc::getattrlist(path.as_ptr(), &mut want as *mut _ as *mut c_void, b.as_mut_ptr() as *mut c_void, b.len(), 0) } == 0;
-    (ok && u32_at(&b, 0) >= 20).then(|| b[4..20].iter().enumerate().map(|(i, x)| format!("{}{x:02X}", if matches!(i, 4 | 6 | 8 | 10) { "-" } else { "" })).collect())
+    (ok && u32_at(&b, 0) >= 20)
+        .then(|| b[4..20].iter().enumerate().map(|(i, x)| format!("{}{x:02X}", if matches!(i, 4 | 6 | 8 | 10) { "-" } else { "" })).collect())
 }
 
 /// What is known about the disk that a folder is on.

@@ -414,7 +414,14 @@ impl Jinfo {
                     let texts = e.infos.0.values().chain(e.parent.0.values()).flat_map(texts).chain(e.title.iter().cloned());
                     for t in texts {
                         for n in crate::pattern::holes(&t).into_iter().filter(|n| !known.contains(n)) {
-                            out.push(Problem { grade: Grade::Odd, at: at.clone(), say: format!("{{{n}}} isn't named in `files`; there are {}", known.iter().map(|k| format!("{{{k}}}")).collect::<Vec<_>>().join(", ")) });
+                            out.push(Problem {
+                                grade: Grade::Odd,
+                                at: at.clone(),
+                                say: format!(
+                                    "{{{n}}} isn't named in `files`; there are {}",
+                                    known.iter().map(|k| format!("{{{k}}}")).collect::<Vec<_>>().join(", ")
+                                ),
+                            });
                         }
                     }
                 }
@@ -434,7 +441,11 @@ impl Jinfo {
             let Some(v) = self.head.infos.0.get(&k.key) else { continue };
             let all = v.as_array().map_or(std::slice::from_ref(v), |a| a.as_slice());
             if all.len() > 1 && !k.value.many {
-                out.push(Problem { grade: Grade::Odd, at: format!("/infos/{}", k.key), say: format!("has {} values, but `keys` doesn't say that {} can have `many`", all.len(), k.key) });
+                out.push(Problem {
+                    grade: Grade::Odd,
+                    at: format!("/infos/{}", k.key),
+                    say: format!("has {} values, but `keys` doesn't say that {} can have `many`", all.len(), k.key),
+                });
             }
             for v in all {
                 let n = crate::value::Value::read(v, k.value.r#type).number();

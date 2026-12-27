@@ -268,10 +268,20 @@ impl Menu {
                 slots.extend(c.curve.iter().enumerate().map(|(k, p)| (format!("/rings/{i}/curves/{j}/curve/{k}"), p)));
             }
         }
-        for (word, there, of) in [("layout", self.layout.is_some(), MenuType::Standard), ("left", !self.left.is_empty(), MenuType::Wings), ("right", !self.right.is_empty(), MenuType::Wings), ("pies", !self.pies.is_empty(), MenuType::Shine), ("rings", !self.rings.is_empty(), MenuType::Rings)] {
+        for (word, there, of) in [
+            ("layout", self.layout.is_some(), MenuType::Standard),
+            ("left", !self.left.is_empty(), MenuType::Wings),
+            ("right", !self.right.is_empty(), MenuType::Wings),
+            ("pies", !self.pies.is_empty(), MenuType::Shine),
+            ("rings", !self.rings.is_empty(), MenuType::Rings),
+        ] {
             if there && of != kind {
                 let name = |k| serde_json::to_value(k).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
-                out.push(Problem { grade: Grade::Wrong, at: format!("/{word}"), say: format!("belongs to the type \"{}\", but this menu is \"{}\"", name(of), name(kind)) });
+                out.push(Problem {
+                    grade: Grade::Wrong,
+                    at: format!("/{word}"),
+                    say: format!("belongs to the type \"{}\", but this menu is \"{}\"", name(of), name(kind)),
+                });
             }
         }
         if slots.is_empty() && self.center.is_none() {
@@ -279,13 +289,16 @@ impl Menu {
         }
         for (at, p) in &slots {
             if let Some(a) = p.text(super::metal::Control::Auto)
-                && !self.autos.good().any(|x| x.auto == a) {
-                    out.push(Problem { grade: Grade::Wrong, at: format!("{at}/auto"), say: format!("`autos` says nothing of \"{a}\"") });
-                }
+                && !self.autos.good().any(|x| x.auto == a)
+            {
+                out.push(Problem { grade: Grade::Wrong, at: format!("{at}/auto"), say: format!("`autos` says nothing of \"{a}\"") });
+            }
         }
         for (i, a) in self.autos.each() {
             check_does(&a.runs, &format!("/autos/{i}/runs"), out);
-            if !slots.iter().any(|(_, p)| p.text(super::metal::Control::Auto) == Some(&a.auto)) && self.center.as_ref().and_then(|p| p.text(super::metal::Control::Auto)) != Some(&a.auto) {
+            if !slots.iter().any(|(_, p)| p.text(super::metal::Control::Auto) == Some(&a.auto))
+                && self.center.as_ref().and_then(|p| p.text(super::metal::Control::Auto)) != Some(&a.auto)
+            {
                 out.push(Problem { grade: Grade::Odd, at: format!("/autos/{i}"), say: format!("no slot is for it: {{\"auto\": \"{}\"}}", a.auto) });
             }
         }

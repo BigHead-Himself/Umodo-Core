@@ -49,7 +49,8 @@ fn why(e: std::io::Error) -> Fail {
 }
 
 fn meta(m: &Metadata, name: &[u8]) -> Meta {
-    let secs = |t: std::io::Result<SystemTime>| t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs().min(u32::MAX as u64 - 1) as u32);
+    let secs =
+        |t: std::io::Result<SystemTime>| t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs().min(u32::MAX as u64 - 1) as u32);
     let mut a = u16::from(name.first() == Some(&b'.')) * attr::HIDDEN | u16::from(m.permissions().readonly()) * attr::READ_ONLY;
     a |= if m.is_symlink() { attr::LINK } else { u16::from(m.is_dir()) * attr::FOLDER };
     Meta { size: if m.is_dir() { 0 } else { m.len() }, time: secs(m.modified()), made: secs(m.created()), attr: a, id: 0 }

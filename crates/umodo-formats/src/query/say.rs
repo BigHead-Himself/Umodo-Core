@@ -19,7 +19,9 @@ enum Place {
 
 /// Safe without quotes anywhere.
 fn safe(s: &str) -> bool {
-    s.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '\\' | ',' | '+' | '~' | '\'' | '&' | '%' | '$' | '{' | '}' | '[' | ']' | '^' | '`'))
+    s.chars().all(|c| {
+        c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '\\' | ',' | '+' | '~' | '\'' | '&' | '%' | '$' | '{' | '}' | '[' | ']' | '^' | '`')
+    })
 }
 
 fn quoted(s: &str) -> String {
@@ -29,7 +31,12 @@ fn quoted(s: &str) -> String {
 fn text(p: &Pattern, place: Place) -> String {
     if p.fit == Fit::Regex {
         let s = p.plain().unwrap_or("");
-        let plain = !s.is_empty() && !s.starts_with("//") && !s.ends_with('\\') && !s.contains(['"', '>', ';', '|', ':']) && !s.contains(char::is_whitespace) && super::closing(&format!("{s})")) == Some(s.len());
+        let plain = !s.is_empty()
+            && !s.starts_with("//")
+            && !s.ends_with('\\')
+            && !s.contains(['"', '>', ';', '|', ':'])
+            && !s.contains(char::is_whitespace)
+            && super::closing(&format!("{s})")) == Some(s.len());
         return if plain { s.to_string() } else { quoted(s) };
     }
     if p.pieces.is_empty() {
@@ -91,7 +98,11 @@ impl fmt::Display for Test {
 
 fn key_text(k: &str) -> String {
     let path = InfoPath::read_key(k).is_some();
-    if k.chars().all(|c| c.is_alphanumeric() || c == '-' || path && c == '.') && k.chars().count() > 1 && k.starts_with(char::is_alphabetic) { k.into() } else { quoted(k) }
+    if k.chars().all(|c| c.is_alphanumeric() || c == '-' || path && c == '.') && k.chars().count() > 1 && k.starts_with(char::is_alphabetic) {
+        k.into()
+    } else {
+        quoted(k)
+    }
 }
 
 impl Query {
@@ -254,7 +265,9 @@ fn many(kind: &str) -> String {
 /// `songs with a rating above 4, whose parent is …`
 fn phrase(q: &Query, now: &Now) -> String {
     match q {
-        Query::One(l) if l.iter().any(has_kind) || l.iter().any(|q| matches!(q, Query::All(_))) => list(&l.iter().map(|q| phrase(q, now)).collect::<Vec<_>>(), "or"),
+        Query::One(l) if l.iter().any(has_kind) || l.iter().any(|q| matches!(q, Query::All(_))) => {
+            list(&l.iter().map(|q| phrase(q, now)).collect::<Vec<_>>(), "or")
+        }
         Query::All(l) => {
             let kinds: Vec<&Query> = l.iter().filter(|q| matches!(q, Query::Kind(_))).collect();
             let noun = match kinds.first() {
@@ -286,7 +299,9 @@ fn say_pattern(p: &Pattern, now_not: bool, of: &str) -> String {
 /// Several that fit in the same way: `with “a” or “b” in the name`.
 fn say_patterns(all: &[&Pattern], now_not: bool, of: &str) -> String {
     let p = all[0];
-    let t = list(&all.iter().map(|p| literal(p)).collect::<Vec<_>>(), if p.has_wildcards() || p.fit == Fit::Regex { "or" } else { "” or “" }).replace(" ” or “ ", "” or “").replace(", ", "”, “");
+    let t = list(&all.iter().map(|p| literal(p)).collect::<Vec<_>>(), if p.has_wildcards() || p.fit == Fit::Regex { "or" } else { "” or “" })
+        .replace(" ” or “ ", "” or “")
+        .replace(", ", "”, “");
     let exact = match (p.exact.case, p.exact.accents) {
         (true, true) => " (capitals and accents count)",
         (true, false) => " (capitals count)",
@@ -324,7 +339,9 @@ fn clause(q: &Query, now: &Now, not: bool) -> String {
         Query::Not(q) => clause(q, now, !not),
         Query::All(_) | Query::One(_) if not => format!("but not {}", phrase(q, now)),
         Query::All(l) => list(&l.iter().map(|q| clause(q, now, false)).collect::<Vec<_>>(), "and"),
-        Query::One(l) if l.iter().all(|q| matches!(q, Query::Text(p) if !p.is_path() && !p.has_wildcards() && p.fit == Fit::In && p.exact == Default::default())) => {
+        Query::One(l)
+            if l.iter().all(|q| matches!(q, Query::Text(p) if !p.is_path() && !p.has_wildcards() && p.fit == Fit::In && p.exact == Default::default())) =>
+        {
             let all: Vec<&Pattern> = l.iter().filter_map(|q| if let Query::Text(p) = q { Some(p) } else { None }).collect();
             say_patterns(&all, false, "name")
         }
@@ -458,7 +475,11 @@ fn test(t: &Test, kind: Option<Kind>, now: &Now, _not: bool) -> String {
                 if let Some(a) = r.age {
                     let when = say_time(a, &now.zone);
                     // The age of it is compared, so more is earlier.
-                    return if matches!(op, Op::More | Op::MoreOrSame) { format!("more than {s} ago (before {when})") } else { format!("less than {s} ago (after {when})") };
+                    return if matches!(op, Op::More | Op::MoreOrSame) {
+                        format!("more than {s} ago (before {when})")
+                    } else {
+                        format!("less than {s} ago (after {when})")
+                    };
                 }
             }
             let v = value(s);

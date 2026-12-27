@@ -72,7 +72,8 @@ fn taking_turns() {
                 let p = Place::new(&format!("turns{n}"));
                 let mut rng = random(n);
                 std::fs::create_dir_all(p.root.join("c")).unwrap();
-                let places: Vec<_> = ["a", "b", "c/a", "c/b", "a/new 1/b", "b/a"].iter().map(|x| p.root.join(x)).chain((0..5).map(|i| p.out.join(i.to_string()))).collect();
+                let places: Vec<_> =
+                    ["a", "b", "c/a", "c/b", "a/new 1/b", "b/a"].iter().map(|x| p.root.join(x)).chain((0..5).map(|i| p.out.join(i.to_string()))).collect();
                 for (i, d) in places.iter().take(6).enumerate() {
                     std::fs::create_dir_all(d.join(format!("in {i}/deep"))).unwrap();
                     std::fs::write(d.join(format!("in {i}/deep/{i}")), vec![7; i]).unwrap();
@@ -224,7 +225,12 @@ fn let_go() {
         assert!(matches!(k.kept.state(), State::Away(_)) && file.exists());
         #[cfg(target_os = "linux")]
         {
-            let open: Vec<_> = std::fs::read_dir("/proc/self/fd").unwrap().flatten().filter_map(|e| std::fs::read_link(e.path()).ok()).filter(|l| l.starts_with(p.root())).collect();
+            let open: Vec<_> = std::fs::read_dir("/proc/self/fd")
+                .unwrap()
+                .flatten()
+                .filter_map(|e| std::fs::read_link(e.path()).ok())
+                .filter(|l| l.starts_with(p.root()))
+                .collect();
             assert!(open.is_empty(), "still open: {open:?}");
         }
         #[cfg(windows)]
@@ -233,7 +239,12 @@ fn let_go() {
             // For oneself alone (no sharing), which can't be had while anybody else has it open. A folder needs the second one.
             let alone = || std::fs::OpenOptions::new().read(true).share_mode(0).custom_flags(0x0200_0000).open(&p.root);
             // (Other programs look into new folders too, for a moment.)
-            let free = (0..100).any(|_| alone().is_ok() || { std::thread::sleep(Duration::from_millis(20)); false });
+            let free = (0..100).any(|_| {
+                alone().is_ok() || {
+                    std::thread::sleep(Duration::from_millis(20));
+                    false
+                }
+            });
             assert!(free, "{:?}", alone());
         }
         f(&format!("{}", 2 * i + 2));

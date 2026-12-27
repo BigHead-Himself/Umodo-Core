@@ -111,7 +111,11 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn get<T: Num>(&mut self, name: &str, steps: bool) -> Result<Vec<T>, String> {
-        let c = self.columns.next().filter(|c| c.column == name && c.size == T::SIZE && c.blocks.len() == c.count.div_ceil(BLOCK)).ok_or_else(|| format!("the list {name} is missing"))?;
+        let c = self
+            .columns
+            .next()
+            .filter(|c| c.column == name && c.size == T::SIZE && c.blocks.len() == c.count.div_ceil(BLOCK))
+            .ok_or_else(|| format!("the list {name} is missing"))?;
         let mut parts = Vec::with_capacity(c.blocks.len());
         for (len, sum) in &c.blocks {
             let (a, b) = self.data.split_at_checked(*len as usize).ok_or("the file ends too early")?;
@@ -212,7 +216,14 @@ impl Disk {
         }
         let n = head.entries;
         let mut r = Reader { columns: head.columns.iter(), data: &file[end + 1..] };
-        let names = Names { text: r.get("text", false)?, at: r.get("at", true)?, upper: r.get("upper", false)?, odd: r.get("odd", true)?, odd_at: r.get("odd-at", true)?, raw: r.get("raw", false)? };
+        let names = Names {
+            text: r.get("text", false)?,
+            at: r.get("at", true)?,
+            upper: r.get("upper", false)?,
+            odd: r.get("odd", true)?,
+            odd_at: r.get("odd-at", true)?,
+            raw: r.get("raw", false)?,
+        };
         let first = r.get("first", true)?;
         let starts = Bits::from_words(r.get("starts", false)?, n);
         let ranks = Ranks::new(&starts);
@@ -233,7 +244,8 @@ impl Disk {
         let base_dirs = Bits::from_words(r.get("folders", false)?, n);
         let kids_at: Vec<u32> = r.get("kids-at", true)?;
         let kids: Vec<u32> = r.get("kids", true)?;
-        let below: Vec<Below> = r.get::<u64>("below", false)?.into_iter().zip(r.get::<u32>("kids-in", false)?).map(|(size, kids)| Below { size, kids }).collect();
+        let below: Vec<Below> =
+            r.get::<u64>("below", false)?.into_iter().zip(r.get::<u32>("kids-in", false)?).map(|(size, kids)| Below { size, kids }).collect();
         let ids = if head.columns.iter().any(|c| c.column == "ids") {
             Ids::ByEntry(r.get("ids", false)?)
         } else {
@@ -248,7 +260,13 @@ impl Disk {
             Ids::ByRecord { first, more: map }
         };
         let same = [base.parent.len(), base.size.len(), base.time.len(), base.made.len(), base.attr.len()].iter().all(|l| *l == n);
-        if !same || dirs.len() != head.folders || kids_at.len() != dirs.len() + 1 || below.len() != dirs.len() || head.root as usize >= dirs.len() || dirs[head.root as usize] == NONE {
+        if !same
+            || dirs.len() != head.folders
+            || kids_at.len() != dirs.len() + 1
+            || below.len() != dirs.len()
+            || head.root as usize >= dirs.len()
+            || dirs[head.root as usize] == NONE
+        {
             return Err("the lists of the index don't fit together".into());
         }
         Ok(Disk::from_parts(head.about, base, dirs, base_dirs, kids_at, kids, below, ids, head.root))

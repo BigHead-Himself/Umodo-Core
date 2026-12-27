@@ -45,7 +45,12 @@ pub enum Way {
 /// Where a link leads.
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
-    File { path: String, folder: bool, sure: Sure, way: Way },
+    File {
+        path: String,
+        folder: bool,
+        sure: Sure,
+        way: Way,
+    },
     /// Not on this device, but there is an address.
     Web(String),
     /// An item that isn't a file.
@@ -71,16 +76,27 @@ impl Umodex {
             if m.is_dir() != is_folder && (is_folder || t.file.is_some()) {
                 return None;
             }
-            let sure = if m.is_dir() { Sure::Same } else { match same(path, t, m.len()) { Some(true) => Sure::Same, _ => Sure::Place } };
+            let sure = if m.is_dir() {
+                Sure::Same
+            } else {
+                match same(path, t, m.len()) {
+                    Some(true) => Sure::Same,
+                    _ => Sure::Place,
+                }
+            };
             Some(To::File { path: path.trim_end_matches('/').into(), folder: m.is_dir(), sure, way })
         };
         // Whatever is in its place is what the link means: files are changed and written anew all the time.
         if let Some(a) = t.file.as_deref().or(t.folder.as_deref())
             && let Some(p) = self.place(a, Path::new(folder))
-                && let Some(f) = here(&path_text(&p), Way::Beside) {
-                    return Some(f);
-                }
-        let device = { let s = self.state(); s.items.devices.name(s.device).to_string() };
+            && let Some(f) = here(&path_text(&p), Way::Beside)
+        {
+            return Some(f);
+        }
+        let device = {
+            let s = self.state();
+            s.items.devices.name(s.device).to_string()
+        };
         if let Some(f) = t.paths.get(&device).and_then(|p| p.as_str()).and_then(|p| here(p, Way::Device)) {
             return Some(f);
         }
@@ -175,7 +191,8 @@ impl Umodex {
             return None;
         }
         let plan = seekore::plan::Plan::read(&format!("@file size:={size}"), &umodo_formats::time::Now::here());
-        let l: Vec<String> = self.files().with(|disks| disks.iter().flat_map(|d| d.find(&plan).iter().map(|e| d.path(e)).collect::<Vec<_>>()).take(2000).collect());
+        let l: Vec<String> =
+            self.files().with(|disks| disks.iter().flat_map(|d| d.find(&plan).iter().map(|e| d.path(e)).collect::<Vec<_>>()).take(2000).collect());
         l.into_iter().find(|p| same(p, t, size) == Some(true)).map(|path| To::File { path, folder: false, sure: Sure::Same, way: Way::Content })
     }
 

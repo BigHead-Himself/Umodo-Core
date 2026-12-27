@@ -109,7 +109,9 @@ pub fn csv(ask: &Ask, p: &Page) -> String {
     }
     let one = |v: &Json| Value::read(v, None).say();
     let cell = |v: &Json| v.as_array().map_or_else(|| one(v), |l| l.iter().map(one).collect::<Vec<_>>().join("; "));
-    let quoted = |s: &str| if s.contains([',', '"', '\n', '\r']) || s.starts_with(' ') || s.ends_with(' ') { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() };
+    let quoted = |s: &str| {
+        if s.contains([',', '"', '\n', '\r']) || s.starts_with(' ') || s.ends_with(' ') { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
+    };
     let line = |l: Vec<String>| l.iter().map(|s| quoted(s)).collect::<Vec<_>>().join(",") + "\r\n";
     let mut out = line(["title", "path"].into_iter().map(str::to_string).chain(keys.iter().cloned()).collect());
     for r in &p.rows {

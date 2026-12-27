@@ -351,7 +351,11 @@ impl Core {
         seeker.with(|disks| {
             let s = self.read();
             let d = bind::disk_of(disks, path);
-            let found = d.and_then(|d| s.all_at(d, d.at_path(path)?).filter(|n| s.part_of(*n) == part && s.items.list[*n as usize].is_there()).min_by_key(|n| s.items.list[*n as usize].id));
+            let found = d.and_then(|d| {
+                s.all_at(d, d.at_path(path)?)
+                    .filter(|n| s.part_of(*n) == part && s.items.list[*n as usize].is_there())
+                    .min_by_key(|n| s.items.list[*n as usize].id)
+            });
             // Where nothing is, or nothing is indexed, only what was said about the paths can tell.
             found.or_else(|| s.missing_at(path, part, d)).map(|n| s.items.list[n as usize].id)
         })
@@ -435,7 +439,11 @@ impl Core {
             }
             let wait = self.lives().iter().filter_map(|l| l.time_goes_on()).min();
             let g = lock(&self.work);
-            *self.wake.wait_timeout_while(g, wait.unwrap_or(Duration::from_secs(2)).min(Duration::from_secs(2)), |w| !*w).unwrap_or_else(|e| e.into_inner()).0 = false;
+            *self
+                .wake
+                .wait_timeout_while(g, wait.unwrap_or(Duration::from_secs(2)).min(Duration::from_secs(2)), |w| !*w)
+                .unwrap_or_else(|e| e.into_inner())
+                .0 = false;
         }
     }
 
@@ -497,7 +505,9 @@ impl Core {
             let read = side_by_side(4, l, |x| anchor::target(&x.2, true).unwrap_or_default());
             let acts = {
                 let mut s = self.write();
-                let new = |((n, id, _), of): (&(u32, Id, String), Target)| Some(Act { item: Some(id_text(*id)), by: Some("umodex".into()), of: Some(s.was_read(*n, of)?), ..Default::default() });
+                let new = |((n, id, _), of): (&(u32, Id, String), Target)| {
+                    Some(Act { item: Some(id_text(*id)), by: Some("umodex".into()), of: Some(s.was_read(*n, of)?), ..Default::default() })
+                };
                 l.iter().zip(read).filter_map(new).collect()
             };
             if let Err(e) = self.say(acts, seeker) {
@@ -567,13 +577,20 @@ impl Core {
                     || match &of.quick.1 {
                         Some(q) if g.how > 1 => anchor::quick(&g.path).is_ok_and(|x| x == *q),
                         // NTFS never gives a number twice.
-                        _ => g.how >= 3 && of.quick.1.is_none() || seekore::sys::number_of(&g.path).is_some_and(|n| n.system == "ntfs" && of.ids.iter().any(|i| i.1 == n.to_string())),
+                        _ => {
+                            g.how >= 3 && of.quick.1.is_none()
+                                || seekore::sys::number_of(&g.path).is_some_and(|n| n.system == "ntfs" && of.ids.iter().any(|i| i.1 == n.to_string()))
+                        }
                     }
             };
             // What these files are already.
             let taken: Vec<Option<(Id, items::Of)>> = seeker.with(|disks| {
                 let s = self.read();
-                let at = |g: &Guess| s.all_at(disks.iter().find(|d| d.stamp == g.stamp)?, g.entry).find(|n| !s.is_made(*n) && s.part_of(*n) == s.part_of(g.item)).map(|n| &s.items.list[n as usize]);
+                let at = |g: &Guess| {
+                    s.all_at(disks.iter().find(|d| d.stamp == g.stamp)?, g.entry)
+                        .find(|n| !s.is_made(*n) && s.part_of(*n) == s.part_of(g.item))
+                        .map(|n| &s.items.list[n as usize])
+                };
                 l.iter().map(|g| at(g).map(|i| (i.id, i.of.as_deref().cloned().unwrap_or_default()))).collect()
             });
             // One that was a file on this device is none of its copies that are items themselves.

@@ -126,7 +126,11 @@ pub fn check_areas(t: &Tiles<Area>, at: &str, out: &mut Vec<Problem>) {
             out.push(Problem { grade: Grade::Wrong, at: format!("{at}{here}/panels/{side}"), say: "a panel is at the left, right, top or bottom".into() });
         }
         if a.tab.is_some_and(|t| t as usize >= a.tabs.len().max(1)) {
-            out.push(Problem { grade: Grade::Odd, at: format!("{at}{here}/tab"), say: format!("there are only {}, counted from 0", crate::schema::count(a.tabs.len(), "tab")) });
+            out.push(Problem {
+                grade: Grade::Odd,
+                at: format!("{at}{here}/tab"),
+                say: format!("there are only {}, counted from 0", crate::schema::count(a.tabs.len(), "tab")),
+            });
         }
         if let Some(m) = &a.metal {
             super::metal::check_metal(m, &format!("{at}{here}/metal"), out);
@@ -138,7 +142,11 @@ impl Work {
     pub fn check(&self, out: &mut Vec<Problem>) {
         let n = usize::from(!self.windows.is_empty()) + usize::from(self.tiles.is_some()) + usize::from(self.panel.is_some());
         if n != 1 {
-            out.push(Problem { grade: Grade::Wrong, at: String::new(), say: "needs one of `windows`, `tiles` or `panel`, which say what the workspace is of".into() });
+            out.push(Problem {
+                grade: Grade::Wrong,
+                at: String::new(),
+                say: "needs one of `windows`, `tiles` or `panel`, which say what the workspace is of".into(),
+            });
         }
         if let Some(t) = &self.tiles {
             check_areas(t, "/tiles", out);
@@ -151,7 +159,11 @@ impl Work {
                 check_areas(&t.tiles, &format!("/windows/{i}/tabs/{j}/tiles"), out);
             }
             if w.tab.is_some_and(|t| t as usize >= w.tabs.len().max(1)) {
-                out.push(Problem { grade: Grade::Odd, at: format!("/windows/{i}/tab"), say: format!("there are only {}, counted from 0", crate::schema::count(w.tabs.len(), "tab")) });
+                out.push(Problem {
+                    grade: Grade::Odd,
+                    at: format!("/windows/{i}/tab"),
+                    say: format!("there are only {}, counted from 0", crate::schema::count(w.tabs.len(), "tab")),
+                });
             }
         }
         if let Some(Err(e)) = self.hotkey.as_deref().map(crate::keys::Keys::read) {

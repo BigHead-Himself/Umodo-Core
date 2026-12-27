@@ -129,18 +129,26 @@ impl Names {
             }
         }
         if !o.odd.is_empty()
-            && let Ok(k) = o.odd.binary_search(&(i as u32)) {
-                self.odd.push(self.len() as u32);
-                self.raw.extend_from_slice(&o.raw[o.odd_at[k] as usize..o.odd_at[k + 1] as usize]);
-                self.odd_at.push(self.raw.len() as u32);
-            }
+            && let Ok(k) = o.odd.binary_search(&(i as u32))
+        {
+            self.odd.push(self.len() as u32);
+            self.raw.extend_from_slice(&o.raw[o.odd_at[k] as usize..o.odd_at[k + 1] as usize]);
+            self.odd_at.push(self.raw.len() as u32);
+        }
         self.at.push(self.text.len() as u32);
     }
 
     /// With room for all of these.
     pub fn with_room(pieces: &[Names]) -> Names {
         let sum = |f: fn(&Names) -> usize| pieces.iter().map(f).sum::<usize>();
-        let mut n = Names { text: Vec::with_capacity(sum(|p| p.text.len()) + 1), at: Vec::with_capacity(sum(|p| p.len()) + 1), upper: Vec::with_capacity(sum(|p| p.text.len()) / 64 + 2), odd: Vec::with_capacity(sum(|p| p.odd.len())), odd_at: Vec::with_capacity(sum(|p| p.odd.len()) + 1), raw: Vec::with_capacity(sum(|p| p.raw.len())) };
+        let mut n = Names {
+            text: Vec::with_capacity(sum(|p| p.text.len()) + 1),
+            at: Vec::with_capacity(sum(|p| p.len()) + 1),
+            upper: Vec::with_capacity(sum(|p| p.text.len()) / 64 + 2),
+            odd: Vec::with_capacity(sum(|p| p.odd.len())),
+            odd_at: Vec::with_capacity(sum(|p| p.odd.len()) + 1),
+            raw: Vec::with_capacity(sum(|p| p.raw.len())),
+        };
         n.text.push(0);
         n.at.push(1);
         n.upper.push(0);
@@ -302,11 +310,12 @@ mod tests {
 
     #[test]
     fn names_come_back() {
-        let list: Vec<Vec<u8>> = ["a", "README.md", "", "Café.TXT", "日本語.PNG", "Straße", "ЙОД", "йод", "with space.Txt", "\u{1F600}.Doc", "Ａ１", "x\u{301}"]
-            .iter()
-            .map(|s| s.as_bytes().to_vec())
-            .chain([vec![0xff, b'A', 0xfe], vec![0xED, 0xA0, 0x80, b'Z'], vec![b'a', 0, b'B']])
-            .collect();
+        let list: Vec<Vec<u8>> =
+            ["a", "README.md", "", "Café.TXT", "日本語.PNG", "Straße", "ЙОД", "йод", "with space.Txt", "\u{1F600}.Doc", "Ａ１", "x\u{301}"]
+                .iter()
+                .map(|s| s.as_bytes().to_vec())
+                .chain([vec![0xff, b'A', 0xfe], vec![0xED, 0xA0, 0x80, b'Z'], vec![b'a', 0, b'B']])
+                .collect();
         let mut rng = fastrand::Rng::with_seed(4);
         for round in 0..200 {
             let (mut n, mut all) = (Names::new(), vec![]);
@@ -342,12 +351,57 @@ mod tests {
 
     #[test]
     fn numbers_by_their_size() {
-        let mut v = vec!["img12.png", "img2.png", "IMG1.png", "img010.png", "img", "a", "img1", "10", "9", "09a", "x-1", "x1", "x.1", "v1.10", "v1.9", "123456789012", "99999999999", "1000000000", "999999999"];
+        let mut v = vec![
+            "img12.png",
+            "img2.png",
+            "IMG1.png",
+            "img010.png",
+            "img",
+            "a",
+            "img1",
+            "10",
+            "9",
+            "09a",
+            "x-1",
+            "x1",
+            "x.1",
+            "v1.10",
+            "v1.9",
+            "123456789012",
+            "99999999999",
+            "1000000000",
+            "999999999",
+        ];
         v.sort_by(|a, b| natural(a.to_lowercase().as_bytes(), b.to_lowercase().as_bytes()));
-        assert_eq!(v, ["9", "09a", "10", "999999999", "1000000000", "99999999999", "123456789012", "a", "img", "img1", "IMG1.png", "img2.png", "img010.png", "img12.png", "v1.9", "v1.10", "x-1", "x.1", "x1"]);
+        assert_eq!(
+            v,
+            [
+                "9",
+                "09a",
+                "10",
+                "999999999",
+                "1000000000",
+                "99999999999",
+                "123456789012",
+                "a",
+                "img",
+                "img1",
+                "IMG1.png",
+                "img2.png",
+                "img010.png",
+                "img12.png",
+                "v1.9",
+                "v1.10",
+                "x-1",
+                "x.1",
+                "x1"
+            ]
+        );
         // It is the same order as that of the search.
         let mut rng = fastrand::Rng::with_seed(9);
-        let word = |rng: &mut fastrand::Rng| -> String { (0..rng.usize(0..9)).map(|_| *rng.choice(&['0', '1', '9', '2', 'a', 'b', '.', '~', '-']).unwrap()).collect() };
+        let word = |rng: &mut fastrand::Rng| -> String {
+            (0..rng.usize(0..9)).map(|_| *rng.choice(&['0', '1', '9', '2', 'a', 'b', '.', '~', '-']).unwrap()).collect()
+        };
         for _ in 0..50_000 {
             let (a, b) = (word(&mut rng), word(&mut rng));
             let o = natural(a.as_bytes(), b.as_bytes());

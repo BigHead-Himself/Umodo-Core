@@ -153,7 +153,8 @@ impl Dir {
     pub fn open(path: &[u8]) -> Result<Dir, Fail> {
         let mut d = Dir::open_any(path)?;
         let mut kind = [0u16; 32];
-        d.sure = unsafe { GetVolumeInformationByHandleW(d.handle.0, null_mut(), 0, null_mut(), null_mut(), null_mut(), kind.as_mut_ptr(), 32) } != 0 && kind.starts_with(&[78, 84, 70, 83, 0]);
+        d.sure = unsafe { GetVolumeInformationByHandleW(d.handle.0, null_mut(), 0, null_mut(), null_mut(), null_mut(), kind.as_mut_ptr(), 32) } != 0
+            && kind.starts_with(&[78, 84, 70, 83, 0]);
         Ok(d)
     }
 
@@ -208,7 +209,11 @@ impl Dir {
                         from_wide(w.iter().copied(), name);
                         let attr = what(a, tag);
                         let folder = attr & attr::FOLDER != 0;
-                        each(Item { name, meta: Meta { size: if folder { 0 } else { u64_at(e, 40) }, time: secs(u64_at(e, 24)), made: secs(u64_at(e, 8)), attr, id }, enter: folder && attr & attr::LINK == 0 });
+                        each(Item {
+                            name,
+                            meta: Meta { size: if folder { 0 } else { u64_at(e, 40) }, time: secs(u64_at(e, 24)), made: secs(u64_at(e, 8)), attr, id },
+                            enter: folder && attr & attr::LINK == 0,
+                        });
                     }
                     match u32_at(e, 0) as usize {
                         0 => break,
@@ -234,7 +239,10 @@ fn by_handle(h: &Handle) -> Option<(Meta, u32)> {
         let t = |f: windows_sys::Win32::Foundation::FILETIME| secs((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64);
         let attr = what(i.dwFileAttributes, tag.ReparseTag);
         let size = (i.nFileSizeHigh as u64) << 32 | i.nFileSizeLow as u64;
-        Some((Meta { size: if attr & attr::FOLDER != 0 { 0 } else { size }, time: t(i.ftLastWriteTime), made: t(i.ftCreationTime), attr, id: i.nFileIndexLow }, i.nNumberOfLinks))
+        Some((
+            Meta { size: if attr & attr::FOLDER != 0 { 0 } else { size }, time: t(i.ftLastWriteTime), made: t(i.ftCreationTime), attr, id: i.nFileIndexLow },
+            i.nNumberOfLinks,
+        ))
     }
 }
 
@@ -254,7 +262,13 @@ pub fn look(path: &[u8]) -> Look {
             }
             FindClose(h);
             let t = |f: windows_sys::Win32::Foundation::FILETIME| secs((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64);
-            Look::There(Meta { size: (d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64, time: t(d.ftLastWriteTime), made: t(d.ftCreationTime), attr: what(d.dwFileAttributes, d.dwReserved0), id: 0 })
+            Look::There(Meta {
+                size: (d.nFileSizeHigh as u64) << 32 | d.nFileSizeLow as u64,
+                time: t(d.ftLastWriteTime),
+                made: t(d.ftCreationTime),
+                attr: what(d.dwFileAttributes, d.dwReserved0),
+                id: 0,
+            })
         },
     }
 }
@@ -384,7 +398,13 @@ pub fn about(root: &str) -> About {
         let mut out = [0u8; 24];
         (unsafe { GetFileInformationByHandleEx(h.0, FileIdInfo, out.as_mut_ptr() as *mut c_void, 24) } != 0).then(|| u64_at(&out, 0))
     });
-    About { root: root.into(), system: text(&system), label: text(&label), number: long.map_or(format!("{number:08x}"), |l| format!("{l:016x}")), ..Default::default() }
+    About {
+        root: root.into(),
+        system: text(&system),
+        label: text(&label),
+        number: long.map_or(format!("{number:08x}"), |l| format!("{l:016x}")),
+        ..Default::default()
+    }
 }
 
 /// All disks that have a letter.
@@ -401,7 +421,14 @@ pub fn disks() -> Vec<Place> {
             let kind = unsafe { GetDriveTypeW(w.as_ptr()) };
             let root = String::from_utf16_lossy(s).replace('\\', "/");
             let a = about(&root);
-            (matches!(kind, 2..=4 | 6) && !a.system.is_empty()).then_some(Place { root, system: a.system, label: a.label, number: a.number, loose: kind == 2, far: kind == 4 })
+            (matches!(kind, 2..=4 | 6) && !a.system.is_empty()).then_some(Place {
+                root,
+                system: a.system,
+                label: a.label,
+                number: a.number,
+                loose: kind == 2,
+                far: kind == 4,
+            })
         })
         .collect()
 }

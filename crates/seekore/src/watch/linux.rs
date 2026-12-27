@@ -154,7 +154,13 @@ fn follow(k: &Kept, w: &dyn Way, ear: &Ear, some: &Stop) -> Result<(), String> {
     let often = Duration::from_millis(std::env::var("SEEKORE_LOOK").ok().and_then(|m| m.parse().ok()).unwrap_or(30_000));
     loop {
         // What was reported while the disk was read is taken in at once.
-        let most = if !ready { 0 } else if more { 50 } else { r.pause(often.min(Duration::from_secs(2))).as_millis() as u64 };
+        let most = if !ready {
+            0
+        } else if more {
+            50
+        } else {
+            r.pause(often.min(Duration::from_secs(2))).as_millis() as u64
+        };
         let quiet = match wait(&[k.stop.0.as_raw_fd(), some.0.as_raw_fd()], Duration::from_millis(most)) {
             Some(0) => {
                 k.stop.quiet();
@@ -242,7 +248,14 @@ struct Of {
     full: bool,
 }
 
-const WHAT: u32 = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM | libc::IN_MOVED_TO | libc::IN_CLOSE_WRITE | libc::IN_ATTRIB | libc::IN_ONLYDIR | libc::IN_EXCL_UNLINK;
+const WHAT: u32 = libc::IN_CREATE
+    | libc::IN_DELETE
+    | libc::IN_MOVED_FROM
+    | libc::IN_MOVED_TO
+    | libc::IN_CLOSE_WRITE
+    | libc::IN_ATTRIB
+    | libc::IN_ONLYDIR
+    | libc::IN_EXCL_UNLINK;
 
 fn parse_watches(b: &[u8], ear: &Ear, l: &mut Vec<Heard>) {
     let at = |o: usize| u32::from_ne_bytes(b[o..o + 4].try_into().unwrap());
@@ -398,7 +411,9 @@ impl Whole {
         if unsafe { libc::geteuid() } != 0 || std::env::var_os("SEEKORE_INOTIFY").is_some() {
             return None;
         }
-        let fd = own(unsafe { libc::syscall(libc::SYS_fanotify_init, FAN_REPORT_DFID_NAME | 1 | 2, libc::O_RDONLY | libc::O_CLOEXEC | libc::O_LARGEFILE) } as i32).ok()?;
+        let fd =
+            own(unsafe { libc::syscall(libc::SYS_fanotify_init, FAN_REPORT_DFID_NAME | 1 | 2, libc::O_RDONLY | libc::O_CLOEXEC | libc::O_LARGEFILE) } as i32)
+                .ok()?;
         for p in &Dir::open(root.as_bytes()).ok()?.places() {
             let p = CString::new(p.as_slice()).ok()?;
             let mark = |what: u64| mark(fd.as_raw_fd(), what, &p) == 0;
@@ -422,7 +437,8 @@ impl Whole {
         let mut h: Vec<u32> = folder[8..].chunks(4).map(|c| c.iter().rev().fold(0, |n, b| n << 8 | *b as u32)).collect();
         h.resize(h.len() + 2, 0);
         // None: it was deleted meanwhile.
-        let fd = own(unsafe { libc::syscall(libc::SYS_open_by_handle_at, self.root.as_raw_fd(), h.as_mut_ptr(), libc::O_PATH | libc::O_CLOEXEC) } as i32).ok()?;
+        let fd =
+            own(unsafe { libc::syscall(libc::SYS_open_by_handle_at, self.root.as_raw_fd(), h.as_mut_ptr(), libc::O_PATH | libc::O_CLOEXEC) } as i32).ok()?;
         let id = crate::sys::id_of(&fd)?;
         if known.len() > 100_000 {
             known.clear();

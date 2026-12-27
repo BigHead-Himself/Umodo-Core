@@ -445,17 +445,22 @@ pub fn check_metal(t: &Tiles<Part>, at: &str, out: &mut Vec<Problem>) {
             if choice && m.choices.is_empty() && m.from.is_none() {
                 say(Grade::Odd, "", format!("a {} needs `choices` to choose from", c.word()));
             }
-            if choice && !v.is_null() && !m.choices.is_empty() && !m.choices.iter().any(|x| match x {
-                Choice::Text(t) => v.as_str() == Some(t),
-                Choice::Number(n) => v.as_f64() == Some(*n),
-                Choice::More { choice, .. } => choice == v,
-            }) {
+            if choice
+                && !v.is_null()
+                && !m.choices.is_empty()
+                && !m.choices.iter().any(|x| match x {
+                    Choice::Text(t) => v.as_str() == Some(t),
+                    Choice::Number(n) => v.as_f64() == Some(*n),
+                    Choice::More { choice, .. } => choice == v,
+                })
+            {
                 say(Grade::Odd, c.word(), format!("{v} isn't one of the choices"));
             }
             if let (Some(n), true) = (v.as_f64(), matches!(c, Control::Slider | Control::Dial | Control::Number))
-                && (m.min.is_some_and(|x| n < x) || m.max.is_some_and(|x| n > x)) {
-                    say(Grade::Odd, c.word(), format!("{n} lies outside of `min` and `max`"));
-                }
+                && (m.min.is_some_and(|x| n < x) || m.max.is_some_and(|x| n > x))
+            {
+                say(Grade::Odd, c.word(), format!("{n} lies outside of `min` and `max`"));
+            }
             if matches!(c, Control::Slider | Control::Dial) && (m.min.is_none() || m.max.is_none()) {
                 say(Grade::Odd, "", format!("a {} needs `min` and `max`; 0 and 1 are taken", c.word()));
             }
@@ -463,9 +468,10 @@ pub fn check_metal(t: &Tiles<Part>, at: &str, out: &mut Vec<Problem>) {
             say(Grade::Wrong, "", "no key says what this is, like \"button\" or \"slider\"".into());
         }
         if let Some(f) = m.from.as_deref().and_then(|f| f.strip_prefix('=')).or(m.only_if.as_deref())
-            && let Err(e) = crate::formula::parse(f) {
-                say(Grade::Wrong, if m.only_if.is_some() { "only-if" } else { "from" }, format!("the formula can't be read: {}", e.say));
-            }
+            && let Err(e) = crate::formula::parse(f)
+        {
+            say(Grade::Wrong, if m.only_if.is_some() { "only-if" } else { "from" }, format!("the formula can't be read: {}", e.say));
+        }
         if let Some(i) = &m.inside {
             check_metal(i, &format!("{here}/inside"), out);
         }

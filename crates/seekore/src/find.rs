@@ -221,7 +221,13 @@ impl Look<'_> {
 
     /// Tries only those in `among`, one by one.
     fn by_one(&self, n: &Node, among: &Bits) -> Bits {
-        let words = among.words().par_iter().with_min_len(4).enumerate().map(|(i, w)| if *w == 0 || self.stopped() { 0 } else { Ones(*w).fold(0u64, |out, b| out | u64::from(self.one(n, i as u32 * 64 + b)) << b) }).collect();
+        let words = among
+            .words()
+            .par_iter()
+            .with_min_len(4)
+            .enumerate()
+            .map(|(i, w)| if *w == 0 || self.stopped() { 0 } else { Ones(*w).fold(0u64, |out, b| out | u64::from(self.one(n, i as u32 * 64 + b)) << b) })
+            .collect();
         Bits::from_words(words, among.len())
     }
 
@@ -355,7 +361,11 @@ impl Look<'_> {
                 l.filter(|i| {
                     // As many characters as there are bytes that begin one.
                     let count = |b: &[u8]| b.iter().filter(|b| **b & 0xC0 != 0x80).count();
-                    let n = if names.odd.is_empty() || names.odd.binary_search(&(*i as u32)).is_err() { count(names.folded(*i)) } else { names.say(*i).chars().count() };
+                    let n = if names.odd.is_empty() || names.odd.binary_search(&(*i as u32)).is_err() {
+                        count(names.folded(*i))
+                    } else {
+                        names.say(*i).chars().count()
+                    };
                     r.contains(&(n as u64))
                 })
                 .for_each(hit)

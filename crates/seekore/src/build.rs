@@ -62,7 +62,13 @@ struct Pile {
 
 impl Pile {
     fn of(b: Batch) -> Pile {
-        let mut p = Pile { names: Names::new(), name: Vec::with_capacity(b.len()), parent: Vec::with_capacity(b.len()), own: Vec::with_capacity(b.len()), meta: Vec::with_capacity(b.len()) };
+        let mut p = Pile {
+            names: Names::new(),
+            name: Vec::with_capacity(b.len()),
+            parent: Vec::with_capacity(b.len()),
+            own: Vec::with_capacity(b.len()),
+            meta: Vec::with_capacity(b.len()),
+        };
         let mut known: FxHashMap<&[u8], u32> = FxHashMap::with_capacity_and_hasher(b.len() / 2, Default::default());
         for (i, s) in b.list.iter().enumerate() {
             let name = b.name(i);
@@ -212,7 +218,12 @@ fn assemble(about: About, root: u32, numbers: Numbers, piles: Vec<Pile>, hidden:
         out
     }
     let ((size, time), (made, (attrs, ids))) = rayon::join(
-        || rayon::join(|| column(total, &piles, &place, |m| if m.attr & attr::FOLDER != 0 { 0 } else { m.size.min(NONE as u64) as u32 }), || column(total, &piles, &place, |m| m.time)),
+        || {
+            rayon::join(
+                || column(total, &piles, &place, |m| if m.attr & attr::FOLDER != 0 { 0 } else { m.size.min(NONE as u64) as u32 }),
+                || column(total, &piles, &place, |m| m.time),
+            )
+        },
         || {
             rayon::join(
                 || column(total, &piles, &place, |m| m.made),
@@ -246,7 +257,8 @@ fn assemble(about: About, root: u32, numbers: Numbers, piles: Vec<Pile>, hidden:
     }
 
     // Folders are numbered in the order of their names.
-    let base_dirs = Bits::from_words(attrs.par_chunks(64).map(|c| c.iter().enumerate().fold(0, |w, (i, a)| w | (u64::from(a & attr::FOLDER) << i))).collect(), total);
+    let base_dirs =
+        Bits::from_words(attrs.par_chunks(64).map(|c| c.iter().enumerate().fold(0, |w, (i, a)| w | (u64::from(a & attr::FOLDER) << i))).collect(), total);
     let ranks = Ranks::new(&base_dirs);
     let dirs: Vec<u32> = base_dirs.iter().collect();
     let most = piles.iter().flat_map(|p| p.own.iter()).filter(|o| **o != NONE).max().copied().unwrap_or(0);
@@ -269,7 +281,15 @@ fn assemble(about: About, root: u32, numbers: Numbers, piles: Vec<Pile>, hidden:
     // Damaged disks have folders that lead nowhere or in a circle: what doesn't come up at the root isn't there.
     let depth = depths(&dirs, &parent, root);
     let mut gone = Bits::from_words(
-        parent.par_chunks(64).enumerate().map(|(c, l)| l.iter().enumerate().fold(0u64, |w, (i, p)| w | (u64::from(if *p == NONE { dirs[root as usize] as usize != c * 64 + i } else { depth[*p as usize] == 0 }) << i))).collect(),
+        parent
+            .par_chunks(64)
+            .enumerate()
+            .map(|(c, l)| {
+                l.iter()
+                    .enumerate()
+                    .fold(0u64, |w, (i, p)| w | (u64::from(if *p == NONE { dirs[root as usize] as usize != c * 64 + i } else { depth[*p as usize] == 0 }) << i))
+            })
+            .collect(),
         total,
     );
     tops.iter().for_each(|e| gone.set(*e));
@@ -373,7 +393,13 @@ impl Disk {
                 out.name.push(p.name(i) as u32);
                 out.parent.push(p.parent[i as usize]);
                 out.own.push(self.folder(e).unwrap_or(NONE));
-                out.meta.push(Meta { size: if p.attr[i as usize] & attr::FOLDER != 0 { 0 } else { p.size(i) }, time: p.time[i as usize], made: p.made[i as usize], attr: p.attr[i as usize], id: ids[e as usize] });
+                out.meta.push(Meta {
+                    size: if p.attr[i as usize] & attr::FOLDER != 0 { 0 } else { p.size(i) },
+                    time: p.time[i as usize],
+                    made: p.made[i as usize],
+                    attr: p.attr[i as usize],
+                    id: ids[e as usize],
+                });
             }
             out
         };

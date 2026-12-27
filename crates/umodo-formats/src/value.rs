@@ -82,14 +82,18 @@ impl Value {
         match kind {
             None => {
                 // Only what can't be anything else: a full date, a color with its sign.
-                if s.len() >= 10 && s.as_bytes()[4] == b'-'
-                    && let Some(t) = Time::read(s) {
-                        return Value::Time(t, s.to_string());
-                    }
-                if s.len() >= 7 && s.starts_with('#')
-                    && let Some(c) = read_color(s) {
-                        return Value::Color(c);
-                    }
+                if s.len() >= 10
+                    && s.as_bytes()[4] == b'-'
+                    && let Some(t) = Time::read(s)
+                {
+                    return Value::Time(t, s.to_string());
+                }
+                if s.len() >= 7
+                    && s.starts_with('#')
+                    && let Some(c) = read_color(s)
+                {
+                    return Value::Color(c);
+                }
                 text()
             }
             Some(Kind::Time) => Time::read(s).map_or_else(text, |t| Value::Time(t, s.to_string())),
@@ -129,13 +133,21 @@ impl Value {
         match self {
             // A text that would be taken for something else says that it is one.
             Value::Text(s) => {
-                if matches!(Value::read_text(s, None), Value::Text(_)) { json!(s) } else { json!({ "text": s }) }
+                if matches!(Value::read_text(s, None), Value::Text(_)) {
+                    json!(s)
+                } else {
+                    json!({ "text": s })
+                }
             }
             Value::Number(n) => number(*n),
             Value::Amount(n, u) => json!({"amount": number(*n), "unit": u}),
             Value::Flag(b) => json!(b),
             Value::Time(_, s) => {
-                if matches!(Value::read_text(s, None), Value::Time(..)) { json!(s) } else { json!({ "time": s }) }
+                if matches!(Value::read_text(s, None), Value::Time(..)) {
+                    json!(s)
+                } else {
+                    json!({ "time": s })
+                }
             }
             Value::Between(_, _, j) | Value::Item(_, j @ Json::Object(_)) | Value::File(_, j @ Json::Object(_)) => j.clone(),
             Value::Duration(d) => json!({"duration": crate::time::duration_text(*d)}),
@@ -238,10 +250,15 @@ pub fn read_amount(s: &str) -> Option<(f64, String)> {
     if front.chars().count() > 3 || front.chars().any(char::is_whitespace) && front.trim().is_empty() {
         return None;
     }
-    let end = rest.char_indices().find(|(i, c)| !(c.is_ascii_digit() || matches!(c, '.' | '_') || (*i == 0 && matches!(c, '-' | '+')))).map_or(rest.len(), |x| x.0);
+    let end =
+        rest.char_indices().find(|(i, c)| !(c.is_ascii_digit() || matches!(c, '.' | '_') || (*i == 0 && matches!(c, '-' | '+')))).map_or(rest.len(), |x| x.0);
     let n: f64 = rest[..end].replace('_', "").parse().ok()?;
     let unit = rest[end..].trim();
-    if (!front.trim().is_empty() && !unit.is_empty()) || unit.chars().count() > 12 || unit.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | ':' | '/' | ',' | '.')) || unit.contains(' ') {
+    if (!front.trim().is_empty() && !unit.is_empty())
+        || unit.chars().count() > 12
+        || unit.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | ':' | '/' | ',' | '.'))
+        || unit.contains(' ')
+    {
         return None;
     }
     Some((n, if unit.is_empty() { front.trim().to_string() } else { unit.to_string() }))
@@ -326,9 +343,25 @@ mod tests {
     #[test]
     fn values_come_back_as_they_were() {
         for j in [
-            json!("Lisbon"), json!(4.5), json!(12), json!(true), json!("2026-07-15"), json!("2026-07-15T10:30Z"), json!({"file":"../a.png","title":"A"}),
-            json!({"item":"0193","title":"Dune"}), json!({"amount":1250,"unit":"EUR"}), json!({"from":"2026-07-15","to":"2026-07-20"}), json!("#ff8800"),
-            json!({"json":{"file":"not a link"}}), json!(["a", 1]), json!({"text":"2026-07-15"}), json!({"duration":"1h30m"}), json!({"any":{"thing":1}}), json!(null), json!("1998"), json!("#music"),
+            json!("Lisbon"),
+            json!(4.5),
+            json!(12),
+            json!(true),
+            json!("2026-07-15"),
+            json!("2026-07-15T10:30Z"),
+            json!({"file":"../a.png","title":"A"}),
+            json!({"item":"0193","title":"Dune"}),
+            json!({"amount":1250,"unit":"EUR"}),
+            json!({"from":"2026-07-15","to":"2026-07-20"}),
+            json!("#ff8800"),
+            json!({"json":{"file":"not a link"}}),
+            json!(["a", 1]),
+            json!({"text":"2026-07-15"}),
+            json!({"duration":"1h30m"}),
+            json!({"any":{"thing":1}}),
+            json!(null),
+            json!("1998"),
+            json!("#music"),
         ] {
             assert_eq!(Value::read(&j, None).write(), j);
         }

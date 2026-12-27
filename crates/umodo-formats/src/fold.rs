@@ -142,9 +142,22 @@ mod tests {
     #[test]
     fn capitals_and_accents_do_not_count() {
         for (a, b) in [
-            ("Café", "cafe"), ("CAFÉ", "cafe"), ("Cafe\u{301}", "cafe"), ("Łódź", "lodz"), ("Øresund", "oresund"), ("Straße", "strasse"),
-            ("STRASSE", "strasse"), ("Ångström", "angstrom"), ("İstanbul", "istanbul"), ("ısı", "isi"), ("Æon", "aeon"), ("Việt Nam", "viet nam"),
-            ("ΑΘΉΝΑ", "αθηνα"), ("Ὀδυσσεύς", "οδυσσευσ"), ("Ａ１ｂ", "a1b"), ("naïve résumé.PDF", "naive resume.pdf"),
+            ("Café", "cafe"),
+            ("CAFÉ", "cafe"),
+            ("Cafe\u{301}", "cafe"),
+            ("Łódź", "lodz"),
+            ("Øresund", "oresund"),
+            ("Straße", "strasse"),
+            ("STRASSE", "strasse"),
+            ("Ångström", "angstrom"),
+            ("İstanbul", "istanbul"),
+            ("ısı", "isi"),
+            ("Æon", "aeon"),
+            ("Việt Nam", "viet nam"),
+            ("ΑΘΉΝΑ", "αθηνα"),
+            ("Ὀδυσσεύς", "οδυσσευσ"),
+            ("Ａ１ｂ", "a1b"),
+            ("naïve résumé.PDF", "naive resume.pdf"),
         ] {
             assert_eq!(fold(a), b, "{a}");
         }

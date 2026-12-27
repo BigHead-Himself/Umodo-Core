@@ -151,7 +151,11 @@ impl State {
             // The key may be written in the plural, or the search.
             let key = key_stem(name);
             let known = |k: &str| self.items.keys.find(k).is_some_and(|k| self.items.having.get(k as usize).is_some_and(|l| !l.is_empty()));
-            let said = if known(&key) || matches!(stem.as_str(), "tag" | "kind" | "by") { Some(if known(&key) { key.clone() } else { stem.clone() }) } else { self.items.written.iter().map(|w| key_stem(w)).find(|w| kind_stem(w) == stem && known(w)) };
+            let said = if known(&key) || matches!(stem.as_str(), "tag" | "kind" | "by") {
+                Some(if known(&key) { key.clone() } else { stem.clone() })
+            } else {
+                self.items.written.iter().map(|w| key_stem(w)).find(|w| kind_stem(w) == stem && known(w))
+            };
             if let Some(k) = said {
                 return Some(Source::Said(k));
             }
@@ -182,11 +186,12 @@ impl Asked {
     /// Is it the info itself that this key asks for?
     fn is_own(&self, key: &str) -> bool {
         let k = key_stem(key);
-        k == "value" || self.from.iter().any(|s| match s {
-            Source::Said(n) => *n == k,
-            Source::File(_, n) => file_key(key).is_some_and(|f| f.name == *n),
-            Source::Infos => false,
-        })
+        k == "value"
+            || self.from.iter().any(|s| match s {
+                Source::Said(n) => *n == k,
+                Source::File(_, n) => file_key(key).is_some_and(|f| f.name == *n),
+                Source::Infos => false,
+            })
     }
 
     fn cond(&self, q: &Query, now: &Now, owners: &mut Vec<Query>) -> Cond {
@@ -296,7 +301,10 @@ pub fn bundles(say: &Say, asked: &Asked, s: &Search, disks: &[&Disk], now: &Now)
                 out.extend(infos(&state, &asked.rest).into_iter().filter(|b| about(&asked.rest, b, now)));
                 continue;
             }
-            Source::Said(stem) => (state.items.keys.find(stem).map_or(stem.clone(), |k| state.items.written[k as usize].clone()), said(&see, stem, &cond, &owners, range.as_ref())),
+            Source::Said(stem) => (
+                state.items.keys.find(stem).map_or(stem.clone(), |k| state.items.written[k as usize].clone()),
+                said(&see, stem, &cond, &owners, range.as_ref()),
+            ),
             Source::File(key, name) => (name.to_string(), of_files(&see, *key, &cond, &owners, range.as_ref())),
         };
         let list: Vec<(Value, Vec<Ref>)> = list.list();
@@ -327,7 +335,11 @@ pub fn bundles(say: &Say, asked: &Asked, s: &Search, disks: &[&Disk], now: &Now)
 fn said(see: &See, stem: &str, cond: &Cond, owners: &Owners, range: Option<&Matcher>) -> Same {
     let key = see.state.key(stem);
     let has = |n: &u32| see.state.items.list[*n as usize].is_there();
-    let l: Vec<u32> = if matches!(stem, "kind" | "by") { (0..see.state.items.list.len() as u32).filter(has).collect() } else { see.state.having(&key).into_iter().filter(has).collect() };
+    let l: Vec<u32> = if matches!(stem, "kind" | "by") {
+        (0..see.state.items.list.len() as u32).filter(has).collect()
+    } else {
+        see.state.having(&key).into_iter().filter(has).collect()
+    };
     l.par_iter()
         .fold(Same::default, |mut out, n| {
             let r = see.of(*n);
@@ -433,7 +445,9 @@ fn where_from(q: &Query) -> (Vec<String>, u32) {
     while let Some(q) = open.pop() {
         match q {
             Query::All(l) => open.extend(l),
-            Query::Key { key, tests } if key_stem(key) == "of" => of.extend(tests.iter().filter_map(|t| if let Test::Like(p) = t { p.plain().map(kind_stem) } else { None })),
+            Query::Key { key, tests } if key_stem(key) == "of" => {
+                of.extend(tests.iter().filter_map(|t| if let Test::Like(p) = t { p.plain().map(kind_stem) } else { None }))
+            }
             Query::Key { key, tests } if key_stem(key) == "depth" => {
                 let n = |s: &str| s.trim().parse::<u32>().unwrap_or(1);
                 depth = tests.iter().fold(depth, |d, t| {
@@ -525,8 +539,16 @@ fn infos(state: &State, q: &Query) -> Vec<Bundle> {
             for (path, way, through) in &open {
                 let at = *way.last().unwrap();
                 for ((_, key), u) in m.has.range((at.clone(), 0)..=(at.clone(), u32::MAX)) {
-                    let name = InfoPath { steps: vec![umodo_formats::infos::Step { relation: Relation::Relative, name: state.items.written[*key as usize].clone() }] };
-                    let x = out.entry(format!("{path}{name}")).or_insert_with(|| One { depth: d, sort: u.sort.map(str::to_string), about: None, of: Default::default(), count: 0, last: (0, 0) });
+                    let name =
+                        InfoPath { steps: vec![umodo_formats::infos::Step { relation: Relation::Relative, name: state.items.written[*key as usize].clone() }] };
+                    let x = out.entry(format!("{path}{name}")).or_insert_with(|| One {
+                        depth: d,
+                        sort: u.sort.map(str::to_string),
+                        about: None,
+                        of: Default::default(),
+                        count: 0,
+                        last: (0, 0),
+                    });
                     x.of.insert(m.kinds[root].clone());
                     x.count += u.count.min(*through);
                     x.last = x.last.max(u.last);

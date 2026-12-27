@@ -136,7 +136,15 @@ impl Seeker {
         if let Some(d) = &setup.dir {
             std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
         }
-        let shared = Arc::new(Shared { setup, disks: Default::default(), lives: Default::default(), work: Default::default(), wake: Default::default(), stop: Default::default(), tell: Box::new(tell) });
+        let shared = Arc::new(Shared {
+            setup,
+            disks: Default::default(),
+            lives: Default::default(),
+            work: Default::default(),
+            wake: Default::default(),
+            stop: Default::default(),
+            tell: Box::new(tell),
+        });
         let keepers: Arc<Mutex<Vec<Keeper>>> = Default::default();
         begin(&shared, &keepers)?;
         let (s, k) = (shared.clone(), keepers.clone());
@@ -196,7 +204,13 @@ impl Seeker {
 
     /// Searches, and keeps the result up to date as long as it is held. `plan` makes the search; it is asked again as time
     /// goes on, because "today" is another day tomorrow. `tell` is called when the result has changed.
-    pub fn live(&self, plan: impl Fn(&Now) -> Plan + Send + Sync + 'static, sort: Sort, others: Arc<dyn Others + Send>, tell: impl Fn(&Live) + Send + Sync + 'static) -> Arc<Live> {
+    pub fn live(
+        &self,
+        plan: impl Fn(&Now) -> Plan + Send + Sync + 'static,
+        sort: Sort,
+        others: Arc<dyn Others + Send>,
+        tell: impl Fn(&Live) + Send + Sync + 'static,
+    ) -> Arc<Live> {
         let (start, now) = (Instant::now(), Now::here());
         let first = plan(&now);
         let timely = plan(&Now { at: now.at + 400 * 86_400_000_000, ..now }).node_text() != first.node_text();
@@ -305,7 +319,8 @@ fn begin(shared: &Arc<Shared>, keepers: &Mutex<Vec<Keeper>>) -> Result<usize, St
 /// Another disk that comes up under the same letter gets a file of its own. One that gets another letter is read again:
 /// that is rare, and all paths are different then.
 fn file_name(root: &str, number: &str) -> String {
-    let clean = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect::<String>().trim_matches('-').to_string();
+    let clean =
+        |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect::<String>().trim_matches('-').to_string();
     let (r, n) = (clean(root), clean(number));
     // Long paths, and those in other scripts, would all look the same.
     let code = root.bytes().chain(number.bytes()).fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) as u32;
@@ -574,16 +589,20 @@ impl Kept {
             let d = self.disk();
             entries.iter().filter(|e| (**e as usize) < d.len() && d.is_there(**e)).map(|e| (*e, d.path(*e))).collect()
         };
-        let new: Vec<(u32, String, crate::disk::Meta)> = paths.into_iter().filter_map(|(e, p)| match look(p.as_bytes()) {
-            Look::There(m) => Some((e, p, m)),
-            _ => None,
-        }).collect();
+        let new: Vec<(u32, String, crate::disk::Meta)> = paths
+            .into_iter()
+            .filter_map(|(e, p)| match look(p.as_bytes()) {
+                Look::There(m) => Some((e, p, m)),
+                _ => None,
+            })
+            .collect();
         self.take(new);
     }
 }
 
 /// Is this file an index that nobody needs any more?
 pub fn old_files(dir: &Path, days: u64) -> Vec<PathBuf> {
-    let old = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t > Duration::from_secs(days * 86_400));
+    let old =
+        |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t > Duration::from_secs(days * 86_400));
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "idx") && old(p)).collect()
 }

@@ -50,7 +50,12 @@ impl Dir {
     }
 
     pub fn setup(&self, device: &str) -> Setup {
-        Setup { logs: self.0.join("logs"), device: device.into(), files: seekore::seeker::Setup { dir: Some(self.0.join(format!("index-{device}"))), roots: vec![self.path("")], ..Default::default() }, umodo: None }
+        Setup {
+            logs: self.0.join("logs"),
+            device: device.into(),
+            files: seekore::seeker::Setup { dir: Some(self.0.join(format!("index-{device}"))), roots: vec![self.path("")], ..Default::default() },
+            umodo: None,
+        }
     }
 
     pub fn open(&self, device: &str) -> Umodex {

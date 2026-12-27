@@ -24,24 +24,123 @@ pub struct Keys {
 
 /// The names of keys, with other names that are read too.
 pub const NAMES: &[(&str, &str)] = &[
-    ("Ctrl", "control"), ("Shift", ""), ("Alt", "option opt"), ("Win", "cmd command super meta"),
-    ("LCtrl", "leftctrl lcontrol"), ("RCtrl", "rightctrl rcontrol"), ("LShift", "leftshift"), ("RShift", "rightshift"),
-    ("LAlt", "leftalt"), ("RAlt", "rightalt altgr"), ("LWin", "leftwin lcmd"), ("RWin", "rightwin rcmd"), ("Fn", ""),
-    ("Space", "spacebar"), ("Enter", "return"), ("Esc", "escape"), ("Tab", ""), ("Backspace", "bs"), ("Delete", "del"), ("Insert", "ins"),
-    ("Home", ""), ("End", ""), ("PageUp", "pgup"), ("PageDown", "pgdn pgdown"), ("Up", "uparrow"), ("Down", "downarrow"), ("Left", "leftarrow"), ("Right", "rightarrow"),
-    ("CapsLock", "caps"), ("NumLock", ""), ("ScrollLock", ""), ("PrintScreen", "prtsc printscrn"), ("Pause", "break"), ("Menu", "appskey contextmenu"), ("Plus", ""),
-    ("Num0", "numpad0"), ("Num1", "numpad1"), ("Num2", "numpad2"), ("Num3", "numpad3"), ("Num4", "numpad4"), ("Num5", "numpad5"), ("Num6", "numpad6"), ("Num7", "numpad7"), ("Num8", "numpad8"), ("Num9", "numpad9"),
-    ("NumAdd", "numpadadd"), ("NumSubtract", "numpadsub numpadsubtract"), ("NumMultiply", "numpadmult numpadmultiply"), ("NumDivide", "numpaddiv numpaddivide"), ("NumDot", "numpaddot numpaddecimal"), ("NumEnter", "numpadenter"),
-    ("LMouse", "lbutton leftmouse mouse1"), ("RMouse", "rbutton rightmouse mouse2"), ("MMouse", "mbutton middlemouse mouse3"), ("Mouse4", "xbutton1 mouseback"), ("Mouse5", "xbutton2 mouseforward"),
-    ("WheelUp", ""), ("WheelDown", ""), ("WheelLeft", ""), ("WheelRight", ""),
-    ("VolumeUp", ""), ("VolumeDown", ""), ("Mute", "volumemute"), ("PlayPause", "mediaplaypause"), ("NextTrack", "medianext"), ("PreviousTrack", "mediaprev prevtrack"), ("StopTrack", "mediastop"),
-    ("BrowserBack", ""), ("BrowserForward", ""), ("BrightnessUp", ""), ("BrightnessDown", ""),
-    ("F1", ""), ("F2", ""), ("F3", ""), ("F4", ""), ("F5", ""), ("F6", ""), ("F7", ""), ("F8", ""), ("F9", ""), ("F10", ""), ("F11", ""), ("F12", ""),
-    ("F13", ""), ("F14", ""), ("F15", ""), ("F16", ""), ("F17", ""), ("F18", ""), ("F19", ""), ("F20", ""), ("F21", ""), ("F22", ""), ("F23", ""), ("F24", ""),
+    ("Ctrl", "control"),
+    ("Shift", ""),
+    ("Alt", "option opt"),
+    ("Win", "cmd command super meta"),
+    ("LCtrl", "leftctrl lcontrol"),
+    ("RCtrl", "rightctrl rcontrol"),
+    ("LShift", "leftshift"),
+    ("RShift", "rightshift"),
+    ("LAlt", "leftalt"),
+    ("RAlt", "rightalt altgr"),
+    ("LWin", "leftwin lcmd"),
+    ("RWin", "rightwin rcmd"),
+    ("Fn", ""),
+    ("Space", "spacebar"),
+    ("Enter", "return"),
+    ("Esc", "escape"),
+    ("Tab", ""),
+    ("Backspace", "bs"),
+    ("Delete", "del"),
+    ("Insert", "ins"),
+    ("Home", ""),
+    ("End", ""),
+    ("PageUp", "pgup"),
+    ("PageDown", "pgdn pgdown"),
+    ("Up", "uparrow"),
+    ("Down", "downarrow"),
+    ("Left", "leftarrow"),
+    ("Right", "rightarrow"),
+    ("CapsLock", "caps"),
+    ("NumLock", ""),
+    ("ScrollLock", ""),
+    ("PrintScreen", "prtsc printscrn"),
+    ("Pause", "break"),
+    ("Menu", "appskey contextmenu"),
+    ("Plus", ""),
+    ("Num0", "numpad0"),
+    ("Num1", "numpad1"),
+    ("Num2", "numpad2"),
+    ("Num3", "numpad3"),
+    ("Num4", "numpad4"),
+    ("Num5", "numpad5"),
+    ("Num6", "numpad6"),
+    ("Num7", "numpad7"),
+    ("Num8", "numpad8"),
+    ("Num9", "numpad9"),
+    ("NumAdd", "numpadadd"),
+    ("NumSubtract", "numpadsub numpadsubtract"),
+    ("NumMultiply", "numpadmult numpadmultiply"),
+    ("NumDivide", "numpaddiv numpaddivide"),
+    ("NumDot", "numpaddot numpaddecimal"),
+    ("NumEnter", "numpadenter"),
+    ("LMouse", "lbutton leftmouse mouse1"),
+    ("RMouse", "rbutton rightmouse mouse2"),
+    ("MMouse", "mbutton middlemouse mouse3"),
+    ("Mouse4", "xbutton1 mouseback"),
+    ("Mouse5", "xbutton2 mouseforward"),
+    ("WheelUp", ""),
+    ("WheelDown", ""),
+    ("WheelLeft", ""),
+    ("WheelRight", ""),
+    ("VolumeUp", ""),
+    ("VolumeDown", ""),
+    ("Mute", "volumemute"),
+    ("PlayPause", "mediaplaypause"),
+    ("NextTrack", "medianext"),
+    ("PreviousTrack", "mediaprev prevtrack"),
+    ("StopTrack", "mediastop"),
+    ("BrowserBack", ""),
+    ("BrowserForward", ""),
+    ("BrightnessUp", ""),
+    ("BrightnessDown", ""),
+    ("F1", ""),
+    ("F2", ""),
+    ("F3", ""),
+    ("F4", ""),
+    ("F5", ""),
+    ("F6", ""),
+    ("F7", ""),
+    ("F8", ""),
+    ("F9", ""),
+    ("F10", ""),
+    ("F11", ""),
+    ("F12", ""),
+    ("F13", ""),
+    ("F14", ""),
+    ("F15", ""),
+    ("F16", ""),
+    ("F17", ""),
+    ("F18", ""),
+    ("F19", ""),
+    ("F20", ""),
+    ("F21", ""),
+    ("F22", ""),
+    ("F23", ""),
+    ("F24", ""),
 ];
 
 /// Places on the keyboard that have names of their own; letters are `KeyA` to `KeyZ`, digits `Digit0` to `Digit9`.
-const PLACES: &[&str] = &["Backquote", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash", "IntlBackslash", "IntlRo", "IntlYen", "KanaMode", "Convert", "NonConvert"];
+const PLACES: &[&str] = &[
+    "Backquote",
+    "Minus",
+    "Equal",
+    "BracketLeft",
+    "BracketRight",
+    "Backslash",
+    "Semicolon",
+    "Quote",
+    "Comma",
+    "Period",
+    "Slash",
+    "IntlBackslash",
+    "IntlRo",
+    "IntlYen",
+    "KanaMode",
+    "Convert",
+    "NonConvert",
+];
 
 /// The usual order of the keys that are held; others stay where they were written.
 const ORDER: &[&str] = &["Ctrl", "LCtrl", "RCtrl", "Shift", "LShift", "RShift", "Alt", "LAlt", "RAlt", "Win", "LWin", "RWin"];
@@ -50,7 +149,9 @@ impl Key {
     pub fn read(s: &str) -> Result<Key, String> {
         let s = s.trim();
         if let Some(p) = s.strip_prefix('[').and_then(|x| x.strip_suffix(']')).filter(|p| !p.is_empty()) {
-            let letter = |p: &str, word: &str, ok: fn(&u8) -> bool| p.len() == word.len() + 1 && p[..word.len()].eq_ignore_ascii_case(word) && p.as_bytes().last().is_some_and(ok);
+            let letter = |p: &str, word: &str, ok: fn(&u8) -> bool| {
+                p.len() == word.len() + 1 && p[..word.len()].eq_ignore_ascii_case(word) && p.as_bytes().last().is_some_and(ok)
+            };
             if !p.is_ascii() {
                 return Err(format!("[{p}] isn't a place on the keyboard"));
             }
@@ -154,16 +255,36 @@ mod tests {
     #[test]
     fn keys_are_read_and_written_one_way() {
         for (from, to) in [
-            ("ctrl+shift+g", "Ctrl+Shift+G"), ("Shift + Control + g", "Ctrl+Shift+G"), ("CapsLock+D", "CapsLock+D"), ("LAlt+LButton", "LAlt+LMouse"),
-            ("[keyg]", "[KeyG]"), ("Win+[backquote]", "Win+[Backquote]"), ("Ctrl++", "Ctrl+Plus"), ("cmd+plus", "Win+Plus"), ("F13", "F13"), ("ç", "Ç"), ("ß", "ß"),
-            ("Ctrl+-", "Ctrl+-"), ("Space+WheelUp", "Space+WheelUp"), ("d+f", "D+F"), ("AltGr+E", "RAlt+E"), ("Ctrl+]", "Ctrl+]"),
+            ("ctrl+shift+g", "Ctrl+Shift+G"),
+            ("Shift + Control + g", "Ctrl+Shift+G"),
+            ("CapsLock+D", "CapsLock+D"),
+            ("LAlt+LButton", "LAlt+LMouse"),
+            ("[keyg]", "[KeyG]"),
+            ("Win+[backquote]", "Win+[Backquote]"),
+            ("Ctrl++", "Ctrl+Plus"),
+            ("cmd+plus", "Win+Plus"),
+            ("F13", "F13"),
+            ("ç", "Ç"),
+            ("ß", "ß"),
+            ("Ctrl+-", "Ctrl+-"),
+            ("Space+WheelUp", "Space+WheelUp"),
+            ("d+f", "D+F"),
+            ("AltGr+E", "RAlt+E"),
+            ("Ctrl+]", "Ctrl+]"),
         ] {
             let k = Keys::read(from).unwrap_or_else(|e| panic!("{from}: {e}"));
             assert_eq!(k.to_string(), to);
             assert_eq!(Keys::read(to).unwrap(), k);
         }
         assert_eq!(Keys::read_many("Ctrl+A Ctrl+C").unwrap().len(), 2);
-        for (bad, say) in [("Ctlr+G", "there is no key called \"Ctlr\"; did you mean Ctrl?"), ("Ctrl+", "a key is missing at the end of \"Ctrl+\""), ("", "no key is named"), ("G+G", "G is held and pressed at once in \"G+G\""), ("[Key]", "[Key] isn't a place on the keyboard, like [KeyG], [Digit1] or [Backquote]"), ("[é]", "[é] isn't a place on the keyboard")] {
+        for (bad, say) in [
+            ("Ctlr+G", "there is no key called \"Ctlr\"; did you mean Ctrl?"),
+            ("Ctrl+", "a key is missing at the end of \"Ctrl+\""),
+            ("", "no key is named"),
+            ("G+G", "G is held and pressed at once in \"G+G\""),
+            ("[Key]", "[Key] isn't a place on the keyboard, like [KeyG], [Digit1] or [Backquote]"),
+            ("[é]", "[é] isn't a place on the keyboard"),
+        ] {
             assert_eq!(Keys::read(bad).unwrap_err(), say, "{bad}");
         }
     }

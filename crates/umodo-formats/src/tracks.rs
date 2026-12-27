@@ -46,7 +46,13 @@ impl Tracks {
         let mut text = String::new();
         if !at.exists() {
             let name = kind.split('/').next().unwrap_or(kind);
-            let head = TrackHead { track: Some(format!("{}/{}/{name}", self.device, self.program)), kind: Some(kind.into()), shape: Some(shape), source: self.source.clone(), ..TrackHead::default() };
+            let head = TrackHead {
+                track: Some(format!("{}/{}/{name}", self.device, self.program)),
+                kind: Some(kind.into()),
+                shape: Some(shape),
+                source: self.source.clone(),
+                ..TrackHead::default()
+            };
             text = Lines::<TrackHead>::new(head, vec![]).text();
         }
         text.push_str(&json::line(&serde_json::to_value(r).map_err(|e| e.to_string())?));
@@ -55,7 +61,13 @@ impl Tracks {
 
     /// The files of a kind, the oldest first.
     fn files(&self, kind: &str) -> Vec<PathBuf> {
-        let mut all: Vec<PathBuf> = std::fs::read_dir(self.place(kind)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect();
+        let mut all: Vec<PathBuf> = std::fs::read_dir(self.place(kind))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+            .collect();
         all.sort();
         all
     }
@@ -148,7 +160,10 @@ mod tests {
         say("2027-01-01T00:00:00Z", Value::Null);
         let text = std::fs::read_to_string(d.join("pc-main/drawdoo/draw.view/2026-12.jsonl")).unwrap();
         let first = text.lines().next().unwrap();
-        assert_eq!(first, r#"{"umodo":"track/1","track":"pc-main/drawdoo/draw.view","kind":"draw.view/1","shape":"state","source":{"app":"drawdoo","version":"1.2.0"}}"#);
+        assert_eq!(
+            first,
+            r#"{"umodo":"track/1","track":"pc-main/drawdoo/draw.view","kind":"draw.view/1","shape":"state","source":{"app":"drawdoo","version":"1.2.0"}}"#
+        );
         assert_eq!(text.lines().count(), 3);
         // Nothing is a value too: it ended.
         assert_eq!(t.last("draw.view").unwrap().t.micros(), Some(at("2027-01-01T00:00:00Z")));

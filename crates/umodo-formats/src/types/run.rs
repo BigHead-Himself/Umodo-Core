@@ -207,7 +207,20 @@ impl Default for Context {
 
 impl Call {
     pub fn kinds(&self) -> Vec<&'static str> {
-        [("doo", &self.doo), ("doos", &self.doos), ("menu", &self.menu), ("send", &self.send), ("types", &self.types), ("open", &self.open), ("seek", &self.seek), ("workspace", &self.workspace)].into_iter().filter(|x| x.1.is_some()).map(|x| x.0).collect()
+        [
+            ("doo", &self.doo),
+            ("doos", &self.doos),
+            ("menu", &self.menu),
+            ("send", &self.send),
+            ("types", &self.types),
+            ("open", &self.open),
+            ("seek", &self.seek),
+            ("workspace", &self.workspace),
+        ]
+        .into_iter()
+        .filter(|x| x.1.is_some())
+        .map(|x| x.0)
+        .collect()
     }
 }
 
@@ -218,9 +231,17 @@ pub fn check_does(d: &Does, at: &str, out: &mut Vec<Problem>) {
         Does::With(c) => {
             let kinds = c.kinds();
             if kinds.is_empty() {
-                out.push(Problem { grade: Grade::Wrong, at: at.into(), say: "nothing says what runs; one of doo, doos, menu, send, types, open, seek, workspace is needed".into() });
+                out.push(Problem {
+                    grade: Grade::Wrong,
+                    at: at.into(),
+                    say: "nothing says what runs; one of doo, doos, menu, send, types, open, seek, workspace is needed".into(),
+                });
             } else if kinds.len() > 1 {
-                out.push(Problem { grade: Grade::Wrong, at: at.into(), say: format!("only one thing can run, but there are {}; use a list to run several", kinds.join(" and ")) });
+                out.push(Problem {
+                    grade: Grade::Wrong,
+                    at: at.into(),
+                    say: format!("only one thing can run, but there are {}; use a list to run several", kinds.join(" and ")),
+                });
             }
             if let Some(Err(e)) = c.send.as_deref().map(Keys::read_many) {
                 out.push(Problem { grade: Grade::Wrong, at: format!("{at}/send"), say: e });
@@ -273,7 +294,12 @@ pub fn check_hotkey(k: &Hotkey, at: &str, out: &mut Vec<Problem>) {
         let s = if kind == HotkeyType::Twice { "the type \"twice\" needs `does-twice`" } else { "`does-twice` only counts for the type \"twice\"" };
         say(Grade::Wrong, "", s.into());
     }
-    for (there, word, kinds) in [(k.within.is_some(), "within", "twice quick"), (k.still.is_some(), "still", "quick"), (k.every.is_some(), "every", "loop"), (k.times.is_some(), "times", "loop")] {
+    for (there, word, kinds) in [
+        (k.within.is_some(), "within", "twice quick"),
+        (k.still.is_some(), "still", "quick"),
+        (k.every.is_some(), "every", "loop"),
+        (k.times.is_some(), "times", "loop"),
+    ] {
         if there && !kinds.split(' ').any(|w| serde_json::to_value(kind).is_ok_and(|v| v == w)) {
             say(Grade::Odd, word, format!("only counts for the type {}", kinds.replace(' ', " or ")));
         }

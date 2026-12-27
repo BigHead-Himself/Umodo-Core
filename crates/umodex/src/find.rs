@@ -46,9 +46,17 @@ pub enum Want {
     InPath(Box<PathTest>),
     /// In a folder, however deep.
     Below(Box<PathTest>),
-    Key { key: Key, tests: Vec<Matcher>, or_none: bool },
+    Key {
+        key: Key,
+        tests: Vec<Matcher>,
+        or_none: bool,
+    },
     /// An info of something that it is connected with.
-    Path { way: Box<Way>, tests: Vec<Matcher>, or_none: bool },
+    Path {
+        way: Box<Way>,
+        tests: Vec<Matcher>,
+        or_none: bool,
+    },
     Near(Relation, Box<Want>),
     Formula(Box<Formula>),
     Nothing,
@@ -76,7 +84,8 @@ impl State {
             Query::Text(p) => Want::Text(TextMatcher::new(p)),
             Query::Key { key, tests } => {
                 let about = file_key(key).map_or("", |f| f.name);
-                if matches!(about, "path" | "in") && tests.iter().all(|t| matches!(t, Test::Like(p) if about == "in" || matches!(p.fit, Fit::In | Fit::Whole))) {
+                if matches!(about, "path" | "in") && tests.iter().all(|t| matches!(t, Test::Like(p) if about == "in" || matches!(p.fit, Fit::In | Fit::Whole)))
+                {
                     let of = |p| if about == "in" { Want::Below(Box::new(PathTest::new(p, true))) } else { Want::InPath(Box::new(PathTest::new(p, false))) };
                     return Want::One(tests.iter().filter_map(|t| if let Test::Like(p) = t { Some(of(p)) } else { None }).collect());
                 }
@@ -192,7 +201,12 @@ impl State {
     pub fn is_a(&self, n: u32, stem: &str) -> bool {
         let i = &self.items.list[n as usize];
         !i.kind.1.is_empty() && kind_stem(&i.kind.1) == stem
-            || self.items.keys.find("kind").and_then(|k| i.info(k)).is_some_and(|x| x.values().any(|v| matches!(&v.value, Val::Text(t) if kind_stem(t) == stem)))
+            || self
+                .items
+                .keys
+                .find("kind")
+                .and_then(|k| i.info(k))
+                .is_some_and(|x| x.values().any(|v| matches!(&v.value, Val::Text(t) if kind_stem(t) == stem)))
     }
 
     /// Does this item fit? Conditions on connected items are answered by `near`, one set for each of them.
@@ -205,17 +219,20 @@ impl State {
             Want::One(l) => l.iter().any(|w| self.fits(n, w, now, near, disks)),
             Want::Not(w) => !self.fits(n, w, now, near, disks),
             Want::Kind(l) => l.iter().any(|(stem, ext, disk)| {
-                self.is_a(n, stem) || match disk {
-                    Some("disk") => i.of.as_ref().is_some_and(|o| o.file.1.is_some()),
-                    Some("file") => i.of.as_ref().and_then(|o| o.file.1.as_ref()).is_some_and(|f| !f.1),
-                    Some("folder") => i.of.as_ref().and_then(|o| o.file.1.as_ref()).is_some_and(|f| f.1),
-                    _ => !ext.is_empty() && self.name_of(n).rsplit_once('.').is_some_and(|x| ext.contains(&fold(x.1).as_str())),
-                }
+                self.is_a(n, stem)
+                    || match disk {
+                        Some("disk") => i.of.as_ref().is_some_and(|o| o.file.1.is_some()),
+                        Some("file") => i.of.as_ref().and_then(|o| o.file.1.as_ref()).is_some_and(|f| !f.1),
+                        Some("folder") => i.of.as_ref().and_then(|o| o.file.1.as_ref()).is_some_and(|f| f.1),
+                        _ => !ext.is_empty() && self.name_of(n).rsplit_once('.').is_some_and(|x| ext.contains(&fold(x.1).as_str())),
+                    }
             }),
-            Want::Tag(l) => self.items.keys.find("tag").and_then(|k| i.info(k)).is_some_and(|x| x.values().any(|v| match &v.value {
-                Val::Text(t) => l.iter().any(|w| is_tag(t, w)),
-                v => l.iter().any(|w| is_tag(&Value::read(&v.json(), None).say(), w)),
-            })),
+            Want::Tag(l) => self.items.keys.find("tag").and_then(|k| i.info(k)).is_some_and(|x| {
+                x.values().any(|v| match &v.value {
+                    Val::Text(t) => l.iter().any(|w| is_tag(t, w)),
+                    v => l.iter().any(|w| is_tag(&Value::read(&v.json(), None).say(), w)),
+                })
+            }),
             Want::Text(m) => m.matches(&self.title_of(n)) || self.path_of(n).is_some_and(|p| m.matches(p.rsplit('/').next().unwrap_or(&p))),
             Want::InPath(t) => self.path_of(n).is_some_and(|p| t.fits(&p)),
             Want::Below(t) => self.path_of(n).is_some_and(|p| p.match_indices('/').any(|(i, _)| t.fits(&p[..i]))),
@@ -242,7 +259,14 @@ impl State {
         let fits = |x: Relation| r == Relation::Relative || x == r;
         let to = |t: &(u32, crate::items::Id)| self.items.by_id.get(&t.1).map(|o| self.items.real(*o));
         let mut l: Vec<u32> = i.tied().filter(|t| fits(relation(self.items.keys.name(t.0)))).filter_map(|t| to(&t)).collect();
-        l.extend(self.back.get(&n).into_iter().flatten().copied().filter(|o| self.items.list[*o as usize].tied().any(|t| to(&t) == Some(n) && fits(relation(self.items.keys.name(t.0)).back()))));
+        l.extend(
+            self.back
+                .get(&n)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|o| self.items.list[*o as usize].tied().any(|t| to(&t) == Some(n) && fits(relation(self.items.keys.name(t.0)).back()))),
+        );
         l.retain(|o| *o != n && self.items.list[*o as usize].is_there());
         l.sort_unstable();
         l.dedup();
@@ -331,7 +355,11 @@ impl State {
         let i: &Items = &self.items;
         match w {
             Want::Tag(_) => Some(self.having(&self.key("tag"))),
-            Want::Key { key, or_none: false, .. } if key.file.is_none() && !matches!(key.stem.as_str(), "id" | "title" | "kind" | "said" | "by" | "missing") => Some(self.having(key)),
+            Want::Key { key, or_none: false, .. }
+                if key.file.is_none() && !matches!(key.stem.as_str(), "id" | "title" | "kind" | "said" | "by" | "missing") =>
+            {
+                Some(self.having(key))
+            }
             Want::Kind(l) if l.iter().all(|k| k.1.is_empty() && k.2.is_none()) => {
                 let mut few: Vec<u32> = l.iter().filter_map(|k| i.kinds.find(&k.0)).flat_map(|k| i.being[k as usize].iter().copied()).collect();
                 few.extend(self.having(&self.key("kind")));

@@ -113,7 +113,13 @@ impl Time {
             None => (t, None),
         };
         let num = |s: &str, n: usize| -> Option<i64> { (s.len() == n && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse().ok()).flatten() };
-        let sep = if day.contains('/') { '/' } else if day.contains('.') { '.' } else { '-' };
+        let sep = if day.contains('/') {
+            '/'
+        } else if day.contains('.') {
+            '.'
+        } else {
+            '-'
+        };
         let mut p: Vec<&str> = day.split(sep).collect();
         if sep == '.' {
             // Only the form with the day first is written with dots.
@@ -251,7 +257,10 @@ pub fn around(t: Micros, n: u32, unit: Unit, now: &Now) -> Option<(DateTime, Dat
         _ => {
             let l = n * length(unit);
             let time = d.time();
-            let us = i64::from(time.hour()) * HOUR + i64::from(time.minute()) * MINUTE + i64::from(time.second()) * SECOND + i64::from(time.subsec_nanosecond()) / 1000;
+            let us = i64::from(time.hour()) * HOUR
+                + i64::from(time.minute()) * MINUTE
+                + i64::from(time.second()) * SECOND
+                + i64::from(time.subsec_nanosecond()) / 1000;
             let start = d.date().at(0, 0, 0, 0);
             if l >= DAY {
                 let x = (days * DAY + us).div_euclid(l) * l;
@@ -569,7 +578,13 @@ pub fn read_age(text: &str, now: &Now) -> Option<Micros> {
 /// A moment in the device's own time, for people: `Sat 26 Dec 2026, 13:12`.
 pub fn say(t: Micros, zone: &TimeZone) -> String {
     let d = zone.to_datetime(stamp(t));
-    let clock = if d.hour() == 0 && d.minute() == 0 && d.second() == 0 { String::new() } else if d.second() == 0 { d.strftime(", %H:%M").to_string() } else { d.strftime(", %H:%M:%S").to_string() };
+    let clock = if d.hour() == 0 && d.minute() == 0 && d.second() == 0 {
+        String::new()
+    } else if d.second() == 0 {
+        d.strftime(", %H:%M").to_string()
+    } else {
+        d.strftime(", %H:%M:%S").to_string()
+    };
     format!("{}{clock}", d.strftime("%a %-d %b %Y"))
 }
 
@@ -579,7 +594,8 @@ mod tests {
 
     fn span(t: &str) -> String {
         let now = Now::fixed("2026-12-26T13:45:10Z"); // a Saturday
-        read_when(t, &now).map_or("-".into(), |s| format!("{} {}", utc_text(s.from).trim_end_matches("T00:00:00Z"), utc_text(s.to).trim_end_matches("T00:00:00Z")))
+        read_when(t, &now)
+            .map_or("-".into(), |s| format!("{} {}", utc_text(s.from).trim_end_matches("T00:00:00Z"), utc_text(s.to).trim_end_matches("T00:00:00Z")))
     }
 
     #[test]

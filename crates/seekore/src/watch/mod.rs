@@ -145,7 +145,13 @@ fn is_still(root: &str, id: u32) -> bool {
 
 /// An index with nothing but its root.
 fn nothing(root: &str) -> Disk {
-    crate::build::build(crate::disk::About { root: root.into(), ..Default::default() }, 1, Meta { attr: attr::FOLDER, ..Default::default() }, crate::build::Numbers::Any, vec![])
+    crate::build::build(
+        crate::disk::About { root: root.into(), ..Default::default() },
+        1,
+        Meta { attr: attr::FOLDER, ..Default::default() },
+        crate::build::Numbers::Any,
+        vec![],
+    )
 }
 
 impl Kept {
@@ -435,7 +441,10 @@ impl Folders {
         self.upto = d.len();
         let from = self.first.partition_point(|x| *x < (id as u64) << 32);
         let first = self.first[from..].iter().take_while(|x| (**x >> 32) as u32 == id).map(|x| *x as u32);
-        let mut l: Vec<u32> = first.chain(self.more.get(&id).into_iter().flatten().copied()).filter(|n| d.dirs.get(*n as usize).is_some_and(|e| *e != NONE && d.is_there(*e) && d.id(*e) == id)).collect();
+        let mut l: Vec<u32> = first
+            .chain(self.more.get(&id).into_iter().flatten().copied())
+            .filter(|n| d.dirs.get(*n as usize).is_some_and(|e| *e != NONE && d.is_there(*e) && d.id(*e) == id))
+            .collect();
         l.dedup();
         l
     }
@@ -451,7 +460,21 @@ const AGAIN: [u64; 4] = [300, 1000, 3000, 8000];
 impl<'a> Round<'a> {
     fn new(kept: &'a Kept, how: How<'a>) -> Result<Round<'a>, String> {
         let opener = Dir::open(kept.root.as_bytes()).map_err(|_| format!("{} isn't there", kept.root))?.opener();
-        let mut r = Round { kept, opener, folders: Default::default(), looks: vec![], known: Default::default(), later: vec![], twice: Default::default(), there: Instant::now(), out: Default::default(), how, twins: Default::default(), asked: Default::default(), blind: Default::default() };
+        let mut r = Round {
+            kept,
+            opener,
+            folders: Default::default(),
+            looks: vec![],
+            known: Default::default(),
+            later: vec![],
+            twice: Default::default(),
+            there: Instant::now(),
+            out: Default::default(),
+            how,
+            twins: Default::default(),
+            asked: Default::default(),
+            blind: Default::default(),
+        };
         r.blind.all = Some(Instant::now());
         r.renumber(&[]);
         Ok(r)
@@ -594,7 +617,10 @@ impl<'a> Round<'a> {
         for (folder, name) in std::mem::take(&mut self.blind.came) {
             let n = {
                 let d = self.kept.disk();
-                d.kid(folder, &name).or_else(|| d.other_case(folder, &name)).filter(|e| d.attr(*e) & (attr::FOLDER | attr::LINK) == attr::FOLDER).and_then(|e| d.folder(e))
+                d.kid(folder, &name)
+                    .or_else(|| d.other_case(folder, &name))
+                    .filter(|e| d.attr(*e) & (attr::FOLDER | attr::LINK) == attr::FOLDER)
+                    .and_then(|e| d.folder(e))
             };
             if let Some(n) = n {
                 self.read(n);
@@ -784,7 +810,12 @@ impl<'a> Round<'a> {
         self.miss(&missed, |n| numbers.iter().find(|x| x.0 == n).map(|x| x.1));
         if self.how.exact {
             let d = self.kept.disk();
-            let new: Vec<(u32, Vec<u8>)> = self.out.came[from.0..].iter().chain(&self.out.other[from.1..]).filter(|e| d.is_there(**e) && !d.is_folder(**e)).map(|e| (*e, d.path_bytes(*e))).collect();
+            let new: Vec<(u32, Vec<u8>)> = self.out.came[from.0..]
+                .iter()
+                .chain(&self.out.other[from.1..])
+                .filter(|e| d.is_there(**e) && !d.is_folder(**e))
+                .map(|e| (*e, d.path_bytes(*e)))
+                .collect();
             drop(d);
             for l in new.chunks(1000) {
                 let now: Vec<Look> = l.iter().map(|x| look(&x.1)).collect();
@@ -805,7 +836,10 @@ impl<'a> Round<'a> {
             let d = self.kept.disk();
             self.places(&d, who)
         };
-        let Some((n, dir)) = places.into_iter().find_map(|(n, path)| Some((n, self.opener.open(&path, self.id(who)).ok()?))).filter(|x| self.is_it(x.0, &x.1)) else { return };
+        let Some((n, dir)) = places.into_iter().find_map(|(n, path)| Some((n, self.opener.open(&path, self.id(who)).ok()?))).filter(|x| self.is_it(x.0, &x.1))
+        else {
+            return;
+        };
         // It may not have been watched so far.
         (self.how.each)(&dir);
         let (l, ok) = crate::scan::listing(&dir);
@@ -946,7 +980,9 @@ impl Disk {
     /// All entries that are one of these files.
     fn named(&self, ids: &FxHashSet<u32>) -> Vec<u32> {
         match &self.ids {
-            crate::disk::Ids::ByEntry(v) => v.iter().enumerate().filter(|(e, i)| ids.contains(i) && self.is_there(*e as u32) && !self.is_folder(*e as u32)).map(|(e, _)| e as u32).collect(),
+            crate::disk::Ids::ByEntry(v) => {
+                v.iter().enumerate().filter(|(e, i)| ids.contains(i) && self.is_there(*e as u32) && !self.is_folder(*e as u32)).map(|(e, _)| e as u32).collect()
+            }
             _ => ids.iter().flat_map(|i| self.by_id(*i)).collect(),
         }
     }

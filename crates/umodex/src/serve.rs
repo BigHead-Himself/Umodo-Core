@@ -215,7 +215,9 @@ impl Server {
         if let Some(t) = q.get("follow") {
             let t: Target = serde_json::from_value(t.clone()).map_err(|e| e.to_string())?;
             return Ok(Some(match u.follow(&t, text("from").unwrap_or("")) {
-                Some(To::File { path, folder, sure, way }) => json!({if folder { "folder" } else { "file" }: path, "sure": format!("{sure:?}").to_lowercase(), "way": format!("{way:?}").to_lowercase()}),
+                Some(To::File { path, folder, sure, way }) => {
+                    json!({if folder { "folder" } else { "file" }: path, "sure": format!("{sure:?}").to_lowercase(), "way": format!("{way:?}").to_lowercase()})
+                }
                 Some(To::Web(w)) => json!({"web": w}),
                 Some(To::Item(i)) => json!({"item": id_text(i)}),
                 None => return Err("it isn't found any more".into()),
@@ -223,7 +225,9 @@ impl Server {
         }
         if let Some(t) = text("explain") {
             let s = umodo_formats::query::parse(t);
-            return Ok(Some(json!({"means": umodo_formats::query::explain(&s, &Now::here()), "hints": s.hints.into_iter().map(|h| h.say).collect::<Vec<_>>()})));
+            return Ok(Some(
+                json!({"means": umodo_formats::query::explain(&s, &Now::here()), "hints": s.hints.into_iter().map(|h| h.say).collect::<Vec<_>>()}),
+            ));
         }
         Err("one of these is needed: find, watch, end, say, about, follow, explain".into())
     }

@@ -270,7 +270,11 @@ impl Drawing {
                 out.push(Problem { grade: Grade::Wrong, at: format!("/objects/{i}/points"), say: "an object needs a point at the least".into() });
             }
             if o.closed && o.points.len() < 3 {
-                out.push(Problem { grade: Grade::Odd, at: format!("/objects/{i}/closed"), say: "it takes three points to close an object; it is drawn open".into() });
+                out.push(Problem {
+                    grade: Grade::Odd,
+                    at: format!("/objects/{i}/closed"),
+                    say: "it takes three points to close an object; it is drawn open".into(),
+                });
             }
         }
         for (i, o) in self.objects.each() {

@@ -17,8 +17,8 @@ pub(super) fn keep(k: &Kept) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 mod told {
-    use super::super::{How, Kept, Round, State};
     use super::super::stop::Stop;
+    use super::super::{How, Kept, Round, State};
     use rustc_hash::FxHashSet;
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr::{null, null_mut};
@@ -39,7 +39,15 @@ mod told {
 
     #[link(name = "CoreServices", kind = "framework")]
     unsafe extern "C" {
-        fn FSEventStreamCreate(memory: *const c_void, told: Told, context: *const Context, paths: *const c_void, since: u64, wait: f64, flags: u32) -> *mut c_void;
+        fn FSEventStreamCreate(
+            memory: *const c_void,
+            told: Told,
+            context: *const Context,
+            paths: *const c_void,
+            since: u64,
+            wait: f64,
+            flags: u32,
+        ) -> *mut c_void;
         fn FSEventStreamSetDispatchQueue(stream: *mut c_void, queue: *mut c_void);
         fn FSEventStreamStart(stream: *mut c_void) -> u8;
         fn FSEventStreamStop(stream: *mut c_void);

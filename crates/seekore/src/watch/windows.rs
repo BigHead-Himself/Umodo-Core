@@ -106,9 +106,10 @@ pub(super) fn keep(k: &Kept) -> Result<(), String> {
         return Err(format!("{} isn't there", k.root));
     }
     if system == "NTFS"
-        && let Some(j) = Source::open(letter) {
-            return j.keep(k);
-        }
+        && let Some(j) = Source::open(letter)
+    {
+        return j.keep(k);
+    }
     listen(k)
 }
 
@@ -185,7 +186,18 @@ impl Source {
         let mut q = ntfs::question(j, wait);
         q[8..12].copy_from_slice(&REASONS.to_le_bytes());
         let code = if self.table.is_some() { READ_JOURNAL } else { READ_JOURNAL_WITHOUT_NAMES };
-        let ok = unsafe { DeviceIoControl(self.journal.0, code, q.as_ptr() as *const c_void, 40, buf.as_mut_ptr() as *mut c_void, buf.len() as u32 * 8, null_mut(), ask.ready()) };
+        let ok = unsafe {
+            DeviceIoControl(
+                self.journal.0,
+                code,
+                q.as_ptr() as *const c_void,
+                40,
+                buf.as_mut_ptr() as *mut c_void,
+                buf.len() as u32 * 8,
+                null_mut(),
+                ask.ready(),
+            )
+        };
         if ok == 0 && last_error() != 997 {
             return Err(last_error());
         }
@@ -200,7 +212,10 @@ impl Source {
         let mut at = {
             let d = k.disk();
             let now = ntfs::journal_of(&self.root).map_err(|e| format!("the journal of {} can't be read (error {e})", self.letter))?;
-            d.about.journal.filter(|j| j.id == now.0.id && j.next >= now.1 && j.next <= now.0.next && matches!(d.ids, Ids::ByRecord { .. }) && !k.again.load(Relaxed)).filter(|_| k.same_root())
+            d.about
+                .journal
+                .filter(|j| j.id == now.0.id && j.next >= now.1 && j.next <= now.0.next && matches!(d.ids, Ids::ByRecord { .. }) && !k.again.load(Relaxed))
+                .filter(|_| k.same_root())
         };
         if at.is_none() {
             let mut w = k.read_best()?;
@@ -303,9 +318,10 @@ impl Source {
                     })
                     .collect();
                 if let (Some((folder, name)), Some((place, n))) = (one, l.first_mut())
-                    && let In::Path(p) = place {
-                        (*place, *n) = (In::Both(folder, std::mem::take(p)), name);
-                    }
+                    && let In::Path(p) = place
+                {
+                    (*place, *n) = (In::Both(folder, std::mem::take(p)), name);
+                }
                 Found::There(m, l)
             }
             NtfsFile::Gone => Found::Gone,
@@ -332,13 +348,25 @@ impl Source {
             }
             let (mut lists, mut moved, mut new, mut lost) = (vec![], vec![], vec![], false);
             let mut d = k.change();
-            let mut p = Pass { s: self, k, d: &mut d, out: std::mem::take(&mut r.out), fresh: vec![], outside: Default::default(), away: false, again: vec![], last: false };
+            let mut p = Pass {
+                s: self,
+                k,
+                d: &mut d,
+                out: std::mem::take(&mut r.out),
+                fresh: vec![],
+                outside: Default::default(),
+                away: false,
+                again: vec![],
+                last: false,
+            };
             for (f, s) in files.iter().zip(now) {
                 let n = asked.get(&(f.file as u32)).copied().unwrap_or(0);
                 p.last = n >= AGAIN.len();
                 match s {
                     Found::There(m, names) => {
-                        let mine = names.iter().any(|n| matches!(&n.0, In::Path(p) | In::Both(_, p) if within(&k.root, &self.letter, p))) || !p.d.by_id(f.folder).is_empty() || !p.d.by_id(f.file as u32).is_empty();
+                        let mine = names.iter().any(|n| matches!(&n.0, In::Path(p) | In::Both(_, p) if within(&k.root, &self.letter, p)))
+                            || !p.d.by_id(f.folder).is_empty()
+                            || !p.d.by_id(f.file as u32).is_empty();
                         // A new folder is empty, or what is in it will be reported too, unless it was moved already.
                         let there = p.there(f.file as u32, m, names, f.reason & (CREATED | MOVED) != CREATED, 0);
                         lost |= mine && !there;
@@ -469,9 +497,11 @@ impl Pass<'_> {
                 f = now;
             }
             if let Some(e) = self.d.put(f, &name, m, &mut self.out)
-                && read && m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER {
-                    self.fresh.push(self.d.folder(e).unwrap_or(NONE));
-                }
+                && read
+                && m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER
+            {
+                self.fresh.push(self.d.folder(e).unwrap_or(NONE));
+            }
         }
         // A name whose folder was moved just now is still there.
         if moving {
@@ -527,9 +557,10 @@ impl Pass<'_> {
             return None;
         }
         if let Found::There(m, names) = self.s.now(whole)
-            && m.attr & attr::FOLDER != 0 {
-                self.there(number, m, names, true, deep + 1);
-            }
+            && m.attr & attr::FOLDER != 0
+        {
+            self.there(number, m, names, true, deep + 1);
+        }
         let e = self.known(number);
         if e.is_none() {
             self.outside.insert(number);
@@ -587,11 +618,14 @@ fn same_file(d: &mut Disk) {
 
 /// Disks without a journal: Windows says which paths have changed.
 fn listen(k: &Kept) -> Result<(), String> {
-    let far = k.root.starts_with("//") || k.root.starts_with("\\\\") || unsafe { GetDriveTypeW(wide(&format!("{}\\", &k.root[..2.min(k.root.len())])).as_ptr()) } == 4;
+    let far = k.root.starts_with("//")
+        || k.root.starts_with("\\\\")
+        || unsafe { GetDriveTypeW(wide(&format!("{}\\", &k.root[..2.min(k.root.len())])).as_ptr()) } == 4;
     // Over a network, 64 KiB are the most.
     let size: usize = if far { 1 << 16 } else { 1 << 20 };
     let root = crate::os_path(k.root.as_bytes());
-    let h = open(&wide(&root.to_string_lossy()), FILE_LIST_DIRECTORY, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED).map_err(|e| format!("{} can't be watched (error {e})", k.root))?;
+    let h = open(&wide(&root.to_string_lossy()), FILE_LIST_DIRECTORY, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED)
+        .map_err(|e| format!("{} can't be watched (error {e})", k.root))?;
     let heard: Mutex<Vec<(u32, Vec<u8>)>> = Mutex::new(vec![]);
     let lost = AtomicBool::new(false);
     let some = Stop::new()?;
@@ -603,7 +637,12 @@ fn listen(k: &Kept) -> Result<(), String> {
         let ear = s.spawn(move || -> Result<(), String> {
             let mut buf = vec![0u32; size / 4];
             let mut ask = Ask::new()?;
-            const WHAT: u32 = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_CREATION;
+            const WHAT: u32 = FILE_NOTIFY_CHANGE_FILE_NAME
+                | FILE_NOTIFY_CHANGE_DIR_NAME
+                | FILE_NOTIFY_CHANGE_ATTRIBUTES
+                | FILE_NOTIFY_CHANGE_SIZE
+                | FILE_NOTIFY_CHANGE_LAST_WRITE
+                | FILE_NOTIFY_CHANGE_CREATION;
             let r = loop {
                 if unsafe { ReadDirectoryChangesW(h.0, buf.as_mut_ptr() as *mut c_void, size as u32, 1, WHAT, null_mut(), ask.ready(), None) } == 0 {
                     break Err(format!("{} can't be watched (error {})", k.root, last_error()));

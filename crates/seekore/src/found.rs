@@ -243,30 +243,50 @@ impl Found {
             let one = |g: &Vec<Bits>| {
                 let mut all: Vec<u64> = vec![];
                 for (k, b) in g.iter().enumerate() {
-                    all.par_extend(b.words().par_iter().enumerate().with_min_len(512).flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x)).map(|e| {
-                        let c = code(k, e);
-                        ((if down { !c } else { c }) as u64) << 32 | (at[k] + e) as u64
-                    }));
+                    all.par_extend(
+                        b.words().par_iter().enumerate().with_min_len(512).flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x)).map(
+                            |e| {
+                                let c = code(k, e);
+                                ((if down { !c } else { c }) as u64) << 32 | (at[k] + e) as u64
+                            },
+                        ),
+                    );
                 }
                 Codes { all, ready: 0 }
             };
             groups.iter().map(one).collect()
         };
-        Order::Codes(match self.sort.by {
-            By::Modified => make(&|k, e| disks[k].meta_but_id(e).time),
-            By::Created => make(&|k, e| disks[k].meta_but_id(e).made),
-            // Everything else gets the place that it has among all different values.
-            _ => {
-                let ranks = self.ranks(disks);
-                make(&|k, e| ranks.of(disks[k], k, e))
-            }
-        }, at)
+        Order::Codes(
+            match self.sort.by {
+                By::Modified => make(&|k, e| disks[k].meta_but_id(e).time),
+                By::Created => make(&|k, e| disks[k].meta_but_id(e).made),
+                // Everything else gets the place that it has among all different values.
+                _ => {
+                    let ranks = self.ranks(disks);
+                    make(&|k, e| ranks.of(disks[k], k, e))
+                }
+            },
+            at,
+        )
     }
 
     fn ranks(&self, disks: &[&Disk]) -> Places {
         match self.sort.by {
             By::Size => {
-                let mut l: Vec<u64> = disks.iter().zip(&self.on).flat_map(|(d, b)| b.words().par_iter().enumerate().with_min_len(512).flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x)).map(|e| d.size(e)).filter(|s| *s >= SMALL).collect::<Vec<_>>()).collect();
+                let mut l: Vec<u64> = disks
+                    .iter()
+                    .zip(&self.on)
+                    .flat_map(|(d, b)| {
+                        b.words()
+                            .par_iter()
+                            .enumerate()
+                            .with_min_len(512)
+                            .flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x))
+                            .map(|e| d.size(e))
+                            .filter(|s| *s >= SMALL)
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
                 l.par_sort_unstable();
                 l.dedup();
                 Places::Sizes(l)
@@ -340,10 +360,11 @@ impl Places {
             },
             Places::Folders(l, before) => {
                 let (p, i) = d.part(e);
-                before[k] + match p.parent[i as usize] {
-                    NONE => 0,
-                    f => l[k][f as usize] + 1,
-                }
+                before[k]
+                    + match p.parent[i as usize] {
+                        NONE => 0,
+                        f => l[k][f as usize] + 1,
+                    }
             }
             Places::Exts(m) => m.get(ext_of(d, e)).copied().unwrap_or(0),
         }
@@ -516,7 +537,15 @@ fn twins(disks: &[&Disk], on: &mut [Bits], t: Twins, keys: &[Key]) {
     let mut all: Vec<(u64, u32)> = vec![];
     for (k, (d, b)) in disks.iter().zip(on.iter()).enumerate() {
         // Folders are no copies of each other.
-        all.par_extend(b.words().par_iter().enumerate().with_min_len(512).flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x)).filter(|e| t == Twins::Distinct || d.attr(*e) & attr::FOLDER == 0).map(|e| (code(d, e), at[k] + e)));
+        all.par_extend(
+            b.words()
+                .par_iter()
+                .enumerate()
+                .with_min_len(512)
+                .flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x))
+                .filter(|e| t == Twins::Distinct || d.attr(*e) & attr::FOLDER == 0)
+                .map(|e| (code(d, e), at[k] + e)),
+        );
     }
     all.par_sort_unstable();
     on.iter_mut().for_each(|b| *b = Bits::none(b.len()));
@@ -536,5 +565,17 @@ fn twins(disks: &[&Disk], on: &mut [Bits], t: Twins, keys: &[Key]) {
 
 /// How many bytes all hits have together. What is below a folder that was found counts once more if it was found too.
 pub fn bytes(disks: &[&Disk], on: &[Bits]) -> u64 {
-    disks.iter().zip(on).map(|(d, b)| b.words().par_iter().enumerate().with_min_len(512).flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x)).map(|e| d.size(e)).sum::<u64>()).sum()
+    disks
+        .iter()
+        .zip(on)
+        .map(|(d, b)| {
+            b.words()
+                .par_iter()
+                .enumerate()
+                .with_min_len(512)
+                .flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x))
+                .map(|e| d.size(e))
+                .sum::<u64>()
+        })
+        .sum()
 }

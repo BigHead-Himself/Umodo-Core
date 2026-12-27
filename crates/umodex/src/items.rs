@@ -489,7 +489,8 @@ impl Items {
                 }
             }
         }
-        let own = if others.is_empty() { self.own.remove(&n) } else { Some(self.own.entry(n).or_insert_with(|| Box::new(self.list[n as usize].clone())).clone()) };
+        let own =
+            if others.is_empty() { self.own.remove(&n) } else { Some(self.own.entry(n).or_insert_with(|| Box::new(self.list[n as usize].clone())).clone()) };
         let Some(own) = own else { return };
         let was = std::mem::replace(&mut self.list[n as usize], *own);
         for o in others {

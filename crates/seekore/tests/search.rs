@@ -61,19 +61,29 @@ impl Plain<'_> {
     /// Paths by an expression that is written here once more, in its own way.
     fn path(&self, p: &Pattern, path: &str, folder: bool) -> bool {
         assert_eq!(p.exact, Default::default());
-        let text: String = p.pieces.iter().map(|x| match x {
-            Piece::Text(s) => regex::escape(&fold(&s.replace('\\', "/"))),
-            Piece::Some => "[^/]*".into(),
-            Piece::Any => ".*".into(),
-            Piece::One => "[^/]".into(),
-        }).collect();
+        let text: String = p
+            .pieces
+            .iter()
+            .map(|x| match x {
+                Piece::Text(s) => regex::escape(&fold(&s.replace('\\', "/"))),
+                Piece::Some => "[^/]*".into(),
+                Piece::Any => ".*".into(),
+                Piece::One => "[^/]".into(),
+            })
+            .collect();
         let text = text.replace("/.*/", "/(.*/)?");
         let text = text.strip_prefix(".*/").map_or(text.clone(), |t| format!("(.*/)?{t}"));
         let path = fold(path);
         if !p.has_wildcards() && p.fit == Fit::In && !folder {
             return regex::Regex::new(&text).unwrap().is_match(&path);
         }
-        let text = if folder { text.trim_end_matches('/') } else if p.fit == Fit::In { text.trim_start_matches('/') } else { &text };
+        let text = if folder {
+            text.trim_end_matches('/')
+        } else if p.fit == Fit::In {
+            text.trim_start_matches('/')
+        } else {
+            &text
+        };
         let rooted = text.starts_with('/') || text.get(1..2) == Some(":") || text.is_empty() || p.fit == Fit::Whole;
         regex::Regex::new(&format!("^{}{text}$", if rooted { "" } else { "(.*/)?" })).unwrap().is_match(&path)
     }
@@ -110,7 +120,10 @@ impl Plain<'_> {
                 None => words::file_kind(k).is_some_and(|k| f.ext().is_some_and(|e| k.ext.contains(&fold(e).as_str()))),
             }),
             Query::Near { relation, of } => self.near(*relation, f, of),
-            Query::Formula(t) => formula::parse(t).is_ok_and(|x| x.run(&|p: &umodo_formats::infos::InfoPath| Key::read(&p.branch()).and_then(|k| self.value(k, f)).into_iter().collect::<Vec<_>>(), &self.now).is_true()),
+            Query::Formula(t) => formula::parse(t).is_ok_and(|x| {
+                x.run(&|p: &umodo_formats::infos::InfoPath| Key::read(&p.branch()).and_then(|k| self.value(k, f)).into_iter().collect::<Vec<_>>(), &self.now)
+                    .is_true()
+            }),
             Query::Key { key, tests } => tests.iter().any(|t| {
                 let word = if let Test::Like(p) = t { p.plain().unwrap_or("?") } else { "" };
                 match words::file_key(key).unwrap().name {
@@ -129,7 +142,13 @@ impl Plain<'_> {
                         "hidden" => f.meta.attr & attr::HIDDEN != 0,
                         "system" => f.meta.attr & attr::SYSTEM != 0,
                         "read-only" => f.meta.attr & attr::READ_ONLY != 0,
-                        "empty" => if f.folder() { f.kids == 0 } else { f.size == 0 },
+                        "empty" => {
+                            if f.folder() {
+                                f.kids == 0
+                            } else {
+                                f.size == 0
+                            }
+                        }
                         "folder" => f.folder(),
                         w => panic!("{w}"),
                     },
@@ -149,7 +168,28 @@ impl Plain<'_> {
     }
 }
 
-const NAMES: &[&str] = &["a", "ab", "Readme.md", "README", "img1.png", "IMG10.PNG", "img2.jpg", "Café.txt", "cafe", "Work", "work", "Umodo", "umodo-core", "src", "main.rs", "日本語.txt", ".git", "one two.TXT", "no.ext.", "x"];
+const NAMES: &[&str] = &[
+    "a",
+    "ab",
+    "Readme.md",
+    "README",
+    "img1.png",
+    "IMG10.PNG",
+    "img2.jpg",
+    "Café.txt",
+    "cafe",
+    "Work",
+    "work",
+    "Umodo",
+    "umodo-core",
+    "src",
+    "main.rs",
+    "日本語.txt",
+    ".git",
+    "one two.TXT",
+    "no.ext.",
+    "x",
+];
 
 fn world(rng: &mut fastrand::Rng) -> (Disk, Vec<File>) {
     let root = *rng.choice(&["C:/", "/", "C:/Work/Umodo", "/home/me"]).unwrap();
@@ -163,10 +203,21 @@ fn world(rng: &mut fastrand::Rng) -> (Disk, Vec<File>) {
         if !seen.insert(format!("{at}/{name}")) {
             continue;
         }
-        let size = match rng.u8(..6) { 0 => 0, 1 => rng.u64(..10_000), 2 => rng.u64(..1 << 34), 3 => 1024, _ => rng.u64(..3_000_000) };
+        let size = match rng.u8(..6) {
+            0 => 0,
+            1 => rng.u64(..10_000),
+            2 => rng.u64(..1 << 34),
+            3 => 1024,
+            _ => rng.u64(..3_000_000),
+        };
         let time = if rng.u8(..9) == 0 { 0 } else { 1_798_286_400 - rng.u32(..40_000_000) / rng.u32(1..1000) };
         let own = if folder { n as u32 + 10 } else { NONE };
-        rng.choice(&mut b).unwrap().push(key, own, name.as_bytes(), Meta { size: if folder { 0 } else { size }, time, made: time / 2, attr: u16::from(folder) | [0, 0, 2, 4, 8][rng.usize(..5)], id: n as u32 + 1 });
+        rng.choice(&mut b).unwrap().push(
+            key,
+            own,
+            name.as_bytes(),
+            Meta { size: if folder { 0 } else { size }, time, made: time / 2, attr: u16::from(folder) | [0, 0, 2, 4, 8][rng.usize(..5)], id: n as u32 + 1 },
+        );
         if folder {
             dirs.push((format!("{at}/{name}"), own));
         }
@@ -182,14 +233,27 @@ fn world(rng: &mut fastrand::Rng) -> (Disk, Vec<File>) {
             1 if d.is_folder(f) => drop(d.rename(e, f, rng.choice(NAMES).unwrap().as_bytes(), &mut out)),
             _ if d.is_folder(f) => {
                 let folder = rng.bool();
-                d.put(f, rng.choice(NAMES).unwrap().as_bytes(), Meta { size: if folder { 0 } else { rng.u64(..1 << 33) }, time: 1_798_000_000, made: 0, attr: u16::from(folder), id: 9 }, &mut out);
+                d.put(
+                    f,
+                    rng.choice(NAMES).unwrap().as_bytes(),
+                    Meta { size: if folder { 0 } else { rng.u64(..1 << 33) }, time: 1_798_000_000, made: 0, attr: u16::from(folder), id: 9 },
+                    &mut out,
+                );
             }
             _ => {}
         }
     }
     let files = (0..d.len() as u32)
         .filter(|e| d.is_there(*e))
-        .map(|e| File { path: { let p = d.path(e); if p.ends_with('/') { p[..p.len() - 1].into() } else { p } }, size: d.size(e), meta: d.meta(e), kids: d.kids(e).len() })
+        .map(|e| File {
+            path: {
+                let p = d.path(e);
+                if p.ends_with('/') { p[..p.len() - 1].into() } else { p }
+            },
+            size: d.size(e),
+            meta: d.meta(e),
+            kids: d.kids(e).len(),
+        })
         .collect();
     (d, files)
 }
@@ -199,7 +263,8 @@ fn term(rng: &mut fastrand::Rng, deep: usize) -> String {
     let name = pick(NAMES).trim_end_matches('.').replace(' ', "");
     let word = pick(&["a", "e", "img", "IMG", "readme", "cafe", "é", "work", "umodo", "1", ".png", "txt", "日", "語", "zzz", "-", "x", "main"]);
     let sizes = pick(&[">1kb", "<2mb", "1kb", "0", ">=1024", "1kb..1gb", ">4gb", "empty", "small", "=1024", "<=0", "*", "\"\"", ">5gb", "12*", "<>"]);
-    let times = pick(&["today", "yesterday", "<2h", ">30d", "last-week", "2026", ">2026-06", "<2026-06-15", "2026-01..2026-08", "\"\"", "*", "<=1y", "this-month"]);
+    let times =
+        pick(&["today", "yesterday", "<2h", ">30d", "last-week", "2026", ">2026-06", "<2026-06-15", "2026-01..2026-08", "\"\"", "*", "<=1y", "this-month"]);
     let count = pick(&["0", "1", "2", ">1", "<3", ">=2", "1..3", "=4", "*", "\"\""]);
     match rng.u8(..if deep > 0 { 34 } else { 24 }) {
         0..=2 => word,
@@ -208,7 +273,35 @@ fn term(rng: &mut fastrand::Rng, deep: usize) -> String {
         5 => format!("*{word}"),
         6 => name.replacen(|c: char| c.is_ascii_alphabetic(), "?", 1),
         7 => format!("{}*{}", name.chars().take(1).collect::<String>(), name.chars().last().unwrap()),
-        8 => rng.choice(&["work/", "/work", "umodo/a", "work/umodo", "C:/Work", "c:\\work\\", "/home", "rk/um", "Work/*", "work/*.png", "**/work/*", "work/**/a*", "/home/*", "/work/*", "/*a/*", "C:/*", "*/a", "src/?", "/", "w*/u*", "work/**", "a**b", "/home/**/x", "**/x"]).unwrap().to_string(),
+        8 => rng
+            .choice(&[
+                "work/",
+                "/work",
+                "umodo/a",
+                "work/umodo",
+                "C:/Work",
+                "c:\\work\\",
+                "/home",
+                "rk/um",
+                "Work/*",
+                "work/*.png",
+                "**/work/*",
+                "work/**/a*",
+                "/home/*",
+                "/work/*",
+                "/*a/*",
+                "C:/*",
+                "*/a",
+                "src/?",
+                "/",
+                "w*/u*",
+                "work/**",
+                "a**b",
+                "/home/**/x",
+                "**/x",
+            ])
+            .unwrap()
+            .to_string(),
         9 => format!("size:{sizes}"),
         10 => format!("{}:{times}", rng.choice(&["dm", "dc", "modified"]).unwrap()),
         11 => format!("ext:{}", rng.choice(&["png", "png;jpg", ".md", "TXT", "p*", "*", "\"\"", ">m"]).unwrap()),
@@ -227,7 +320,12 @@ fn term(rng: &mut fastrand::Rng, deep: usize) -> String {
         24 | 25 => format!("!{}", term(rng, deep - 1)),
         26 | 27 => format!("<{} | {}>", term(rng, deep - 1), term(rng, deep - 1)),
         28 => format!("<{} {}>", term(rng, deep - 1), term(rng, deep - 1)),
-        _ => format!("{}({} {})", rng.choice(&["parent", "child", "sibling", "relative", "ancestor", "descendant"]).unwrap(), term(rng, deep - 1), if rng.bool() { term(rng, 0) } else { String::new() }),
+        _ => format!(
+            "{}({} {})",
+            rng.choice(&["parent", "child", "sibling", "relative", "ancestor", "descendant"]).unwrap(),
+            term(rng, deep - 1),
+            if rng.bool() { term(rng, 0) } else { String::new() }
+        ),
     }
 }
 
@@ -241,14 +339,34 @@ fn every_way_to_search_says_the_same() {
                 for w in 0..5 * more {
                     let mut rng = fastrand::Rng::with_seed(k * 10_000 + w);
                     let (d, files) = world(&mut rng);
-                    let plain = Plain { all: &files, by: files.iter().enumerate().map(|(i, f)| (f.path.as_str(), i)).collect(), now: Now::fixed("2026-12-26T12:00:00Z") };
+                    let plain = Plain {
+                        all: &files,
+                        by: files.iter().enumerate().map(|(i, f)| (f.path.as_str(), i)).collect(),
+                        now: Now::fixed("2026-12-26T12:00:00Z"),
+                    };
                     for _ in 0..60 {
                         let text = (0..rng.usize(1..4)).map(|_| term(&mut rng, 2)).collect::<Vec<_>>().join(" ");
                         let s = parse(&text);
                         let plan = Plan::new(&s, &plain.now);
-                        let found: Vec<String> = { let mut v: Vec<String> = d.find(&plan).iter().map(|e| d.path(e)).collect(); v.sort(); v };
-                        let single: Vec<String> = { let mut v: Vec<String> = (0..d.len() as u32).filter(|e| d.fits(&plan, *e)).map(|e| d.path(e)).collect(); v.sort(); v };
-                        let want: Vec<String> = { let mut v: Vec<String> = files.iter().filter(|f| plain.fits(&s.query, f)).map(|f| if f.path.contains('/') { f.path.clone() } else { format!("{}/", f.path) }).collect(); v.sort(); v };
+                        let found: Vec<String> = {
+                            let mut v: Vec<String> = d.find(&plan).iter().map(|e| d.path(e)).collect();
+                            v.sort();
+                            v
+                        };
+                        let single: Vec<String> = {
+                            let mut v: Vec<String> = (0..d.len() as u32).filter(|e| d.fits(&plan, *e)).map(|e| d.path(e)).collect();
+                            v.sort();
+                            v
+                        };
+                        let want: Vec<String> = {
+                            let mut v: Vec<String> = files
+                                .iter()
+                                .filter(|f| plain.fits(&s.query, f))
+                                .map(|f| if f.path.contains('/') { f.path.clone() } else { format!("{}/", f.path) })
+                                .collect();
+                            v.sort();
+                            v
+                        };
                         let show = || format!("world {k}/{w}: {text}\n{:?}\nroot {}", s.query, d.about.root);
                         assert_eq!(single, want, "one by one, {}", show());
                         assert_eq!(found, want, "all at once, {}", show());
@@ -303,11 +421,20 @@ fn rows_in_every_order() {
                         By::Path if a.disk == b.disk => {
                             let (p, q) = (up(a), up(b));
                             let (p, q): (Vec<&str>, Vec<&str>) = (p.trim_end_matches('/').split('/').collect(), q.trim_end_matches('/').split('/').collect());
-                            p.iter().zip(&q).map(|(x, y)| umodo_formats::query::natural(&fold(x), &fold(y)).then(x.cmp(y))).find(|o| o.is_ne()).unwrap_or(p.len().cmp(&q.len()))
+                            p.iter()
+                                .zip(&q)
+                                .map(|(x, y)| umodo_formats::query::natural(&fold(x), &fold(y)).then(x.cmp(y)))
+                                .find(|o| o.is_ne())
+                                .unwrap_or(p.len().cmp(&q.len()))
                         }
                         By::Path => std::cmp::Ordering::Equal,
                     };
-                    assert!(if down { o.is_ge() } else { o.is_le() }, "seed {seed} {by:?} down {down} folders first {folders_first}: {} and {}", disks[a.disk].path(a.entry), disks[b.disk].path(b.entry));
+                    assert!(
+                        if down { o.is_ge() } else { o.is_le() },
+                        "seed {seed} {by:?} down {down} folders first {folders_first}: {} and {}",
+                        disks[a.disk].path(a.entry),
+                        disks[b.disk].path(b.entry)
+                    );
                 }
                 // Any stretch of it is the same.
                 for _ in 0..4 {

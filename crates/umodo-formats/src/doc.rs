@@ -92,8 +92,16 @@ fn open<T: Format>(v: &Value) -> Result<Opened, NotRead> {
     let mut o = Opened { access: Access::Full, notes: vec![], old: None };
     let said = v.get("umodo").and_then(Value::as_str);
     match said.map(read_type) {
-        None => o.notes.push(Problem { grade: Grade::Odd, at: String::new(), say: format!("the first key should be \"umodo\": \"{}/{}\", which says what the file is", T::TYPE, T::VERSION) }),
-        Some(None) => o.notes.push(Problem { grade: Grade::Wrong, at: "/umodo".into(), say: format!("should be a type and a version, like \"{}/{}\"", T::TYPE, T::VERSION) }),
+        None => o.notes.push(Problem {
+            grade: Grade::Odd,
+            at: String::new(),
+            say: format!("the first key should be \"umodo\": \"{}/{}\", which says what the file is", T::TYPE, T::VERSION),
+        }),
+        Some(None) => o.notes.push(Problem {
+            grade: Grade::Wrong,
+            at: "/umodo".into(),
+            say: format!("should be a type and a version, like \"{}/{}\"", T::TYPE, T::VERSION),
+        }),
         Some(Some((name, version))) => {
             if name != T::TYPE {
                 return Err(NotRead::Other(format!("this is a file of the type {name}, not {}", T::TYPE)));
@@ -182,7 +190,16 @@ fn value<T: Serialize>(t: &T) -> Value {
 
 impl<T: Format> File<T> {
     pub fn new(data: T) -> File<T> {
-        File { data, access: Access::Full, notes: vec![], raw: Value::Object(Default::default()), before: Value::Object(Default::default()), seen: String::new(), old: None, put: None }
+        File {
+            data,
+            access: Access::Full,
+            notes: vec![],
+            raw: Value::Object(Default::default()),
+            before: Value::Object(Default::default()),
+            seen: String::new(),
+            old: None,
+            put: None,
+        }
     }
 
     pub fn read(text: &str) -> Result<File<T>, NotRead> {
@@ -196,7 +213,8 @@ impl<T: Format> File<T> {
         for v in o.old.unwrap_or(T::VERSION)..T::VERSION {
             T::migrate(v, &mut raw);
         }
-        raw["umodo"] = raw.get("umodo").filter(|_| matches!(o.access, Access::Look(_))).cloned().unwrap_or_else(|| format!("{}/{}", T::TYPE, T::VERSION).into());
+        raw["umodo"] =
+            raw.get("umodo").filter(|_| matches!(o.access, Access::Look(_))).cloned().unwrap_or_else(|| format!("{}/{}", T::TYPE, T::VERSION).into());
         let data: T = salvage_file(&raw, &mut notes).ok_or_else(|| NotRead::Other(format!("this can't be read as a {} file", T::TYPE)))?;
         let before = value(&data);
         Ok(File { data, access: o.access, notes, raw, before, seen: text.into(), old: o.old, put: None })
@@ -209,10 +227,11 @@ impl<T: Format> File<T> {
         let mut v = if now == *before && before.as_object().is_some_and(|m| !m.is_empty()) { raw.clone() } else { merge::patch(raw, before, &now) };
         // The type stands first, also in a file that was made without it.
         if let Value::Object(m) = &mut v
-            && m.iter().next().is_none_or(|(k, t)| k != "umodo" || t == "") {
-                let t = m.shift_remove("umodo").filter(|t| t != "").unwrap_or_else(|| format!("{}/{}", T::TYPE, T::VERSION).into());
-                m.shift_insert(0, "umodo".into(), t);
-            }
+            && m.iter().next().is_none_or(|(k, t)| k != "umodo" || t == "")
+        {
+            let t = m.shift_remove("umodo").filter(|t| t != "").unwrap_or_else(|| format!("{}/{}", T::TYPE, T::VERSION).into());
+            m.shift_insert(0, "umodo".into(), t);
+        }
         v
     }
 
@@ -500,10 +519,13 @@ impl<H: Lined> Lines<H> {
             if let Access::Look(why) = t.access {
                 return Err(why);
             }
-            let all = |s: &str| -> Vec<Value> { s.lines().filter(|l| !l.trim().is_empty()).map(|l| json::read(l).map_or_else(|_| Value::String(l.into()), |r| r.0)).collect() };
+            let all = |s: &str| -> Vec<Value> {
+                s.lines().filter(|l| !l.trim().is_empty()).map(|l| json::read(l).map_or_else(|_| Value::String(l.into()), |r| r.0)).collect()
+            };
             let (joined, conflicts) = merge::merge_lines(&all(&self.seen), &all(&text), &all(&t.text()), Prefer::Ours);
             // Lines that nobody changed keep their very letters.
-            let known: std::collections::HashMap<String, &str> = text.lines().chain(theirs.lines()).filter_map(|l| json::read(l).ok().map(|v| (json::line(&v.0), l))).collect();
+            let known: std::collections::HashMap<String, &str> =
+                text.lines().chain(theirs.lines()).filter_map(|l| json::read(l).ok().map(|v| (json::line(&v.0), l))).collect();
             let joined: String = joined
                 .iter()
                 .map(|v| match v {

@@ -14,7 +14,11 @@ fn formats() -> PathBuf {
 }
 
 fn examples() -> Vec<(String, String)> {
-    let mut v: Vec<(String, String)> = std::fs::read_dir(formats().join("examples")).unwrap().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap())).collect();
+    let mut v: Vec<(String, String)> = std::fs::read_dir(formats().join("examples"))
+        .unwrap()
+        .flatten()
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap()))
+        .collect();
     v.sort();
     v
 }
@@ -47,7 +51,11 @@ fn the_pages_say_what_the_code_does() {
 fn the_readme_names_every_key() {
     let page = std::fs::read_to_string(formats().join("README.md")).unwrap();
     let named = |n: &str| page.contains(&format!("`{n}`"));
-    let missing: Vec<&str> = umodo_formats::keys::NAMES.iter().map(|n| n.0).filter(|n| !named(n) && !(n[1..].parse::<u32>().is_ok() && n.starts_with('F')) && !n.strip_prefix("Num").is_some_and(|d| d.parse::<u32>().is_ok())).collect();
+    let missing: Vec<&str> = umodo_formats::keys::NAMES
+        .iter()
+        .map(|n| n.0)
+        .filter(|n| !named(n) && !(n[1..].parse::<u32>().is_ok() && n.starts_with('F')) && !n.strip_prefix("Num").is_some_and(|d| d.parse::<u32>().is_ok()))
+        .collect();
     assert!(missing.is_empty(), "formats/README.md doesn't name {missing:?}");
 }
 
@@ -56,7 +64,8 @@ fn the_readme_names_every_key() {
 fn nothing_unknown_is_lost() {
     for (name, text) in examples() {
         let lines = registry::by_text(&text).unwrap().lines;
-        let mut docs: Vec<Value> = if lines { text.lines().map(|l| serde_json::from_str(l).unwrap()).collect() } else { vec![serde_json::from_str(&text).unwrap()] };
+        let mut docs: Vec<Value> =
+            if lines { text.lines().map(|l| serde_json::from_str(l).unwrap()).collect() } else { vec![serde_json::from_str(&text).unwrap()] };
         let mut n = 0;
         fn add(v: &mut Value, n: &mut usize) {
             match v {
@@ -79,7 +88,9 @@ fn nothing_unknown_is_lost() {
 
 #[test]
 fn a_change_touches_only_what_it_changes() {
-    let text = std::fs::read_to_string(formats().join("examples/Explorer.ukeys")).unwrap().replace("\"title\": \"Rename\"", "\"title\": \"Rename\",\n      \"glow\": 3");
+    let text = std::fs::read_to_string(formats().join("examples/Explorer.ukeys"))
+        .unwrap()
+        .replace("\"title\": \"Rename\"", "\"title\": \"Rename\",\n      \"glow\": 3");
     let mut f = File::<Keys>::read(&text).unwrap();
     f.data.keys.good_mut().next().unwrap().title = Some("Rename it".into());
     let new = f.text();
@@ -277,14 +288,25 @@ fn the_schemas_are_ordinary_json_schemas() {
             let usual = jsonschema::draft202012::new(s).unwrap_or_else(|e| panic!("{}: {e}", t.name));
             let mut rng = fastrand::Rng::with_seed(7);
             for (name, text) in examples().iter().filter(|(_, x)| registry::by_text(x).is_some_and(|y| y.name == t.name)) {
-                let docs: Vec<Value> = if t.lines { text.lines().enumerate().filter(|(i, _)| (*i == 0) == first).map(|(_, l)| serde_json::from_str(l).unwrap()).collect() } else { vec![serde_json::from_str(text).unwrap()] };
+                let docs: Vec<Value> = if t.lines {
+                    text.lines().enumerate().filter(|(i, _)| (*i == 0) == first).map(|(_, l)| serde_json::from_str(l).unwrap()).collect()
+                } else {
+                    vec![serde_json::from_str(text).unwrap()]
+                };
                 for d in docs {
                     assert!(usual.is_valid(&d), "{name}: {:?}", usual.iter_errors(&d).map(|e| format!("{} {e}", e.instance_path())).collect::<Vec<_>>());
                     for _ in 0..30 {
                         let mut v = d.clone();
                         spoil(&mut v, &mut rng);
                         let ours = schema::check(s, &v).iter().any(|p| p.grade == schema::Grade::Wrong);
-                        assert_eq!(!ours, usual.is_valid(&v), "{name}: {}\nours: {:?}\nusual: {:?}", j::line(&v), schema::check(s, &v), usual.iter_errors(&v).map(|e| format!("{} {e}", e.instance_path())).collect::<Vec<_>>());
+                        assert_eq!(
+                            !ours,
+                            usual.is_valid(&v),
+                            "{name}: {}\nours: {:?}\nusual: {:?}",
+                            j::line(&v),
+                            schema::check(s, &v),
+                            usual.iter_errors(&v).map(|e| format!("{} {e}", e.instance_path())).collect::<Vec<_>>()
+                        );
                     }
                 }
             }
@@ -308,7 +330,12 @@ fn spoil(v: &mut Value, rng: &mut fastrand::Rng) {
             let k = m.keys().nth(rng.usize(..m.len())).unwrap().clone();
             m.shift_remove(&k);
         }
-        v => *v = rng.choice(&[json!(5), json!("word"), json!([]), json!({}), json!(true), json!(-1.5), json!(["a", 1]), json!({"button": 1}), json!(400)]).unwrap().clone(),
+        v => {
+            *v = rng
+                .choice(&[json!(5), json!("word"), json!([]), json!({}), json!(true), json!(-1.5), json!(["a", 1]), json!({"button": 1}), json!(400)])
+                .unwrap()
+                .clone()
+        }
     }
 }
 

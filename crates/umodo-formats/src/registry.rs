@@ -129,12 +129,17 @@ impl Lined for track::TrackHead {
         let mut last = None;
         for (n, r) in lines {
             if r.t.micros().is_none() {
-                out.push(Problem { grade: Grade::Wrong, at: format!("line {n}/t"), say: "isn't a moment: microseconds since 1970, or a text like 2026-12-26T09:12:03Z".into() });
+                out.push(Problem {
+                    grade: Grade::Wrong,
+                    at: format!("line {n}/t"),
+                    say: "isn't a moment: microseconds since 1970, or a text like 2026-12-26T09:12:03Z".into(),
+                });
             }
             if let (Some(a), Some(b)) = (last, r.seq)
-                && b <= a {
-                    out.push(Problem { grade: Grade::Odd, at: format!("line {n}/seq"), say: format!("{b} comes after {a}") });
-                }
+                && b <= a
+            {
+                out.push(Problem { grade: Grade::Odd, at: format!("line {n}/seq"), say: format!("{b} comes after {a}") });
+            }
             last = r.seq.or(last);
         }
     }
@@ -275,10 +280,17 @@ pub fn by_text(text: &str) -> Option<&'static Type> {
 pub fn check(text: &str, name: Option<&str>) -> Report {
     let Some(kind) = by_text(text).or_else(|| name.and_then(by_file)) else {
         let say = match json::read(text) {
-            Err(e) => return Report { kind: None, access: Access::Full, problems: vec![Problem { grade: Grade::Wrong, at: format!("line {}", e.line), say: e.what }] },
+            Err(e) => {
+                return Report {
+                    kind: None,
+                    access: Access::Full,
+                    problems: vec![Problem { grade: Grade::Wrong, at: format!("line {}", e.line), say: e.what }],
+                };
+            }
             Ok((v, _)) => match v.get("umodo").and_then(Value::as_str) {
                 Some(t) => {
-                    let near = crate::query::words::closest(t.split('/').next().unwrap_or(t), TYPES.iter().map(|t| t.name)).map_or(String::new(), |c| format!("; did you mean {c}?"));
+                    let near = crate::query::words::closest(t.split('/').next().unwrap_or(t), TYPES.iter().map(|t| t.name))
+                        .map_or(String::new(), |c| format!("; did you mean {c}?"));
                     format!("Umodo knows no type called \"{t}\"{near}")
                 }
                 None => format!("the first key should be \"umodo\", with one of these types: {}", TYPES.iter().map(|t| t.name).collect::<Vec<_>>().join(", ")),

@@ -196,7 +196,17 @@ pub(crate) fn next_stamp() -> u64 {
 
 impl Disk {
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn from_parts(about: About, base: Part, dirs: Vec<u32>, base_dirs: Bits, kids_at: Vec<u32>, kids: Vec<u32>, below: Vec<Below>, ids: Ids, root: u32) -> Disk {
+    pub(crate) fn from_parts(
+        about: About,
+        base: Part,
+        dirs: Vec<u32>,
+        base_dirs: Bits,
+        kids_at: Vec<u32>,
+        kids: Vec<u32>,
+        below: Vec<Below>,
+        ids: Ids,
+        root: u32,
+    ) -> Disk {
         let base_ranks = Ranks::new(&base_dirs);
         Disk {
             about,
@@ -291,12 +301,9 @@ impl Disk {
     pub fn id(&self, e: u32) -> u32 {
         match &self.ids {
             Ids::ByEntry(v) => v[e as usize],
-            Ids::ByRecord { first, more } => first
-                .iter()
-                .position(|x| *x == e)
-                .map(|r| r as u32)
-                .or_else(|| more.iter().find(|m| m.1.contains(&e)).map(|m| *m.0))
-                .unwrap_or(0),
+            Ids::ByRecord { first, more } => {
+                first.iter().position(|x| *x == e).map(|r| r as u32).or_else(|| more.iter().find(|m| m.1.contains(&e)).map(|m| *m.0)).unwrap_or(0)
+            }
         }
     }
 
@@ -319,7 +326,9 @@ impl Disk {
     pub fn by_id(&self, id: u32) -> Vec<u32> {
         match &self.ids {
             Ids::ByEntry(v) => v.iter().enumerate().filter(|(e, x)| **x == id && self.is_there(*e as u32)).map(|x| x.0 as u32).collect(),
-            Ids::ByRecord { first, more } => first.get(id as usize).into_iter().chain(more.get(&id).into_iter().flatten()).copied().filter(|e| *e != NONE && self.is_there(*e)).collect(),
+            Ids::ByRecord { first, more } => {
+                first.get(id as usize).into_iter().chain(more.get(&id).into_iter().flatten()).copied().filter(|e| *e != NONE && self.is_there(*e)).collect()
+            }
         }
     }
 
@@ -418,9 +427,10 @@ impl Disk {
     /// The entry with exactly this name in a folder.
     pub(crate) fn kid(&self, d: u32, name: &[u8]) -> Option<u32> {
         if !self.new_names.is_empty()
-            && let Some(e) = self.new_names.get(&(d, Box::from(name))) {
-                return Some(*e);
-            }
+            && let Some(e) = self.new_names.get(&(d, Box::from(name)))
+        {
+            return Some(*e);
+        }
         let list = self.base_kids(d);
         if list.is_empty() {
             return None;
@@ -506,13 +516,31 @@ impl Disk {
             x.capacity() * std::mem::size_of::<T>()
         }
         let part = |p: &Part| {
-            p.names.bytes() + v(&p.first) + p.starts.words().len() * 8 + p.starts.words().len() / 2 + v(&p.parent) + v(&p.size) + v(&p.time) + v(&p.made) + v(&p.attr) + p.big.capacity() * 13 + p.gone.words().len() * 8
+            p.names.bytes()
+                + v(&p.first)
+                + p.starts.words().len() * 8
+                + p.starts.words().len() / 2
+                + v(&p.parent)
+                + v(&p.size)
+                + v(&p.time)
+                + v(&p.made)
+                + v(&p.attr)
+                + p.big.capacity() * 13
+                + p.gone.words().len() * 8
         };
         let ids = match &self.ids {
             Ids::ByEntry(x) => v(x),
             Ids::ByRecord { first, more } => v(first) + more.len() * 48,
         };
-        part(&self.base) + part(&self.new) + v(&self.dirs) + self.base_dirs.words().len() * 9 + v(&self.kids_at) + v(&self.kids) + v(&self.below) + ids + self.new.len() * 80
+        part(&self.base)
+            + part(&self.new)
+            + v(&self.dirs)
+            + self.base_dirs.words().len() * 9
+            + v(&self.kids_at)
+            + v(&self.kids)
+            + v(&self.below)
+            + ids
+            + self.new.len() * 80
     }
 }
 

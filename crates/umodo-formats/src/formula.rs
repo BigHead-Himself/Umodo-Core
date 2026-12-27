@@ -171,16 +171,34 @@ impl Parser<'_> {
     fn sign(&mut self) -> Option<Op> {
         self.space();
         let r = self.rest();
-        let word = |w: &str| r.get(..w.len()).is_some_and(|x| x.eq_ignore_ascii_case(w)) && !r[w.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_' || c == '(' && w == "mod");
+        let word = |w: &str| {
+            r.get(..w.len()).is_some_and(|x| x.eq_ignore_ascii_case(w))
+                && !r[w.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_' || c == '(' && w == "mod")
+        };
         for (w, op) in [("or", Op::Or), ("and", Op::And), ("mod", Op::Mod)] {
             if word(w) {
                 return Some(op);
             }
         }
-        [("!=", Op::Not), ("<>", Op::Not), ("<=", Op::LessOrSame), (">=", Op::MoreOrSame), ("==", Op::Same), ("=", Op::Same), ("<", Op::Less), (">", Op::More), ("&", Op::Join), ("+", Op::Add), ("-", Op::Take), ("*", Op::Times), ("/", Op::Over), ("^", Op::Power)]
-            .into_iter()
-            .find(|(w, _)| r.starts_with(w))
-            .map(|x| x.1)
+        [
+            ("!=", Op::Not),
+            ("<>", Op::Not),
+            ("<=", Op::LessOrSame),
+            (">=", Op::MoreOrSame),
+            ("==", Op::Same),
+            ("=", Op::Same),
+            ("<", Op::Less),
+            (">", Op::More),
+            ("&", Op::Join),
+            ("+", Op::Add),
+            ("-", Op::Take),
+            ("*", Op::Times),
+            ("/", Op::Over),
+            ("^", Op::Power),
+        ]
+        .into_iter()
+        .find(|(w, _)| r.starts_with(w))
+        .map(|x| x.1)
     }
 
     /// Everything that binds at least as tightly as `min`.
@@ -312,7 +330,9 @@ impl Parser<'_> {
         let name = r[..end].to_string();
         let low = name.to_ascii_lowercase();
         if r[end..].starts_with('(') {
-            let Some(&(f, least, most, _)) = FUNCTIONS.iter().find(|f| f.0 == low || matches!((f.0, low.as_str()), ("average", "mean" | "avg") | ("ceiling", "ceil") | ("length", "len"))) else {
+            let Some(&(f, least, most, _)) =
+                FUNCTIONS.iter().find(|f| f.0 == low || matches!((f.0, low.as_str()), ("average", "mean" | "avg") | ("ceiling", "ceil") | ("length", "len")))
+            else {
                 let near = crate::query::words::closest(&low, FUNCTIONS.iter().map(|f| f.0)).map_or(String::new(), |c| format!("; did you mean {c}?"));
                 return Err(self.wrong(&format!("there is no function {name}{near}")));
             };
@@ -335,7 +355,10 @@ impl Parser<'_> {
                 }
             }
             if args.len() < least || args.len() > most {
-                return Err(Wrong { at: start, say: format!("{f} takes {}, not {}", if least == most { least.to_string() } else { format!("{least} to {most}") }, args.len()) });
+                return Err(Wrong {
+                    at: start,
+                    say: format!("{f} takes {}, not {}", if least == most { least.to_string() } else { format!("{least} to {most}") }, args.len()),
+                });
             }
             return Ok(Formula::Call(f, args));
         }
@@ -433,7 +456,11 @@ impl Formula {
             Formula::Two(Op::And, a, b) => V::Flag(a.run(infos, now).is_true() && b.run(infos, now).is_true()),
             Formula::Two(op, a, b) => two(*op, &a.run(infos, now), &b.run(infos, now)),
             Formula::Call("if", a) => {
-                if a[0].run(infos, now).is_true() { a[1].run(infos, now) } else { a.get(2).map_or(V::Nothing, |f| f.run(infos, now)) }
+                if a[0].run(infos, now).is_true() {
+                    a[1].run(infos, now)
+                } else {
+                    a.get(2).map_or(V::Nothing, |f| f.run(infos, now))
+                }
             }
             Formula::Call(name, a) => call(name, &a.iter().map(|f| f.run(infos, now)).collect::<Vec<_>>(), now),
         }
@@ -503,7 +530,8 @@ impl Formula {
                 write!(f, " {word} ")?;
                 b.write(f, lb)?;
             }
-            Formula::Call("date", a) if matches!(a.as_slice(), [Formula::Value(V::Text(s))] if matches!(parse(s), Ok(Formula::Call("date", ref b)) if b == a)) => {
+            Formula::Call("date", a) if matches!(a.as_slice(), [Formula::Value(V::Text(s))] if matches!(parse(s), Ok(Formula::Call("date", ref b)) if b == a)) =>
+            {
                 let Formula::Value(V::Text(s)) = &a[0] else { unreachable!() };
                 write!(f, "{s}")?;
             }
@@ -566,7 +594,13 @@ fn two(op: Op, a: &V, b: &V) -> V {
             _ => num(|x, y| x * y),
         },
         Op::Over => match (a, b) {
-            (V::Duration(x), V::Duration(y)) => if *y == 0 { V::Nothing } else { V::Number(*x as f64 / *y as f64) },
+            (V::Duration(x), V::Duration(y)) => {
+                if *y == 0 {
+                    V::Nothing
+                } else {
+                    V::Number(*x as f64 / *y as f64)
+                }
+            }
             (V::Duration(d), n) => n.number().filter(|n| *n != 0.0).map_or(V::Nothing, |n| V::Duration((*d as f64 / n) as i64)),
             _ => num(|x, y| x / y),
         },
@@ -591,7 +625,9 @@ fn order(a: &V, b: &V) -> Option<Ordering> {
 
 fn call(name: &str, a: &[V], now: &Now) -> V {
     // Lists and single values alike: sum(c.price) and sum(1, 2, 3).
-    let flat = || -> Vec<&V> { a.iter().flat_map(|v| if let V::List(l) = v { l.iter().collect::<Vec<_>>() } else { vec![v] }).filter(|v| **v != V::Nothing).collect() };
+    let flat = || -> Vec<&V> {
+        a.iter().flat_map(|v| if let V::List(l) = v { l.iter().collect::<Vec<_>>() } else { vec![v] }).filter(|v| **v != V::Nothing).collect()
+    };
     let n = |f: fn(f64) -> f64| a[0].number().map(f).filter(|n| n.is_finite()).map_or(V::Nothing, V::Number);
     let text = |i: usize| if a[i] == V::Nothing { None } else { Some(a[i].say()) };
     let date = |f: fn(jiff::civil::DateTime) -> f64| match as_time(&a[0], now) {
@@ -607,7 +643,13 @@ fn call(name: &str, a: &[V], now: &Now) -> V {
             }
             let l: Vec<f64> = l.iter().filter_map(|v| v.number()).collect();
             let s: f64 = l.iter().sum();
-            if name == "sum" { V::Number(s) } else if l.is_empty() { V::Nothing } else { V::Number(s / l.len() as f64) }
+            if name == "sum" {
+                V::Number(s)
+            } else if l.is_empty() {
+                V::Nothing
+            } else {
+                V::Number(s / l.len() as f64)
+            }
         }
         "min" | "max" => {
             let mut best: Option<&V> = None;
@@ -627,7 +669,13 @@ fn call(name: &str, a: &[V], now: &Now) -> V {
         }
         "floor" => n(f64::floor),
         "ceiling" => n(f64::ceil),
-        "abs" => if let V::Duration(d) = a[0] { V::Duration(d.abs()) } else { n(f64::abs) },
+        "abs" => {
+            if let V::Duration(d) = a[0] {
+                V::Duration(d.abs())
+            } else {
+                n(f64::abs)
+            }
+        }
         "sqrt" => n(f64::sqrt),
         "length" => text(0).map_or(V::Nothing, |s| V::Number(s.chars().count() as f64)),
         "lower" => text(0).map_or(V::Nothing, |s| V::Text(s.to_lowercase())),
@@ -644,7 +692,13 @@ fn call(name: &str, a: &[V], now: &Now) -> V {
         "before" | "after" => match (text(0), text(1)) {
             (Some(x), Some(y)) => V::Text(match x.split_once(&y) {
                 Some((b, e)) => if name == "before" { b } else { e }.to_string(),
-                None => if name == "before" { x } else { String::new() },
+                None => {
+                    if name == "before" {
+                        x
+                    } else {
+                        String::new()
+                    }
+                }
             }),
             _ => V::Nothing,
         },
@@ -718,14 +772,51 @@ mod tests {
     #[test]
     fn working_things_out() {
         for (f, want) in [
-            ("1 + 2 * 3", "7"), ("(1 + 2) * 3", "9"), ("2^3^2", "512"), ("-2^2", "-4"), ("10 - 3 - 2", "5"), ("7 mod 3", "1"), ("1/0", ""), ("50%", "0.5"),
-            ("size / children > 1mb", "false"), ("size / children >= 1mb", "true"), ("birth-year + 10", "1990"), ("[birth year] + 10", "1990"), ("rating - 1", "3"),
-            ("if(rating >= 4, \"keep\", 'look again')", "keep"), ("modified - created > 7d", "true"), ("days(modified - created)", "9.5"), ("created + 1w", "2026-01-08T00:00:00Z"),
-            ("round(p.album.duration / 1m) & \" min\"", "42 min"), ("sum(price)", "9.5"), ("average(price)", "3.1666666666666665"), ("max(price)", "4"), ("count(price)", "3"), ("price = 3.5", "true"),
-            ("missing + 1", ""), ("missing > 1", "false"), ("missing = nothing", "true"), ("has(missing) or has(size)", "true"), ("not has(missing)", "true"), ("first(missing, title)", "Bob Dylan"),
-            ("contains(title, \"DYLAN\")", "true"), ("before(title, \" \") & \"!\"", "Bob!"), ("upper(title)", "BOB DYLAN"), ("length(title)", "9"), ("year(modified)", "2026"), ("created < 2026-02-01", "true"),
-            ("today() - 2026-12-25 = 1d", "true"), ("cost * 2", "24"), ("not rating = 4", "false"), ("title = \"bob dylan\"", "true"), ("\"say \"\"hi\"\"\"", "say \"hi\""), ("1.5h + 30m", "2h"),
-            ("a.b.d", ""), ("true and not false", "true"), ("-(1 + 2)", "-3"), ("2026-07-15", "2026-07-15T00:00:00Z"),
+            ("1 + 2 * 3", "7"),
+            ("(1 + 2) * 3", "9"),
+            ("2^3^2", "512"),
+            ("-2^2", "-4"),
+            ("10 - 3 - 2", "5"),
+            ("7 mod 3", "1"),
+            ("1/0", ""),
+            ("50%", "0.5"),
+            ("size / children > 1mb", "false"),
+            ("size / children >= 1mb", "true"),
+            ("birth-year + 10", "1990"),
+            ("[birth year] + 10", "1990"),
+            ("rating - 1", "3"),
+            ("if(rating >= 4, \"keep\", 'look again')", "keep"),
+            ("modified - created > 7d", "true"),
+            ("days(modified - created)", "9.5"),
+            ("created + 1w", "2026-01-08T00:00:00Z"),
+            ("round(p.album.duration / 1m) & \" min\"", "42 min"),
+            ("sum(price)", "9.5"),
+            ("average(price)", "3.1666666666666665"),
+            ("max(price)", "4"),
+            ("count(price)", "3"),
+            ("price = 3.5", "true"),
+            ("missing + 1", ""),
+            ("missing > 1", "false"),
+            ("missing = nothing", "true"),
+            ("has(missing) or has(size)", "true"),
+            ("not has(missing)", "true"),
+            ("first(missing, title)", "Bob Dylan"),
+            ("contains(title, \"DYLAN\")", "true"),
+            ("before(title, \" \") & \"!\"", "Bob!"),
+            ("upper(title)", "BOB DYLAN"),
+            ("length(title)", "9"),
+            ("year(modified)", "2026"),
+            ("created < 2026-02-01", "true"),
+            ("today() - 2026-12-25 = 1d", "true"),
+            ("cost * 2", "24"),
+            ("not rating = 4", "false"),
+            ("title = \"bob dylan\"", "true"),
+            ("\"say \"\"hi\"\"\"", "say \"hi\""),
+            ("1.5h + 30m", "2h"),
+            ("a.b.d", ""),
+            ("true and not false", "true"),
+            ("-(1 + 2)", "-3"),
+            ("2026-07-15", "2026-07-15T00:00:00Z"),
         ] {
             assert_eq!(run(f), want, "{f}");
         }
@@ -733,7 +824,18 @@ mod tests {
 
     #[test]
     fn what_is_wrong_is_said() {
-        for (f, want) in [("1 +", "something is missing"), ("(1", "a ) is missing"), ("roud(1)", "did you mean round"), ("\"abc", "never ends"), ("5 x", "belongs to nothing"), ("5zz", "isn't a unit"), ("if(1)", "takes 2 to 3"), ("", "missing"), ("* 2", "can't stand here"), ("[a", "a ] is missing")] {
+        for (f, want) in [
+            ("1 +", "something is missing"),
+            ("(1", "a ) is missing"),
+            ("roud(1)", "did you mean round"),
+            ("\"abc", "never ends"),
+            ("5 x", "belongs to nothing"),
+            ("5zz", "isn't a unit"),
+            ("if(1)", "takes 2 to 3"),
+            ("", "missing"),
+            ("* 2", "can't stand here"),
+            ("[a", "a ] is missing"),
+        ] {
             assert!(run(f).contains(want), "{f}: {}", run(f));
         }
         assert!(parse(&"(".repeat(10_000)).is_err());
@@ -753,7 +855,10 @@ mod tests {
         let sub = |rng: &mut fastrand::Rng| Box::new(any(rng, depth + 1));
         match rng.u8(0..if depth > 3 { 4 } else { 9 }) {
             0 => Formula::Value(V::Number(f64::from(rng.i32(0..100)) / 4.0)),
-            1 => Formula::Value([V::Text("a \"b\"".into()), V::Flag(true), V::Nothing, V::Duration(90 * 60_000_000), V::Duration(7 * crate::time::DAY)][rng.usize(0..5)].clone()),
+            1 => Formula::Value(
+                [V::Text("a \"b\"".into()), V::Flag(true), V::Nothing, V::Duration(90 * 60_000_000), V::Duration(7 * crate::time::DAY)][rng.usize(0..5)]
+                    .clone(),
+            ),
             2 => Formula::Info(InfoPath::read(["size", "birth year", "p.album.rating", "\"a.b\"", "or", "true", "x1"][rng.usize(0..7)]).unwrap()),
             3 => Formula::Call("date", vec![Formula::Value(V::Text("2026-07-15".into()))]),
             4 => Formula::Not(sub(rng)),
@@ -764,7 +869,23 @@ mod tests {
             },
             6 => Formula::Call("max", vec![*sub(rng), *sub(rng)]),
             _ => {
-                let op = [Op::Or, Op::And, Op::Same, Op::Not, Op::Less, Op::LessOrSame, Op::More, Op::MoreOrSame, Op::Join, Op::Add, Op::Take, Op::Times, Op::Over, Op::Mod, Op::Power][rng.usize(0..15)];
+                let op = [
+                    Op::Or,
+                    Op::And,
+                    Op::Same,
+                    Op::Not,
+                    Op::Less,
+                    Op::LessOrSame,
+                    Op::More,
+                    Op::MoreOrSame,
+                    Op::Join,
+                    Op::Add,
+                    Op::Take,
+                    Op::Times,
+                    Op::Over,
+                    Op::Mod,
+                    Op::Power,
+                ][rng.usize(0..15)];
                 Formula::Two(op, sub(rng), sub(rng))
             }
         }

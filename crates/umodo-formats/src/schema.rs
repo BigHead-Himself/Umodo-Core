@@ -108,12 +108,14 @@ impl<'a> Checker<'a> {
         let wrong = |out: &mut Vec<Problem>, say: String| out.push(Problem { grade: Grade::Wrong, at: at.into(), say });
         let s = self.follow(schema);
         // Beside a $ref there can be more keys; both count.
-        if schema.get("$ref").is_some() && !std::ptr::eq(s, schema)
-            && let (Some(Value::Object(p)), Value::Object(m)) = (schema.get("properties"), v) {
-                for k in m.keys().filter(|k| p.get(*k) == Some(&Value::Bool(false))) {
-                    out.push(Problem { grade: Grade::Wrong, at: format!("{at}/{k}"), say: format!("\"{k}\" can't stand here") });
-                }
+        if schema.get("$ref").is_some()
+            && !std::ptr::eq(s, schema)
+            && let (Some(Value::Object(p)), Value::Object(m)) = (schema.get("properties"), v)
+        {
+            for k in m.keys().filter(|k| p.get(*k) == Some(&Value::Bool(false))) {
+                out.push(Problem { grade: Grade::Wrong, at: format!("{at}/{k}"), say: format!("\"{k}\" can't stand here") });
             }
+        }
         if let Some(Value::Array(all)) = s.get("allOf") {
             all.iter().for_each(|x| self.value(x, v, at, out, depth + 1));
         }
@@ -140,14 +142,16 @@ impl<'a> Checker<'a> {
             }
         }
         if let Some(c) = s.get("const")
-            && !same(c, v) {
-                wrong(out, format!("should be {}, not {}", short(c), short(v)));
-            }
+            && !same(c, v)
+        {
+            wrong(out, format!("should be {}, not {}", short(c), short(v)));
+        }
         if let Some(Value::Array(e)) = s.get("enum")
-            && !e.iter().any(|x| same(x, v)) {
-                let words: Vec<&str> = e.iter().filter_map(Value::as_str).collect();
-                self.word(&words, v, at, out);
-            }
+            && !e.iter().any(|x| same(x, v))
+        {
+            let words: Vec<&str> = e.iter().filter_map(Value::as_str).collect();
+            self.word(&words, v, at, out);
+        }
         match v {
             Value::Number(n) => {
                 let n = n.as_f64().unwrap_or(0.0);
@@ -160,10 +164,11 @@ impl<'a> Checker<'a> {
             }
             Value::String(t) => {
                 if let Some(p) = s.get("pattern").and_then(Value::as_str)
-                    && regex::Regex::new(p).is_ok_and(|r| !r.is_match(t)) {
-                        let like = s.get("examples").and_then(|e| e.get(0)).map_or(String::new(), |e| format!(", like {}", short(e)));
-                        wrong(out, format!("{} hasn't the form that is needed here{like}", short(v)));
-                    }
+                    && regex::Regex::new(p).is_ok_and(|r| !r.is_match(t))
+                {
+                    let like = s.get("examples").and_then(|e| e.get(0)).map_or(String::new(), |e| format!(", like {}", short(e)));
+                    wrong(out, format!("{} hasn't the form that is needed here{like}", short(v)));
+                }
             }
             Value::Array(l) => {
                 let first = s.get("prefixItems").and_then(Value::as_array);
@@ -187,7 +192,8 @@ impl<'a> Checker<'a> {
 
     fn word(&self, words: &[&str], v: &Value, at: &str, out: &mut Vec<Problem>) {
         if !v.as_str().is_some_and(|w| words.contains(&w)) {
-            let near = v.as_str().and_then(|w| crate::query::words::closest(w, words.iter().copied())).map_or(String::new(), |c| format!("; did you mean {c}?"));
+            let near =
+                v.as_str().and_then(|w| crate::query::words::closest(w, words.iter().copied())).map_or(String::new(), |c| format!("; did you mean {c}?"));
             out.push(Problem { grade: Grade::Wrong, at: at.into(), say: format!("{} isn't one of: {}{near}", short(v), words.join(", ")) });
         }
     }
@@ -197,7 +203,11 @@ impl<'a> Checker<'a> {
         let known = s.get("properties").and_then(Value::as_object).unwrap_or(&none);
         if let Some(Value::Array(need)) = s.get("required") {
             for k in need.iter().filter_map(Value::as_str).filter(|k| !m.contains_key(*k)) {
-                let about = known.get(k).map(|p| self.follow(p)).and_then(|p| known.get(k).and_then(|q| q.get("description")).or_else(|| p.get("description"))).and_then(Value::as_str);
+                let about = known
+                    .get(k)
+                    .map(|p| self.follow(p))
+                    .and_then(|p| known.get(k).and_then(|q| q.get("description")).or_else(|| p.get("description")))
+                    .and_then(Value::as_str);
                 let about = about.map_or(String::new(), |a| format!(" ({})", a.lines().next().unwrap_or("").trim_end_matches('.')));
                 // A key written slightly wrong is both missing and unknown: say it once, as the slip that it is.
                 let slip = m.keys().filter(|x| !known.contains_key(*x)).find(|x| crate::query::words::closest(x, [k]).is_some());
@@ -235,7 +245,10 @@ impl<'a> Checker<'a> {
             // that it wasn't.
             let s = self.follow(x);
             let need = s.get("required").and_then(Value::as_array).map_or(0, |r| r.iter().filter_map(Value::as_str).filter(|k| v.get(*k).is_none()).count());
-            let barred = x.get("properties").and_then(Value::as_object).map_or(0, |p| p.iter().filter(|(k, s)| **s == Value::Bool(false) && v.get(k.as_str()).is_some()).count());
+            let barred = x
+                .get("properties")
+                .and_then(Value::as_object)
+                .map_or(0, |p| p.iter().filter(|(k, s)| **s == Value::Bool(false) && v.get(k.as_str()).is_some()).count());
             let fits = s.get("type").and_then(Value::as_str).is_none_or(|t| is_type(v, t));
             let wrong = p.iter().filter(|q| q.grade == Grade::Wrong).count();
             let score = usize::from(!fits) * 10_000 + (need + barred) * 1000 + wrong * 10 + p.len();
@@ -259,7 +272,11 @@ impl<'a> Checker<'a> {
             let mut forms = forms;
             forms.dedup();
             if forms.len() > 1 {
-                out.push(Problem { grade: Grade::Wrong, at: at.into(), say: format!("{} is none of the forms that can stand here: {}", short(v), forms.join(", ")) });
+                out.push(Problem {
+                    grade: Grade::Wrong,
+                    at: at.into(),
+                    say: format!("{} is none of the forms that can stand here: {}", short(v), forms.join(", ")),
+                });
                 return;
             }
         }
@@ -386,9 +403,10 @@ pub fn publish<T: schemars::JsonSchema>(name: &str, version: u32, title: &str, a
     let mut v = Value::Object(out);
     tidy(&mut v);
     if part != Some("line")
-        && let Some(u) = v.pointer_mut("/properties/umodo") {
-            *u = json!({"const": format!("{name}/{version}"), "description": "The type of the file and the version of its meaning. Always the first key."});
-        }
+        && let Some(u) = v.pointer_mut("/properties/umodo")
+    {
+        *u = json!({"const": format!("{name}/{version}"), "description": "The type of the file and the version of its meaning. Always the first key."});
+    }
     v
 }
 
@@ -397,9 +415,10 @@ fn tidy(v: &mut Value) {
     match v {
         Value::Object(m) => {
             if let Some(f) = m.get("format").and_then(Value::as_str)
-                && matches!(f, "double" | "float" | "uint" | "uint8" | "uint16" | "uint32" | "uint64" | "int" | "int32" | "int64") {
-                    m.remove("format");
-                }
+                && matches!(f, "double" | "float" | "uint" | "uint8" | "uint16" | "uint32" | "uint64" | "int" | "int32" | "int64")
+            {
+                m.remove("format");
+            }
             if m.get("default").is_some_and(|d| d.is_null() || *d == json!([]) || *d == json!({}) || *d == json!("") || *d == json!(false)) {
                 m.remove("default");
             }
@@ -450,15 +469,18 @@ mod tests {
         });
         let v = json!({"umodo": "keys/1", "titel": "x", "p:x": 1, "keys": ["a", {"hotkey": "G", "type": "pres"}, {"hotkey": 5, "times": 0}, {"hotkye": "G"}, 7, {"nothing": 1}]});
         let p: Vec<String> = check(&s, &v).iter().map(|p| p.to_string()).collect();
-        assert_eq!(p, [
-            "unknown at /titel: Umodo doesn't know the key \"titel\" here, and keeps it as it is; did you mean \"title\"?",
-            "wrong at /keys/1/type: \"pres\" isn't one of: press, drag; did you mean press?",
-            "wrong at /keys/2/hotkey: should be a text, but it is a number: 5",
-            "wrong at /keys/2/times: 0 is too small; it can be 1 at the least",
-            "wrong at /keys/3: {\"hotkye\":\"G\"} is none of the forms that can stand here: a text, {\"hotkey\": …}, {\"hotstring\": …}",
-            "wrong at /keys/4: 7 is none of the forms that can stand here: a text, {\"hotkey\": …}, {\"hotstring\": …}",
-            "wrong at /keys/5: {\"nothing\":1} is none of the forms that can stand here: a text, {\"hotkey\": …}, {\"hotstring\": …}",
-        ]);
+        assert_eq!(
+            p,
+            [
+                "unknown at /titel: Umodo doesn't know the key \"titel\" here, and keeps it as it is; did you mean \"title\"?",
+                "wrong at /keys/1/type: \"pres\" isn't one of: press, drag; did you mean press?",
+                "wrong at /keys/2/hotkey: should be a text, but it is a number: 5",
+                "wrong at /keys/2/times: 0 is too small; it can be 1 at the least",
+                "wrong at /keys/3: {\"hotkye\":\"G\"} is none of the forms that can stand here: a text, {\"hotkey\": …}, {\"hotstring\": …}",
+                "wrong at /keys/4: 7 is none of the forms that can stand here: a text, {\"hotkey\": …}, {\"hotstring\": …}",
+                "wrong at /keys/5: {\"nothing\":1} is none of the forms that can stand here: a text, {\"hotkey\": …}, {\"hotstring\": …}",
+            ]
+        );
         assert_eq!(check(&s, &json!({"umodo": "keys/1"}))[0].say, "\"keys\" is missing");
     }
 

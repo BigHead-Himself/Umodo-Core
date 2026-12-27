@@ -191,7 +191,11 @@ impl fmt::Display for InfoPath {
                 Relation::Sibling => write!(f, "s.")?,
                 Relation::Relative => {}
             }
-            if s.name.contains(['.', '"']) || one_letter(&s.name).is_some() { write!(f, "\"{}\"", s.name.replace('"', "\"\""))? } else { write!(f, "{}", s.name)? }
+            if s.name.contains(['.', '"']) || one_letter(&s.name).is_some() {
+                write!(f, "\"{}\"", s.name.replace('"', "\"\""))?
+            } else {
+                write!(f, "{}", s.name)?
+            }
         }
         Ok(())
     }
