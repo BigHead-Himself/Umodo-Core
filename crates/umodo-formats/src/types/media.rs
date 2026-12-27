@@ -355,7 +355,7 @@ impl Edit {
                         });
                     }
                     // Where it ends isn't known if it doesn't say how long it is.
-                    before = Some(now).filter(|_| c.gap.or(c.length).is_some());
+                    before = c.gap.or(c.length).is_some().then_some(now);
                 }
                 if c.transition.is_some() && (j == 0 || j + 1 == t.clips.len()) {
                     out.push(Problem { grade: Grade::Odd, at, say: "a transition stands between two clips".into() });

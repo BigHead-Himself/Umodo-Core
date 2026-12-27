@@ -78,13 +78,15 @@ pub fn read(path: &Path) -> Result<String, String> {
     decode(&b).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The same for a file that another program may be writing right now, without doing it in one step as `write` does. One that
-/// isn't `whole` is read again until it is, or until nothing has happened to it for a moment.
-pub fn read_whole(path: &Path, whole: impl Fn(&str) -> bool) -> Result<String, String> {
+/// The same for a file that another program may be writing right now, without doing it in one step as `write` does. It is
+/// read again until nothing has happened to it for a moment: `doubt` says for how many times 50 ms, 0 if it surely is whole.
+/// It is told the text, and whether the file was written in the last few seconds.
+pub fn read_whole(path: &Path, doubt: impl Fn(&str, bool) -> u32) -> Result<String, String> {
     let mut text = read(path)?;
     let mut quiet = 0;
     for _ in 0..50 {
-        if quiet == 4 || whole(&text) {
+        let new = std::fs::metadata(path).and_then(|m| m.modified()).map_or(true, |t| t.elapsed().map_or(true, |t| t.as_secs() < 3));
+        if quiet >= doubt(&text, new) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));

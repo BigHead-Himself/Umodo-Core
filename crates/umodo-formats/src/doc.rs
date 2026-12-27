@@ -217,11 +217,16 @@ pub(crate) fn read_json<T: JsonSchema>(text: &str) -> Result<(Value, Vec<json::R
 
 /// The text of a JSON file, but not half of one that another program is writing.
 fn whole_json(path: &Path) -> Result<String, String> {
-    crate::disk::read_whole(path, |t| json::read_strict(t).is_ok())
+    crate::disk::read_whole(path, |t, _| if json::read_strict(t).is_ok() { 0 } else { 4 })
 }
 
 fn whole_lines(path: &Path) -> Result<String, String> {
-    crate::disk::read_whole(path, |t| t.ends_with('\n') || t.lines().last().is_some_and(|l| json::read_strict(l).is_ok()))
+    crate::disk::read_whole(path, |t, new| match t.lines().last() {
+        _ if t.ends_with('\n') => 0,
+        // Written by hand a while ago, or the end of this line and all others are still to come.
+        Some(l) if !new && json::read_strict(l).is_ok() => 0,
+        _ => 4,
+    })
 }
 
 fn value<T: Serialize>(t: &T) -> Value {
