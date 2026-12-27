@@ -330,10 +330,11 @@ impl<'a> See<'a> {
         }
         if let Some(n) = self.item(r) {
             out.extend(self.state.tied(n, relation).into_iter().map(|o| self.of(o)).filter(fits));
-            // The file that it is a part of.
+            // The file that it is a part of, if that isn't an item.
             let p = self.state.placed(n);
             if matches!(relation, Relation::Parent | Relation::Relative) && self.state.is_part(n) {
-                out.extend(self.disks.iter().position(|d| d.stamp == p.stamp).map(|disk| Ref::file(Hit { disk, entry: p.entry })).filter(fits));
+                let whole = self.disks.iter().position(|d| d.stamp == p.stamp).map(|disk| Ref::file(Hit { disk, entry: p.entry }));
+                out.extend(whole.filter(|w| self.item(*w).is_none()).filter(fits));
             }
         }
         if let Some(h) = r.hit() {
@@ -346,7 +347,9 @@ impl<'a> See<'a> {
                 if d.is_folder(h.entry) {
                     out.extend(d.kids(h.entry).into_iter().map(file).filter(fits));
                 }
-                out.extend(self.state.parts_at(d, h.entry).filter(|n| self.state.items.list[*n as usize].is_there()).map(Ref::item).filter(fits));
+                if self.item(r).is_none() {
+                    out.extend(self.state.parts_at(d, h.entry).filter(|n| self.state.items.list[*n as usize].is_there()).map(Ref::item).filter(fits));
+                }
             }
             if relation == Relation::Sibling {
                 out.extend(d.parent(h.entry).into_iter().flat_map(|p| d.kids(p)).filter(|e| *e != h.entry).map(file).filter(fits));

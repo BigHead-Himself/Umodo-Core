@@ -133,7 +133,7 @@ pub fn plan(s: &Search, asked: Option<&Asked>, now: &Now) -> Plan {
     let query = asked.map_or_else(|| s.query.clone(), Asked::files);
     let twins = s.twins.clone().filter(|_| asked.is_none() && index_twins(s));
     // Which ones count is only known when all are in their order.
-    Plan::new(&Search { query, twins, count: None, aggregate: None, range: None, hints: vec![], parts: vec![] }, now)
+    Plan::new(&Search { query, twins, ..Default::default() }, now)
 }
 
 pub fn index_sort(ask: &Ask) -> found::Sort {

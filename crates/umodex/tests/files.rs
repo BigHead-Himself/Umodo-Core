@@ -473,7 +473,30 @@ fn parts() {
     );
     assert_eq!(umodex::export::row(&r[0]), json!({"file": a, "part": "page=3", "id": id, "item": "place", "title": "The costs", "infos": {"rating": 5}}));
     assert_eq!(u.id_of(&a), None, "the file itself is no item yet");
+    // The file is its parent, whether it is an item or not.
+    let both = ["report.pdf, page 4", "The costs"];
+    let related = |by_rating: &[(&str, &[&str])]| {
+        let always: [(&str, &[&str]); 9] = [
+            ("parent(ext:pdf)", &both),
+            ("parent(!#nothing) @place", &["The costs"]),
+            ("parent(ext:txt)", &[]),
+            // This is in its own title.
+            ("parent(costs)", &[]),
+            ("ancestor(whole:files) !@file", &both),
+            ("child(@place)", &["report.pdf"]),
+            ("child(rating:0..5) ext:pdf", &["report.pdf"]),
+            ("descendant(rating:5) @file", &["report.pdf"]),
+            ("sibling(rating:5) !@file", &["report.pdf, page 4"]),
+        ];
+        for (text, want) in always.iter().chain(by_rating) {
+            assert_eq!(found(&u, text), *want, "{text}");
+        }
+        assert!(found(&u, "descendant(rating:5) @folder").contains(&"files".to_string()));
+    };
+    until("the index has it", || !found(&u, "ext:pdf @file").is_empty());
+    related(&[("parent(rating:1)", &[])]);
     say(&u, &a, json!({"set": {"rating": 1}}));
+    related(&[("parent(rating:1)", &both), ("parent(rating:2)", &[]), ("r.file.rating:1", &["report.pdf, page 4", "The costs", "files"])]);
     assert_eq!(found(&u, "rating:1..5"), ["The costs", "report.pdf"]);
     assert_ne!(u.id_of(&a), umodex::id(&id));
     // The file is its parent, without anybody having said so.

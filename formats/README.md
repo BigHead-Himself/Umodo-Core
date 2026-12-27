@@ -142,6 +142,20 @@ Menus, panels, boxes and windows use the same four words:
 
 The text of a search is the same in the search bar, in a [seek](seek.md), in triggers and in filters. How it is written: [search.md](search.md).
 
+## Items
+
+Umodex knows files, folders, web pages, parts of files, and things that are none of these, such as an artist or a task. Each of them that somebody has said something about is an item, and has an ID. What is known of it comes from three places and is put together:
+
+1. the logs of all devices: what people, apps and agents have said in Umodo, one act per line ([store](store.md))
+2. a [jinfo](jinfo.md), beside the file or for many files at once
+3. the title, the tags and the infos at the beginning of Umodo's own files
+
+- **Of two that say something different, the later one holds.** What stands in a file counts as said when that file was last written. Values that were added, like tags, come together from everywhere. What a file no longer says is gone, and what the logs say shows again.
+- **An item is mainly of one kind**, `is`. More of them are values of its info `kind`: `"add": {"kind": ["memory"]}`. It is found by each of them.
+- **A part of a file can be an item of its own**: a page, a stretch of a film, a box. It has the path of the file, and `part`. The file is its parent, without anybody having to say so.
+- **The same thing can have become an item on two devices**, with two IDs. `same-as` makes one of them: the older ID stays, and what was said about either holds for it. Umodex does that by itself where the content and the name of a file leave no doubt.
+- **An item stays when its file doesn't.** If the file was deleted, or is only on another device, the item is still there with the last path that is known, and gets its file back when that turns up again.
+
 ## How Umodo writes files
 
 - UTF-8, lines end with `\n`, two spaces per level. What fits on a line of 110 letters stays on one, so that a thing can be read at a glance and a change shows as one line.

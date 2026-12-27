@@ -14,7 +14,7 @@ together: `@song rating:>4 #live p.album.year:<1980`.
 | `link` | Follows a link (`.ulink`) to a file, wherever that was moved to. |
 | `serve`, `main` | The program `umodex`, for people and for other programs. |
 
-The files are described in [`formats/`](../../formats/README.md): [`entries`](../../formats/entries.md) (the logs),
+The files are described in [`formats/`](../../formats/README.md): [`store`](../../formats/store.md) (the logs),
 [`jinfo`](../../formats/jinfo.md), [`link`](../../formats/link.md), [`seek`](../../formats/seek.md),
 [`got`](../../formats/got.md), and [how a search is written](../../formats/search.md).
 

@@ -560,6 +560,16 @@ impl State {
         self.all_at(d, e).filter(|n| !self.is_part(*n))
     }
 
+    /// All items of the file that this one is of: the file itself and parts of it. That works for missing files too.
+    pub fn of_its_file(&self, n: u32) -> Vec<u32> {
+        let p = self.placed(n);
+        if p.stamp != 0 {
+            return self.on.iter().find(|o| o.stamp == p.stamp).and_then(|o| o.items.get(&p.entry)).cloned().unwrap_or_default();
+        }
+        let Some(path) = self.path_here(n) else { return vec![] };
+        self.lost.get(&fold(path.trim_end_matches('/'))).into_iter().flatten().map(|l| l.item).collect()
+    }
+
     /// Items that are parts of this entry.
     pub fn parts_at(&self, d: &Disk, e: u32) -> impl Iterator<Item = u32> {
         self.all_at(d, e).filter(|n| self.is_part(*n))

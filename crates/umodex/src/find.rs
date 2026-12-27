@@ -10,14 +10,14 @@ use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use seekore::bits::Bits;
 use seekore::disk::Disk;
-use seekore::find::Others;
-use seekore::plan::PathTest;
+use seekore::find::{OnlyFiles, Others};
+use seekore::plan::{PathTest, Plan};
 use std::sync::{Arc, RwLock};
 use umodo_formats::fold::fold;
 use umodo_formats::formula::{self, Formula};
 use umodo_formats::infos::InfoPath;
 use umodo_formats::query::words::{file_key, file_kind, is_disk, key_stem, kind_stem};
-use umodo_formats::query::{Fit, Matcher, Query, Relation, Test, TextMatcher};
+use umodo_formats::query::{Fit, Matcher, Query, Relation, Search, Test, TextMatcher};
 use umodo_formats::time::{Micros, Now, Time, utc_text};
 use umodo_formats::value::Value;
 
@@ -57,7 +57,8 @@ pub enum Want {
         tests: Vec<Matcher>,
         or_none: bool,
     },
-    Near(Relation, Box<Want>),
+    /// Something that it is connected with fits. The plan is the same for files that aren't items.
+    Near(Relation, Box<Want>, Box<Plan>),
     Formula(Box<Formula>),
     Nothing,
 }
@@ -96,7 +97,9 @@ impl State {
                     None => Want::Key { key: self.key(key), tests, or_none },
                 }
             }
-            Query::Near { relation, of } => Want::Near(*relation, Box::new(self.want(of, now))),
+            Query::Near { relation, of } => {
+                Want::Near(*relation, Box::new(self.want(of, now)), Box::new(Plan::new(&Search { query: (**of).clone(), ..Default::default() }, now)))
+            }
             Query::Formula(f) => formula::parse(f).map_or(Want::Nothing, |f| Want::Formula(Box::new(f))),
         }
     }
@@ -118,7 +121,7 @@ impl Want {
     pub fn asks_time(&self) -> bool {
         match self {
             Want::All(l) | Want::One(l) => l.iter().any(Want::asks_time),
-            Want::Not(w) | Want::Near(_, w) => w.asks_time(),
+            Want::Not(w) | Want::Near(_, w, _) => w.asks_time(),
             Want::Formula(f) => f.is_timely(),
             _ => false,
         }
@@ -219,13 +222,15 @@ impl State {
             Want::One(l) => l.iter().any(|w| self.fits(n, w, now, near, disks)),
             Want::Not(w) => !self.fits(n, w, now, near, disks),
             Want::Kind(l) => l.iter().any(|(stem, ext, disk)| {
+                // A page of a file isn't a file.
                 self.is_a(n, stem)
-                    || match disk {
-                        Some("disk") => i.of.as_ref().is_some_and(|o| o.file.1.is_some()),
-                        Some("file") => i.of.as_ref().and_then(|o| o.file.1.as_ref()).is_some_and(|f| !f.1),
-                        Some("folder") => i.of.as_ref().and_then(|o| o.file.1.as_ref()).is_some_and(|f| f.1),
-                        _ => !ext.is_empty() && self.name_of(n).rsplit_once('.').is_some_and(|x| ext.contains(&fold(x.1).as_str())),
-                    }
+                    || !self.is_part(n)
+                        && match disk {
+                            Some("disk") => i.of.as_ref().is_some_and(|o| o.file.1.is_some()),
+                            Some("file") => i.of.as_ref().and_then(|o| o.file.1.as_ref()).is_some_and(|f| !f.1),
+                            Some("folder") => i.of.as_ref().and_then(|o| o.file.1.as_ref()).is_some_and(|f| f.1),
+                            _ => !ext.is_empty() && self.name_of(n).rsplit_once('.').is_some_and(|x| ext.contains(&fold(x.1).as_str())),
+                        }
             }),
             Want::Tag(l) => self.items.keys.find("tag").and_then(|k| i.info(k)).is_some_and(|x| {
                 x.values().any(|v| match &v.value {
@@ -253,7 +258,8 @@ impl State {
         }
     }
 
-    /// Items that this one is connected with in this way, as somebody said of either of the two.
+    /// Items that this one is connected with in this way, as somebody said of either of the two, or because one is a part of
+    /// the other.
     pub fn tied(&self, n: u32, r: Relation) -> Vec<u32> {
         let i = &self.items.list[n as usize];
         let fits = |x: Relation| r == Relation::Relative || x == r;
@@ -267,6 +273,16 @@ impl State {
                 .copied()
                 .filter(|o| self.items.list[*o as usize].tied().any(|t| to(&t) == Some(n) && fits(relation(self.items.keys.name(t.0)).back()))),
         );
+        let part = self.is_part(n);
+        l.extend(self.of_its_file(n).into_iter().filter(|o| {
+            r == match (part, self.is_part(*o)) {
+                (true, false) => Relation::Parent,
+                (false, true) => Relation::Child,
+                (true, true) => Relation::Sibling,
+                // The file once more: an item that only a companion speaks of.
+                (false, false) => return false,
+            } || r == Relation::Relative
+        }));
         l.retain(|o| *o != n && self.items.list[*o as usize].is_there());
         l.sort_unstable();
         l.dedup();
@@ -325,8 +341,12 @@ impl State {
         let near: Vec<(*const Want, Bits)> = l
             .into_iter()
             .map(|w| {
-                let Want::Near(r, of) = w else { unreachable!() };
-                (w as *const Want, self.beside(*r, &self.all_items(of, now, disks)))
+                let Want::Near(r, of, plan) = w else { unreachable!() };
+                let mut near = self.beside(*r, &self.all_items(of, now, disks));
+                if matches!(r, Relation::Parent | Relation::Relative | Relation::Ancestor) && !of.asks_items() {
+                    self.parts_of_files(*r, plan, disks).for_each(|n| near.set(n));
+                }
+                (w as *const Want, near)
             })
             .collect();
         let near = Near(near);
@@ -338,6 +358,26 @@ impl State {
         };
         found.into_iter().for_each(|n| out.set(n));
         out
+    }
+
+    /// Items that are parts of files, with the disk and the file.
+    fn parts<'a>(&'a self, disks: &'a [&'a Disk]) -> impl Iterator<Item = (u32, &'a Disk, u32)> {
+        (0..self.items.list.len() as u32).filter(|n| self.is_part(*n) && self.items.list[*n as usize].is_there()).filter_map(|n| {
+            let p = self.placed(n);
+            let d = disks.iter().find(|d| p.stamp != 0 && d.stamp == p.stamp)?;
+            Some((n, *d, p.entry))
+        })
+    }
+
+    /// Items that are parts of files that fit, whether these are items or not. For `Ancestor`, a folder above can fit too.
+    fn parts_of_files<'a>(&'a self, r: Relation, plan: &'a Plan, disks: &'a [&'a Disk]) -> impl Iterator<Item = u32> {
+        self.parts(disks)
+            .filter(move |(_, d, e)| {
+                let look = d.look(plan, &OnlyFiles, None);
+                let above = std::iter::successors(Some(*e), |e| d.parent(*e).filter(|_| r == Relation::Ancestor));
+                above.into_iter().any(|e| look.fits(plan, e))
+            })
+            .map(|x| x.0)
     }
 
     /// The items that ever had one of these keys.
@@ -445,11 +485,20 @@ impl Others for Say {
 
     fn near(&self, disk: &Disk, r: Relation, of: &Query) -> Option<Bits> {
         let (s, now) = (self.state(), Now::here());
-        if s.back.is_empty() {
+        let on = [disk];
+        let parts: Vec<(u32, &Disk, u32)> = s.parts(&on).collect();
+        if s.back.is_empty() && parts.is_empty() {
             return None;
         }
         // Files that fit without being items can't have been connected with anything.
-        let fit = s.all_items(&s.want(of, &now), &now, &[disk]);
-        Some(s.entries(disk, &s.beside(r, &fit)))
+        let fit = s.all_items(&s.want(of, &now), &now, &on);
+        let mut out = s.entries(disk, &s.beside(r, &fit));
+        // But a part of a file that isn't an item can fit.
+        if matches!(r, Relation::Child | Relation::Relative | Relation::Descendant) {
+            for (_, _, e) in parts.into_iter().filter(|p| fit.get(p.0)) {
+                std::iter::successors(Some(e), |e| disk.parent(*e).filter(|_| r == Relation::Descendant)).for_each(|e| out.set(e));
+            }
+        }
+        Some(out)
     }
 }

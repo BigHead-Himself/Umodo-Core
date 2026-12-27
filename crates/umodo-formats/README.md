@@ -31,4 +31,5 @@ fn rename(path: &Path) -> Result<(), String> {
 cargo test -p umodo-formats
 cargo run -p umodo-formats --example formats -- docs        # writes formats/*.md and formats/schemas/ anew
 cargo run -p umodo-formats --example formats -- check <files>
+python tools/ai-test/run.py                                 # can a small AI model read, change and write the formats?
 ```

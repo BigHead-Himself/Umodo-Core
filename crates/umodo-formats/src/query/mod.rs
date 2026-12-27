@@ -31,9 +31,10 @@ use crate::infos::{self, InfoPath};
 use std::ops::Range;
 
 /// What fits.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Query {
     /// Everything fits.
+    #[default]
     Any,
     All(Vec<Query>),
     One(Vec<Query>),
@@ -239,7 +240,7 @@ pub enum Twins {
     Distinct,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Search {
     pub query: Query,
     /// `count:200`: no more than that many.
