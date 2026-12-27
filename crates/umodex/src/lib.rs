@@ -477,8 +477,8 @@ impl Core {
             acts.iter().filter_map(new).collect()
         };
         let numbers = (new.len() > 16).then(|| self.read().numbers());
-        let is = |(id, path, part): (String, String, String)| Some((id, id_text(self.id_at(seeker, &path, &part, numbers.as_ref()).filter(lasts)?)));
-        let to: rustc_hash::FxHashMap<String, String> = new.into_iter().filter_map(is).collect();
+        let is = |(id, path, part): &(String, String, String)| Some((id.clone(), id_text(self.id_at(seeker, path, part, numbers.as_ref()).filter(lasts)?)));
+        let to: rustc_hash::FxHashMap<String, String> = side_by_side(8, &new, is).into_iter().flatten().collect();
         if to.is_empty() {
             return;
         }
