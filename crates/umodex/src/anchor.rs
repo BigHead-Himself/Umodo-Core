@@ -71,16 +71,26 @@ pub fn whole(path: &str) -> std::io::Result<String> {
     }
 }
 
+/// The shared storage of Android sometimes says that a file isn't there while others beside it are being renamed.
+fn look_twice<T>(look: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+    look().or_else(|e| {
+        if cfg!(target_os = "android") {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            return look();
+        }
+        Err(e)
+    })
+}
+
+/// Nothing is at this path.
+pub(crate) fn is_gone(path: &str) -> bool {
+    look_twice(|| std::fs::symlink_metadata(path)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// Everything by which this file or folder is found again. None: there is nothing at this path. `read`: its content too.
 /// That takes by far the longest for a file that wasn't opened for a while: virus scanners look at the whole of it first.
 pub fn target(path: &str, read: bool) -> Option<Target> {
-    let mut m = std::fs::metadata(path);
-    if cfg!(target_os = "android") && m.is_err() {
-        // The shared storage sometimes says that a file isn't there while others beside it are being renamed.
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        m = std::fs::metadata(path);
-    }
-    let m = m.ok()?;
+    let m = look_twice(|| std::fs::metadata(path)).ok()?;
     let mut t = Target { ids: seekore::sys::number_of(path).map(|n| n.to_string()).into_iter().collect(), ..Default::default() };
     // Rust doesn't ask every system for it that knows it.
     let made = || match seekore::sys::look(path.as_bytes()) {

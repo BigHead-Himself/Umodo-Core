@@ -433,6 +433,29 @@ fn changed_places_and_said() {
     }
 }
 
+/// Something is said about a file as soon as it has another name or is in another folder: also where files have no numbers, as in
+/// the shared storage of Android, it is what it was.
+#[test]
+fn moved_and_said() {
+    let d = Dir::new("moved-said");
+    let u = d.open("pc");
+    let mut rng = fastrand::Rng::with_seed(2);
+    let mut at: Vec<String> = (0..30).map(|i| d.write(&format!("one/{i}.txt"), &"x".repeat(i + 1))).collect();
+    at.iter().for_each(|p| say(&u, p, json!({"set": {"rating": 1}})));
+    let ids: Vec<String> = at.iter().map(|p| u.about(p).unwrap().item.unwrap()).collect();
+    until("the index has all of them", || at.iter().all(|p| u.row_of(p).is_some()));
+    for round in 0..4 {
+        for (i, p) in at.iter_mut().enumerate() {
+            let to = d.path(&format!("{}/{i} {round}.txt", ["one", "two", "two/three"][rng.usize(..3)]));
+            fs::create_dir_all(std::path::Path::new(&to).parent().unwrap()).unwrap();
+            rename(&*p, &to).unwrap();
+            std::thread::sleep(Duration::from_micros([0, rng.u64(0..300), rng.u64(0..9000)][rng.usize(0..3)]));
+            assert_eq!(u.about(&to).unwrap().item.as_ref(), Some(&ids[i]), "{round}: {p} is {to} now");
+            *p = to;
+        }
+    }
+}
+
 /// Two change places, their folder gets another name, and one of them is saved right after that, as Word does it: what is said
 /// about it is about the file that is there now, not about the one that was there first.
 #[test]

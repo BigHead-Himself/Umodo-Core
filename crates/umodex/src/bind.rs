@@ -932,6 +932,18 @@ impl State {
         self.lost.get(&fold(path))?.iter().map(|l| l.item).filter(is_it).min_by_key(|n| self.items.list[*n as usize].id)
     }
 
+    /// Items whose files were there until just now, as far as anybody knows here, with this size and changed about then: the path
+    /// and the fingerprint of each. On a disk that has no numbers for its files, only that tells what was moved.
+    pub fn alike(&self, d: &Disk, size: u64, time: u32) -> Vec<(Id, String, String)> {
+        let lost = self.lost.values().flatten().filter(|l| l.since.is_some_and(|s| s.elapsed() < A_MOMENT)).map(|l| (&l.was, l.item));
+        let is = |p: &Place| (p.stamp, p.size, p.folder) == (d.stamp, size, false) && p.time.abs_diff(time) <= 2;
+        let one = |(_, n): (&Place, u32)| {
+            let i = &self.items.list[n as usize];
+            Some((i.id, self.path_here(n)?, i.of.as_ref()?.quick.1.clone()?)).filter(|_| i.is_there() && !self.is_part(n) && !self.is_made(n))
+        };
+        self.place.iter().zip(0..).chain(lost).filter(|(p, _)| is(p)).filter_map(one).collect()
+    }
+
     /// Which items have files with which numbers on which disks: also those that were gone when the index last heard of them.
     pub fn numbers(&self) -> Numbers {
         let mut l: Numbers = self.numbered().filter(|(p, n)| p.number != 0 && !self.is_made(*n)).map(|(p, n)| (p.stamp, p.number, n)).collect();
