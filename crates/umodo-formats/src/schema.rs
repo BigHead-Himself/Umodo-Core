@@ -36,6 +36,9 @@ impl std::fmt::Display for Problem {
     }
 }
 
+/// Said of a text that doesn't fit the pattern of its key. Whoever knows better what is wrong with it says that instead.
+pub const NO_FIT: &str = "hasn't the form that is needed here";
+
 pub fn check(schema: &Value, v: &Value) -> Vec<Problem> {
     let c = Checker { root: schema };
     let mut out = vec![];
@@ -167,7 +170,7 @@ impl<'a> Checker<'a> {
                     && regex::Regex::new(p).is_ok_and(|r| !r.is_match(t))
                 {
                     let like = s.get("examples").and_then(|e| e.get(0)).map_or(String::new(), |e| format!(", like {}", short(e)));
-                    wrong(out, format!("{} hasn't the form that is needed here{like}", short(v)));
+                    wrong(out, format!("{} {NO_FIT}{like}", short(v)));
                 }
             }
             Value::Array(l) => {

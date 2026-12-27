@@ -50,7 +50,7 @@
         {"text": ["Porto, ", {"bold": "July"}], "start": 22.5, "length": 3, "place": {"at": [960, 900]}}
       ]
     },
-    {"track": "sound", "clips": [{"media": "music.flac", "length": 26.25, "gain": -12}]}
+    {"track": "sound", "clips": [{"media": "music.flac", "gain": -12}]}
   ],
   "markers": [{"marker": "Laugh", "at": 10.2, "length": 1.5, "infos": {"rating": 5}}]
 }

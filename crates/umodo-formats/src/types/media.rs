@@ -73,7 +73,7 @@ form! {
         start: Option<f64>,
         /// The part of the medium that is used begins here.
         from: Option<f64>,
-        /// How long the clip is.
+        /// How long the clip is. The last one of a track can leave it out, and then goes on for as long as the edit does.
         length: Option<f64>,
         /// How fast it plays: 2 is twice as fast, -1 is backwards.
         speed: Option<f64>,
@@ -286,8 +286,8 @@ impl Clip {
 }
 
 impl Edit {
-    /// When each clip of a track begins and ends.
-    pub fn times(t: &Track) -> Vec<Option<(f64, f64)>> {
+    /// When each clip of a track begins and ends, as far as the track alone says it.
+    fn said(t: &Track) -> Vec<Option<(f64, Option<f64>)>> {
         let mut now = 0.0;
         t.clips
             .good()
@@ -296,10 +296,22 @@ impl Edit {
                     return None;
                 }
                 let from = c.start.unwrap_or(now);
-                now = from + c.gap.or(c.length).unwrap_or(0.0);
-                Some((from, now))
+                let to = c.gap.or(c.length).map(|l| from + l);
+                now = to.unwrap_or(from);
+                Some((from, to))
             })
             .collect()
+    }
+
+    /// How long it is, in seconds.
+    pub fn lasts(&self) -> f64 {
+        self.length.unwrap_or_else(|| self.tracks.good().flat_map(Self::said).filter_map(|t| t?.1).fold(0.0, f64::max))
+    }
+
+    /// When each clip of a track begins and ends. A transition has no time of its own.
+    pub fn times(&self, t: &Track) -> Vec<Option<(f64, f64)>> {
+        let all = self.lasts();
+        Self::said(t).into_iter().map(|x| x.map(|(from, to)| (from, to.unwrap_or(all.max(from))))).collect()
     }
 
     pub fn check(&self, out: &mut Vec<Problem>) {
@@ -307,7 +319,7 @@ impl Edit {
             out.push(Problem { grade: Grade::Wrong, at: "/fps".into(), say: "isn't a number of frames per second".into() });
         }
         for (i, t) in self.tracks.each() {
-            let times = Self::times(t);
+            let times = self.times(t);
             let mut before: Option<(f64, f64)> = None;
             for ((j, c), time) in t.clips.each().zip(times) {
                 let at = format!("/tracks/{i}/clips/{j}");
@@ -324,7 +336,15 @@ impl Edit {
                     continue;
                 }
                 if c.gap.is_none() && c.length.is_none() && self.length != Some(0.0) {
-                    out.push(Problem { grade: Grade::Wrong, at: at.clone(), say: "`length` is missing: how long it is, in seconds".into() });
+                    let why = match time {
+                        Some(_) if j + 1 < t.clips.len() => "only the last clip of a track goes on for as long as the edit does",
+                        Some((from, to)) if to > from => "",
+                        Some(_) => "no other track goes on for longer",
+                        None => "how long it takes, in seconds",
+                    };
+                    if !why.is_empty() {
+                        out.push(Problem { grade: Grade::Wrong, at: at.clone(), say: format!("`length` is missing: {why}") });
+                    }
                 }
                 if let Some(now) = time {
                     if let Some(b) = before.filter(|b| now.0 < b.1 - 1e-6) {
@@ -334,7 +354,8 @@ impl Edit {
                             say: format!("begins at {} s, before the clip before it ends at {} s; clips that overlap need two tracks", now.0, b.1),
                         });
                     }
-                    before = Some(now);
+                    // Where it ends isn't known if it doesn't say how long it is.
+                    before = Some(now).filter(|_| c.gap.or(c.length).is_some());
                 }
                 if c.transition.is_some() && (j == 0 || j + 1 == t.clips.len()) {
                     out.push(Problem { grade: Grade::Odd, at, say: "a transition stands between two clips".into() });

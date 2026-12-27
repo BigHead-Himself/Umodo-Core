@@ -147,7 +147,10 @@
           "description": "When it begins, for a clip that lies on its own rather than behind the one before."
         },
         "from": {"type": "number", "description": "The part of the medium that is used begins here."},
-        "length": {"type": "number", "description": "How long the clip is."},
+        "length": {
+          "type": "number",
+          "description": "How long the clip is. The last one of a track can leave it out, and then goes on for as long as the edit does."
+        },
         "speed": {
           "type": "number",
           "description": "How fast it plays: 2 is twice as fast, -1 is backwards."

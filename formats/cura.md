@@ -65,7 +65,7 @@ An edit of pictures, video and sound: tracks of clips, with their effects, and t
         {"text": ["Porto, ", {"bold": "July"}], "start": 22.5, "length": 3, "place": {"at": [960, 900]}}
       ]
     },
-    {"track": "sound", "clips": [{"media": "music.flac", "length": 26.25, "gain": -12}]}
+    {"track": "sound", "clips": [{"media": "music.flac", "gain": -12}]}
   ],
   "markers": [{"marker": "Laugh", "at": 10.2, "length": 1.5, "infos": {"rating": 5}}]
 }
@@ -120,7 +120,7 @@ A clip. One of the first six keys says what it is.
 | `title` | text |  |
 | `start` | number | When it begins, for a clip that lies on its own rather than behind the one before. |
 | `from` | number | The part of the medium that is used begins here. |
-| `length` | number | How long the clip is. |
+| `length` | number | How long the clip is. The last one of a track can leave it out, and then goes on for as long as the edit does. |
 | `speed` | number | How fast it plays: 2 is twice as fast, -1 is backwards. |
 | `objects` | list of text | The objects of a drawdoo that are used, by their ids. Without it, all. |
 | `role` | [Role](#role) | What the drawdoo does here. |

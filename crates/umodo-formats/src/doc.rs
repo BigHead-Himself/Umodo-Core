@@ -355,6 +355,8 @@ fn keep_old(path: &Path, kind: &str, old: Option<u32>, seen: &str) -> Result<Opt
 pub struct Row<L> {
     /// None: the line can't be read, and stays as it is.
     pub data: Option<L>,
+    /// Which line of the file it was, from 1. 0 for a new one.
+    line: usize,
     /// The line as it was in the file.
     text: String,
     raw: Value,
@@ -363,7 +365,7 @@ pub struct Row<L> {
 
 impl<L: Serialize + DeserializeOwned + JsonSchema + PartialEq> Row<L> {
     pub fn new(data: L) -> Row<L> {
-        Row { data: Some(data), text: String::new(), raw: Value::Object(Default::default()), before: Value::Object(Default::default()) }
+        Row { data: Some(data), line: 0, text: String::new(), raw: Value::Object(Default::default()), before: Value::Object(Default::default()) }
     }
 
     fn read(line: &str, n: usize, notes: &mut Vec<Problem>, bring_up: impl Fn(&mut Value)) -> Row<L> {
@@ -375,11 +377,11 @@ impl<L: Serialize + DeserializeOwned + JsonSchema + PartialEq> Row<L> {
             }
             Ok(_) => {
                 notes.push(at("a line is one object { }; this one is kept as it is".into(), Grade::Wrong));
-                return Row { data: None, text: line.into(), raw: Value::Null, before: Value::Null };
+                return Row { data: None, line: n, text: line.into(), raw: Value::Null, before: Value::Null };
             }
             Err(e) => {
                 notes.push(at(format!("can't be read, and is kept as it is: {}", e.what), Grade::Wrong));
-                return Row { data: None, text: line.into(), raw: Value::Null, before: Value::Null };
+                return Row { data: None, line: n, text: line.into(), raw: Value::Null, before: Value::Null };
             }
         };
         let was = raw.clone();
@@ -393,7 +395,7 @@ impl<L: Serialize + DeserializeOwned + JsonSchema + PartialEq> Row<L> {
         let before = data.as_ref().map(value).unwrap_or(Value::Null);
         // A line that was put right is written anew. One that can't be used stays letter by letter.
         let text = if data.is_some() && (repaired || raw != was) { String::new() } else { line.to_string() };
-        Row { data, text, raw, before }
+        Row { data, line: n, text, raw, before }
     }
 
     pub fn json(&self) -> Value {
@@ -437,10 +439,10 @@ impl<H: Lined> Lines<H> {
 
     pub fn read(text: &str) -> Result<Lines<H>, NotRead> {
         let text_ = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let mut lines = text_.lines().enumerate().filter(|l| !l.1.trim().is_empty()).peekable();
+        let mut lines: Vec<(usize, &str)> = (1..).zip(text_.lines()).filter(|l| !l.1.trim().is_empty()).collect();
         let mut notes = vec![];
         // The first line says what the file is. Without it, the file is still read.
-        let first = lines.peek().and_then(|l| json::read(l.1).ok()).map(|r| r.0);
+        let mut first = lines.first().and_then(|l| json::read(l.1).ok()).map(|r| r.0);
         // Somebody printed the whole file over many lines, or as one list.
         if first.is_none() && json::read(text_).is_ok_and(|(v, _)| v.is_array()) {
             let (v, _) = json::read(text_).unwrap();
@@ -450,14 +452,37 @@ impl<H: Lined> Lines<H> {
             l.seen = text.into();
             return Ok(l);
         }
-        let headed = first.as_ref().is_some_and(|v| v.get("umodo").is_some());
-        let mut o = open::<H>(first.as_ref().filter(|_| headed).unwrap_or(&Value::Null))?;
+        // An AI has answered with a block of Markdown.
+        if lines.first().is_some_and(|l| l.1.trim_start().starts_with("```")) {
+            let (n, _) = lines.remove(0);
+            notes.push(Problem { grade: Grade::Odd, at: format!("line {n}"), say: "took off the Markdown fence (```) around the lines".into() });
+            lines.pop_if(|l| l.1.trim() == "```");
+        }
+        // It can have slipped a little further down.
+        let is_head = |v: &Value| v.get("umodo").and_then(Value::as_str).and_then(read_type).is_some_and(|t| t.0 == H::TYPE);
+        if !first.as_ref().is_some_and(|v| v.get("umodo").is_some()) {
+            let found = lines.iter().take(10).enumerate().find_map(|(i, l)| Some((i, json::read(l.1).ok()?.0)).filter(|x| is_head(&x.1)));
+            first = found.map(|(i, v)| {
+                let l = lines.remove(i);
+                if i > 0 {
+                    notes.push(Problem {
+                        grade: Grade::Odd,
+                        at: format!("line {}", l.0),
+                        say: "says what the file is, so it is the first line from now on".into(),
+                    });
+                }
+                lines.insert(0, l);
+                v
+            });
+        }
+        let headed = first.is_some();
+        let mut o = open::<H>(first.as_ref().unwrap_or(&Value::Null))?;
         notes.append(&mut o.notes);
         let version = o.old.unwrap_or(H::VERSION);
         let head = if headed {
-            let (n, l) = lines.next().unwrap();
+            let (n, l) = lines.remove(0);
             let look = matches!(o.access, Access::Look(_));
-            Row::read(l, n + 1, &mut notes, |v| {
+            Row::read(l, n, &mut notes, |v| {
                 (version..H::VERSION).for_each(|f| H::migrate(f, v));
                 if !look {
                     v["umodo"] = format!("{}/{}", H::TYPE, H::VERSION).into();
@@ -465,12 +490,12 @@ impl<H: Lined> Lines<H> {
             })
         } else {
             let v = serde_json::json!({"umodo": format!("{}/{}", H::TYPE, H::VERSION)});
-            Row { data: salvage(&v, &mut vec![]), text: String::new(), before: Value::Object(Default::default()), raw: v }
+            Row { data: salvage(&v, &mut vec![]), line: 0, text: String::new(), before: Value::Object(Default::default()), raw: v }
         };
         if head.data.is_none() {
             return Err(NotRead::Other(format!("the first line can't be read as that of a {} file", H::TYPE)));
         }
-        let rows = lines.map(|(n, l)| Row::read(l, n + 1, &mut notes, |v| (version..H::VERSION).for_each(|f| H::migrate_line(f, v)))).collect();
+        let rows = lines.into_iter().map(|(n, l)| Row::read(l, n, &mut notes, |v| (version..H::VERSION).for_each(|f| H::migrate_line(f, v)))).collect();
         Ok(Lines { head, rows, access: o.access, notes, seen: text.into(), old: o.old })
     }
 
@@ -480,7 +505,7 @@ impl<H: Lined> Lines<H> {
 
     /// The lines that can be read, with their numbers in the file, from 1.
     pub fn good(&self) -> Vec<(usize, H::Line)> {
-        self.rows.iter().enumerate().filter_map(|(i, r)| r.data.clone().map(|d| (i + 2, d))).collect()
+        self.rows.iter().enumerate().filter_map(|(i, r)| r.data.clone().map(|d| (if r.line > 0 { r.line } else { i + 2 }, d))).collect()
     }
 
     pub fn text(&self) -> String {

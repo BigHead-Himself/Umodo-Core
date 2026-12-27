@@ -16,7 +16,7 @@
     {"box": "Trip report.stak", "id": "t5m8", "at": [760, -120], "size": [420, 0]},
     {"box": "picture.jpg", "at": [760, 420], "size": [420, 280], "shape": "k3f9"},
     {
-      "ui": {"area": "Contents", "app": "Explorer", "part": "main", "state": {"in": "Photos"}},
+      "ui": {"area": "Contents", "app": "Explorer", "part": "main", "opens": "Photos"},
       "id": "u7d1",
       "at": [0, 900],
       "size": [900, 500],

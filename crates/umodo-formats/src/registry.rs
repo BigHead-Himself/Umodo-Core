@@ -168,11 +168,13 @@ fn check_lines<H: Lined>(text: &str) -> Result<Checked, NotRead> {
     let (head, line) = (schema_of::<H>(), schema_of::<H::Line>());
     let mut first = true;
     for (n, l) in text.lines().enumerate().filter(|l| !l.1.trim().is_empty()) {
-        let Ok((v, _)) = json::read(l) else {
+        let Ok((v, _)) = json::read(l) else { continue };
+        let s = if first && v.get("umodo").is_some() {
             first = false;
-            continue;
+            &head
+        } else {
+            &line
         };
-        let s = if std::mem::take(&mut first) && v.get("umodo").is_some() { &head } else { &line };
         add(&mut problems, schema::check(s, &v), &format!("line {}", n + 1));
     }
     Ok(Checked { access: f.access, problems })
@@ -182,7 +184,10 @@ fn check_lines<H: Lined>(text: &str) -> Result<Checked, NotRead> {
 fn add(to: &mut Vec<Problem>, more: Vec<Problem>, before: &str) {
     for p in more {
         let at = format!("{before}{}", p.at);
-        if !to.iter().any(|q| q.at == at && (q.say == p.say || p.grade != Grade::Wrong)) {
+        // The same fault is told once. About a key that is missing, the schema says more, because it knows what the key is for.
+        if let Some(q) = to.iter_mut().find(|q| q.at == at && p.say.starts_with(&q.say)) {
+            q.say = p.say;
+        } else if !to.iter().any(|q| q.at == at && (p.grade != Grade::Wrong || p.say.contains(schema::NO_FIT))) {
             to.push(Problem { at, ..p });
         }
     }

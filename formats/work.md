@@ -27,7 +27,7 @@ How windows, areas or panels are arranged, and what is open in them.
           "tiles": {
             "beside": [
               {
-                "stacked": [{"area": "Contents", "state": {"in": "C:/Work/Report"}}, {}],
+                "stacked": [{"area": "Contents", "opens": "C:/Work/Report"}, {}],
                 "heights": [0.55, 0.45],
                 "app": "Explorer"
               },

@@ -12,7 +12,7 @@ The same text works in the search bar, in saved searches (`.seek`), in filters, 
 | `*.png`, `img?.png`, `a**b` | `*` is any text within a name, `?` one letter, `**` also goes across folders |
 | `@song`, `@file`, `@folder`, `@disk` | items of this kind. `@disk` is files and folders. `file:` and `folder:` work too |
 | `#travel`, `#!live` | items with this tag, or without it. `#travel` also finds `#travel/2026` |
-| `rating:>4`, `rating:3..4`, `rating:=5` | infos compared with a value |
+| `rating:>4`, `rating:>=4`, `rating:3..4`, `rating:=5` | infos compared with a value: above 4, 4 or more, from 3 to 4, exactly 5 |
 | `artist:nina`, `artist:"Nina Simone"`, `artist:=Nina` | infos with this text in them, or exactly this |
 | `city:rome;florence` | one of several |
 | `rating:*`, `rating:""` | items that have this info, or don't |

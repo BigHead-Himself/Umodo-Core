@@ -28,7 +28,7 @@ Text in boxes that belong together, one line per block, read from top to bottom.
 {"embed":"Timeline","file":"Timeline.draw"}
 {"table":[["From","To","Hours"],["Lisbon","Porto","3.2"],["Porto","Lisbon","2.9"]],"header":true}
 {"box":"Photos","id":"p2x9","level":1}
-{"embed":"The best ones","ui":{"area":"Contents","app":"Explorer","part":"main","link":"photos","state":{"in":"Photos","find":"@picture rating:>3","as":"cards"}},"height":400}
+{"embed":"The best ones","ui":{"area":"Contents","app":"Explorer","part":"main","link":"photos","opens":"Photos","state":{"find":"@picture rating:>3","as":"cards"}},"height":400}
 {"metal":{"row":[{"slider":160,"name":"size","title":"Size","min":80,"max":400,"step":20,"unit":"px"},{"button":"Copy to the album","icon":"copy","does":"copy-to-album.py"}]}}
 {"wire":"p2x9.size","to":"p2x9.photos.size"}
 ```
