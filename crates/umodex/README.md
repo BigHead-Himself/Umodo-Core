@@ -9,6 +9,7 @@ together: `@song rating:>4 #live p.album.year:<1980`.
 | `log`, `items` | What was said stands in logs, one per device and month (`your-stuff/umodex/<device>/2026-12.jsonl`). The items are put together from the logs of all devices, in whatever order these arrive. |
 | `bind`, `anchor` | Which files the items are, and finding them again after they were moved, renamed or replaced. |
 | `companion` | Infos that stand in files: a `.jinfo` beside what it describes, and the infos in Umodo's own files. |
+| `inside`, `reading`, `facts` | What stands in files of other programs: artist and length of a song, size of a picture or a film, headings, tags and properties of a note. Only in the files that one asks for, and only where nobody has said anything else. |
 | `find`, `bundle`, `see` | Searches items, infos looked at as items (`@tag`, `@rating aggregate(1)`), and what is connected (`p.album.year`). |
 | `ask`, `results`, `live`, `export` | Order, groups and columns; results that stay up to date; results as `.got`, JSON or CSV. |
 | `link` | Follows a link (`.ulink`) to a file, wherever that was moved to. |
@@ -25,6 +26,7 @@ umodex --root D:/Music find "ext:flac rating:>4" --sort "rating desc; title"
 umodex say D:/Music/a.flac rating=5 @song "#live"
 umodex about D:/Music/a.flac
 umodex explain "size:>1gb !ext:iso"
+umodex --inside "@audio in:D:/Music" --inside "@note" find "artist:nina length:>5m"   # looks into these files too
 umodex serve                                 # one question per line, one answer per line, both JSON (see serve.rs)
 ```
 
@@ -37,7 +39,9 @@ use std::{path::Path, time::Duration};
 use umodex::{Setup, Umodex};
 
 fn songs(profile: &Path) -> Result<usize, String> {
-    let setup = Setup { logs: profile.join("your-stuff/umodex"), device: "desk".into(), ..Default::default() };
+    // `inside`: the files that it looks into, for what stands in them.
+    let inside = vec!["@audio in:D:/Music".to_string()];
+    let setup = Setup { logs: profile.join("your-stuff/umodex"), device: "desk".into(), inside, ..Default::default() };
     let u = Umodex::open(setup, |_news| {})?;
     u.wait(Duration::from_secs(60));
     let mut act = u.about("D:/Music/a.flac")?;     // it becomes an item by being spoken of
@@ -51,9 +55,18 @@ fn songs(profile: &Path) -> Result<usize, String> {
 ## Tests
 
 `cargo test -p umodex`. They make their own folders and remove them: `items` (logs of several devices in any order),
-`files` (files that are moved, replaced and copied while the index runs or doesn't), `companions`, `links`, `results`.
+`files` (files that are moved, replaced and copied while the index runs or doesn't), `companions`, `links`, `results`, and
+`inside`. One of these, `whatever_happens`, does random things with files and compares everything with a simple list of what
+should be there. What it finds, it finds only when the computer is busy:
 
-`python tools/speed.py <umodex> <an empty folder> C:` measures it with a whole disk, and ends the program hard while it writes.
+```sh
+python tools/many-seeds.py umodex inside whatever_happens --seeds 320 --at-once 32
+```
+
+Files that are saved and moved within the same twentieth of a second are taken for new ones, if the program saves through
+another file. So are those to which both happened while Umodex wasn't running.
+
+`python crates/umodex/tools/speed.py <umodex> <an empty folder> C:` measures it with a whole disk, and ends the program hard while it writes.
 On 2026-12-26, with 1.4 million files (SSD, 6 cores) and something said about 95,000 of them:
 
 | | |
