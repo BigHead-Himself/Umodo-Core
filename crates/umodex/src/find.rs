@@ -11,12 +11,13 @@ use rustc_hash::FxHashSet;
 use seekore::bits::Bits;
 use seekore::disk::Disk;
 use seekore::find::Others;
+use seekore::plan::PathTest;
 use std::sync::{Arc, RwLock};
 use umodo_formats::fold::fold;
 use umodo_formats::formula::{self, Formula};
 use umodo_formats::infos::InfoPath;
 use umodo_formats::query::words::{file_key, file_kind, is_disk, key_stem, kind_stem};
-use umodo_formats::query::{Matcher, Query, Relation, Test, TextMatcher};
+use umodo_formats::query::{Fit, Matcher, Query, Relation, Test, TextMatcher};
 use umodo_formats::time::{Micros, Now, Time, utc_text};
 use umodo_formats::value::Value;
 
@@ -40,8 +41,11 @@ pub enum Want {
     /// The name of the kind for comparing, and the extensions if it is a kind of files.
     Kind(Vec<(String, Vec<&'static str>, Option<&'static str>)>),
     Tag(Vec<String>),
-    /// In the title and the name, or in the path.
-    Text(TextMatcher, bool),
+    /// In the title or the name.
+    Text(TextMatcher),
+    InPath(Box<PathTest>),
+    /// In a folder, however deep.
+    Below(Box<PathTest>),
     Key { key: Key, tests: Vec<Matcher>, or_none: bool },
     /// An info of something that it is connected with.
     Path { way: Box<Way>, tests: Vec<Matcher>, or_none: bool },
@@ -68,8 +72,14 @@ impl State {
             Query::Not(q) => Want::Not(Box::new(self.want(q, now))),
             Query::Kind(l) => Want::Kind(l.iter().map(|k| (kind_stem(k), file_kind(k).map(|f| f.ext.to_vec()).unwrap_or_default(), is_disk(k))).collect()),
             Query::Tag(l) => Want::Tag(l.iter().map(|t| fold(t.trim_start_matches('#'))).collect()),
-            Query::Text(p) => Want::Text(TextMatcher::new(p), p.is_path()),
+            Query::Text(p) if p.is_path() => Want::InPath(Box::new(PathTest::new(p, false))),
+            Query::Text(p) => Want::Text(TextMatcher::new(p)),
             Query::Key { key, tests } => {
+                let about = file_key(key).map_or("", |f| f.name);
+                if matches!(about, "path" | "in") && tests.iter().all(|t| matches!(t, Test::Like(p) if about == "in" || matches!(p.fit, Fit::In | Fit::Whole))) {
+                    let of = |p| if about == "in" { Want::Below(Box::new(PathTest::new(p, true))) } else { Want::InPath(Box::new(PathTest::new(p, false))) };
+                    return Want::One(tests.iter().filter_map(|t| if let Test::Like(p) = t { Some(of(p)) } else { None }).collect());
+                }
                 let or_none = tests.contains(&Test::Empty);
                 let tests = tests.iter().filter(|t| **t != Test::Empty).map(|t| Matcher::new(t, now)).collect();
                 match InfoPath::read_key(key) {
@@ -88,7 +98,7 @@ impl Want {
     pub fn asks_items(&self) -> bool {
         match self {
             Want::All(l) | Want::One(l) => l.iter().any(Want::asks_items),
-            Want::Not(_) | Want::Any | Want::Nothing | Want::Text(..) => false,
+            Want::Not(_) | Want::Any | Want::Nothing | Want::Text(_) | Want::InPath(_) | Want::Below(_) => false,
             Want::Kind(l) => l.iter().any(|k| k.1.is_empty() && k.2.is_none()),
             Want::Tag(_) | Want::Near(..) | Want::Formula(_) | Want::Path { .. } => true,
             Want::Key { key, .. } => key.file.is_none(),
@@ -206,8 +216,9 @@ impl State {
                 Val::Text(t) => l.iter().any(|w| is_tag(t, w)),
                 v => l.iter().any(|w| is_tag(&Value::read(&v.json(), None).say(), w)),
             })),
-            Want::Text(m, false) => m.matches(&self.title_of(n)) || self.path_of(n).is_some_and(|p| m.matches(p.rsplit('/').next().unwrap_or(&p))),
-            Want::Text(m, true) => self.path_of(n).is_some_and(|p| m.matches(&p)),
+            Want::Text(m) => m.matches(&self.title_of(n)) || self.path_of(n).is_some_and(|p| m.matches(p.rsplit('/').next().unwrap_or(&p))),
+            Want::InPath(t) => self.path_of(n).is_some_and(|p| t.fits(&p)),
+            Want::Below(t) => self.path_of(n).is_some_and(|p| p.match_indices('/').any(|(i, _)| t.fits(&p[..i]))),
             Want::Key { key, tests, or_none } => {
                 let v = values(self, n, key);
                 if v.is_empty() { *or_none } else { v.iter().any(|v| tests.iter().any(|t| t.matches(v))) }

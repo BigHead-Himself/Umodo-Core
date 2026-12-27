@@ -176,16 +176,16 @@ impl NameTest {
 
 /// A text that a path must fit, part by part.
 #[derive(Clone, Debug)]
-pub(crate) struct PathTest {
-    pub steps: Vec<Step>,
+pub struct PathTest {
+    pub(crate) steps: Vec<Step>,
     /// It starts at the root, and not at any folder.
-    pub rooted: bool,
+    pub(crate) rooted: bool,
     /// Everything below what fits does too.
-    pub below: bool,
+    pub(crate) below: bool,
     /// The same for a path as one text.
-    pub whole: TextMatcher,
+    whole: TextMatcher,
     /// Only `whole` can tell.
-    pub slow: bool,
+    pub(crate) slow: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -200,7 +200,7 @@ fn two_devices() {
 /// The clock of one device is wrong.
 #[test]
 fn clocks() {
-    let mut c = umodex::log::Clock::default();
+    let c = umodex::log::Clock::default();
     let a = c.next();
     assert!(c.next() > a);
     c.saw(a + 3_600_000_000);

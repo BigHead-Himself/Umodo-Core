@@ -242,6 +242,49 @@ fn said_on_two_devices() {
     assert_eq!(log.matches("same-as").count(), 2, "{log}");
 }
 
+/// Files that are only on another device are found by their paths as those of this one are.
+#[test]
+fn paths_elsewhere() {
+    let d = Dir::new("elsewhere");
+    d.write("a.txt", "something");
+    let logs = d.0.join("logs/phone");
+    fs::create_dir_all(&logs).unwrap();
+    let paths = ["Work/Umodo/plan.txt", "Work/Umodo old/list.txt", "Notes/Work/picture.png", "Notes/Work/more/last.png", "Notes/homework/none.png"];
+    let line = |(i, p): (usize, &&str)| json!({"time": format!("2026-11-01T10:00:0{i}Z"), "item": format!("019a0000-0000-7000-8000-00000000000{i}"), "add": {"tag": "phone"}, "of": {"file": format!("/storage/emulated/0/{p}")}}).to_string();
+    let lines: Vec<String> = std::iter::once(json!({"umodo": "store/1", "device": "phone"}).to_string()).chain(paths.iter().enumerate().map(line)).collect();
+    fs::write(logs.join("2026-11.jsonl"), lines.join("\n") + "\n").unwrap();
+    // The same ones are here too, and nobody has said anything about them.
+    paths.iter().for_each(|p| _ = d.write(&format!("here/{p}"), "a"));
+    let u = d.open("pc");
+    let see = |text: &str| {
+        let l = rows(&u, text, "name").into_iter().filter(|r| r.title != "a.txt").map(|r| r.title.split('.').next().unwrap().to_string());
+        l.collect::<Vec<_>>().join(",")
+    };
+    let there = |text: &str| see(&format!("#phone {text}"));
+    until_is("those of the phone", "last,list,none,picture,plan".into(), || there(""));
+    for (text, want) in [
+        ("in:work", "last,list,picture,plan"),
+        ("in:work/umodo", "plan"),
+        ("in:/storage/emulated/0/Work", "list,plan"),
+        ("in:/Work", ""),
+        ("in:*work", "last,list,none,picture,plan"),
+        ("work/umodo", "list,plan"),
+        ("/work/", "last,list,picture,plan"),
+        ("work/", "last,list,none,picture,plan"),
+        ("work/*.png", "picture"),
+        ("/work/*.png", "picture"),
+        ("/work/**/*.png", "last,picture"),
+        ("!in:work", "none"),
+        ("path:umodo", "list,plan"),
+        ("path:ends:.png", "last,none,picture"),
+    ] {
+        assert_eq!(there(text), want, "{text}");
+        if !text.contains("/storage") {
+            assert_eq!(see(&format!("file: !#phone {text}")), want, "{text} here");
+        }
+    }
+}
+
 /// A file with infos takes the place of another one with infos.
 #[test]
 fn one_over_another() {
