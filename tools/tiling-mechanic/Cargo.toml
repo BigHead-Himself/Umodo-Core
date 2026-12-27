@@ -3,7 +3,7 @@ name = "tiling-mechanic"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Research test (2026-12-25, 2026-12-26): one tiling mechanic for standard menus, boxes and windows. The tree of the layout crate (umodo-layout), used at every level: app areas, panes, slots, and panes inside slots."
+description = "Research test (2026-12-25 to 2026-12-27): one tiling mechanic for standard menus, boxes and windows. The tree of the layout crate (umodo-layout), used at every level: boxes or app areas, panes, and the slots in a pane."
 
 [dependencies]
 umodo-layout = { path = "../../crates/umodo-layout" }

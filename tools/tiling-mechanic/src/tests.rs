@@ -1,12 +1,12 @@
 //! A pretend mouse on the three kinds of surface.
 
 use super::*;
-use crate::grips::{BESIDE, CORNER_REACH, Does, Held, QUICK, REACH};
-use crate::tmec::{At, axis_of};
+use crate::grips::{BULLET, Does, HIT, Level, QUICK, STATIC, bullets, level, overlap};
+use crate::tmec::{At, Groups, axis_of};
 use umodo_layout::Rect;
 
 fn slots(s: &Surface) -> usize {
-    s.slot.values().filter(|s| !matches!(s.holds, Holds::Panes(_))).count()
+    s.slot.len()
 }
 
 /// The middle of the first inner edge of that kind.
@@ -16,38 +16,100 @@ fn edge(s: &Surface, axis: Axis, f: impl Fn(&At) -> bool) -> (f32, f32) {
 
 const ALL: [Kind; 5] = tmec::KINDS;
 
-/// What the corners of a surface with a single slot can split: without Ctrl, and with it.
+/// All that the only slot of a surface can be divided as: slot, pane, box.
 fn targets(s: &Surface) -> Vec<Target> {
     let slot = empty(s);
-    let outer = if s.kind.rules().groups == tmec::Groups::One { Target::Pane(s.pane_of(slot).unwrap()) } else { Target::Group(s.group_of(slot).unwrap()) };
-    vec![outer, Target::Slot(slot)]
+    let mut all = vec![Target::Slot(slot)];
+    if s.kind.rules().lines {
+        all.push(pane(s, slot));
+    }
+    if s.kind.rules().groups != Groups::One {
+        all.push(Target::Group(s.group_of(slot).unwrap()));
+    }
+    all
+}
+
+/// The panes of a box from left to right and top to bottom, and how many slots each has.
+fn panes(s: &Surface, group: Id) -> Vec<(Id, usize)> {
+    s.group[&group].panes.leaves().into_iter().map(|p| (p, s.pane[&p].line.leaves().len())).collect()
+}
+
+fn holds(s: &Surface, slot: Id) -> &str {
+    if let Holds::Content(c) = &s.slot[&slot].holds { c } else { "" }
+}
+
+/// The bullets that show now.
+fn shown(q: &Script) -> Vec<(Target, Edge)> {
+    q.d.hand.shows(&q.d.s, &q.d.s.place(), 1.0).into_iter().filter_map(|h| if let Grip::Bullet { of, side } = h.grip { Some((of, side)) } else { None }).collect()
+}
+
+fn beside(s: &mut Surface, slot: Id, side: Edge) {
+    s.apply(&Op::Add { by: Target::Slot(slot), side }).unwrap();
+}
+
+// ----- only slots in panes -------------------------------------------------------------------------------------------
+
+#[test]
+fn the_examples_start_with_panes_beside_each_other() {
+    let menu = a_menu();
+    let all = panes(&menu, menu.groups.leaves()[0]);
+    assert_eq!(all.iter().map(|p| p.1).collect::<Vec<_>>(), [1, 1, 1, 2, 3]);
+    let what = |s: &Surface, p: Id| s.pane[&p].line.leaves().into_iter().map(|x| holds(s, x).to_string()).collect::<Vec<_>>();
+    assert_eq!(what(&menu, all[0].0), ["category"]);
+    assert_eq!(what(&menu, all[1].0), ["item"]);
+    assert_eq!(what(&menu, all[2].0), ["item"]);
+    assert_eq!(what(&menu, all[3].0), ["hotkey", ""]);
+    let page = a_page();
+    let order = page.groups.leaves();
+    let trip = panes(&page, order[0]);
+    assert_eq!(trip.iter().map(|p| p.1).collect::<Vec<_>>(), [1, 2, 1, 1]);
+    assert_eq!(what(&page, trip[1].0), ["picture", "table"]);
+    let go = panes(&page, order[5]);
+    assert_eq!(go.iter().map(|p| p.1).collect::<Vec<_>>(), [1, 2, 3]);
+    assert_eq!(what(&page, go[0].0), ["inner area"]);
+    // "Contents" at the left can grow in all four directions.
+    let mut q = Script::new(page);
+    let slot = first(&q.d.s, "inner area");
+    q.show(slot, (0.5, 0.5));
+    for side in Edge::ALL {
+        assert!(shown(&q).contains(&(Target::Slot(slot), side)), "{side:?}");
+    }
 }
 
 #[test]
-fn a_corner_cuts_as_its_zone_says() {
-    for kind in ALL {
-        for corner in Corner::ALL {
-            for (x, y, axis) in [(0.5, 0.15, Axis::Vertical), (0.5, 0.85, Axis::Vertical), (0.04, 0.5, Axis::Horizontal), (0.96, 0.5, Axis::Horizontal)] {
-                for n in 0..2 {
-                    let mut s = Surface::new(kind, 420.0, 300.0);
-                    let of = targets(&s)[n];
-                    let one = empty(&s);
-                    s.apply(&Op::Fill { slot: one, with: Some(if kind == Kind::Menu { "automenu" } else { "inner area" }.into()) }).unwrap();
-                    let mut q = Script::new(s);
-                    q.pull(of, corner, (x, y));
-                    assert_eq!(q.ctrl, n == 1, "purple corners need Ctrl, mint ones none");
-                    q.drop();
-                    assert_eq!(q.d.last, Some(Ok(())), "{kind:?} {of:?} {corner:?} {x} {y}");
-                    let s = &q.d.s;
-                    assert_eq!(slots(s), 2);
-                    assert_eq!(s.group.len(), if matches!(of, Target::Group(_)) { 2 } else { 1 });
-                    let placed = s.place();
-                    assert_eq!(placed.lines[0].axis, axis, "{kind:?} {of:?} {corner:?} {x} {y}");
-                    // The new part is empty, and on the side of the corner that was dragged.
-                    let new = placed.slot(empty(s));
-                    let old = placed.slot(one);
-                    let before = if axis == Axis::Vertical { new.x < old.x } else { new.y < old.y };
-                    assert_eq!(before, if axis == Axis::Vertical { corner.is_left() } else { corner.is_top() });
+fn a_slot_that_is_split_across_its_line_divides_its_pane() {
+    for kind in [Kind::Menu, Kind::Page, Kind::IdexBox] {
+        for (line, across) in [(Edge::Right, Edge::Bottom), (Edge::Bottom, Edge::Right)] {
+            for nth in 0..4 {
+                let mut s = Surface::new(kind, 900.0, 0.0);
+                let one = empty(&s);
+                let group = s.groups.leaves()[0];
+                for _ in 0..3 {
+                    beside(&mut s, one, line);
+                }
+                let all = s.pane[&s.pane_of(one).unwrap()].line.leaves();
+                // High enough for two.
+                for slot in &all {
+                    s.slot.get_mut(slot).unwrap().tall = 100.0;
+                }
+                s.freshen();
+                let (was, slot) = (s.place(), all[nth]);
+                split(&mut s, Target::Slot(slot), across);
+                let mut want = vec![1, 1];
+                if nth > 0 {
+                    want.insert(0, nth);
+                }
+                if nth < 3 {
+                    want.push(3 - nth);
+                }
+                let now = panes(&s, group);
+                assert_eq!(now.iter().map(|p| p.1).collect::<Vec<_>>(), want, "{kind:?} {line:?} {nth}");
+                s.check().unwrap();
+                // Nothing else moves, up to the wider gaps between the panes of a menu.
+                let gaps = 2.0 * (kind.rules().gaps[1] - kind.rules().gaps[2]);
+                for other in all.iter().filter(|x| **x != slot) {
+                    let (a, b) = (was.slot(*other), s.place().slot(*other));
+                    assert!((a.x - b.x).abs().max((a.y - b.y).abs()) <= gaps + 1.0 && (a.w - b.w).abs().max((a.h - b.h).abs()) <= gaps + 1.0, "{kind:?} {line:?} {nth}: {a:?} {b:?}");
                 }
             }
         }
@@ -55,73 +117,325 @@ fn a_corner_cuts_as_its_zone_says() {
 }
 
 #[test]
-fn a_mint_corner_splits_a_whole_pane_and_a_purple_one_only_its_slot() {
-    for kind in [Kind::Menu, Kind::Page] {
-        let mut s = Surface::new(kind, 600.0, 0.0);
-        let one = empty(&s);
-        s.apply(&Op::AddSlot { slot: one, side: Edge::Right }).unwrap();
-        s.apply(&Op::AddSlot { slot: one, side: Edge::Right }).unwrap();
-        let pane = s.pane_of(one).unwrap();
-        let row = s.pane[&pane].line.clone();
-        // On a page, the lower corners are those of the box; the upper ones, below its heading, are the pane's.
-        let mut q = Script::new(s.clone());
-        q.pull(Target::Pane(pane), Corner::TopLeft, (0.01, 0.5));
-        q.drop();
-        assert_eq!((q.d.s.pane.len(), slots(&q.d.s)), (2, 4), "{kind:?}: a pane with one slot more");
-        assert_eq!(q.d.s.pane[&pane].line, row, "the row is as it was");
-        let placed = q.d.s.place();
-        assert_eq!(placed.slot(empty(&q.d.s)).w, 600.0, "the new one is as wide as the whole pane");
-        let mut q = Script::new(s);
-        q.pull(Target::Slot(one), Corner::TopLeft, (0.1, 0.5));
-        q.drop();
-        assert!(matches!(q.d.s.slot[&one].holds, Holds::Panes(_)));
-        assert_eq!(q.d.s.pane[&pane].line, row);
+fn an_older_file_with_panes_in_a_slot_opens_as_panes_beside_each_other() {
+    let old = serde_json::json!({ "column": [
+        { "holds": "category" },
+        { "beside": [{ "holds": "item" }, { "row": [{ "holds": "item" }, { "stacked": [{}, { "holds": "hotkey" }] }] }] },
+        { "holds": "hotkey" }, {}
+    ] });
+    let s = file::read(Kind::Menu, 230.0, &old).unwrap();
+    s.check().unwrap();
+    let all = panes(&s, s.groups.leaves()[0]);
+    assert_eq!(all.iter().map(|p| p.1).collect::<Vec<_>>(), [1, 1, 1, 1, 1, 2], "one before it, four in it, and one with the two after it");
+    let order: Vec<&str> = all.iter().flat_map(|p| s.pane[&p.0].line.leaves()).map(|x| holds(&s, x)).collect();
+    assert_eq!(order, ["category", "item", "item", "", "hotkey", "hotkey", ""]);
+    // Written again, it has no panes in slots any more.
+    let again = file::write(&s);
+    assert_eq!(file::seen(&file::read(Kind::Menu, 230.0, &again).unwrap()), file::seen(&s));
+    assert!(again.get("stacked").is_some() && again.get("column").is_none(), "{again}");
+}
+
+// ----- bullets: what they do ------------------------------------------------------------------------------------------
+
+#[test]
+fn a_bullet_dragged_inwards_splits_what_it_belongs_to() {
+    for kind in ALL {
+        for n in 0..3 {
+            for side in Edge::ALL {
+                for ctrl in [false, true] {
+                    let mut s = Surface::new(kind, 420.0, 300.0);
+                    let one = empty(&s);
+                    s.slot.get_mut(&one).unwrap().tall = if kind.rules().tall_as_content { 300.0 } else { 0.0 };
+                    s.freshen();
+                    let Some(of) = targets(&s).get(n).copied() else { continue };
+                    let (was, r) = ((s.pane.len(), s.group.len()), of.rect(&s.place()));
+                    let mut q = Script::new(s);
+                    let to = q.pull(of, side, (0.4, 0.55));
+                    q.ctrl = ctrl;
+                    q.go(to.0, to.1, true, false);
+                    q.drop();
+                    assert_eq!(q.d.last, Some(Ok(())), "{kind:?} {of:?} {side:?}");
+                    let s = &q.d.s;
+                    assert_eq!(slots(s), 2);
+                    let more = (s.pane.len() - was.0, s.group.len() - was.1);
+                    assert_eq!(more, match of { Target::Group(_) => (1, 1), Target::Slot(_) if kind.rules().lines => (0, 0), _ => (1, 0) }, "{kind:?} {of:?}");
+                    // The new part is empty, on the side of the bullet, and ends where the mouse was, or in the middle.
+                    let placed = s.place();
+                    let new = *s.slot.keys().find(|x| **x != one).unwrap();
+                    assert_eq!(s.slot[&new].holds, Holds::Nothing);
+                    let part = match of { Target::Slot(_) => placed.slot(new), Target::Pane(_) => placed.pane(s.pane_of(new).unwrap()), Target::Group(_) => placed.group(s.group_of(new).unwrap()) };
+                    let to = if ctrl { r.center() } else { to };
+                    let far = |r: Rect| r.distance_to(side, to.0, to.1);
+                    let size = if side.is_side() { part.w } else { part.h };
+                    assert!(on_side(part, side) == on_side(r, side) && (size - far(r)).abs() <= 9.0, "{kind:?} {of:?} {side:?} {ctrl}: {part:?} in {r:?}, the mouse at {to:?}");
+                    assert!(!q.d.hand.bullets, "after that they are gone");
+                }
+            }
+        }
     }
 }
 
-#[test]
-fn in_the_lower_corners_of_a_box_its_panes_have_none() {
-    let s = a_page();
-    let placed = s.place();
-    let all = handles(&s, &placed, None);
-    let at = |of: Target, corner: Corner| all.iter().any(|h| h.grip == Grip::Corner { of, corner });
-    let trip = s.groups.leaves()[0];
-    let upper = s.pane_of(first(&s, "text")).unwrap();
-    let lower = s.pane_of(first(&s, "picture")).unwrap();
-    assert!(Corner::ALL.iter().all(|c| at(Target::Group(trip), *c) && at(Target::Pane(upper), *c)));
-    assert!(at(Target::Pane(lower), Corner::TopLeft) && !at(Target::Pane(lower), Corner::BottomLeft) && !at(Target::Pane(lower), Corner::BottomRight));
+fn on_side(r: Rect, side: Edge) -> f32 {
+    match side { Edge::Left => r.x, Edge::Right => r.right(), Edge::Top => r.y, Edge::Bottom => r.bottom() }
 }
 
 #[test]
-fn ctrl_switches_between_the_two_sets_at_once() {
+fn a_click_on_a_bullet_adds_one_on_its_side() {
     for kind in ALL {
-        let s = Surface::new(kind, 500.0, 300.0);
-        let r = s.place().slot(empty(&s));
-        let mut q = Script::new(s);
-        // Right in the lower corner, without moving the mouse.
-        for ctrl in [false, true, false] {
-            q.ctrl = ctrl;
-            q.hover(r.right() - 3.0, r.bottom() - 3.0);
-            let Some(Grip::Corner { of, .. }) = q.d.over.as_ref().map(|h| h.grip.clone()) else { panic!("{kind:?}, Ctrl {ctrl}: no corner") };
-            assert_eq!(matches!(of, Target::Slot(_)), ctrl);
+        for n in 0..3 {
+            for side in Edge::ALL {
+                let s = Surface::new(kind, 420.0, 300.0);
+                let one = empty(&s);
+                let Some(of) = targets(&s).get(n).copied() else { continue };
+                let was = (s.w, s.h, s.pane.len(), s.group.len());
+                let mut q = Script::new(s);
+                q.add(of, side);
+                assert_eq!(q.d.last, Some(Ok(())), "{kind:?} {of:?} {side:?}");
+                let s = &q.d.s;
+                let new = *s.slot.keys().find(|x| **x != one).unwrap();
+                let more = (s.pane.len() - was.2, s.group.len() - was.3);
+                assert_eq!(more, match of { Target::Group(_) => (1, 1), Target::Slot(_) if kind.rules().lines => (0, 0), _ => (1, 0) }, "{kind:?} {of:?}");
+                let placed = s.place();
+                let (a, b) = (placed.slot(one), placed.slot(new));
+                let first = if side.is_side() { b.x < a.x } else { b.y < a.y };
+                assert_eq!(first, side.comes_first());
+                assert!(!q.d.hand.bullets, "after that they are gone");
+                // Evenly sized slots; and where the surface can grow, nothing is squeezed.
+                match of {
+                    Target::Slot(_) => assert!((a.w - b.w).abs() <= 1.0, "{a:?} {b:?}"),
+                    _ if kind.rules().grows.contains(&side) => assert!(s.w > was.0 || s.h > was.1),
+                    _ => assert_eq!(s.w, was.0),
+                }
+            }
         }
     }
 }
 
 #[test]
-fn a_corner_shows_only_as_the_mouse_comes_close() {
-    let s = a_page();
-    let trip = s.groups.leaves()[0];
-    let r = s.place().group(trip);
-    let mut q = Script::new(s);
-    let mut shows = |far: f32| {
-        q.hover(r.x + far, r.y);
-        let near = q.d.hand.near.unwrap();
-        handles(&q.d.s, &q.d.s.place(), Some(&near)).iter().filter(|h| matches!(h.grip, Grip::Corner { .. })).map(|h| h.show).fold(0.0, f32::max)
-    };
-    assert_eq!(shows(CORNER_REACH + 1.0), 0.0);
-    let (far, close, there) = (shows(20.0), shows(12.0), shows(1.0));
-    assert!(0.0 < far && far < close && close < there && there == 1.0, "{far} {close} {there}");
+fn every_pane_at_an_outer_edge_has_a_bullet_that_adds_along_all_of_it() {
+    let mut menu = Surface::new(Kind::Menu, 300.0, 0.0);
+    let of = pane(&menu, empty(&menu));
+    split(&mut menu, of, Edge::Right);
+    for (s, by) in [(menu.clone(), menu.group.values().next().unwrap().panes.leaves().into_iter().map(Target::Pane).collect::<Vec<_>>()), { let w = a_window(Kind::Window); let g = w.groups.leaves(); (w, g.into_iter().map(Target::Group).collect()) }] {
+        for of in by {
+            let was = s.place();
+            let mut q = Script::new(s.clone());
+            q.add(of, Edge::Bottom);
+            let now = q.d.s.place();
+            let new = *now.slots.iter().map(|(x, _)| x).find(|x| !s.slot.contains_key(x)).unwrap();
+            assert_eq!(now.slot(new).w, s.w, "along the whole edge");
+            assert!(q.d.s.h > s.h && q.d.s.w == s.w);
+            assert!(was.slots.iter().all(|(x, r)| now.slot(*x) == *r), "and nothing is squeezed");
+            // Dragged, it splits only its own.
+            let mut q = Script::new(s.clone());
+            q.pull(of, Edge::Right, (0.5, 0.5));
+            q.drop();
+            let (now, r) = (q.d.s.place(), of.rect(&was));
+            let new = *now.slots.iter().map(|(x, _)| x).find(|x| !s.slot.contains_key(x)).unwrap();
+            assert!(now.slot(new).x > r.x && now.slot(new).right() <= r.right() + 0.5, "{:?} in {r:?}", now.slot(new));
+        }
+    }
+}
+
+#[test]
+fn a_mint_bullet_between_two_panes_adds_one_between_them() {
+    // A pane at the left, and two on top of each other at the right.
+    for kind in [Kind::Menu, Kind::Page, Kind::IdexBox] {
+        let mut s = Surface::new(kind, 600.0, 0.0);
+        let left = pane(&s, empty(&s));
+        split(&mut s, left, Edge::Right);
+        let right = pane(&s, *s.slot.keys().max().unwrap());
+        s.apply(&Op::Add { by: right, side: Edge::Bottom }).unwrap();
+        s.check().unwrap();
+        // That one went along the whole box. This one only goes along the upper right pane.
+        let was = s.place();
+        let mut q = Script::new(s.clone());
+        q.add(right, Edge::Left);
+        let now = q.d.s.place();
+        let new = *now.panes.iter().map(|(x, _)| x).find(|x| !s.pane.contains_key(x)).unwrap();
+        let (l, r, n) = (left.rect(&now), right.rect(&now), now.pane(new));
+        assert!(l.right() < n.x && n.right() < r.x && n.y == r.y && n.h == r.h);
+        if kind.rules().grows.contains(&Edge::Left) {
+            assert!(q.d.s.w > s.w && (r.w - right.rect(&was).w).abs() <= 1.0, "{kind:?}: nothing is squeezed");
+        } else {
+            assert!(q.d.s.w == s.w && (l.w - left.rect(&was).w).abs() <= 1.0 && (r.w - n.w).abs() <= 1.0, "the room comes from the one whose bullet it is");
+        }
+    }
+}
+
+#[test]
+fn in_a_maximized_window_the_existing_areas_make_room() {
+    let s = a_window(Kind::FullWindow);
+    let app = Target::Group(newest(&s));
+    let mut q = Script::new(s.clone());
+    q.add(app, Edge::Bottom);
+    let now = q.d.s.place();
+    assert_eq!((q.d.s.w, q.d.s.h), (s.w, s.h));
+    assert_eq!(now.group(newest(&q.d.s)).w, s.w);
+    assert!(now.groups.iter().all(|g| g.1.h < s.h));
+}
+
+#[test]
+fn a_box_can_be_added_at_either_side_of_before_we_go() {
+    for side in [Edge::Left, Edge::Right] {
+        let mut q = Script::new(a_page());
+        let go = *q.d.s.groups.leaves().last().unwrap();
+        q.add(Target::Group(go), side);
+        assert_eq!(q.d.last, Some(Ok(())));
+        let (s, placed) = (&q.d.s, q.d.s.place());
+        let new = *s.group.keys().max().unwrap();
+        let (a, b) = (placed.group(go), placed.group(new));
+        assert!(a.w == b.w && a.y == b.y && (b.x < a.x) == (side == Edge::Left), "{a:?} {b:?}");
+        s.check().unwrap();
+        // And again beside that one, as long as boxes have their least width. What can't be done isn't offered.
+        while shown_for(&mut q, Target::Group(go)).contains(&side) {
+            q.add(Target::Group(go), side);
+            assert_eq!(q.d.last, Some(Ok(())));
+        }
+        assert!(q.d.s.place().groups.iter().all(|g| g.1.w >= q.d.s.kind.rules().narrowest - 1.0));
+        assert!(q.d.s.group.len() >= 8, "{}", q.d.s.group.len());
+    }
+}
+
+/// The sides at which something has a bullet while the mouse is in the middle of its first slot.
+fn shown_for(q: &mut Script, of: Target) -> Vec<Edge> {
+    let slot = q.slot_in(of);
+    q.show(slot, (0.5, 0.5));
+    shown(q).into_iter().filter(|b| b.0 == of).map(|b| b.1).collect()
+}
+
+#[test]
+fn what_would_not_work_is_not_offered() {
+    // Too narrow for two boxes, but a box above or below has room.
+    let mut q = Script::new(Surface::new(Kind::Page, 150.0, 0.0));
+    let of = Target::Group(q.d.s.groups.leaves()[0]);
+    let mut sides = shown_for(&mut q, of);
+    sides.sort_by_key(|e| *e as usize);
+    let mut want = [Edge::Top, Edge::Bottom];
+    want.sort_by_key(|e| *e as usize);
+    assert_eq!(sides, want);
+}
+
+// ----- bullets: how they look and where they are ----------------------------------------------------------------------
+
+#[test]
+fn bullets_sit_at_the_middle_of_their_edge_on_the_right_side_of_it() {
+    assert_eq!((BULLET, HIT), (10.0, 16.0));
+    for s in [a_menu(), a_page(), a_window(Kind::Window)] {
+        let placed = s.place();
+        for (slot, _) in &placed.slots {
+            let on = Focus::on(&s, *slot).unwrap();
+            let all = bullets(&s, &placed, &on, Scope::Pane, 1.0);
+            for h in &all {
+                let Grip::Bullet { of, side } = h.grip else { unreachable!() };
+                let (r, c) = (of.rect(&placed), h.rect.center());
+                let out = match side { Edge::Left => r.x - c.0, Edge::Right => c.0 - r.right(), Edge::Top => r.y - c.1, Edge::Bottom => c.1 - r.bottom() };
+                let along = if side.is_side() { c.1 - r.center().1 } else { c.0 - r.center().0 };
+                assert_eq!((h.rect.w, h.hit.w), (10.0, 16.0));
+                if level(s.kind, of) == Level::Slot {
+                    let between = h.points == side && out > 0.0;
+                    assert!(between || (h.points == side.opposite() || out > -1.0) && out <= 4.5, "{:?} {out}", h.grip);
+                } else {
+                    assert!(h.points == side && out > BULLET / 2.0, "{:?} {out}", h.grip);
+                }
+                // Off the middle only where another one is.
+                assert!(along.abs() < 0.6 || all.iter().any(|o| o.grip != h.grip && (o.rect.center().0 - c.0).hypot(o.rect.center().1 - c.1) < 15.0), "{:?} {along}", h.grip);
+            }
+            // The pane has one on each side, also where it has a neighbor.
+            let of = if s.kind.rules().lines { Target::Pane(on.pane) } else { Target::Group(on.group) };
+            for side in Edge::ALL {
+                assert!(all.iter().any(|h| h.grip == Grip::Bullet { of, side }), "{:?} {of:?} {side:?}", s.kind);
+            }
+        }
+    }
+}
+
+#[test]
+fn blue_is_only_on_pages() {
+    for kind in ALL {
+        let s = Surface::new(kind, 500.0, 300.0);
+        let on = Focus::on(&s, empty(&s)).unwrap();
+        let mut levels: Vec<Level> = bullets(&s, &s.place(), &on, Scope::Pane, 1.0).iter().map(|h| if let Grip::Bullet { of, .. } = h.grip { level(kind, of) } else { unreachable!() }).collect();
+        levels.sort();
+        levels.dedup();
+        assert_eq!(levels, if kind == Kind::Page { vec![Level::Pane, Level::Box, Level::Slot] } else { vec![Level::Pane, Level::Slot] }, "{kind:?}");
+    }
+}
+
+#[test]
+fn below_a_box_with_one_pane_mint_and_blue_sit_side_by_side() {
+    let s = Surface::new(Kind::Page, 500.0, 0.0);
+    let on = Focus::on(&s, empty(&s)).unwrap();
+    let all = bullets(&s, &s.place(), &on, Scope::Pane, 1.0);
+    let at = |of: Target| all.iter().find(|h| h.grip == Grip::Bullet { of, side: Edge::Bottom }).unwrap().rect;
+    let (purple, mint, blue) = (at(Target::Slot(on.slot)), at(Target::Pane(on.pane)), at(Target::Group(on.group)));
+    assert_eq!((mint.right(), blue.x, mint.y), (250.0, 250.0, blue.y));
+    assert!(purple.center().0 == 250.0 && purple.bottom() < mint.y);
+    // At a side the box has its heading too, so that its middle is higher.
+    let at = |of: Target| all.iter().find(|h| h.grip == Grip::Bullet { of, side: Edge::Right }).unwrap().rect.center();
+    let placed = s.place();
+    assert_eq!(at(Target::Pane(on.pane)).1, placed.pane(on.pane).center().1);
+    assert_eq!(at(Target::Group(on.group)).1, placed.group(on.group).center().1);
+    // On a page that is shown at half its size they would meet there: mint above, blue below, unless blue is higher.
+    let half = bullets(&s, &placed, &on, Scope::Pane, 0.5);
+    for (n, a) in half.iter().enumerate() {
+        assert!(half[n + 1..].iter().all(|b| !overlap(&a.rect, &b.rect)));
+    }
+}
+
+#[test]
+fn between_two_slots_there_is_one_bullet() {
+    let mut s = Surface::new(Kind::Page, 600.0, 0.0);
+    let one = empty(&s);
+    beside(&mut s, one, Edge::Right);
+    beside(&mut s, one, Edge::Right);
+    let on = Focus::on(&s, one).unwrap();
+    let all = bullets(&s, &s.place(), &on, Scope::Pane, 1.0);
+    let purple = all.iter().filter(|h| matches!(h.grip, Grip::Bullet { of: Target::Slot(_), .. })).count();
+    assert_eq!(purple, 4, "three slots in a row have one at each end and two between them");
+    // Dragged to either side, it splits the slot there.
+    let of = Target::Slot(one);
+    for (x, which) in [(0.5, 0), (1.5, 1)] {
+        let mut q = Script::new(s.clone());
+        q.pull(of, Edge::Right, (x, 0.5));
+        q.drop();
+        let was = s.pane.values().next().unwrap().line.leaves();
+        let now = q.d.s.pane.values().next().unwrap().line.leaves();
+        assert_eq!(now.len(), 4);
+        let changed: Vec<usize> = (0..3).filter(|n| (q.d.s.place().slot(was[*n]).w - s.place().slot(was[*n]).w).abs() > 2.0).collect();
+        assert_eq!(changed, [which]);
+    }
+}
+
+#[test]
+fn a_maximized_window_keeps_its_bullets_inside() {
+    let s = a_window(Kind::FullWindow);
+    let placed = s.place();
+    let all = Rect::new(0.0, 0.0, s.w, s.h);
+    for (slot, _) in &placed.slots {
+        let on = Focus::on(&s, *slot).unwrap();
+        for h in bullets(&s, &placed, &on, Scope::Pane, 1.0) {
+            assert!(all.contains_rect(&h.rect), "{:?} {:?}", h.grip, h.rect);
+        }
+    }
+    // The mint one keeps the middle, and purple gives way. Between the two app areas it is outside, as ever.
+    let on = Focus::on(&s, first(&s, "Canvas")).unwrap();
+    let list = bullets(&s, &placed, &on, Scope::Pane, 1.0);
+    let at = |of: Target, side: Edge| list.iter().find(|h| h.grip == Grip::Bullet { of, side }).unwrap();
+    let r = placed.group(on.group);
+    let (mint, purple) = (at(Target::Group(on.group), Edge::Bottom), at(Target::Slot(on.slot), Edge::Bottom));
+    assert_eq!((mint.rect.center().0, mint.points), (r.center().0, Edge::Top));
+    assert!(!overlap(&mint.rect, &purple.rect) && (purple.rect.center().0 - mint.rect.center().0).abs() == BULLET);
+    let left = at(Target::Group(on.group), Edge::Left);
+    assert!(left.rect.right() < r.x && left.points == Edge::Left);
+    // And it goes back to what it was.
+    let mut w = a_window(Kind::Window);
+    let was = w.clone();
+    w.maximize(900.0, 700.0);
+    assert_eq!((w.kind, w.w, w.h), (Kind::FullWindow, 900.0, 700.0));
+    w.check().unwrap();
+    w.maximize(0.0, 0.0);
+    assert_eq!((w.kind, w.place().slots), (was.kind, was.place().slots));
 }
 
 /// Hue aside: the value that a color picker reads.
@@ -131,45 +445,152 @@ fn value(c: egui::Color32) -> f32 {
 
 #[test]
 fn borders_have_the_brightness_that_was_asked_for() {
-    for c in [look::MINT_LINE, look::PURPLE_LINE] {
+    for c in [look::MINT_LINE, look::PURPLE_LINE, look::BLUE_LINE] {
         assert_eq!(value(c).round(), 66.0);
     }
     for kind in ALL {
         let (quiet, active) = (look::neutral(look::quiet(kind)), look::neutral(look::quiet(kind) + look::ACTIVE));
         assert!((value(active) - value(quiet) - 15.0).abs() < 0.5, "{kind:?}");
     }
-    assert_eq!(REACH, 15.0);
+    assert_eq!(look::REACH, 30.0);
+    for (share, bright) in [(0.0, 1.0), (0.2, 0.5), (0.5, 0.2), (1.0, 0.0), (2.0, 0.0)] {
+        assert!((look::falloff(look::REACH * share) - bright).abs() < 0.001, "{share}");
+    }
+}
+
+// ----- when they show --------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_tap_on_shift_is_quick_alone_and_in_place() {
+    let tap = |list: &[(Key, f64, f32)]| {
+        let mut t = Tap::default();
+        list.iter().filter(|(key, time, x)| t.step(*key, *time, *x, 0.0)).count()
+    };
+    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Up, 0.1, 0.0)]), 1);
+    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Moved, 0.1, 3.0), (Key::Up, 0.2, 3.0)]), 1);
+    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Up, QUICK + 0.05, 0.0)]), 0, "held");
+    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Moved, 0.05, 9.0), (Key::Moved, 0.1, 0.0), (Key::Up, 0.15, 0.0)]), 0, "moved, and back");
+    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Other, 0.05, 0.0), (Key::Up, 0.1, 0.0)]), 0, "a capital letter");
+    assert_eq!(tap(&[(Key::Up, 0.1, 0.0)]), 0);
+    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Up, 0.1, 0.0), (Key::Down, 0.3, 0.0), (Key::Up, 0.4, 0.0)]), 2);
 }
 
 #[test]
-fn a_slot_of_a_row_or_column_has_one_way_only() {
-    for (side, axis) in [(Edge::Right, Axis::Horizontal), (Edge::Bottom, Axis::Vertical)] {
-        for (x, y) in [(0.5, 0.2), (0.1, 0.5), (0.5, 0.8), (0.9, 0.5)] {
-            let mut s = Surface::new(Kind::Page, 600.0, 0.0);
-            let one = empty(&s);
-            s.apply(&Op::AddSlot { slot: one, side }).unwrap();
-            let line = s.pane.values().next().unwrap().line.clone();
-            let mut q = Script::new(s);
-            q.pull(Target::Slot(one), Corner::TopRight, (x, y));
-            q.drop();
-            let Holds::Panes(inside) = &q.d.s.slot[&one].holds else { panic!("the slot should hold two panes") };
-            assert_eq!(axis_of(inside), Some(axis));
-            // The row or column around it is as it was.
-            assert_eq!(q.d.s.pane.values().filter(|p| p.line == line).count(), 1);
+fn the_mouse_alone_never_shows_a_bullet() {
+    for s in [a_menu(), a_page(), a_window(Kind::Window), a_window(Kind::FullWindow)] {
+        let (w, h) = (s.w, s.h);
+        let mut q = Script::new(s);
+        for n in 0..3000 {
+            q.ctrl = n % 3 == 0;
+            q.hover((n * 37 % 1000) as f32 / 1000.0 * (w + 80.0) - 40.0, (n * 61 % 1009) as f32 / 1009.0 * (h + 80.0) - 40.0);
+            assert_eq!(shown(&q), []);
         }
     }
 }
 
 #[test]
-fn a_click_on_a_corner_does_nothing() {
+fn all_levels_show_at_once_and_follow_the_focus() {
     let mut q = Script::new(a_page());
-    let was = q.d.s.clone();
-    let slot = empty(&was);
-    for purple in [false, true] {
-        q.press(slot, |g| matches!(g, Grip::Corner { .. }) && g.purple() == Some(purple));
-        assert_eq!(q.d.s, was);
+    let picture = first(&q.d.s, "picture");
+    q.show(picture, (0.5, 0.5));
+    let of = |q: &Script| {
+        let mut all: Vec<Target> = shown(q).into_iter().map(|b| b.0).collect();
+        all.dedup();
+        all
+    };
+    let row = q.d.s.pane[&q.d.s.pane_of(picture).unwrap()].line.leaves();
+    let on = Focus::on(&q.d.s, picture).unwrap();
+    let all = of(&q);
+    assert!(all.contains(&Target::Group(on.group)) && all.contains(&Target::Pane(on.pane)) && row.iter().all(|s| all.contains(&Target::Slot(*s))), "{all:?}");
+    assert_eq!(shown(&q).len(), 4 + 4 + 3, "four each for the box and the pane, and three for two slots in a row");
+    // Another box.
+    let area = first(&q.d.s, "inner area");
+    let (x, y) = q.d.s.place().slot(area).center();
+    q.hover(x, y);
+    assert!(of(&q).contains(&Target::Slot(area)) && !of(&q).contains(&Target::Slot(picture)));
+    // Off the page, the last one stays.
+    q.hover(-400.0, -400.0);
+    assert!(of(&q).contains(&Target::Slot(area)));
+    // On the way to a bullet of a pane, which is outside of it, the pane stays the active one.
+    q.hover(x, y);
+    let p = Target::Pane(q.d.s.pane_of(area).unwrap());
+    let (bx, by) = q.find(area, |g| *g == Grip::Bullet { of: p, side: Edge::Right });
+    for n in 0..=20 {
+        let t = n as f32 / 20.0;
+        q.hover(x + (bx - x) * t, y + (by - y) * t);
+        assert!(of(&q).contains(&p));
+    }
+    // A click on something else puts the focus there, and leaves them on.
+    let to = q.d.s.place().slot(first(&q.d.s, "picture")).center();
+    q.click(to.0, to.1);
+    assert!(q.d.hand.bullets && of(&q).contains(&Target::Slot(picture)));
+}
+
+#[test]
+fn every_pane_of_the_box_can_show_its_bullets_too() {
+    let mut q = Script::new(a_page());
+    q.d.hand.scope = Scope::Box;
+    let area = first(&q.d.s, "inner area");
+    q.show(area, (0.5, 0.5));
+    let group = q.d.s.group_of(area).unwrap();
+    let all = shown(&q);
+    for (p, _) in panes(&q.d.s, group) {
+        assert!(all.iter().any(|b| b.0 == Target::Pane(p)));
     }
 }
+
+#[test]
+fn a_drag_starts_after_a_few_pixels_and_can_be_given_up() {
+    let s = a_page();
+    let slot = first(&s, "inner area");
+    let of = Target::Slot(slot);
+    let take = || {
+        let mut q = Script::new(s.clone());
+        let at = q.find(slot, |g| *g == Grip::Bullet { of, side: Edge::Left });
+        q.go(at.0, at.1, true, false);
+        (q, at)
+    };
+    // Within 4 pixels it is a click.
+    let (mut q, (x, y)) = take();
+    q.go(x + STATIC - 0.5, y, true, false);
+    q.go(x + STATIC - 0.5, y, false, false);
+    assert_eq!(q.d.last, Some(Ok(())));
+    assert_eq!(slots(&q.d.s), slots(&s) + 1);
+    let w = |q: &Script| q.d.s.pane[&q.d.s.pane_of(slot).unwrap()].line.leaves().into_iter().map(|x| q.d.s.place().slot(x).w).collect::<Vec<_>>();
+    assert!((w(&q)[0] - w(&q)[1]).abs() <= 1.0, "evenly sized");
+    // The right button, a drag out of it, and one back to the bullet: nothing happens, and the bullets stay.
+    for way in 0..3 {
+        let (mut q, (x, y)) = take();
+        q.go(x + 60.0, y, true, false);
+        assert!(q.d.hand.cut(&q.d.s, &q.d.s.place(), x + 60.0, y, false).is_some());
+        let to = match way { 0 => { q.go(x + 60.0, y, true, true); (x + 60.0, y) } 1 => (x - 200.0, y), _ => (x + 1.0, y) };
+        q.go(to.0, to.1, way > 0, false);
+        q.go(to.0, to.1, false, false);
+        assert_eq!(q.d.s, s, "{way}");
+        assert!(q.d.hand.bullets && q.d.hand.held.is_none(), "{way}");
+    }
+}
+
+#[test]
+fn no_corner_reacts() {
+    for s in [a_menu(), a_page(), a_window(Kind::Window)] {
+        for (_, r) in &s.place().slots {
+            for (x, y) in [(r.x + 3.0, r.y + 3.0), (r.right() - 3.0, r.y + 3.0), (r.x + 3.0, r.bottom() - 3.0), (r.right() - 3.0, r.bottom() - 3.0)] {
+                let mut q = Script::new(s.clone());
+                q.hover(x, y);
+                if q.d.over.is_some() {
+                    continue; // an inner edge ends there
+                }
+                q.go(x, y, true, false);
+                q.go(r.center().0, r.center().1, true, false);
+                q.go(r.center().0, r.center().1, false, false);
+                assert_eq!(q.d.s, s);
+            }
+        }
+    }
+}
+
+// ----- edges ---------------------------------------------------------------------------------------------------------------
 
 #[test]
 fn only_a_quick_right_click_in_place_opens_the_menu_of_an_edge() {
@@ -192,13 +613,13 @@ fn only_a_quick_right_click_in_place_opens_the_menu_of_an_edge() {
 }
 
 #[test]
-fn in_a_menu_a_right_drag_moves_the_edge_also_under_a_plus_button() {
+fn in_a_menu_a_right_drag_moves_the_edge_also_under_a_bullet() {
     let mut s = filled(Kind::Menu, 240.0, 0.0, &["item"]);
     let one = first(&s, "item");
-    s.apply(&Op::AddSlot { slot: one, side: Edge::Right }).unwrap();
+    beside(&mut s, one, Edge::Right);
     let mut q = Script::new(s);
-    // The plus between the two slots lies right on the edge: the left button takes the plus, the right one the edge.
-    let (x, y) = q.find(one, |g| matches!(g, Grip::SlotPlus { side: Edge::Right, .. }));
+    // The bullet between the two slots lies right on the edge: the left button takes the bullet, the right one the edge.
+    let (x, y) = q.find(one, |g| *g == Grip::Bullet { of: Target::Slot(one), side: Edge::Right });
     let before = q.d.s.place().slot(one).w;
     q.hover(x, y);
     q.go(x, y, false, true);
@@ -209,287 +630,6 @@ fn in_a_menu_a_right_drag_moves_the_edge_also_under_a_plus_button() {
     assert!((q.d.s.place().slot(one).w - (before - 40.0)).abs() < 1.5);
     q.click(q.d.s.place().slot(one).right() + 0.5, y);
     assert_eq!(slots(&q.d.s), 3);
-}
-
-#[test]
-fn a_plus_needs_the_button_to_be_let_go_on_it() {
-    let mut q = Script::new(a_page());
-    let slot = empty(&q.d.s);
-    let was = q.d.s.clone();
-    let (x, y) = q.find(slot, |g| matches!(g, Grip::BoxPlus { side: Edge::Bottom, .. }));
-    q.hover(x, y);
-    q.go(x, y, true, false);
-    q.go(x + 60.0, y, true, false);
-    q.go(x + 60.0, y, false, false);
-    assert_eq!(q.d.s, was);
-    q.click(x, y);
-    assert_eq!(q.d.s.group.len(), was.group.len() + 1);
-}
-
-fn mint(q: &Script) -> Vec<Handle> {
-    let Some(near) = q.d.hand.near else { return vec![] };
-    handles(&q.d.s, &q.d.s.place(), Some(&near)).into_iter().filter(|h| h.grip.is_plus() && h.grip.purple() == Some(false)).collect()
-}
-
-#[test]
-fn a_mint_plus_shows_near_its_edge_only_and_there_is_one_per_edge() {
-    // Two panes side by side share the upper and lower edges of a menu.
-    let mut menu = Surface::new(Kind::Menu, 300.0, 0.0);
-    let one = empty(&menu);
-    menu.apply(&Op::Split { of: Target::Slot(one), axis: Axis::Vertical, new_first: false, frac: 0.5 }).unwrap();
-    for s in [menu, a_window(Kind::Window)] {
-        let (w, h, window) = (s.w, s.h, s.kind == Kind::Window);
-        let mut q = Script::new(s);
-        for x in [0.1, 0.25, 0.6, 0.9] {
-            q.hover(w * x, h - 4.0);
-            let plus = mint(&q);
-            assert_eq!(plus.len(), 1, "{x}");
-            // At a quarter of the whole edge, wherever along it the mouse is.
-            assert_eq!(plus[0].rect.center().0, w * 0.25);
-            // A window can't draw outside of itself, and doesn't see the mouse there.
-            assert_eq!(plus[0].rect.bottom() < h, window);
-            q.hover(w * x, h + 20.0);
-            assert_eq!(mint(&q).len(), if window { 0 } else { 1 });
-            q.hover(w * x, h + 60.0);
-            assert_eq!(mint(&q).len(), 0, "far below");
-            q.hover(w * x, h + 60.0);
-            assert!(q.d.hand.near.is_none());
-        }
-        // It adds along the whole edge, and squeezes nothing.
-        let was = q.d.s.place();
-        let one = q.slot_in(Target::Group(*q.d.s.group.keys().next().unwrap()));
-        q.press(one, |g| matches!(g, Grip::PanePlus { side: Edge::Bottom, .. } | Grip::AppPlus { side: Edge::Bottom }));
-        let s = &q.d.s;
-        assert_eq!(s.place().slot(empty(s)).w, s.w);
-        assert!(s.h > h && s.w == w);
-        for (id, r) in &was.slots {
-            assert_eq!(s.place().slot(*id), *r);
-        }
-    }
-}
-
-#[test]
-fn purple_plus_buttons_need_ctrl_and_are_those_of_the_active_pane() {
-    let mut q = Script::new(a_page());
-    let slot = empty(&q.d.s);
-    let pane = q.d.s.pane_of(slot).unwrap();
-    let (x, y) = q.d.s.place().slot(slot).center();
-    q.hover(x, y);
-    let shown = |q: &Script| handles(&q.d.s, &q.d.s.place(), q.d.hand.near.as_ref()).into_iter().filter(|h| h.grip.is_plus()).map(|h| h.grip).collect::<Vec<_>>();
-    assert_eq!(shown(&q), []);
-    q.ctrl = true;
-    q.hover(x, y);
-    let all = shown(&q);
-    assert_eq!(all.len(), 4, "three slots in a row have one at each end and two between them");
-    assert!(all.iter().all(|g| matches!(g, Grip::SlotPlus { slot, .. } if q.d.s.pane_of(*slot) == Some(pane))));
-    // In a window, the second one of an edge that one app area takes up alone.
-    let mut q = Script::new(a_window(Kind::Window));
-    let (x, y) = q.d.s.place().slot(first(&q.d.s, "Canvas")).center();
-    q.hover(x, y);
-    assert_eq!(shown(&q), []);
-    q.ctrl = true;
-    q.hover(x, y);
-    assert_eq!(shown(&q), [Grip::AreaPlus { group: newest(&q.d.s), side: Edge::Right }]);
-}
-
-// ----- the boxes of a page ---------------------------------------------------------------------------------------------
-
-/// Number, title or what is in it, and level of each box, in reading order.
-fn outline(s: &Surface) -> Vec<(String, usize)> {
-    s.numbers().into_iter().map(|(g, n)| (n, s.group[&g].level)).collect()
-}
-
-fn said(list: &[(&str, usize)]) -> Vec<(String, usize)> {
-    list.iter().map(|(n, l)| (n.to_string(), *l)).collect()
-}
-
-#[test]
-fn the_arrangement_that_was_drawn_is_built_with_the_mouse_and_survives_a_file() {
-    let mut q = Script::new(Surface::new(Kind::Page, 560.0, 0.0));
-    build(&mut q, |_, _| {});
-    let s = &q.d.s;
-    assert_eq!(outline(s), said(&[("1", 1), ("1.1", 2), ("1.2", 2), ("1.3", 2), ("1.4", 2)]));
-    let order = s.groups.leaves();
-    assert!(order[1..].iter().all(|g| s.parent(*g) == Some(order[0])));
-    // The parent above; then the left one, the two small ones on top of each other, and the right one.
-    let placed = s.place();
-    let r: Vec<Rect> = order.iter().map(|g| placed.group(*g)).collect();
-    assert_eq!(r[0].w, 560.0);
-    assert!(r[1..].iter().all(|b| b.y > r[0].bottom()));
-    assert!(r[1].right() < r[2].x && r[2].x == r[3].x && r[2].bottom() < r[3].y && r[3].right() < r[4].x);
-    assert!(r[1].bottom() == r[3].bottom() && r[4].bottom() == r[3].bottom() && r[2].w < r[1].w);
-    let lines = file::write_lines(s);
-    let text: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
-    let again: Vec<serde_json::Value> = text.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
-    for read in [file::read_lines(Kind::Page, 560.0, &again).unwrap(), file::read(Kind::Page, 560.0, &file::write(s)).unwrap()] {
-        assert_eq!(outline(&read), outline(s));
-        assert_eq!(file::seen(&read), file::seen(s));
-        let placed = read.place();
-        assert_eq!(read.groups.leaves().iter().map(|g| placed.group(*g)).collect::<Vec<_>>(), r);
-    }
-}
-
-#[test]
-fn all_three_are_saved_and_opened() {
-    let folder = std::env::temp_dir().join(format!("tiling-demo-test-{}", std::process::id()));
-    let mut menu = a_menu();
-    let group = menu.groups.leaves()[0];
-    menu.apply(&Op::AddPane { group, side: Edge::Right }).unwrap();
-    let all = [menu, a_page(), a_window(Kind::Window)];
-    file::save(&folder, &all.iter().collect::<Vec<_>>()).unwrap();
-    let read = file::open(&folder, &[&a_menu(), &a_page(), &a_window(Kind::Window)]).unwrap();
-    std::fs::remove_dir_all(&folder).unwrap();
-    for (a, b) in all.iter().zip(&read) {
-        assert_eq!((a.w, a.h), (b.w, b.h));
-        assert_eq!(file::seen(a), file::seen(b));
-        assert_eq!(file::outline(a), file::outline(b));
-    }
-}
-
-#[test]
-fn a_box_gets_neighbors_on_all_sides() {
-    let one = |side: Edge| {
-        let mut q = Script::new(Surface::new(Kind::Page, 600.0, 0.0));
-        let slot = empty(&q.d.s);
-        q.press(slot, |g| matches!(g, Grip::Offer { with: "text", .. }));
-        q.press(slot, |g| matches!(g, Grip::BoxPlus { side: x, .. } if *x == side));
-        let s = &q.d.s;
-        let placed = s.place();
-        (placed.group(s.group_of(slot).unwrap()), placed.group(newest(s)), outline(s))
-    };
-    for side in Edge::ALL {
-        let (old, new, order) = one(side);
-        assert_eq!(order, said(&[("1", 1), ("2", 1)]));
-        match side {
-            Edge::Left => assert!(new.right() < old.x && new.w == old.w && new.h == old.h),
-            Edge::Right => assert!(old.right() < new.x && new.w == old.w && new.h == old.h),
-            Edge::Top => assert!(new.bottom() < old.y && new.w == 600.0 && old.w == 600.0),
-            Edge::Bottom => assert!(old.bottom() < new.y && new.w == 600.0 && old.w == 600.0),
-        }
-    }
-}
-
-#[test]
-fn boxes_of_a_row_start_with_equal_widths_and_keep_their_proportions() {
-    let mut s = Surface::new(Kind::Page, 632.0, 0.0);
-    let by = newest(&s);
-    s.apply(&Op::AddBox { by, side: Edge::Right }).unwrap();
-    s.apply(&Op::AddBox { by, side: Edge::Right }).unwrap();
-    let w = |s: &Surface| s.place().groups.iter().map(|g| g.1.w).collect::<Vec<_>>();
-    assert_eq!(w(&s), [200.0, 200.0, 200.0]);
-    s.apply(&Op::Move { at: At::Groups, path: vec![], index: 0, by: 100.0 }).unwrap();
-    assert_eq!(w(&s), [300.0, 100.0, 200.0]);
-    s.apply(&Op::AddBox { by, side: Edge::Left }).unwrap();
-    let now = w(&s);
-    assert!((now[1] / now[2] - 3.0).abs() < 0.05 && (now[1] / now[3] - 1.5).abs() < 0.05, "{now:?}");
-}
-
-#[test]
-fn below_a_row_the_plus_adds_along_all_of_it() {
-    let s = a_page();
-    let order = s.groups.leaves();
-    let was = s.place();
-    // From each box of the row: the left one, the lower of the two small ones, and the right one.
-    for n in [1, 3, 4] {
-        let mut q = Script::new(s.clone());
-        let slot = q.slot_in(Target::Group(order[n]));
-        q.press(slot, |g| matches!(g, Grip::BoxPlus { side: Edge::Bottom, .. }));
-        let r = q.d.s.place().group(newest(&q.d.s));
-        assert_eq!((r.x, r.w), (0.0, s.w));
-        assert!(r.y > was.group(order[4]).bottom());
-        assert_eq!(outline(&q.d.s), said(&[("1", 1), ("1.1", 2), ("1.2", 2), ("1.3", 2), ("1.4", 2), ("1.5", 2), ("2", 1)]));
-    }
-    // Between the two small ones, it stays in their column.
-    let mut q = Script::new(s.clone());
-    let slot = q.slot_in(Target::Group(order[2]));
-    q.press(slot, |g| matches!(g, Grip::BoxPlus { side: Edge::Bottom, .. }));
-    assert_eq!(q.d.s.place().group(newest(&q.d.s)).w, was.group(order[2]).w);
-}
-
-#[test]
-fn a_small_box_can_be_a_parent_and_own_bigger_ones() {
-    // 1 and 2 side by side. The left one gets a box below it, in its own column, and then that one is its child.
-    let mut q = Script::new(Surface::new(Kind::Page, 700.0, 0.0));
-    let left = empty(&q.d.s);
-    q.press(left, |g| matches!(g, Grip::BoxPlus { side: Edge::Right, .. }));
-    let right = empty(&q.d.s);
-    let of = Target::Group(q.d.s.group_of(left).unwrap());
-    q.pull(of, Corner::BottomRight, (0.04, 0.5));
-    q.drop();
-    let child = empty(&q.d.s);
-    q.press(child, |g| matches!(g, Grip::Level { deeper: true, .. }));
-    assert_eq!(outline(&q.d.s), said(&[("1", 1), ("1.1", 2), ("2", 1)]));
-    assert_eq!(q.d.s.parent(q.d.s.group_of(child).unwrap()), q.d.s.group_of(left));
-    // A box below the whole row can be a child of the right one, which is half as wide: it is the one before it.
-    q.press(right, |g| matches!(g, Grip::BoxPlus { side: Edge::Bottom, .. }));
-    let wide = empty(&q.d.s);
-    q.press(wide, |g| matches!(g, Grip::Level { deeper: true, .. }));
-    let s = &q.d.s;
-    assert_eq!(outline(s), said(&[("1", 1), ("1.1", 2), ("2", 1), ("2.1", 2)]));
-    let (small, big) = (s.group_of(right).unwrap(), s.group_of(wide).unwrap());
-    assert_eq!(s.parent(big), Some(small));
-    assert!(s.place().group(small).w < s.place().group(big).w);
-}
-
-#[test]
-fn a_new_box_takes_no_children_from_another() {
-    let s = a_page();
-    let order = s.groups.leaves();
-    let parents: Vec<_> = order.iter().map(|g| s.parent(*g)).collect();
-    for side in Edge::ALL {
-        let mut next = s.clone();
-        next.apply(&Op::AddBox { by: order[0], side }).unwrap();
-        assert_eq!(order.iter().map(|g| next.parent(*g)).collect::<Vec<_>>(), parents, "{side:?}");
-        // Between a parent and its children there is only room for another child.
-        assert_eq!(next.group[&newest(&next)].level, if side.comes_first() { 1 } else { 2 }, "{side:?}");
-    }
-}
-
-#[test]
-fn a_level_changes_with_all_that_is_under_it() {
-    let mut s = a_page();
-    let order = s.groups.leaves();
-    assert!(!s.can_level(order[0], true) && !s.can_level(order[0], false), "the first box has no other place");
-    // 2 goes under 1, after its four children; and then under the last of them.
-    s.apply(&Op::Level { group: order[5], deeper: true }).unwrap();
-    s.apply(&Op::Level { group: order[5], deeper: true }).unwrap();
-    assert_eq!(s.parent(order[5]), Some(order[4]));
-    assert_eq!(s.apply(&Op::Level { group: order[5], deeper: true }), Err(tmec::No::NoParent), "no level is skipped");
-    s.apply(&Op::Level { group: order[4], deeper: true }).unwrap();
-    assert_eq!(outline(&s), said(&[("1", 1), ("1.1", 2), ("1.2", 2), ("1.3", 2), ("1.3.1", 3), ("1.3.1.1", 4)]));
-    s.check().unwrap();
-}
-
-#[test]
-fn a_box_that_goes_leaves_its_children_to_its_parent() {
-    let mut s = a_page();
-    let order = s.groups.leaves();
-    // The first box and the row below it: the box goes.
-    s.apply(&Op::Join { at: At::Groups, path: vec![], index: 0, keep_before: false }).unwrap();
-    assert_eq!(s.groups.leaves(), order[1..]);
-    assert_eq!(outline(&s), said(&[("1", 1), ("2", 1), ("3", 1), ("4", 1), ("5", 1)]));
-    s.check().unwrap();
-}
-
-#[test]
-fn the_plus_beside_a_box_stays_clear_of_the_scroll_bar() {
-    let area = egui::Rect::from_min_size(pos2(500.0, 70.0), vec2(580.0, 700.0));
-    let (track, thumb) = scroll_bar(area, 1000.0, 120.0);
-    let page = (area.min.x + ROOM.0, area.max.x - ROOM.1);
-    let button = grips::BESIDE + 8.0 + 1.5;
-    assert!(page.1 + button < track.min.x - 4.0, "the button is between the box and the scroll bar");
-    assert!(page.0 - button > area.min.x);
-    assert!(track.contains_rect(thumb) && thumb.height() < track.height());
-    // From the box to the button, the mouse doesn't lose it.
-    assert!(BESIDE + 8.0 < grips::EDGE_REACH.1);
-    let mut q = Script::new(a_page());
-    let slot = empty(&q.d.s);
-    let (x, y) = q.find(slot, |g| matches!(g, Grip::BoxPlus { side: Edge::Right, .. }));
-    assert!(x > q.d.s.w);
-    for n in 0..30 {
-        q.hover(q.d.s.w - 4.0 + n as f32 / 29.0 * (x + 8.0 - q.d.s.w), y);
-        assert!(mint(&q).iter().any(|h| matches!(h.grip, Grip::BoxPlus { side: Edge::Right, .. })), "step {n}");
-    }
 }
 
 #[test]
@@ -539,15 +679,16 @@ fn the_menu_of_an_edge_offers_what_works_there() {
     };
     let mut row = Surface::new(Kind::Page, 600.0, 0.0);
     let one = empty(&row);
-    row.apply(&Op::AddSlot { slot: one, side: Edge::Right }).unwrap();
+    beside(&mut row, one, Edge::Right);
     let at = edge(&row, Axis::Vertical, |_| true);
-    assert_eq!(names(&row, (at.0, at.1 - 20.0)), ["Horizontal Split", "Join Right", "Join Left", "Swap"]);
+    assert_eq!(names(&row, (at.0, at.1 - 20.0)), ["Vertical Split", "Horizontal Split", "Join Right", "Join Left", "Swap"]);
     // One pane at the left, two at the right: those two can't both go.
     let mut bx = Surface::new(Kind::Page, 600.0, 0.0);
     let one = empty(&bx);
-    bx.apply(&Op::Split { of: Target::Slot(one), axis: Axis::Vertical, new_first: false, frac: 0.5 }).unwrap();
-    let right = empty(&bx);
-    bx.apply(&Op::Split { of: Target::Slot(right), axis: Axis::Horizontal, new_first: false, frac: 0.5 }).unwrap();
+    let of = pane(&bx, one);
+    split(&mut bx, of, Edge::Right);
+    let of = pane(&bx, *bx.slot.keys().max().unwrap());
+    split(&mut bx, of, Edge::Bottom);
     let at = edge(&bx, Axis::Vertical, |_| true);
     assert_eq!(names(&bx, (at.0, at.1 + 9.0)), ["Vertical Split", "Horizontal Split", "(Join Right)", "Join Left", "Swap"]);
     let w = a_window(Kind::Window);
@@ -585,12 +726,34 @@ fn a_cut_from_the_menu_waits_for_a_click_and_is_for_the_level_of_its_edge() {
 }
 
 #[test]
+fn the_menu_of_an_edge_still_divides_a_slot_across_its_line() {
+    let mut s = Surface::new(Kind::Page, 600.0, 0.0);
+    let one = empty(&s);
+    beside(&mut s, one, Edge::Right);
+    beside(&mut s, one, Edge::Right);
+    let middle = s.pane.values().next().unwrap().line.leaves()[1];
+    let mut q = Script::new(s);
+    let (x, y) = edge(&q.d.s, Axis::Vertical, |_| true);
+    q.right_click(x, y - 20.0);
+    let r = q.d.hand.menu.as_ref().unwrap().rect(1);
+    q.click(r.x + 20.0, r.y + 10.0);
+    let (x, y) = q.d.s.place().slot(middle).center();
+    q.click(x, y);
+    let group = q.d.s.groups.leaves()[0];
+    assert_eq!(panes(&q.d.s, group).iter().map(|p| p.1).collect::<Vec<_>>(), [1, 1, 1, 1]);
+    let placed = q.d.s.place();
+    let new = *q.d.s.slot.keys().max().unwrap();
+    assert!(placed.slot(new).y > placed.slot(middle).y && placed.slot(new).x == placed.slot(middle).x);
+    assert_eq!(axis_of(&q.d.s.group[&group].panes), Some(Axis::Vertical));
+}
+
+#[test]
 fn joining_the_way_the_menu_says() {
     // "Join Right": the left one stays and grows to the right.
     let mut s = Surface::new(Kind::Page, 600.0, 0.0);
     let one = empty(&s);
     s.apply(&Op::Fill { slot: one, with: Some("text".into()) }).unwrap();
-    s.apply(&Op::Split { of: Target::Slot(one), axis: Axis::Vertical, new_first: false, frac: 0.5 }).unwrap();
+    split(&mut s, Target::Slot(one), Edge::Right);
     let two = empty(&s);
     s.apply(&Op::Fill { slot: two, with: Some("picture".into()) }).unwrap();
     for (name, left) in [("Join Right", "text"), ("Join Left", "picture")] {
@@ -606,23 +769,202 @@ fn joining_the_way_the_menu_says() {
     }
 }
 
+// ----- the boxes of a page ---------------------------------------------------------------------------------------------
+
+/// Number, title or what is in it, and level of each box, in reading order.
+fn outline(s: &Surface) -> Vec<(String, usize)> {
+    s.numbers().into_iter().map(|(g, n)| (n, s.group[&g].level)).collect()
+}
+
+fn said(list: &[(&str, usize)]) -> Vec<(String, usize)> {
+    list.iter().map(|(n, l)| (n.to_string(), *l)).collect()
+}
+
 #[test]
-fn a_window_grows_at_a_quarter_and_at_three_quarters() {
-    let mut s = Surface::new(Kind::Window, 1000.0, 600.0);
-    let grips = |s: &Surface| handles(s, &s.place(), None);
-    let has = |s: &Surface, side: Edge| grips(s).iter().any(|h| matches!(h.grip, Grip::AreaPlus { side: x, .. } if x == side));
-    assert!(Edge::ALL.iter().all(|e| has(&s, *e)), "one app area takes every side alone");
-    let app = s.groups.leaves()[0];
-    s.apply(&Op::Split { of: Target::Group(app), axis: Axis::Horizontal, new_first: false, frac: 0.5 }).unwrap();
-    assert!(has(&s, Edge::Top) && has(&s, Edge::Bottom) && !has(&s, Edge::Left) && !has(&s, Edge::Right), "two share the left and right sides");
-    let was = s.place();
-    s.apply(&Op::AddApp { side: Edge::Right }).unwrap();
-    assert!(s.w > 1200.0);
-    for (id, r) in &was.groups {
-        assert_eq!(s.place().group(*id), *r);
+fn the_arrangement_that_was_drawn_is_built_with_the_mouse_and_survives_a_file() {
+    let mut q = Script::new(Surface::new(Kind::Page, 560.0, 0.0));
+    build(&mut q, |_, _| {});
+    let s = &q.d.s;
+    assert_eq!(outline(s), said(&[("1", 1), ("1.1", 2), ("1.2", 2), ("1.3", 2), ("1.4", 2)]));
+    let order = s.groups.leaves();
+    assert!(order[1..].iter().all(|g| s.parent(*g) == Some(order[0])));
+    // The parent above; then the left one, the two small ones on top of each other, and the right one.
+    let placed = s.place();
+    let r: Vec<Rect> = order.iter().map(|g| placed.group(*g)).collect();
+    assert_eq!(r[0].w, 560.0);
+    assert!(r[1..].iter().all(|b| b.y > r[0].bottom()));
+    assert!(r[1].right() < r[2].x && r[2].x == r[3].x && r[2].bottom() < r[3].y && r[3].right() < r[4].x);
+    assert!(r[1].bottom() == r[3].bottom() && r[4].bottom() == r[3].bottom() && r[2].w < r[1].w);
+    let lines = file::write_lines(s);
+    let text: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    let again: Vec<serde_json::Value> = text.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    for read in [file::read_lines(Kind::Page, 560.0, &again).unwrap(), file::read(Kind::Page, 560.0, &file::write(s)).unwrap()] {
+        assert_eq!(outline(&read), outline(s));
+        assert_eq!(file::seen(&read), file::seen(s));
+        let placed = read.place();
+        assert_eq!(read.groups.leaves().iter().map(|g| placed.group(*g)).collect::<Vec<_>>(), r);
     }
-    let full = Surface::new(Kind::FullWindow, 1000.0, 600.0);
-    assert!(!grips(&full).iter().any(|h| h.grip.is_plus()));
+}
+
+#[test]
+fn all_three_are_saved_and_opened() {
+    let folder = std::env::temp_dir().join(format!("tiling-demo-test-{}", std::process::id()));
+    let mut menu = a_menu();
+    let of = pane(&menu, first(&menu, "hotkey"));
+    menu.apply(&Op::Add { by: of, side: Edge::Right }).unwrap();
+    let mut full = a_window(Kind::Window);
+    full.maximize(800.0, 700.0);
+    for all in [[menu.clone(), a_page(), a_window(Kind::Window)], [menu, a_page(), full]] {
+        file::save(&folder, &all.iter().collect::<Vec<_>>()).unwrap();
+        let read = file::open(&folder, &[&a_menu(), &a_page(), &a_window(Kind::Window)]).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        for (a, b) in all.iter().zip(read) {
+            let mut b = b;
+            assert_eq!((a.kind, a.normal), (b.kind, if a.kind == Kind::FullWindow { b.normal } else { a.normal }));
+            if b.kind == Kind::FullWindow {
+                b.set_size(a.w, a.h); // that is up to the screen
+            }
+            assert_eq!((a.w, a.h), (b.w, b.h));
+            assert_eq!(file::seen(a), file::seen(&b));
+            assert_eq!(file::outline(a), file::outline(&b));
+        }
+    }
+}
+
+#[test]
+fn a_box_gets_neighbors_on_all_sides() {
+    let one = |side: Edge| {
+        let mut q = Script::new(Surface::new(Kind::Page, 600.0, 0.0));
+        let slot = empty(&q.d.s);
+        q.press(slot, |g| matches!(g, Grip::Offer { with: "text", .. }));
+        let of = Target::Group(q.d.s.group_of(slot).unwrap());
+        q.add(of, side);
+        let s = &q.d.s;
+        let placed = s.place();
+        (placed.group(s.group_of(slot).unwrap()), placed.group(newest(s)), outline(s))
+    };
+    for side in Edge::ALL {
+        let (old, new, order) = one(side);
+        assert_eq!(order, said(&[("1", 1), ("2", 1)]));
+        match side {
+            Edge::Left => assert!(new.right() < old.x && new.w == old.w && new.h == old.h),
+            Edge::Right => assert!(old.right() < new.x && new.w == old.w && new.h == old.h),
+            Edge::Top => assert!(new.bottom() < old.y && new.w == 600.0 && old.w == 600.0),
+            Edge::Bottom => assert!(old.bottom() < new.y && new.w == 600.0 && old.w == 600.0),
+        }
+    }
+}
+
+#[test]
+fn boxes_of_a_row_start_with_equal_widths_and_keep_their_proportions() {
+    let mut s = Surface::new(Kind::Page, 632.0, 0.0);
+    let by = Target::Group(newest(&s));
+    s.apply(&Op::Add { by, side: Edge::Right }).unwrap();
+    s.apply(&Op::Add { by, side: Edge::Right }).unwrap();
+    let w = |s: &Surface| s.place().groups.iter().map(|g| g.1.w).collect::<Vec<_>>();
+    assert_eq!(w(&s), [200.0, 200.0, 200.0]);
+    s.apply(&Op::Move { at: At::Groups, path: vec![], index: 0, by: 50.0 }).unwrap();
+    assert_eq!(w(&s), [250.0, 150.0, 200.0]);
+    s.apply(&Op::Add { by, side: Edge::Left }).unwrap();
+    let now = w(&s);
+    assert!((now[1] / now[2] - 5.0 / 3.0).abs() < 0.05 && (now[1] / now[3] - 1.25).abs() < 0.05, "{now:?}");
+}
+
+#[test]
+fn below_a_row_the_blue_bullet_adds_along_all_of_it() {
+    let s = a_page();
+    let order = s.groups.leaves();
+    let was = s.place();
+    // From each box of the row: the left one, the lower of the two small ones, and the right one.
+    for n in [1, 3, 4] {
+        let mut q = Script::new(s.clone());
+        q.add(Target::Group(order[n]), Edge::Bottom);
+        let r = q.d.s.place().group(newest(&q.d.s));
+        assert_eq!((r.x, r.w), (0.0, s.w));
+        assert!(r.y > was.group(order[4]).bottom());
+        assert_eq!(outline(&q.d.s), said(&[("1", 1), ("1.1", 2), ("1.2", 2), ("1.3", 2), ("1.4", 2), ("1.5", 2), ("2", 1)]));
+    }
+    // Between the two small ones, it stays in their column.
+    let mut q = Script::new(s.clone());
+    q.add(Target::Group(order[2]), Edge::Bottom);
+    assert_eq!(q.d.s.place().group(newest(&q.d.s)).w, was.group(order[2]).w);
+}
+
+#[test]
+fn a_small_box_can_be_a_parent_and_own_bigger_ones() {
+    // 1 and 2 side by side. The left one gets a box below it, in its own column, and then that one is its child.
+    let mut q = Script::new(Surface::new(Kind::Page, 700.0, 0.0));
+    let left = empty(&q.d.s);
+    let of = Target::Group(q.d.s.group_of(left).unwrap());
+    q.add(of, Edge::Right);
+    let right = empty(&q.d.s);
+    q.pull(of, Edge::Bottom, (0.5, 0.5));
+    q.drop();
+    let child = empty(&q.d.s);
+    q.press(child, |g| matches!(g, Grip::Level { deeper: true, .. }));
+    assert_eq!(outline(&q.d.s), said(&[("1", 1), ("1.1", 2), ("2", 1)]));
+    assert_eq!(q.d.s.parent(q.d.s.group_of(child).unwrap()), q.d.s.group_of(left));
+    // A box below the whole row can be a child of the right one, which is half as wide: it is the one before it.
+    let of = Target::Group(q.d.s.group_of(right).unwrap());
+    q.add(of, Edge::Bottom);
+    let wide = empty(&q.d.s);
+    q.press(wide, |g| matches!(g, Grip::Level { deeper: true, .. }));
+    let s = &q.d.s;
+    assert_eq!(outline(s), said(&[("1", 1), ("1.1", 2), ("2", 1), ("2.1", 2)]));
+    let (small, big) = (s.group_of(right).unwrap(), s.group_of(wide).unwrap());
+    assert_eq!(s.parent(big), Some(small));
+    assert!(s.place().group(small).w < s.place().group(big).w);
+}
+
+#[test]
+fn a_new_box_takes_no_children_from_another() {
+    let s = a_page();
+    let order = s.groups.leaves();
+    let parents: Vec<_> = order.iter().map(|g| s.parent(*g)).collect();
+    for side in Edge::ALL {
+        let mut next = s.clone();
+        next.apply(&Op::Add { by: Target::Group(order[0]), side }).unwrap();
+        assert_eq!(order.iter().map(|g| next.parent(*g)).collect::<Vec<_>>(), parents, "{side:?}");
+        // Between a parent and its children there is only room for another child.
+        assert_eq!(next.group[&newest(&next)].level, if side.comes_first() { 1 } else { 2 }, "{side:?}");
+    }
+}
+
+#[test]
+fn a_level_changes_with_all_that_is_under_it() {
+    let mut s = a_page();
+    let order = s.groups.leaves();
+    assert!(!s.can_level(order[0], true) && !s.can_level(order[0], false), "the first box has no other place");
+    // 2 goes under 1, after its four children; and then under the last of them.
+    s.apply(&Op::Level { group: order[5], deeper: true }).unwrap();
+    s.apply(&Op::Level { group: order[5], deeper: true }).unwrap();
+    assert_eq!(s.parent(order[5]), Some(order[4]));
+    assert_eq!(s.apply(&Op::Level { group: order[5], deeper: true }), Err(tmec::No::NoParent), "no level is skipped");
+    s.apply(&Op::Level { group: order[4], deeper: true }).unwrap();
+    assert_eq!(outline(&s), said(&[("1", 1), ("1.1", 2), ("1.2", 2), ("1.3", 2), ("1.3.1", 3), ("1.3.1.1", 4)]));
+    s.check().unwrap();
+}
+
+#[test]
+fn a_box_that_goes_leaves_its_children_to_its_parent() {
+    let mut s = a_page();
+    let order = s.groups.leaves();
+    // The first box and the row below it: the box goes.
+    s.apply(&Op::Join { at: At::Groups, path: vec![], index: 0, keep_before: false }).unwrap();
+    assert_eq!(s.groups.leaves(), order[1..]);
+    assert_eq!(outline(&s), said(&[("1", 1), ("2", 1), ("3", 1), ("4", 1), ("5", 1)]));
+    s.check().unwrap();
+}
+
+#[test]
+fn the_bullets_beside_a_box_stay_clear_of_the_scroll_bar() {
+    let area = egui::Rect::from_min_size(pos2(500.0, 70.0), vec2(580.0, 700.0));
+    let (track, thumb) = scroll_bar(area, 1000.0, 120.0);
+    let page = (area.min.x + ROOM.0, area.max.x - ROOM.1);
+    let bullet = 1.0 + BULLET + (HIT - BULLET) / 2.0;
+    assert!(page.1 + bullet < track.min.x - 4.0, "the bullet is between the box and the scroll bar");
+    assert!(page.0 - bullet > area.min.x);
+    assert!(track.contains_rect(thumb) && thumb.height() < track.height());
 }
 
 // ----- the whole window -----------------------------------------------------------------------------------------------------
@@ -633,16 +975,43 @@ struct Head {
     ctx: egui::Context,
     time: f64,
     ctrl: bool,
+    shift: bool,
+    was: egui::Modifiers,
 }
 
 impl Head {
     fn step(&mut self, mut events: Vec<egui::Event>) {
         self.time += 0.1;
-        let modifiers = egui::Modifiers { ctrl: self.ctrl, command: self.ctrl, ..Default::default() };
-        events.insert(0, egui::Event::ModifiersChanged(modifiers));
+        let modifiers = egui::Modifiers { ctrl: self.ctrl, command: self.ctrl, shift: self.shift, ..Default::default() };
+        if modifiers != self.was {
+            events.insert(0, egui::Event::ModifiersChanged(modifiers));
+            self.was = modifiers;
+        }
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1500.0, 860.0))), time: Some(self.time), events, focused: true, ..Default::default() };
         let app = &mut self.app;
         let _ = self.ctx.run_ui(raw, |ui| app.step(ui.ctx()));
+    }
+    fn hover(&mut self, at: Pos2) {
+        self.step(vec![egui::Event::PointerMoved(at)]);
+    }
+    fn tap(&mut self) {
+        for down in [true, false] {
+            self.shift = down;
+            self.step(vec![]);
+        }
+    }
+    /// The bullets that show in one of the three panels.
+    fn bullets(&self, n: usize) -> usize {
+        let d = &self.app.desks[n];
+        d.hand.shows(&d.s, &d.s.place(), 1.0).iter().filter(|h| h.is_bullet()).count()
+    }
+    fn all(&self) -> [usize; 3] {
+        [0, 1, 2].map(|n| self.bullets(n))
+    }
+    fn middle(&mut self, n: usize, slot: Id) -> Pos2 {
+        let v = self.app.places(full())[n].v;
+        let (x, y) = self.app.desks[n].s.place().slot(slot).center();
+        v.at + vec2(x, y + 1.0) * v.k
     }
     fn press(&mut self, at: Pos2, pressed: bool) {
         self.step(vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }]);
@@ -650,7 +1019,7 @@ impl Head {
 }
 
 fn window() -> Head {
-    let mut h = Head { app: App::new(), ctx: egui::Context::default(), time: 0.0, ctrl: false };
+    let mut h = Head { app: App::new(), ctx: egui::Context::default(), time: 0.0, ctrl: false, shift: false, was: Default::default() };
     h.step(vec![]);
     h
 }
@@ -684,23 +1053,104 @@ fn the_page_scrolls_with_the_wheel_and_with_its_bar() {
 }
 
 #[test]
-fn in_the_window_the_side_plus_of_a_box_is_clicked_and_ctrl_changes_what_shows() {
+fn a_tap_shows_the_bullets_and_a_click_on_one_ends_that_on_all_three() {
     let mut h = window();
-    let v = h.app.places(full())[1].v;
-    let s = h.app.desks[1].s.clone();
-    let trip = s.groups.leaves()[0];
-    let r = s.place().group(trip);
-    let at = v.at + vec2(r.right() + BESIDE, r.y + r.h * 0.25);
-    // Pressing Ctrl without moving the mouse changes what it can take.
-    for (ctrl, plus) in [(false, true), (true, false), (false, true)] {
-        h.ctrl = ctrl;
-        h.step(vec![egui::Event::PointerMoved(at)]);
-        assert_eq!(matches!(h.app.desks[1].over.as_ref().map(|o| &o.grip), Some(Grip::BoxPlus { side: Edge::Right, .. })), plus);
+    for n in 0..3 {
+        let s = h.app.desks[n].s.clone();
+        let slot = first(&s, ["hotkey", "picture", "Canvas"][n]);
+        let at = h.middle(n, slot);
+        h.hover(at);
+        assert_eq!(h.all(), [0, 0, 0]);
+        // Holding it, or typing a capital letter, shows nothing.
+        h.shift = true;
+        h.step(vec![]);
+        assert_eq!(h.all(), [0, 0, 0]);
+        for _ in 0..4 {
+            h.step(vec![]);
+        }
+        h.shift = false;
+        h.step(vec![]);
+        assert_eq!(h.all(), [0, 0, 0], "held");
+        h.shift = true;
+        h.step(vec![]);
+        h.step(vec![egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::SHIFT }]);
+        h.shift = false;
+        h.step(vec![]);
+        assert_eq!(h.all(), [0, 0, 0], "a capital letter");
+        h.tap();
+        assert!(h.bullets(n) > 0 && h.all().iter().filter(|x| **x > 0).count() == 1);
+        h.tap();
+        assert_eq!(h.all(), [0, 0, 0], "tapped again");
+        // Tap, click, gone.
+        h.tap();
+        let of = if n == 2 { Target::Group(s.group_of(slot).unwrap()) } else { pane(&s, slot) };
+        let on = Focus::on(&s, slot).unwrap();
+        let c = bullets(&s, &s.place(), &on, Scope::Pane, 1.0).into_iter().find(|b| b.grip == Grip::Bullet { of, side: Edge::Top }).unwrap().rect.center();
+        let v = h.app.places(full())[n].v;
+        let to = v.at + vec2(c.0, c.1) * v.k;
+        h.hover(to);
+        h.press(to, true);
+        h.press(to, false);
+        assert_eq!(h.app.desks[n].s.slot.len(), s.slot.len() + 1, "{n}");
+        assert_eq!(h.all(), [0, 0, 0]);
+        h.hover(at);
+        assert_eq!(h.all(), [0, 0, 0]);
     }
+}
+
+#[test]
+fn bullets_go_where_the_mouse_goes_and_stay_when_it_leaves() {
+    let mut h = window();
+    let at = [0, 1, 2].map(|n| { let slot = first(&h.app.desks[n].s, ["hotkey", "picture", "Canvas"][n]); h.middle(n, slot) });
+    h.hover(at[0]);
+    h.tap();
+    for n in [0, 1, 2, 1] {
+        h.hover(at[n]);
+        assert!(h.bullets(n) > 0 && h.all().iter().filter(|x| **x > 0).count() == 1, "{n}: {:?}", h.all());
+    }
+    // Another click leaves them on. Off the surfaces, they stay where they were.
+    h.press(at[1], true);
+    h.press(at[1], false);
+    h.hover(pos2(at[1].x, 5.0));
+    assert!(h.bullets(1) > 0);
+    // The page scrolls under the mouse, and they are those of what is there now.
+    h.hover(at[1]);
+    let was = h.app.desks[1].hand.focus;
+    h.app.scroll = 200.0;
+    h.step(vec![]);
+    h.step(vec![]);
+    assert!(h.bullets(1) > 0 && h.app.desks[1].hand.focus != was);
+}
+
+#[test]
+fn m_maximizes_the_window_and_b_shows_the_bullets_of_all_panes() {
+    let mut h = window();
+    let hit = |h: &mut Head, key: egui::Key| {
+        for pressed in [true, false] {
+            h.step(vec![egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() }]);
+        }
+    };
+    let was = h.app.desks[2].s.clone();
+    hit(&mut h, egui::Key::M);
+    h.step(vec![]);
+    let place = h.app.places(full()).remove(2);
+    let s = &h.app.desks[2].s;
+    assert_eq!((s.kind, s.w, s.h), (Kind::FullWindow, place.area.width().floor(), place.area.height().floor()));
+    // The button does the same.
+    let at = button_rect(place.column).center();
+    h.hover(at);
     h.press(at, true);
     h.press(at, false);
-    assert_eq!(h.app.desks[1].s.group.len(), s.group.len() + 1);
-    assert_eq!(h.app.desks[1].s.w, s.w, "the page is as wide as before");
+    assert_eq!((h.app.desks[2].s.kind, h.app.desks[2].s.place().slots), (was.kind, was.place().slots));
+    let slot = first(&h.app.desks[1].s, "picture");
+    let at = h.middle(1, slot);
+    h.hover(at);
+    h.tap();
+    let few = h.bullets(1);
+    hit(&mut h, egui::Key::B);
+    assert!(h.bullets(1) > few);
+    hit(&mut h, egui::Key::B);
+    assert_eq!(h.bullets(1), few);
 }
 
 #[test]
@@ -728,13 +1178,13 @@ fn ctrl_s_and_ctrl_o_save_and_open_what_is_there() {
     let all = |h: &Head| h.app.desks.iter().map(|d| (file::outline(&d.s), file::seen(&d.s))).collect::<Vec<_>>();
     hit(&mut h, egui::Key::O);
     assert_eq!(h.app.says.0, "Nothing has been saved yet");
-    let by = newest(&h.app.desks[1].s);
-    h.app.desks[1].act(&Op::AddBox { by, side: Edge::Right });
+    let by = Target::Group(newest(&h.app.desks[1].s));
+    h.app.desks[1].act(&Op::Add { by, side: Edge::Right });
     let saved = all(&h);
     hit(&mut h, egui::Key::S);
     let app = newest(&h.app.desks[2].s);
-    h.app.desks[2].act(&Op::Split { of: Target::Group(app), axis: Axis::Horizontal, new_first: true, frac: 0.5 });
-    h.app.desks[1].act(&Op::AddBox { by, side: Edge::Bottom });
+    h.app.desks[2].act(&Op::Split { of: Target::Group(app), side: Edge::Top, new: 200.0 });
+    h.app.desks[1].act(&Op::Add { by, side: Edge::Bottom });
     let later = all(&h);
     assert!(later != saved);
     hit(&mut h, egui::Key::O);

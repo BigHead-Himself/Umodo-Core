@@ -3,7 +3,10 @@
 //!   beside, stacked   panes, boxes or app areas next to each other, on top of each other
 //!   row, column       the slots of one pane
 //!   box, app          the heading of a box (with its level), the app of an app area
-//!   anything else     a slot: what it holds. A slot that holds panes again has one of the four words itself.
+//!   anything else     a slot: what it holds
+//!
+//! Until 2026-12-26 a slot could hold panes again, and had one of the first two words itself. Such a file is read as panes
+//! beside each other: the slots before that one are a pane, and those after it another.
 //!
 //! `widths` and `heights` are only there when the user set them, `sizes` when a row fits its content or a column is even.
 //!
@@ -31,7 +34,7 @@ pub fn write(s: &Surface) -> Value {
         let word = if s.kind.rules().groups == Groups::Apps { "area" } else { "holds" };
         let mut v = match &slot.holds {
             Holds::Content(c) => json!({ word: c }),
-            _ => json!({}),
+            Holds::Nothing => json!({}),
         };
         if slot.tall > 0.0 {
             v["height"] = json!(digits(slot.tall));
@@ -41,7 +44,11 @@ pub fn write(s: &Surface) -> Value {
     match s.kind.rules().groups {
         Groups::Apps => {
             let mut v = tree(s, At::Groups, &s.groups.root, &mut say);
-            v["size"] = json!([s.w, s.h]);
+            let full = s.kind == Kind::FullWindow;
+            v["size"] = if full { json!(s.normal) } else { json!([s.w, s.h]) };
+            if full {
+                v["maximized"] = json!(true);
+            }
             v
         }
         Groups::Boxes => tree(s, At::Groups, &s.groups.root, &mut say),
@@ -68,11 +75,8 @@ fn tree(s: &Surface, at: At, node: &Node, say: Say) -> Value {
                 }
                 v
             }
-            At::Line(_) => match &s.slot[id].holds {
-                Holds::Panes(t) => tree(s, At::Inside(*id), &t.root, say),
-                _ => say(s, *id),
-            },
-            _ => {
+            At::Line(_) => say(s, *id),
+            At::Group(_) => {
                 let pane = &s.pane[id];
                 let mut v = tree(s, At::Line(*id), &pane.line.root, say);
                 match (&pane.line.root, pane.sizing) {
@@ -158,7 +162,7 @@ fn box_lines(s: &Surface, group: Id) -> Vec<Value> {
     let block = |slot: &Slot| match &slot.holds {
         Holds::Content(c) if c == "text" => json!({ "text": "..." }),
         Holds::Content(c) => json!({ "embed": c }),
-        _ => json!({}),
+        Holds::Nothing => json!({}),
     };
     let mut out = vec![];
     let mut names = 0;
@@ -228,8 +232,12 @@ pub fn open(folder: &std::path::Path, all: &[&Surface]) -> Result<Vec<Surface>, 
             return read_lines(s.kind, s.w, &lines);
         }
         let v = serde_json::from_str::<Value>(&text).map_err(|e| format!("{name}: {e}"))?;
+        let kind = match s.kind {
+            Kind::Window | Kind::FullWindow => if v["maximized"] == json!(true) { Kind::FullWindow } else { Kind::Window },
+            kind => kind,
+        };
         // A menu that has grown sideways is wider than the one that is there now.
-        read(s.kind, v["width"].as_f64().map_or(s.w, |w| w as f32), &v)
+        read(kind, v["width"].as_f64().map_or(s.w, |w| w as f32), &v)
     }).collect()
 }
 
@@ -260,6 +268,7 @@ pub fn read(kind: Kind, w: f32, v: &Value) -> Result<Surface, String> {
             let size = v["size"].as_array().ok_or("a window has a size")?;
             r.s.w = size[0].as_f64().unwrap_or(800.0) as f32;
             r.s.h = size[1].as_f64().unwrap_or(600.0) as f32;
+            r.s.normal = [r.s.w, r.s.h];
             r.s.groups = Tiling { root: r.node(v, true)? };
         }
         Groups::Boxes => r.s.groups = Tiling { root: r.node(v, true)? },
@@ -389,7 +398,17 @@ impl Reader {
     fn done(self) -> Result<Surface, String> {
         let mut s = self.s;
         s.set_next(self.next);
+        s.group.values_mut().for_each(|g| g.panes.normalize());
         s.freshen();
+        if s.kind.rules().groups == Groups::Boxes && s.covers().is_err() {
+            // A file that lost a line can have a box where it is too narrow for what it holds. All of them on top of each
+            // other always have room.
+            let all = s.groups.leaves();
+            let frac = 1.0 / all.len() as f32;
+            s.groups.root = Node::Split { axis: Axis::Horizontal, children: all.into_iter().map(|g| Child { frac, node: Node::Leaf(g) }).collect() };
+            s.groups.normalize();
+            s.freshen();
+        }
         s.check()?;
         Ok(s)
     }
@@ -423,33 +442,56 @@ impl Reader {
                 return Ok(Node::Split { axis, children: self.list(o, word, |r, v| r.node(v, outer))? });
             }
         }
-        let (root, sizing) = if o.contains_key("row") {
+        if o.contains_key("row") {
             let sizing = if o.contains_key("widths") { Sizing::Hand } else if o.get("sizes") == Some(&json!("fit")) { Sizing::Fit } else { Sizing::Even };
-            (Node::Split { axis: Axis::Vertical, children: self.list(o, "row", |r, v| r.slot(v))? }, sizing)
-        } else if o.contains_key("column") {
+            return self.line(o, "row", Axis::Vertical, sizing);
+        }
+        if o.contains_key("column") {
             let sizing = if o.get("sizes") == Some(&json!("even")) { Sizing::Even } else { Sizing::Fit };
-            (Node::Split { axis: Axis::Horizontal, children: self.list(o, "column", |r, v| r.slot(v))? }, sizing)
-        } else {
-            (self.slot(v)?, Sizing::Even)
-        };
-        let p = self.id();
-        self.s.pane.insert(p, Pane { line: Tiling { root }, sizing });
-        Ok(Node::Leaf(p))
+            return self.line(o, "column", Axis::Horizontal, sizing);
+        }
+        let root = self.slot(v);
+        Ok(self.pane(root, Sizing::Even))
     }
 
-    fn slot(&mut self, v: &Value) -> Result<Node, String> {
-        let inner = ["beside", "stacked", "row", "column"].iter().any(|w| v.get(*w).is_some());
-        let holds = if inner {
-            Holds::Panes(Tiling { root: self.node(v, false)? })
-        } else {
-            v.get("holds").or(v.get("area")).and_then(Value::as_str).map_or(Holds::Nothing, |c| Holds::Content(c.into()))
-        };
+    fn pane(&mut self, root: Node, sizing: Sizing) -> Node {
+        let p = self.id();
+        self.s.pane.insert(p, Pane { line: Tiling { root }, sizing });
+        Node::Leaf(p)
+    }
+
+    /// A pane with a row or column of slots. If one of them holds panes, as in older files, it is several panes.
+    fn line(&mut self, o: &Map<String, Value>, word: &str, axis: Axis, sizing: Sizing) -> Result<Node, String> {
+        let holds_panes = |v: &Value| ["beside", "stacked", "row", "column"].iter().any(|w| v.get(*w).is_some());
+        let panes: Vec<bool> = o[word].as_array().map_or(vec![], |l| l.iter().map(holds_panes).collect());
+        let all = self.list(o, word, |r, v| if holds_panes(v) { r.node(v, false) } else { Ok(r.slot(v)) })?;
+        if !panes.contains(&true) {
+            return Ok(self.pane(Node::Split { axis, children: all }, sizing));
+        }
+        let mut out: Vec<Child> = vec![];
+        let mut slots: Vec<Child> = vec![];
+        for (c, inner) in all.into_iter().map(Some).chain([None]).zip(panes.into_iter().chain([true])) {
+            if inner && !slots.is_empty() {
+                let frac: f32 = slots.iter().map(|c| c.frac).sum();
+                slots.iter_mut().for_each(|c| c.frac /= frac);
+                let node = if slots.len() == 1 { self.pane(slots.pop().unwrap().node, Sizing::Even) } else { self.pane(Node::Split { axis, children: std::mem::take(&mut slots) }, sizing) };
+                out.push(Child { frac, node });
+            }
+            if let Some(c) = c {
+                if inner { out.push(c) } else { slots.push(c) }
+            }
+        }
+        Ok(if out.len() == 1 { out.pop().unwrap().node } else { Node::Split { axis, children: out } })
+    }
+
+    fn slot(&mut self, v: &Value) -> Node {
+        let holds = v.get("holds").or(v.get("area")).and_then(Value::as_str).map_or(Holds::Nothing, |c| Holds::Content(c.into()));
         let id = self.id();
         if let Some(name) = v.as_str() {
             self.named.insert(name.into(), id);
         }
         self.s.slot.insert(id, Slot { holds, tall: v.get("height").and_then(Value::as_f64).unwrap_or(0.0) as f32 });
-        Ok(Node::Leaf(id))
+        Node::Leaf(id)
     }
 }
 
@@ -463,6 +505,5 @@ pub fn seen(s: &Surface) -> Vec<(Rect, String)> {
     s.place().slots.iter().map(|(id, r)| (*r, match &s.slot[id].holds {
         Holds::Nothing => String::new(),
         Holds::Content(c) => c.clone(),
-        Holds::Panes(_) => "panes".into(),
     })).collect()
 }

@@ -1,8 +1,8 @@
 //! How the surfaces and their handles look. Content is only hinted at; what matters is where things are.
-//! Mint is the outer level (app areas, boxes, panes), purple the inner one (inner areas, slots), as in Umodo's windows.
-//! Nothing is bright all around: borders light up near the cursor only, and the active pane's is a little lighter.
+//! Three levels, three colors, on every surface: blue for boxes, mint for panes and app areas, purple for slots and inner
+//! areas. Nothing is bright all around: borders light up near the cursor only, and the active pane's is a little lighter.
 
-use crate::grips::{Does, Grip, Hand, Handle, Held, Near, REACH, beyond, corner_split, fade, handles, only_way};
+use crate::grips::{Cut, Does, Focus, Grip, Hand, Handle, Held, Level, Near, beyond, level, pick};
 use crate::tmec::{At, BAR, Groups, Holds, Kind, Line, Placed, Surface, Target};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Shape, Stroke, StrokeKind, pos2, vec2};
 use umodo_layout::{Axis, Edge, Rect};
@@ -16,9 +16,33 @@ pub const TEXT: Color32 = rgb(228, 231, 238);
 pub const DIM: Color32 = rgb(142, 149, 164);
 pub const MINT: Color32 = rgb(0, 242, 170);
 pub const PURPLE: Color32 = rgb(182, 146, 255);
-/// A border at its brightest, right at the cursor: mint and purple with a value of 66 (HSV, 0 to 100).
+pub const BLUE: Color32 = rgb(56, 156, 255);
+/// A border at its brightest, right at the cursor: the three colors with a value of 66 (HSV, 0 to 100).
 pub const MINT_LINE: Color32 = rgb(0, 168, 118);
 pub const PURPLE_LINE: Color32 = rgb(120, 96, 168);
+pub const BLUE_LINE: Color32 = rgb(37, 103, 168);
+
+/// How far from the cursor a border still lights up, in pixels of the screen.
+pub const REACH: f32 = 30.0;
+/// How sharply that falls off: 0 is even, and the larger, the darker it gets close to the cursor, with a longer tail.
+/// 3 gives 50 % of the brightness at a fifth of the way, and 20 % at half of it.
+pub const SHARP: f32 = 3.0;
+
+/// How bright a border is at a distance from the cursor, from 0 to 1.
+pub fn falloff(far: f32) -> f32 {
+    let t = (far / REACH).clamp(0.0, 1.0);
+    (1.0 - t) / (1.0 + SHARP * t)
+}
+
+/// The color of a level: bullets, trapeziums and cuts, and the borders next to the cursor.
+pub fn color(level: Level) -> (Color32, Color32) {
+    match level {
+        Level::Box => (BLUE, BLUE_LINE),
+        Level::Pane => (MINT, MINT_LINE),
+        Level::Slot => (PURPLE, PURPLE_LINE),
+    }
+}
+
 const RED: Color32 = rgb(255, 92, 92);
 const SLOT: Color32 = rgb(27, 31, 40);
 const LINE: Color32 = rgb(58, 64, 80);
@@ -261,18 +285,46 @@ pub fn icon(p: &Painter, r: egui::Rect, what: &str, c: Color32) {
     }
 }
 
-fn plus(p: &Painter, r: egui::Rect, c: Color32, hot: bool, show: f32) {
-    let r = if hot { r.expand(1.5) } else { r };
-    let c = if hot { c } else { c.gamma_multiply(show) };
-    p.circle(r.center(), r.width() / 2.0, if hot { c } else { rgb(20, 23, 30).gamma_multiply(show) }, Stroke::new(1.5, c));
-    let d = r.width() * 0.24;
-    let s = Stroke::new(1.7, if hot { BACK } else { c });
+/// The outline of a bullet: a square whose two corners on the round side are as round as can be, and the other two a
+/// little. The flat side lies along the edge that it belongs to.
+fn bullet_shape(r: egui::Rect, points: Edge) -> Vec<Pos2> {
+    let half = r.width() / 2.0;
+    let (large, small) = (half, r.width() * 0.07);
+    let mut out = vec![];
+    // Drawn pointing up, and then turned.
+    for (x, y, radius, from) in [(half - large, -half + large, large, 270f32), (half - small, half - small, small, 0.0), (-half + small, half - small, small, 90.0), (-half + large, -half + large, large, 180.0)] {
+        for n in 0..=10 {
+            let a = (from + n as f32 * 9.0).to_radians();
+            out.push(vec2(x + radius * a.cos(), y + radius * a.sin()));
+        }
+    }
+    out.into_iter().map(|q| r.center() + match points {
+        Edge::Top => q,
+        Edge::Right => vec2(-q.y, q.x),
+        Edge::Bottom => -q,
+        Edge::Left => vec2(q.y, -q.x),
+    }).collect()
+}
+
+fn bullet(p: &Painter, r: egui::Rect, points: Edge, c: Color32, hot: bool) {
+    // A dark rim, so that it stands out from whatever it covers. The one under the mouse has a white one. None gets larger,
+    // since others can be right beside it.
+    p.add(Shape::convex_polygon(bullet_shape(r.expand(1.0), points), if hot { Color32::WHITE } else { BACK.gamma_multiply(0.85) }, Stroke::NONE));
+    p.add(Shape::convex_polygon(bullet_shape(r, points), c, Stroke::NONE));
+    let d = r.width() * 0.27;
+    let s = Stroke::new(1.6, BACK);
     p.line_segment([r.center() - vec2(d, 0.0), r.center() + vec2(d, 0.0)], s);
     p.line_segment([r.center() - vec2(0.0, d), r.center() + vec2(0.0, d)], s);
 }
 
-fn outer_level(at: At, s: &Surface) -> bool {
-    if s.kind.rules().lines { !matches!(at, At::Line(_)) } else { at == At::Groups }
+/// The level of what an edge lies between.
+fn edge_level(at: At, s: &Surface) -> Level {
+    match at {
+        At::Groups if s.kind.rules().groups == Groups::Boxes => Level::Box,
+        At::Groups => Level::Pane,
+        At::Group(_) if s.kind.rules().lines => Level::Pane,
+        _ => Level::Slot,
+    }
 }
 
 fn border(p: &Painter, r: egui::Rect, round: f32, value: f32) {
@@ -303,7 +355,8 @@ fn glow(p: &Painter, r: egui::Rect, inset: f32, mouse: Pos2, c: Color32) {
             for (along, across) in [(n.max(from), outer), (n.max(from), inner), (next, inner), (next, outer)] {
                 let q = if along_y { pos2(across, along) } else { pos2(along, across) };
                 let middle = if along_y { pos2((outer + inner) / 2.0, along) } else { pos2(along, (outer + inner) / 2.0) };
-                mesh.colored_vertex(q, c.gamma_multiply(fade(middle.distance(mouse), 2.0, REACH)));
+                // Up to one pixel away it is right at the cursor.
+                mesh.colored_vertex(q, c.gamma_multiply(falloff(middle.distance(mouse) - 1.0)));
             }
             mesh.add_triangle(first, first + 1, first + 2);
             mesh.add_triangle(first, first + 2, first + 3);
@@ -334,7 +387,7 @@ fn heading(p: &Painter, r: egui::Rect, number: &str, place: usize, title: &str, 
 }
 
 /// The surface itself, with the border of the active pane or app area lighter than the others.
-pub fn surface(p: &Painter, v: View, s: &Surface, placed: &Placed, near: Option<&Near>) {
+pub fn surface(p: &Painter, v: View, s: &Surface, placed: &Placed, near: Option<&Near>, active: Option<Focus>) {
     let pen = Pen { p, k: v.k };
     let rules = s.kind.rules();
     let round = if s.kind == Kind::Menu { 0.0 } else { 3.0 };
@@ -376,14 +429,6 @@ pub fn surface(p: &Painter, v: View, s: &Surface, placed: &Placed, near: Option<
     for (id, r) in &placed.slots {
         let r = v.r(*r);
         match &s.slot[id].holds {
-            Holds::Panes(_) => {
-                if s.kind == Kind::Menu {
-                    pen.fill(r, 0.0, rgb(11, 13, 18));
-                    for (_, q) in placed.panes.iter().filter(|(q, _)| s.home(*q) == Some(At::Inside(*id))) {
-                        pen.fill(v.r(*q), 0.0, neutral(quiet(s.kind)));
-                    }
-                }
-            }
             Holds::Nothing => pen.fill(r, round, SLOT),
             Holds::Content(c) => {
                 // On a page, what is in a slot blends into its box.
@@ -399,7 +444,7 @@ pub fn surface(p: &Painter, v: View, s: &Surface, placed: &Placed, near: Option<
             border(p, v.sharp(*r), round, value(false));
         }
         // Last, so that no other border lies on it.
-        if let Some((pane, r)) = near.and_then(|n| placed.panes.iter().find(|q| q.0 == n.pane)) {
+        if let Some((pane, r)) = active.and_then(|n| placed.panes.iter().find(|q| q.0 == n.pane)) {
             if s.kind != Kind::Menu {
                 // Where its slots end, which nothing shows while they blend into their box.
                 for l in placed.lines.iter().filter(|l| l.at == At::Line(*pane)) {
@@ -412,12 +457,13 @@ pub fn surface(p: &Painter, v: View, s: &Surface, placed: &Placed, near: Option<
         }
     } else {
         for (g, r) in &placed.groups {
-            border(p, v.sharp(*r), 0.0, value(near.is_some_and(|n| n.group == *g)));
+            border(p, v.sharp(*r), 0.0, value(active.is_some_and(|n| n.group == *g)));
         }
     }
 }
 
-fn zones(p: &Painter, r: egui::Rect, lit: &[Edge], c: Color32) {
+/// The four trapeziums of what is being divided. The one on the side of the new part is lit.
+fn zones(p: &Painter, r: egui::Rect, lit: Edge, c: Color32) {
     let d = r.width().min(r.height()) / 2.0;
     let (a, b, f, e) = (r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom());
     let wide = r.width() >= r.height();
@@ -434,7 +480,7 @@ fn zones(p: &Painter, r: egui::Rect, lit: &[Edge], c: Color32) {
         (Edge::Right, false) => vec![b, f, n, m],
     };
     for side in Edge::ALL {
-        if lit.contains(&side) {
+        if side == lit {
             p.add(Shape::convex_polygon(zone(side), c.gamma_multiply(0.22), Stroke::NONE));
         }
         p.add(Shape::closed_line(zone(side), Stroke::new(1.0, c.gamma_multiply(0.35))));
@@ -456,35 +502,19 @@ fn cut_line(p: &Painter, n: egui::Rect, axis: Axis, new_first: bool, c: Color32)
 
 /// The edge that is being dragged.
 fn mark(p: &Painter, v: View, l: &Line, s: &Surface) {
-    let c = if outer_level(l.at, s) { MINT_LINE } else { PURPLE_LINE };
+    let c = color(edge_level(l.at, s)).1;
     let r = v.r(l.rect);
     let thin = |wide: f32| (3.0 - wide) / 2.0;
     let r = if l.axis == Axis::Vertical { r.expand2(vec2(thin(r.width()), 0.0)) } else { r.expand2(vec2(0.0, thin(r.height()))) };
     p.rect_filled(r, 1.0, c);
 }
 
-fn target_color(of: Target) -> Color32 {
-    if matches!(of, Target::Slot(_)) { PURPLE } else { MINT }
-}
-
-/// The handles around the mouse, and what is being done.
-pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mouse: (f32, f32)) {
+/// The bullets and handles that show, and what is being done.
+pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mouse: (f32, f32), ctrl: bool) {
     match &hand.held {
-        Some(Held::Corner { of, corner }) => {
-            let r = of.rect(placed);
-            if r.contains(mouse.0, mouse.1) {
-                let (op, new, zone) = corner_split(s, placed, *of, *corner, mouse.0, mouse.1);
-                let crate::tmec::Op::Split { axis, .. } = op else { unreachable!() };
-                let lit = if axis == Axis::Vertical { [Edge::Top, Edge::Bottom] } else { [Edge::Left, Edge::Right] };
-                let one_way = matches!(of, Target::Slot(slot) if only_way(s, *slot).is_some());
-                zones(p, v.r(r), if one_way { &lit } else if zone == lit[0] { &lit[..1] } else { &lit[1..] }, target_color(*of));
-                cut_line(p, v.r(new), axis, if axis == Axis::Vertical { corner.is_left() } else { corner.is_top() }, target_color(*of));
-            }
-            return;
-        }
-        Some(Held::Cut { axis, at }) => {
-            if let Some((crate::tmec::Op::Split { of, .. }, new)) = hand.can_cut(s, placed, *axis, *at, mouse.0, mouse.1) {
-                cut_line(p, v.r(new), *axis, false, target_color(of));
+        Some(Held::Bullet { moved: true, .. } | Held::Cut { .. }) => {
+            if let Some(cut) = hand.cut(s, placed, mouse.0, mouse.1, ctrl) {
+                divide(p, v, s, placed, &cut, matches!(hand.held, Some(Held::Bullet { .. })), mouse);
             }
             return;
         }
@@ -514,25 +544,33 @@ pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mo
         }
         return;
     }
-    let Some(near) = hand.near.filter(|n| s.slot.contains_key(&n.slot) && s.pane.contains_key(&n.pane) && s.group.contains_key(&n.group)) else { return };
-    // The two borders by the mouse, each if it is close enough: that of the pane, box or app area, and inside of it that
-    // of the slot or inner area.
-    let at = v.to(mouse);
-    let slot = v.sharp(placed.slot(near.slot));
-    if s.kind.rules().groups != Groups::One {
-        glow(p, v.sharp(placed.group(near.group)), 0.0, at, MINT_LINE);
+    // The borders by the mouse, each if it is close enough: that of the box or app area, inside of it that of the pane,
+    // and inside of that the one of the slot or inner area.
+    if let Some(near) = hand.near.filter(|n| s.has(Target::Slot(n.on.slot)) && s.has(Target::Pane(n.on.pane)) && s.has(Target::Group(n.on.group))) {
+        let rules = s.kind.rules();
+        let at = v.to(mouse);
+        let mut inset = 0.0;
+        if rules.groups != Groups::One {
+            glow(p, v.sharp(placed.group(near.on.group)), inset, at, color(level(s.kind, Target::Group(0))).1);
+            inset += 2.0;
+        }
+        if rules.lines {
+            glow(p, v.sharp(placed.pane(near.on.pane)), inset, at, MINT_LINE);
+            inset += 2.0;
+        }
+        glow(p, v.sharp(placed.slot(near.on.slot)), inset.max(3.0), at, PURPLE_LINE);
     }
-    if s.kind.rules().lines {
-        glow(p, v.sharp(placed.pane(near.pane)), 0.0, at, MINT_LINE);
+    let all = hand.shows(s, placed, v.k);
+    let over = pick(&all, mouse.0, mouse.1);
+    if let Some(n) = over {
+        preview(p, v, s, placed, &all[n]);
     }
-    glow(p, slot, 3.0, at, PURPLE_LINE);
-    let all = handles(s, placed, Some(&near));
-    let over = all.iter().position(|h| h.rect.contains(mouse.0, mouse.1));
-    for (n, h) in all.iter().enumerate().rev() {
+    // The one under the mouse last.
+    for (n, h) in all.iter().enumerate().rev().filter(|x| over != Some(x.0)).chain(over.map(|n| (n, &all[n]))) {
         let r = v.r(h.rect);
         let hot = over == Some(n);
         match &h.grip {
-            g if g.is_plus() => plus(p, r, if g.purple() == Some(true) { PURPLE } else { MINT }, hot, h.show),
+            Grip::Bullet { of, .. } => bullet(p, r, h.points, color(level(s.kind, *of)).0, hot),
             Grip::More { .. } => {
                 for x in [-5.0, 0.0, 5.0] {
                     p.circle_filled(r.center() + vec2(x, 0.0), if hot { 2.0 } else { 1.5 }, if hot { TEXT } else { DIM });
@@ -544,18 +582,25 @@ pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mo
             }
             Grip::Level { deeper, .. } => {
                 let (c, d) = (r.center(), if *deeper { 2.5 } else { -2.5 });
-                p.add(Shape::line(vec![c + vec2(-d, -5.5), c + vec2(d, 0.0), c + vec2(-d, 5.5)], Stroke::new(2.0, if hot { MINT } else { DIM })));
+                p.add(Shape::line(vec![c + vec2(-d, -5.5), c + vec2(d, 0.0), c + vec2(-d, 5.5)], Stroke::new(2.0, if hot { BLUE } else { DIM })));
             }
-            Grip::Corner { of, corner } => {
-                let at = pos2(if corner.is_left() { r.min.x + 5.0 } else { r.max.x - 5.0 }, if corner.is_top() { r.min.y + 5.0 } else { r.max.y - 5.0 });
-                p.circle_filled(at, if hot { 5.5 } else { 1.5 + 2.5 * h.show }, target_color(*of).gamma_multiply(if hot { 1.0 } else { h.show }));
-            }
-            _ => {}
-        }
-        if hot {
-            preview(p, v, s, placed, h);
+            Grip::Line(_) => {}
         }
     }
+}
+
+/// The trapezium of a bullet that is dragged, and the cut.
+fn divide(p: &Painter, v: View, s: &Surface, placed: &Placed, cut: &Cut, trapezium: bool, mouse: (f32, f32)) {
+    let r = v.r(cut.of.rect(placed));
+    let Some((_, new)) = &cut.to else {
+        p.rect_stroke(r, 2.0, Stroke::new(1.0, DIM.gamma_multiply(0.6)), StrokeKind::Inside);
+        return label(p, v.to(mouse) + vec2(0.0, 32.0), "Too small to split");
+    };
+    let c = color(level(s.kind, cut.of)).0;
+    if trapezium {
+        zones(p, r, cut.side, c);
+    }
+    cut_line(p, v.r(*new), cut.side.split_axis(), cut.side.comes_first(), c);
 }
 
 fn label(p: &Painter, at: Pos2, s: &str) {
@@ -565,50 +610,39 @@ fn label(p: &Painter, at: Pos2, s: &str) {
     p.galley(b.min + vec2(6.0, 2.0), g, BACK);
 }
 
-/// Where the new slot, pane or box will be, before the click.
+/// Where the new slot, pane or box will be, before the click: a line along all of the edge at which it comes.
 fn preview(p: &Painter, v: View, s: &Surface, placed: &Placed, h: &Handle) {
-    let all = Rect::new(0.0, 0.0, s.w, s.h);
-    let below = v.r(h.rect).center_bottom() + vec2(0.0, 13.0);
-    let (r, side, c) = match &h.grip {
-        Grip::SlotPlus { slot, side } => (placed.slot(*slot), *side, PURPLE),
-        Grip::PanePlus { side, .. } => {
-            // There is room beyond it, so the pane that comes already shows.
-            let size = s.kind.rules().new[if side.is_side() { 0 } else { 1 }];
-            let ghost = match side {
-                Edge::Left => Rect::new(-size - 2.0, 0.0, size, s.h),
-                Edge::Right => Rect::new(s.w + 2.0, 0.0, size, s.h),
-                Edge::Top => Rect::new(0.0, -size - 2.0, s.w, size),
-                Edge::Bottom => Rect::new(0.0, s.h + 2.0, s.w, size),
+    let under = v.r(h.rect).center_bottom() + vec2(0.0, 13.0);
+    match &h.grip {
+        Grip::Bullet { of, side } => {
+            let rules = s.kind.rules();
+            let r = match of {
+                Target::Slot(_) => of.rect(placed),
+                Target::Group(g) if rules.groups == Groups::Boxes => beyond(s, placed, *g, *side),
+                // At an outer side, along all of it.
+                Target::Group(_) => s.along_side(At::Groups, of.rect(placed), *side, placed),
+                Target::Pane(pane) => s.along_side(At::Group(s.home(*pane).unwrap()), of.rect(placed), *side, placed),
             };
-            p.rect(v.r(ghost), 3.0, MINT.gamma_multiply(0.10), Stroke::new(1.3, MINT.gamma_multiply(0.7)), StrokeKind::Inside);
-            return plus(p, v.r(h.rect), MINT, true, 1.0);
+            let q = v.r(r);
+            let bar = match side {
+                Edge::Left => egui::Rect::from_min_max(q.min - vec2(1.5, 0.0), q.left_bottom() + vec2(1.5, 0.0)),
+                Edge::Right => egui::Rect::from_min_max(q.right_top() - vec2(1.5, 0.0), q.max + vec2(1.5, 0.0)),
+                Edge::Top => egui::Rect::from_min_max(q.min - vec2(0.0, 1.5), q.right_top() + vec2(0.0, 1.5)),
+                Edge::Bottom => egui::Rect::from_min_max(q.left_bottom() - vec2(0.0, 1.5), q.max + vec2(0.0, 1.5)),
+            };
+            p.rect_filled(bar, 1.0, color(level(s.kind, *of)).0);
         }
-        Grip::AppPlus { side } => (all, *side, MINT),
-        Grip::BoxPlus { by, side } => (beyond(s, placed, *by, *side), *side, MINT),
-        Grip::AreaPlus { group, side } => {
-            let r = placed.group(*group);
-            (Rect::new(r.x, r.y + BAR, r.w, r.h - BAR), *side, PURPLE)
-        }
-        Grip::Offer { with, .. } => return label(p, below, with),
+        Grip::Offer { with, .. } => label(p, under, with),
         Grip::Level { group, deeper } => {
             let order = s.numbers();
             let n = order.iter().position(|g| g.0 == *group).unwrap();
             // Its next parent: the nearest box before it that is on its present level, or its parent's parent.
             let level = s.group[group].level;
             let new = if *deeper { order[..n].iter().rev().find(|g| s.group[&g.0].level == level).map(|g| &g.1) } else { s.parent(*group).and_then(|g| s.parent(g)).and_then(|g| order.iter().find(|o| o.0 == g)).map(|g| &g.1) };
-            return label(p, below, &new.map_or("to the top level".into(), |g| format!("under {g}")));
+            label(p, under, &new.map_or("to the top level".into(), |g| format!("under {g}")));
         }
-        _ => return,
-    };
-    let q = v.r(r);
-    let bar = match side {
-        Edge::Left => egui::Rect::from_min_max(q.min - vec2(1.5, 0.0), q.left_bottom() + vec2(1.5, 0.0)),
-        Edge::Right => egui::Rect::from_min_max(q.right_top() - vec2(1.5, 0.0), q.max + vec2(1.5, 0.0)),
-        Edge::Top => egui::Rect::from_min_max(q.min - vec2(0.0, 1.5), q.right_top() + vec2(0.0, 1.5)),
-        Edge::Bottom => egui::Rect::from_min_max(q.left_bottom() - vec2(0.0, 1.5), q.max + vec2(0.0, 1.5)),
-    };
-    p.rect_filled(bar, 1.0, c);
-    plus(p, v.r(h.rect), c, true, 1.0);
+        _ => {}
+    }
 }
 
 pub fn arrow(p: &Painter, at: Pos2) {

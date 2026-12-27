@@ -1,7 +1,7 @@
 //! One tiling mechanic: a surface is divided into groups (the boxes of a page, the app areas of a window), these into
-//! panes, panes into slots, and a slot into panes again. At every level it is the same tree, `umodo_layout::Tiling`,
-//! which the prototype shell already uses for app areas and inner areas. What differs between a menu, a page and a
-//! window is in `Rules`.
+//! panes, and panes into slots. A pane holds one slot, or a row or column of them, and never another pane. Groups, panes
+//! and slots each lie in the same kind of tree, `umodo_layout::Tiling`, which the prototype shell already uses for app
+//! areas and inner areas. What differs between a menu, a page and a window is in `Rules`.
 
 use std::collections::BTreeMap;
 use umodo_layout::tiling::{Child, Node, Tiling};
@@ -35,8 +35,8 @@ pub enum Groups {
 
 /// All that differs between the kinds.
 pub struct Rules {
-    /// Panes show as rows and columns of slots, with fit and even and plus buttons between the slots.
-    /// Without it (a window), every pane has one slot, an inner area, and the user never sees the word pane.
+    /// Panes show as rows and columns of slots, with fit and even. Without it (a window), every pane has one slot, an
+    /// inner area, and the user never sees the word pane.
     pub lines: bool,
     pub groups: Groups,
     /// How tall the heading of a box or the tab bar of an app area is.
@@ -45,25 +45,27 @@ pub struct Rules {
     pub grows: &'static [Edge],
     /// What is in the slots decides how tall they are. In a window, the window does.
     pub tall_as_content: bool,
-    /// A split starts in the middle; otherwise where the mouse is.
-    pub halves: bool,
     /// Pixels between groups, panes, slots.
     pub gaps: [f32; 3],
     /// How much a new pane or area gets: width, height.
     pub new: [f32; 2],
-    /// The least width of a slot.
+    /// The least width of a slot that is made or divided. In a window, also the least height.
     pub least: f32,
+    /// What the other slots can be squeezed to by something that is added or divided beside their pane or box.
+    pub floor: f32,
+    /// The least width of a box. As long as it has that, its slots give way.
+    pub narrowest: f32,
 }
 
 impl Kind {
     pub fn rules(self) -> Rules {
-        let content = Rules { lines: true, groups: Groups::One, bar: 0.0, grows: &Edge::ALL, tall_as_content: true, halves: true, gaps: [0.0, 3.0, 1.0], new: [130.0, 30.0], least: 24.0 };
+        let content = Rules { lines: true, groups: Groups::One, bar: 0.0, grows: &Edge::ALL, tall_as_content: true, gaps: [0.0, 3.0, 1.0], new: [130.0, 30.0], least: 24.0, floor: 24.0, narrowest: 0.0 };
         match self {
             Kind::Menu => content,
-            Kind::IdexBox => Rules { gaps: [0.0, 8.0, 8.0], new: [220.0, 72.0], least: 48.0, ..content },
+            Kind::IdexBox => Rules { gaps: [0.0, 8.0, 8.0], new: [220.0, 72.0], least: 32.0, floor: 12.0, ..content },
             // The page decides how wide its boxes are together, so one that is added at a side shares the width.
-            Kind::Page => Rules { groups: Groups::Boxes, bar: 30.0, grows: &[Edge::Top, Edge::Bottom], gaps: [16.0, 8.0, 8.0], new: [220.0, 72.0], least: 48.0, ..content },
-            Kind::Window => Rules { lines: false, groups: Groups::Apps, bar: BAR, grows: &Edge::ALL, tall_as_content: false, halves: false, gaps: [5.0, 3.0, 0.0], new: [260.0, 180.0], least: 60.0 },
+            Kind::Page => Rules { groups: Groups::Boxes, bar: 30.0, grows: &[Edge::Top, Edge::Bottom], gaps: [16.0, 8.0, 8.0], narrowest: 80.0, ..Kind::IdexBox.rules() },
+            Kind::Window => Rules { lines: false, groups: Groups::Apps, bar: BAR, grows: &Edge::ALL, tall_as_content: false, gaps: [5.0, 3.0, 0.0], new: [260.0, 180.0], least: 60.0, floor: 60.0, narrowest: 0.0 },
             Kind::FullWindow => Rules { grows: &[], ..Kind::Window.rules() },
         }
     }
@@ -94,7 +96,6 @@ pub struct Pane {
 pub enum Holds {
     Nothing,
     Content(String),
-    Panes(Tiling),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -124,8 +125,6 @@ pub enum At {
     Group(Id),
     /// The slots of a pane.
     Line(Id),
-    /// The panes inside a slot.
-    Inside(Id),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -133,6 +132,8 @@ pub struct Surface {
     pub kind: Kind,
     pub w: f32,
     pub h: f32,
+    /// The size to which a maximized window goes back.
+    pub normal: [f32; 2],
     pub groups: Tiling,
     pub group: BTreeMap<Id, Group>,
     pub pane: BTreeMap<Id, Pane>,
@@ -155,7 +156,6 @@ pub struct Line {
 pub struct Placed {
     pub groups: Vec<(Id, Rect)>,
     pub panes: Vec<(Id, Rect)>,
-    /// All slots, also those that hold panes.
     pub slots: Vec<(Id, Rect)>,
     pub lines: Vec<Line>,
 }
@@ -167,16 +167,27 @@ impl Placed {
     pub fn pane(&self, id: Id) -> Rect {
         self.panes.iter().find(|s| s.0 == id).map_or(Rect::ZERO, |s| s.1)
     }
-    /// The innermost slot at a point.
-    pub fn slot_at(&self, x: f32, y: f32) -> Option<Id> {
-        self.slots.iter().rev().filter(|(_, r)| r.contains(x, y)).min_by(|a, b| (a.1.w * a.1.h).total_cmp(&(b.1.w * b.1.h))).map(|s| s.0)
-    }
     pub fn group(&self, id: Id) -> Rect {
         self.groups.iter().find(|s| s.0 == id).map_or(Rect::ZERO, |s| s.1)
     }
+    pub fn slot_at(&self, x: f32, y: f32) -> Option<Id> {
+        self.slots.iter().find(|(_, r)| r.contains(x, y)).map(|s| s.0)
+    }
+    /// Something in one of the trees.
+    fn leaf(&self, at: At, id: Id) -> Rect {
+        match at {
+            At::Groups => self.group(id),
+            At::Group(_) => self.pane(id),
+            At::Line(_) => self.slot(id),
+        }
+    }
+    /// All of a part of a tree.
+    fn part(&self, at: At, node: &Node) -> Rect {
+        around(leaves(node).into_iter().map(|id| self.leaf(at, id)))
+    }
 }
 
-/// What a corner belongs to, and so what it splits.
+/// What a bullet belongs to, and so what it adds or divides: a box or app area, a pane, a slot or inner area.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
     Group(Id),
@@ -196,13 +207,12 @@ impl Target {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Op {
-    /// A corner is dragged inwards. The new part is empty: a pane, or a box or app area with one pane.
-    Split { of: Target, axis: Axis, new_first: bool, frac: f32 },
-    /// The plus in the middle of a slot's edge.
-    AddSlot { slot: Id, side: Edge },
-    /// The plus beyond the border of a menu or of a box on a canvas, or the second one at a window's edge: a pane
-    /// along that whole side of the group.
-    AddPane { group: Id, side: Edge },
+    /// A bullet is dragged inwards: divided in two, with a new and empty part on that side, `new` pixels wide or tall. A
+    /// slot that is divided along its row or column, or alone in its pane, gives another slot in that pane. Across it, two
+    /// panes: then its pane is divided too, as a pane only holds slots.
+    Split { of: Target, side: Edge, new: f32 },
+    /// A bullet is clicked: another one on that side.
+    Add { by: Target, side: Edge },
     /// From the menu of an edge: one side goes, and the other takes its place.
     Join { at: At, path: Vec<usize>, index: usize, keep_before: bool },
     Swap { at: At, path: Vec<usize>, index: usize },
@@ -210,10 +220,6 @@ pub enum Op {
     Move { at: At, path: Vec<usize>, index: usize, by: f32 },
     Size { pane: Id, sizing: Sizing },
     Fill { slot: Id, with: Option<String> },
-    /// The plus at a quarter of a window's edge.
-    AddApp { side: Edge },
-    /// The plus at a side of a box: another box there.
-    AddBox { by: Id, side: Edge },
     /// A box becomes a child of the one before it, or leaves its parent, together with all boxes under it.
     Level { group: Id, deeper: bool },
 }
@@ -222,22 +228,14 @@ pub enum Op {
 pub enum No {
     /// This kind of surface doesn't have that.
     NotHere,
-    /// A slot of a row is only divided into panes on top of each other, one of a column only side by side.
-    AlongItsLine,
     /// A row only takes slots at its sides, a column only above and below.
     AcrossItsLine,
-    /// It has a neighbour on that side, or the surface can't grow there.
-    NoRoom,
     /// Only a single slot, pane or area can go.
     TooMuchWouldGo,
     TooSmall,
     /// No box before it could be its parent, or it has none to leave.
     NoParent,
     Gone,
-}
-
-fn single(leaf: Id) -> Tiling {
-    Tiling::single(leaf)
 }
 
 pub fn axis_of(line: &Tiling) -> Option<Axis> {
@@ -247,8 +245,29 @@ pub fn axis_of(line: &Tiling) -> Option<Axis> {
     }
 }
 
-fn along(r: Rect, axis: Axis) -> f32 {
+pub fn along(r: Rect, axis: Axis) -> f32 {
     if axis == Axis::Vertical { r.w } else { r.h }
+}
+
+/// The rectangle around several.
+pub fn around(all: impl Iterator<Item = Rect>) -> Rect {
+    let mut all = all.collect::<Vec<_>>().into_iter();
+    let first = all.next().unwrap_or(Rect::ZERO);
+    all.fold(first, |a, b| {
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
+    })
+}
+
+/// Whether something lies at a side of what it is in.
+fn touches(all: Rect, r: Rect, side: Edge) -> bool {
+    let far = match side {
+        Edge::Left => r.x - all.x,
+        Edge::Right => all.right() - r.right(),
+        Edge::Top => r.y - all.y,
+        Edge::Bottom => all.bottom() - r.bottom(),
+    };
+    far < 0.5
 }
 
 /// How wide something would like to be, and how tall it must be at a width.
@@ -272,9 +291,12 @@ fn needs(kind: Kind, with: &str, width: f32) -> (f32, f32) {
     }
 }
 
+/// How low an empty slot can be made by hand: a row of a menu, or a line of text.
+const LOWEST: f32 = 30.0;
+
 impl Surface {
     pub fn new(kind: Kind, w: f32, h: f32) -> Surface {
-        let mut s = Surface { kind, w, h, groups: single(1), group: BTreeMap::new(), pane: BTreeMap::new(), slot: BTreeMap::new(), next: 1 };
+        let mut s = Surface { kind, w, h, normal: [w, h], groups: Tiling::single(1), group: BTreeMap::new(), pane: BTreeMap::new(), slot: BTreeMap::new(), next: 1 };
         s.new_group();
         s.settle();
         s
@@ -290,17 +312,22 @@ impl Surface {
     }
 
     fn new_group(&mut self) -> Id {
-        let (g, p) = (self.id(), self.new_pane(Holds::Nothing));
+        let (g, p) = (self.id(), self.new_pane());
         let title = if self.kind.rules().groups == Groups::Apps { APPS[g as usize % APPS.len()] } else { "" };
-        self.group.insert(g, Group { panes: single(p), title: title.into(), level: 1 });
+        self.group.insert(g, Group { panes: Tiling::single(p), title: title.into(), level: 1 });
         g
     }
 
-    fn new_pane(&mut self, holds: Holds) -> Id {
-        let (p, s) = (self.id(), self.id());
-        self.slot.insert(s, Slot { holds, tall: 0.0 });
-        self.pane.insert(p, Pane { line: single(s), sizing: Sizing::Even });
+    fn new_pane(&mut self) -> Id {
+        let (p, s) = (self.id(), self.new_slot());
+        self.pane.insert(p, Pane { line: Tiling::single(s), sizing: Sizing::Even });
         p
+    }
+
+    fn new_slot(&mut self) -> Id {
+        let s = self.id();
+        self.slot.insert(s, Slot { holds: Holds::Nothing, tall: 0.0 });
+        s
     }
 
     pub fn tree(&self, at: At) -> &Tiling {
@@ -308,10 +335,6 @@ impl Surface {
             At::Groups => &self.groups,
             At::Group(g) => &self.group[&g].panes,
             At::Line(p) => &self.pane[&p].line,
-            At::Inside(s) => match &self.slot[&s].holds {
-                Holds::Panes(t) => t,
-                _ => panic!("slot {s} holds no panes"),
-            },
         }
     }
 
@@ -320,37 +343,59 @@ impl Surface {
             At::Groups => &mut self.groups,
             At::Group(g) => &mut self.group.get_mut(&g).unwrap().panes,
             At::Line(p) => &mut self.pane.get_mut(&p).unwrap().line,
-            At::Inside(s) => match &mut self.slot.get_mut(&s).unwrap().holds {
-                Holds::Panes(t) => t,
-                _ => panic!("slot {s} holds no panes"),
-            },
+        }
+    }
+
+    fn there(&self, at: At) -> bool {
+        match at {
+            At::Groups => true,
+            At::Group(g) => self.group.contains_key(&g),
+            At::Line(p) => self.pane.contains_key(&p),
         }
     }
 
     pub fn gap(&self, at: At) -> f32 {
         self.kind.rules().gaps[match at {
             At::Groups => 0,
-            At::Group(_) | At::Inside(_) => 1,
+            At::Group(_) => 1,
             At::Line(_) => 2,
         }]
     }
 
-    /// The tree a pane is in.
-    pub fn home(&self, pane: Id) -> Option<At> {
-        let group = self.group.iter().find(|(_, g)| g.panes.contains(pane)).map(|(g, _)| At::Group(*g));
-        group.or_else(|| self.slot.iter().find(|(_, s)| matches!(&s.holds, Holds::Panes(t) if t.contains(pane))).map(|(s, _)| At::Inside(*s)))
+    /// A window fills the screen, or goes back to the size it had.
+    pub fn maximize(&mut self, w: f32, h: f32) {
+        match self.kind {
+            Kind::Window => {
+                self.normal = [self.w, self.h];
+                self.kind = Kind::FullWindow;
+                self.set_size(w, h);
+            }
+            Kind::FullWindow => {
+                self.kind = Kind::Window;
+                self.set_size(self.normal[0], self.normal[1]);
+            }
+            _ => {}
+        }
+    }
+
+    /// The group a pane is in.
+    pub fn home(&self, pane: Id) -> Option<Id> {
+        self.group.iter().find(|(_, g)| g.panes.contains(pane)).map(|(g, _)| *g)
     }
 
     pub fn pane_of(&self, slot: Id) -> Option<Id> {
         self.pane.iter().find(|(_, p)| p.line.contains(slot)).map(|(p, _)| *p)
     }
 
-    /// The group a slot is in, however deep.
     pub fn group_of(&self, slot: Id) -> Option<Id> {
-        match self.home(self.pane_of(slot)?)? {
-            At::Inside(outer) => self.group_of(outer),
-            At::Group(g) => Some(g),
-            _ => None,
+        self.home(self.pane_of(slot)?)
+    }
+
+    pub fn has(&self, of: Target) -> bool {
+        match of {
+            Target::Group(g) => self.group.contains_key(&g),
+            Target::Pane(p) => self.pane.contains_key(&p),
+            Target::Slot(s) => self.slot.contains_key(&s),
         }
     }
 
@@ -409,7 +454,7 @@ impl Surface {
 
     /// Beyond which part of the page a new box goes, as a path in the tree. At the left and right, that is the box
     /// itself. Above and below, it is the whole row that the box stands in, because the others in it share that side
-    /// too, and a corner already adds one for a single box.
+    /// too, and dividing it already adds one for a single box.
     fn beyond(&self, group: Id, side: Edge) -> Vec<usize> {
         let mut path = self.groups.path_to(group).unwrap_or_default();
         while !side.is_side() && !path.is_empty() {
@@ -437,7 +482,11 @@ impl Surface {
         let bar = self.kind.rules().bar;
         for (g, r) in self.place_tree(At::Groups, Rect::new(0.0, 0.0, self.w, self.h), &mut out) {
             out.groups.push((g, r));
-            self.place_panes(At::Group(g), Rect::new(r.x, r.y + bar, r.w, (r.h - bar).max(0.0)), &mut out);
+            for (p, r) in self.place_tree(At::Group(g), below(r, bar), &mut out) {
+                out.panes.push((p, r));
+                let slots = self.place_tree(At::Line(p), r, &mut out);
+                out.slots.extend(slots);
+            }
         }
         out
     }
@@ -448,15 +497,12 @@ impl Surface {
         leaves.into_iter().map(|l| (l.leaf, l.rect)).collect()
     }
 
-    fn place_panes(&self, at: At, r: Rect, out: &mut Placed) {
-        for (p, r) in self.place_tree(at, r, out) {
-            out.panes.push((p, r));
-            for (s, r) in self.place_tree(At::Line(p), r, out) {
-                out.slots.push((s, r));
-                if matches!(self.slot[&s].holds, Holds::Panes(_)) {
-                    self.place_panes(At::Inside(s), r, out);
-                }
-            }
+    /// Where the panes of a group are, or the groups of the surface, or the slots of a pane.
+    pub fn region(&self, at: At, placed: &Placed) -> Rect {
+        match at {
+            At::Groups => Rect::new(0.0, 0.0, self.w, self.h),
+            At::Group(g) => below(placed.group(g), self.kind.rules().bar),
+            At::Line(p) => placed.pane(p),
         }
     }
 
@@ -466,13 +512,13 @@ impl Surface {
     /// to the sum. Placing is then the same as in a window.
     pub fn settle(&mut self) {
         if self.kind.rules().tall_as_content {
-            self.h = self.tall(At::Groups, 0.0, self.w);
+            self.h = self.tall(At::Groups, 0.0, self.w).round();
         }
     }
 
-    /// The page got wider or narrower.
-    pub fn set_width(&mut self, w: f32) {
-        self.w = w;
+    /// The page got wider or narrower, or the screen of a maximized window has another size.
+    pub fn set_size(&mut self, w: f32, h: f32) {
+        (self.w, self.h) = (w, h);
         self.freshen();
     }
 
@@ -489,9 +535,9 @@ impl Surface {
         let gap = self.gap(at);
         match node {
             Node::Leaf(id) => match at {
-                At::Line(_) => self.tall_slot(*id, x, width),
+                At::Line(_) => self.tall_slot(*id, width),
                 At::Groups => self.kind.rules().bar + self.tall(At::Group(*id), x, width),
-                _ => self.tall(At::Line(*id), x, width),
+                At::Group(_) => self.tall(At::Line(*id), x, width),
             },
             Node::Split { axis: Axis::Vertical, children } => {
                 let n = children.len();
@@ -520,44 +566,238 @@ impl Surface {
         }
     }
 
-    fn tall_slot(&mut self, slot: Id, x: f32, width: f32) -> f32 {
+    /// What is in a slot is never cut off. An empty one can be made lower than it is by itself.
+    fn tall_slot(&self, slot: Id, width: f32) -> f32 {
         let s = &self.slot[&slot];
-        let own = match &s.holds {
+        match &s.holds {
+            Holds::Nothing if s.tall > 0.0 => s.tall.max(LOWEST),
             Holds::Nothing => needs(self.kind, "", width).1,
-            Holds::Content(c) => needs(self.kind, c, width).1,
-            Holds::Panes(_) => return self.tall(At::Inside(slot), x, width),
-        };
-        own.max(self.slot[&slot].tall)
+            Holds::Content(c) => needs(self.kind, c, width).1.max(s.tall),
+        }
     }
 
     /// How tall a slot has to be, where its content decides.
     pub fn need(&self, slot: Id, width: f32) -> Option<f32> {
-        self.kind.rules().tall_as_content.then(|| self.clone().tall_slot(slot, 0.0, width))
+        self.kind.rules().tall_as_content.then(|| self.tall_slot(slot, width))
     }
 
-    /// Gives a group, pane or slot (with all that is in it) another height, in proportion.
-    fn set_tall(&mut self, at: At, node: &Node, factor: f32, placed: &Placed) {
-        for leaf in leaves(node) {
-            let slots = match at {
-                At::Groups => {
-                    // The heading keeps its height.
-                    let (h, bar) = (placed.group(leaf).h, self.kind.rules().bar);
-                    let root = self.group[&leaf].panes.root.clone();
-                    self.set_tall(At::Group(leaf), &root, ((h * factor - bar) / (h - bar)).max(0.0), placed);
-                    continue;
+    /// How tall a part of a tree is if its slots are as tall as `slot` says.
+    fn height(&self, at: At, node: &Node, slot: &dyn Fn(Id) -> f32) -> f32 {
+        match node {
+            Node::Leaf(id) => match at {
+                At::Line(_) => slot(*id),
+                At::Group(_) => self.height(At::Line(*id), &self.pane[id].line.root, slot),
+                At::Groups => self.kind.rules().bar + self.height(At::Group(*id), &self.group[id].panes.root, slot),
+            },
+            Node::Split { axis, children } => {
+                let each = children.iter().map(|c| self.height(at, &c.node, slot));
+                if *axis == Axis::Vertical {
+                    return each.fold(0.0, f32::max);
                 }
-                At::Line(_) => vec![leaf],
-                _ => self.pane[&leaf].line.leaves(),
-            };
-            for s in slots {
-                if let Holds::Panes(t) = &self.slot[&s].holds {
-                    let root = t.root.clone();
-                    self.set_tall(At::Inside(s), &root, factor, placed);
-                } else {
-                    self.slot.get_mut(&s).unwrap().tall = (placed.slot(s).h * factor).round();
+                let n = children.len() as f32;
+                (if self.even_column(at) { each.fold(0.0, f32::max) * n } else { each.sum::<f32>() }) + self.gap(at) * (n - 1.0)
+            }
+        }
+    }
+
+    fn even_column(&self, at: At) -> bool {
+        matches!(at, At::Line(p) if self.pane[&p].sizing == Sizing::Even)
+    }
+
+    /// How low a slot can be made at the width that it has.
+    fn lowest(&self, slot: Id, placed: &Placed) -> f32 {
+        match &self.slot[&slot].holds {
+            Holds::Nothing => LOWEST,
+            Holds::Content(c) => needs(self.kind, c, placed.slot(slot).w).1,
+        }
+    }
+
+    /// Sets heights by hand, so that a part of a tree becomes that tall: each slot in proportion to what `slot` says,
+    /// but none lower than it can be.
+    fn make_tall(&mut self, at: At, node: &Node, tall: f32, slot: &dyn Fn(Id) -> f32, placed: &Placed) {
+        match node {
+            Node::Leaf(id) => match at {
+                At::Line(_) => {
+                    let s = self.slot.get_mut(id).unwrap();
+                    s.tall = (tall.max(if s.holds == Holds::Nothing { LOWEST } else { 1.0 }) * 100.0).round() / 100.0;
+                }
+                At::Group(_) => self.make_tall(At::Line(*id), &self.pane[id].line.root.clone(), tall, slot, placed),
+                At::Groups => self.make_tall(At::Group(*id), &self.group[id].panes.root.clone(), tall - self.kind.rules().bar, slot, placed),
+            },
+            Node::Split { axis: Axis::Vertical, children } => children.iter().for_each(|c| self.make_tall(at, &c.node, tall, slot, placed)),
+            Node::Split { axis: Axis::Horizontal, children } => {
+                let even = self.even_column(at);
+                let each = |f: &dyn Fn(Id) -> f32| children.iter().map(|c| self.height(at, &c.node, f)).collect::<Vec<f32>>();
+                let (mut want, low) = (each(slot), each(&|s| self.lowest(s, placed)));
+                if even {
+                    want.fill(1.0);
+                }
+                let room = tall - self.gap(at) * (children.len() as f32 - 1.0);
+                // Those that would get too low stay as low as they can be, and the others share the rest.
+                let mut fixed = vec![false; want.len()];
+                loop {
+                    let of = |v: &[f32], f: bool| v.iter().zip(&fixed).filter(|x| *x.1 == f).map(|x| x.0).sum::<f32>();
+                    let scale = (room - of(&low, true)).max(0.0) / of(&want, false).max(0.01);
+                    let next: Vec<bool> = (0..want.len()).map(|n| fixed[n] || want[n] * scale < low[n]).collect();
+                    if next == fixed || even {
+                        want.iter_mut().zip(&low).zip(&fixed).for_each(|((w, l), f)| *w = if *f { *l } else { *w * scale });
+                        break;
+                    }
+                    fixed = next;
+                }
+                for (c, h) in children.iter().zip(want) {
+                    self.make_tall(at, &c.node, h, slot, placed);
                 }
             }
         }
+    }
+
+    /// All slots in a part of a tree.
+    fn slots_in(&self, at: At, node: &Node) -> Vec<Id> {
+        leaves(node).into_iter().flat_map(|id| match at {
+            At::Line(_) => vec![id],
+            At::Group(_) => self.pane[&id].line.leaves(),
+            At::Groups => self.slots_in(At::Group(id), &self.group[&id].panes.root),
+        }).collect()
+    }
+
+    /// Its height, if all in it has one that was set by hand.
+    fn by_hand(&self, at: At, node: &Node) -> Option<f32> {
+        let all = self.slots_in(at, node).iter().all(|s| self.slot[s].tall > 0.0);
+        all.then(|| self.height(at, node, &|s| self.slot[&s].tall))
+    }
+
+    /// A column whose slots are all as tall as the tallest keeps those heights when one of them changes.
+    fn hold(&mut self, pane: Id, placed: &Placed) {
+        let p = &self.pane[&pane];
+        if self.kind.rules().tall_as_content && p.sizing == Sizing::Even && axis_of(&p.line) == Some(Axis::Horizontal) {
+            for s in p.line.leaves() {
+                self.slot.get_mut(&s).unwrap().tall = placed.slot(s).h;
+            }
+            self.pane.get_mut(&pane).unwrap().sizing = Sizing::Fit;
+        }
+    }
+
+    // ----- how small something can get ----------------------------------------------------------------------
+
+    /// A column that stands beside a taller one is stretched, all of it in proportion. Before one part of it changes, all
+    /// get the heights that they show, so that nothing else moves.
+    fn pin(&mut self, of: Target, placed: &Placed) {
+        let mut chain = vec![];
+        let mut up = of;
+        loop {
+            let (at, id) = match up {
+                Target::Group(g) => (At::Groups, g),
+                Target::Pane(p) => (At::Group(self.home(p).unwrap()), p),
+                Target::Slot(s) => (At::Line(self.pane_of(s).unwrap()), s),
+            };
+            chain.push((at, id));
+            up = match at {
+                At::Groups => break,
+                At::Group(g) => Target::Group(g),
+                At::Line(p) => Target::Pane(p),
+            };
+        }
+        for (at, id) in chain.into_iter().rev() {
+            let mut node = self.tree(at).root.clone();
+            loop {
+                let Node::Split { axis, children } = &node else { break };
+                let r = placed.part(at, &node);
+                if *axis == Axis::Horizontal && self.clone().tall_node(at, &mut node.clone(), r.x, r.w) + 0.5 < r.h {
+                    for s in self.slots_in(at, &node) {
+                        self.slot.get_mut(&s).unwrap().tall = placed.slot(s).h;
+                        let p = self.pane_of(s).unwrap();
+                        if self.even_column(At::Line(p)) && axis_of(&self.pane[&p].line) == Some(Axis::Horizontal) {
+                            self.pane.get_mut(&p).unwrap().sizing = Sizing::Fit;
+                        }
+                    }
+                    return;
+                }
+                let next = children.iter().find(|c| has(&c.node, id)).unwrap().node.clone();
+                node = next;
+            }
+        }
+    }
+
+    /// The least extent of a part of a tree along an axis, while all in it keeps its share and no slot gets below `slot`.
+    fn least(&self, at: At, node: &Node, axis: Axis, slot: f32) -> f32 {
+        let r = self.kind.rules();
+        match node {
+            Node::Leaf(id) => match at {
+                At::Line(_) => slot,
+                At::Group(_) => self.least(At::Line(*id), &self.pane[id].line.root, axis, slot),
+                At::Groups => {
+                    let inside = self.least(At::Group(*id), &self.group[id].panes.root, axis, slot);
+                    if axis == Axis::Vertical { inside.max(r.narrowest) } else { inside + r.bar }
+                }
+            },
+            Node::Split { axis: a, children } => {
+                let each = children.iter().map(|c| (c.frac, self.least(at, &c.node, axis, slot)));
+                // One pixel more, since edges lie on whole pixels.
+                if *a == axis { each.map(|(share, least)| (least + 1.0) / share).fold(0.0, f32::max) + self.gap(at) * (children.len() as f32 - 1.0) } else { each.map(|e| e.1).fold(0.0, f32::max) }
+            }
+        }
+    }
+
+    /// The gap that comes between the two parts of something that is divided, and the tree it is in.
+    fn inside(&self, of: Target, axis: Axis) -> Option<(At, Id, f32)> {
+        let (at, id) = match of {
+            Target::Group(g) => (At::Groups, g),
+            Target::Pane(p) => (At::Group(self.home(p)?), p),
+            Target::Slot(s) => {
+                let p = self.pane_of(s)?;
+                if !self.kind.rules().lines {
+                    return self.inside(Target::Pane(p), axis);
+                }
+                let across = axis_of(&self.pane[&p].line).is_some_and(|a| a != axis);
+                return Some((At::Line(p), s, if across { self.gap(At::Group(0)) } else { self.gap(At::Line(p)) }));
+            }
+        };
+        Some((at, id, self.gap(at)))
+    }
+
+    /// Something divided from one of its sides up to a point, or in the middle: the change, and where the new part would
+    /// be. Nothing if it is too small for two.
+    pub fn cut(&self, placed: &Placed, of: Target, side: Edge, to: Option<(f32, f32)>) -> Option<(Op, Rect)> {
+        let rules = self.kind.rules();
+        let axis = side.split_axis();
+        let (at, id, gap) = self.inside(of, axis)?;
+        let r = of.rect(placed);
+        let room = along(r, axis) - gap;
+        let want = to.map_or(room / 2.0, |(x, y)| r.distance_to(side, x, y) - gap / 2.0);
+        let bar = if at == At::Groups { rules.bar } else { 0.0 };
+        let new = if rules.tall_as_content && axis == Axis::Horizontal {
+            // Where it is too low for two, the new part gets the size that was asked for, and the surface grows.
+            match self.heights(placed, of) {
+                Some((low, high)) => want.round().clamp(low, high),
+                None => want.round().max(bar + LOWEST),
+            }
+        } else {
+            let low = if axis == Axis::Vertical { if at == At::Groups { rules.least.max(rules.narrowest) } else { rules.least } } else { rules.least + bar };
+            let old = self.least(at, &Node::Leaf(id), axis, if matches!(of, Target::Slot(_)) { rules.least } else { rules.floor });
+            if low + old > room {
+                return None;
+            }
+            want.round().clamp(low, room - old)
+        };
+        Some((Op::Split { of, side, new }, r.strip(side, new)))
+    }
+
+    /// How low and how high the new part can be when something is divided into an upper and a lower part, while the content
+    /// still fits. Nothing if there is no room for two.
+    pub fn heights(&self, placed: &Placed, of: Target) -> Option<(f32, f32)> {
+        let (at, id, gap) = self.inside(of, Axis::Horizontal)?;
+        let r = of.rect(placed);
+        let mut own = self.clone();
+        own.slot.values_mut().for_each(|s| s.tall = if s.holds == Holds::Nothing { 1.0 } else { 0.0 });
+        let low = LOWEST + if at == At::Groups { self.kind.rules().bar } else { 0.0 };
+        let high = r.h - gap - own.tall_node(at, &mut Node::Leaf(id), r.x, r.w);
+        (low <= high).then_some((low, high))
+    }
+
+    /// Whether a change would work.
+    pub fn can(&self, op: &Op) -> bool {
+        self.clone().apply(op).is_ok()
     }
 
     // ----- what the user does -------------------------------------------------------------------------------
@@ -565,140 +805,106 @@ impl Surface {
     pub fn apply(&mut self, op: &Op) -> Result<(), No> {
         let mut next = self.clone();
         next.change(op)?;
+        if let Op::Split { of, side, .. } | Op::Add { by: of, side } = op {
+            next.as_low(self, *of, *side, matches!(op, Op::Add { .. }));
+        }
         next.freshen();
-        let small = next.kind.rules().least;
-        let was = self.place();
-        let now = next.place();
-        // Nothing may become too small to use, unless it was before.
-        for (s, r) in &now.slots {
+        if !matches!(op, Op::Fill { .. }) {
+            next.fits(self, op)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// Something new beside something low is as low, instead of making all of it taller.
+    fn as_low(&mut self, before: &Surface, of: Target, side: Edge, add: bool) {
+        let r = self.kind.rules();
+        if !r.tall_as_content || !side.is_side() {
+            return;
+        }
+        let placed = before.place();
+        let r = of.rect(&placed);
+        let mut natural = before.clone();
+        let h = match of {
+            Target::Slot(s) => natural.tall_slot(s, r.w),
+            Target::Group(g) => natural.tall(At::Group(g), r.x, r.w),
+            Target::Pane(p) => {
+                let home = At::Group(before.home(p).unwrap());
+                if add && before.along_side(home, r, side, &placed) != r { natural.tall(home, r.x, before.region(home, &placed).w) } else { natural.tall(At::Line(p), r.x, r.w) }
+            }
+        };
+        if h < needs(self.kind, "", r.w).1 {
+            self.slot.iter_mut().filter(|s| !before.slot.contains_key(s.0)).for_each(|(_, s)| s.tall = h.max(LOWEST));
+        }
+    }
+
+    /// Nothing may become too small to use, unless it was before.
+    fn fits(&self, before: &Surface, op: &Op) -> Result<(), No> {
+        let r = self.kind.rules();
+        let (was, now) = (before.place(), self.place());
+        let touched: Vec<Id> = match op {
+            Op::Split { of: Target::Slot(s), .. } => vec![*s],
+            Op::Add { by: Target::Slot(s), .. } if r.lines => self.pane_of(*s).map_or(vec![], |p| self.pane[&p].line.leaves()),
+            _ => vec![],
+        };
+        // Divided into upper and lower parts, something narrow gives two that are just as narrow.
+        let sideways = !matches!(op, Op::Split { side, .. } | Op::Add { side, .. } if !side.is_side());
+        // Where one slot of a row becomes a pane, wider gaps take their room from all.
+        let gaps = if matches!(op, Op::Split { of: Target::Slot(_), .. }) { 2.0 * (r.gaps[1] - r.gaps[2]).max(0.0) } else { 0.0 };
+        for (s, q) in &now.slots {
             let old = was.slot(*s);
-            if (r.w < small && (old.w == 0.0 || r.w < old.w)) || (!next.kind.rules().tall_as_content && r.h < small && (old.h == 0.0 || r.h < old.h)) {
+            let is_new = !before.slot.contains_key(s);
+            // Edges lie on whole pixels, which can take one away.
+            let least = if is_new || touched.contains(s) { r.least } else { r.floor } - 1.01;
+            if (q.w < least && (is_new && sideways || q.w + gaps.max(1.01) < old.w)) || (!r.tall_as_content && q.h < least && (is_new || q.h < old.h)) {
                 return Err(No::TooSmall);
             }
         }
-        *self = next;
+        for (g, q) in &now.groups {
+            if q.w < r.narrowest && (!before.group.contains_key(g) && sideways || before.group.contains_key(g) && q.w < was.group(*g).w) {
+                return Err(No::TooSmall);
+            }
+        }
         Ok(())
     }
 
     fn change(&mut self, op: &Op) -> Result<(), No> {
         let r = self.kind.rules();
         match op {
-            Op::Split { of: Target::Group(group), axis, new_first, frac } => {
-                if r.groups == Groups::One {
-                    return Err(No::NotHere);
-                }
-                let like = self.group.get(group).ok_or(No::Gone)?.level;
-                let new = self.new_group();
-                let frac = if r.halves { 0.5 } else { *frac };
-                self.groups.split(*group, *axis, new, *new_first, frac).map_err(|_| No::Gone)?;
-                self.take_level(new, like);
-            }
-            Op::Split { of: Target::Pane(pane), axis, new_first, frac } => {
+            Op::Split { of, .. } | Op::Add { by: of, .. } if !self.has(*of) => return Err(No::Gone),
+            Op::Split { of: Target::Group(_), .. } | Op::Add { by: Target::Group(_), .. } if r.groups == Groups::One => return Err(No::NotHere),
+            Op::Split { of: Target::Pane(_), .. } | Op::Add { by: Target::Pane(_), .. } if !r.lines => return Err(No::NotHere),
+            Op::Split { of, side, new } => self.divide(*of, *side, *new),
+            Op::Add { by: Target::Slot(slot), side } => {
                 if !r.lines {
-                    return Err(No::NotHere);
+                    // Inner areas share the room of the one that was clicked.
+                    let half = self.cut(&self.place(), Target::Slot(*slot), *side, None).ok_or(No::TooSmall)?.0;
+                    return self.change(&half);
                 }
-                if let Node::Leaf(slot) = self.pane.get(pane).ok_or(No::Gone)?.line.root {
-                    return self.change(&Op::Split { of: Target::Slot(slot), axis: *axis, new_first: *new_first, frac: *frac });
-                }
-                let home = self.home(*pane).ok_or(No::Gone)?;
-                let new = self.new_pane(Holds::Nothing);
-                self.tree_mut(home).split(*pane, *axis, new, *new_first, if r.halves { 0.5 } else { *frac }).unwrap();
-            }
-            Op::Split { of: Target::Slot(slot), axis, new_first, frac } => {
-                let pane = self.pane_of(*slot).ok_or(No::Gone)?;
-                if matches!(self.slot[slot].holds, Holds::Panes(_)) {
-                    return Err(No::NotHere); // its own slots have corners, it has none
-                }
-                let frac = if r.halves { 0.5 } else { *frac };
-                // Half of what it needs, not of what it is stretched to beside a taller neighbour.
-                let half = match self.need(*slot, self.place().slot(*slot).w) {
-                    Some(need) if *axis == Axis::Horizontal => (need - r.gaps[1]) / 2.0,
-                    _ => 0.0,
-                };
-                let (old, new) = match axis_of(&self.pane[&pane].line) {
-                    Some(a) if a == *axis => return Err(No::AlongItsLine),
-                    Some(_) => {
-                        // One slot of a row or column: it now holds two panes, and the line stays whole.
-                        let was = std::mem::replace(&mut self.slot.get_mut(slot).unwrap().holds, Holds::Nothing);
-                        let tall = std::mem::replace(&mut self.slot.get_mut(slot).unwrap().tall, 0.0);
-                        let (a, b) = (self.new_pane(was), self.new_pane(Holds::Nothing));
-                        let inner = self.pane[&a].line.leaves()[0];
-                        self.slot.get_mut(&inner).unwrap().tall = tall;
-                        let mut t = single(a);
-                        t.split(a, *axis, b, *new_first, frac).unwrap();
-                        self.slot.get_mut(slot).unwrap().holds = Holds::Panes(t);
-                        (a, b)
-                    }
-                    None => {
-                        let home = self.home(pane).ok_or(No::Gone)?;
-                        let b = self.new_pane(Holds::Nothing);
-                        self.tree_mut(home).split(pane, *axis, b, *new_first, frac).unwrap();
-                        (pane, b)
-                    }
-                };
-                if half > 0.0 {
-                    for p in [old, new] {
-                        let s = self.pane[&p].line.leaves()[0];
-                        self.slot.get_mut(&s).unwrap().tall = half;
-                    }
-                }
-            }
-            Op::AddSlot { slot, side } => {
-                if !r.lines {
-                    return Err(No::NotHere);
-                }
-                let pane = self.pane_of(*slot).ok_or(No::Gone)?;
-                if axis_of(&self.pane[&pane].line).is_some_and(|a| a != side.split_axis()) {
+                let pane = self.pane_of(*slot).unwrap();
+                let axis = axis_of(&self.pane[&pane].line);
+                if axis.is_some_and(|a| a != side.split_axis()) {
                     return Err(No::AcrossItsLine);
                 }
-                let new = self.id();
-                self.slot.insert(new, Slot { holds: Holds::Nothing, tall: 0.0 });
-                let axis = axis_of(&self.pane[&pane].line);
+                let new = self.new_slot();
+                let p = self.pane.get_mut(&pane).unwrap();
                 if axis.is_none() {
                     // A row starts with slots of the same width, a column with slots as tall as what they hold.
-                    self.pane.get_mut(&pane).unwrap().sizing = if side.is_side() { Sizing::Even } else { Sizing::Fit };
+                    p.sizing = if side.is_side() { Sizing::Even } else { Sizing::Fit };
                 }
-                let line = &mut self.pane.get_mut(&pane).unwrap().line;
-                line.split(*slot, side.split_axis(), new, side.comes_first(), 0.5).unwrap();
+                p.line.split(*slot, side.split_axis(), new, side.comes_first(), 0.5).unwrap();
                 self.even_out(pane, Some(new));
             }
-            Op::AddPane { group, side } => {
-                if r.groups == Groups::Boxes {
-                    return Err(No::NotHere); // on a page, what goes beyond a box is another box
-                }
-                if !r.grows.contains(side) || !self.at_edge(self.place().group(*group), *side) {
-                    return Err(No::NoRoom);
-                }
-                let new = self.new_pane(Holds::Nothing);
-                let axis = side.split_axis();
-                if r.tall_as_content && axis == Axis::Horizontal {
-                    // Heights follow from the content, so only the tree changes.
-                    beside_all(&mut self.tree_mut(At::Group(*group)).root, axis, new, side.comes_first(), 1.0, 1.0, 0.0);
-                } else {
-                    self.grow(*group, *side, new, r.new[if axis == Axis::Vertical { 0 } else { 1 }]);
-                }
+            Op::Add { by: Target::Pane(pane), side } => {
+                let home = self.home(*pane).unwrap();
+                let new = self.new_pane();
+                self.add_beside(At::Group(home), *pane, new, *side);
             }
-            Op::AddApp { side } => {
-                if r.groups != Groups::Apps {
-                    return Err(No::NotHere);
-                }
-                if !r.grows.contains(side) {
-                    return Err(No::NoRoom);
-                }
+            Op::Add { by: Target::Group(group), side } if r.groups == Groups::Apps => {
                 let new = self.new_group();
-                let axis = side.split_axis();
-                let size = r.new[if axis == Axis::Vertical { 0 } else { 1 }];
-                let extent = if axis == Axis::Vertical { self.w } else { self.h };
-                beside_all(&mut self.groups.root, axis, new, side.comes_first(), extent, size, r.gaps[0]);
-                if axis == Axis::Vertical { self.w += size + r.gaps[0] } else { self.h += size + r.gaps[0] }
+                self.add_beside(At::Groups, *group, new, *side);
             }
-            Op::AddBox { by, side } => {
-                if r.groups != Groups::Boxes {
-                    return Err(No::NotHere);
-                }
-                if !self.group.contains_key(by) {
-                    return Err(No::Gone);
-                }
+            Op::Add { by: Target::Group(by), side } => {
                 let like = self.beyond_boxes(*by, *side).iter().map(|g| self.group[g].level).min().unwrap_or(1);
                 let path = self.beyond(*by, *side);
                 let new = self.new_group();
@@ -717,44 +923,11 @@ impl Surface {
                     *level = if *deeper { *level + 1 } else { *level - 1 };
                 }
             }
-            Op::Join { at, path, index, keep_before } => {
-                let (keep, go) = if *keep_before { (*index, *index + 1) } else { (*index + 1, *index) };
-                let stacked = children_axis(self.tree(*at), path) == Some(Axis::Horizontal);
-                let width = self.place().lines.iter().find(|l| l.at == *at && l.path == *path).map_or(0.0, |l| l.rect.w);
-                let children = line_at(&mut self.tree_mut(*at).root, path).ok_or(No::Gone)?;
-                let Some(Node::Leaf(gone)) = children.get(go).map(|c| c.node.clone()) else { return Err(No::TooMuchWouldGo) };
-                let kept = children.get(keep).ok_or(No::Gone)?.node.clone();
-                if *at == At::Groups {
-                    // The boxes under one that goes move up to its parent.
-                    for g in self.branch(gone).into_iter().skip(1) {
-                        self.group.get_mut(&g).unwrap().level -= 1;
-                    }
-                }
-                let children = line_at(&mut self.tree_mut(*at).root, path).unwrap();
-                let share = children.remove(go).frac;
-                children[if keep > go { keep - 1 } else { keep }].frac += share;
-                self.tree_mut(*at).normalize();
-                let went = self.only_tall(*at, gone);
-                if let Node::Leaf(k) = kept {
-                    // Heights set by hand add up; others follow the content, and what is below moves up.
-                    let had = self.only_tall(*at, k);
-                    if let (Some((s, a)), Some((_, b))) = (had, went) {
-                        if a > 0.0 && b > 0.0 && stacked {
-                            let all = a + b + self.gap(*at);
-                            self.slot.get_mut(&s).unwrap().tall = 0.0;
-                            if self.need(s, width).unwrap_or(0.0) < all {
-                                self.slot.get_mut(&s).unwrap().tall = all;
-                            }
-                        }
-                    }
-                }
-                self.forget(*at, gone);
-                if let At::Line(p) = at {
-                    self.even_out(*p, None);
-                }
-                self.tidy();
-            }
+            Op::Join { at, path, index, keep_before } => self.join(*at, path, *index, *keep_before)?,
             Op::Swap { at, path, index } => {
+                if !self.there(*at) {
+                    return Err(No::Gone);
+                }
                 let levels: Vec<usize> = self.groups.leaves().iter().map(|g| self.group[g].level).collect();
                 let children = line_at(&mut self.tree_mut(*at).root, path).ok_or(No::Gone)?;
                 if index + 1 >= children.len() {
@@ -770,15 +943,23 @@ impl Surface {
             Op::Move { at, path, index, by } => {
                 let placed = self.place();
                 let line = placed.lines.iter().find(|l| l.at == *at && l.path == *path && l.index == *index).ok_or(No::Gone)?.clone();
+                if let At::Line(p) = at {
+                    self.hold(*p, &placed);
+                    // In a column, a slot is as tall as its content unless a height is set, which is what fit means too.
+                    self.pane.get_mut(p).unwrap().sizing = if line.axis == Axis::Vertical { Sizing::Hand } else { Sizing::Fit };
+                }
                 if r.tall_as_content && line.axis == Axis::Horizontal {
                     self.move_stacked(&line, *by, &placed);
                 } else {
-                    let least = (self.kind.rules().least + if *at == At::Groups && line.axis == Axis::Horizontal { r.bar } else { 0.0 }) / line.extent;
-                    self.tree_mut(*at).move_splitter(path, *index, by / line.extent, least).map_err(|_| No::Gone)?;
-                }
-                if let At::Line(p) = at {
-                    // In a column, a slot is as tall as its content unless a height is set, which is what fit means too.
-                    self.pane.get_mut(p).unwrap().sizing = if line.axis == Axis::Vertical { Sizing::Hand } else { Sizing::Fit };
+                    let slot = if matches!(at, At::Line(_)) { r.least } else { r.floor };
+                    let children = line_at(&mut self.tree_mut(*at).root, path).unwrap().clone();
+                    let (a, b) = (&children[*index], &children[index + 1]);
+                    // One that is smaller than that already stays as it is.
+                    let spare = |c: &Child| (c.frac * line.extent - self.least(*at, &c.node, line.axis, slot)).max(0.0);
+                    let by = by.clamp(-spare(a), spare(b)) / line.extent;
+                    let children = line_at(&mut self.tree_mut(*at).root, path).unwrap();
+                    children[*index].frac += by;
+                    children[index + 1].frac -= by;
                 }
             }
             Op::Size { pane, sizing } => {
@@ -792,59 +973,186 @@ impl Surface {
                 self.even_out(*pane, None);
             }
             Op::Fill { slot, with } => {
-                let s = self.slot.get_mut(slot).ok_or(No::Gone)?;
-                if matches!(s.holds, Holds::Panes(_)) {
-                    return Err(No::NotHere);
-                }
-                s.holds = with.clone().map_or(Holds::Nothing, Holds::Content);
-                let pane = self.pane_of(*slot).unwrap();
-                self.even_out(pane, None);
+                self.slot.get_mut(slot).ok_or(No::Gone)?.holds = with.clone().map_or(Holds::Nothing, Holds::Content);
+                self.even_out(self.pane_of(*slot).unwrap(), None);
             }
         }
         Ok(())
     }
 
-    /// The single slot of a slot or pane, and its height set by hand.
-    fn only_tall(&self, at: At, id: Id) -> Option<(Id, f32)> {
-        let s = match at {
-            At::Line(_) => id,
-            At::Group(_) | At::Inside(_) => {
-                let l = self.pane[&id].line.leaves();
-                if l.len() > 1 {
-                    return None;
+    /// Something in two, with a new part of that size on one side of it.
+    fn divide(&mut self, of: Target, side: Edge, new: f32) {
+        let r = self.kind.rules();
+        let axis = side.split_axis();
+        let by_content = r.tall_as_content && axis == Axis::Horizontal;
+        let placed = self.place();
+        let rect = of.rect(&placed);
+        let level = if let Target::Group(g) = of { self.group[&g].level } else { 1 };
+        let room_for_two = !by_content || self.heights(&placed, of).is_some();
+        let across = matches!(of, Target::Slot(s) if axis_of(&self.pane[&self.pane_of(s).unwrap()].line).is_some_and(|a| a != axis));
+        if r.tall_as_content && (by_content || across) {
+            self.pin(of, &placed);
+        }
+        let gap = self.inside(of, axis).unwrap().2;
+        // What is divided, in which tree, and what comes beside it.
+        let (at, id, part) = match of {
+            Target::Group(g) => (At::Groups, g, self.new_group()),
+            Target::Pane(p) => (At::Group(self.home(p).unwrap()), p, self.new_pane()),
+            Target::Slot(s) => {
+                let p = self.pane_of(s).unwrap();
+                if r.lines && axis_of(&self.pane[&p].line).is_none_or(|a| a == axis) {
+                    self.hold(p, &placed);
+                    self.pane.get_mut(&p).unwrap().sizing = if axis == Axis::Vertical { Sizing::Hand } else { Sizing::Fit };
+                    (At::Line(p), s, self.new_slot())
+                } else {
+                    let p = self.alone(s, &placed);
+                    (At::Group(self.home(p).unwrap()), p, self.new_pane())
                 }
-                l[0]
             }
-            At::Groups => return None,
         };
-        Some((s, self.slot[&s].tall))
+        let rest = along(rect, axis) - gap - new;
+        if by_content {
+            if room_for_two {
+                self.make_tall(at, &Node::Leaf(id), rest, &|s| placed.slot(s).h.max(1.0), &placed);
+            } else {
+                // The old one gets as low as it can.
+                for s in self.slots_in(at, &Node::Leaf(id)) {
+                    let slot = self.slot.get_mut(&s).unwrap();
+                    slot.tall = if slot.holds == Holds::Nothing { LOWEST } else { 0.0 };
+                }
+            }
+            self.make_tall(at, &Node::Leaf(part), new, &|_| 1.0, &placed);
+        }
+        let extent = along(self.region(at, &placed), axis);
+        let (tree_gap, first) = (self.gap(at), side.comes_first());
+        let two = [(id, rest.max(1.0)), (part, new)];
+        put(&mut self.tree_mut(at).root, id, axis, extent, &if first { [two[1], two[0]] } else { two }, tree_gap);
+        if at == At::Groups {
+            self.take_level(part, level);
+        }
+    }
+
+    /// Makes a slot of a row or column a pane of its own: those before it become one pane, and those after it another.
+    /// All stays where it is.
+    fn alone(&mut self, slot: Id, placed: &Placed) -> Id {
+        let pane = self.pane_of(slot).unwrap();
+        self.hold(pane, placed);
+        let Pane { line: Tiling { root: Node::Split { axis, children } }, sizing } = self.pane[&pane].clone() else { return pane };
+        let home = At::Group(self.home(pane).unwrap());
+        let at = children.iter().position(|c| has(&c.node, slot)).unwrap();
+        let mut parts = vec![];
+        for (list, id) in [(&children[..at], None), (&children[at..=at], Some(pane)), (&children[at + 1..], None)] {
+            if list.is_empty() {
+                continue;
+            }
+            let id = id.unwrap_or_else(|| self.id());
+            let sum: f32 = list.iter().map(|c| c.frac).sum();
+            let rect = around(list.iter().flat_map(|c| leaves(&c.node)).map(|s| placed.slot(s)));
+            let (root, sizing) = match list {
+                [one] => (one.node.clone(), Sizing::Even),
+                _ => (Node::Split { axis, children: list.iter().map(|c| Child { frac: c.frac / sum, node: c.node.clone() }).collect() }, sizing),
+            };
+            self.pane.insert(id, Pane { line: Tiling { root }, sizing });
+            parts.push((id, along(rect, axis)));
+        }
+        let (extent, gap) = (along(self.region(home, placed), axis), self.gap(home));
+        put(&mut self.tree_mut(home).root, pane, axis, extent, &parts, gap);
+        pane
+    }
+
+    /// Something new beside a pane or an app area. At an outer side, along that whole side; between two, only as long as
+    /// the one it was added to. Where the surface can grow, nothing gives up room.
+    fn add_beside(&mut self, at: At, by: Id, new: Id, side: Edge) {
+        let r = self.kind.rules();
+        let placed = self.place();
+        let (all, rect, axis, gap) = (self.region(at, &placed), placed.leaf(at, by), side.split_axis(), self.gap(at));
+        let (extent, size, own) = (along(all, axis), r.new[if side.is_side() { 0 } else { 1 }], along(rect, axis));
+        let grows = r.grows.contains(&side);
+        let root = &mut self.tree_mut(at).root;
+        let more = if touches(all, rect, side) {
+            if grows {
+                beside_all(root, axis, new, side.comes_first(), extent, size, gap);
+                size + gap
+            } else {
+                insert(root, &[], axis, new, side.comes_first());
+                0.0
+            }
+        } else {
+            let two = if grows { [(by, own), (new, size)] } else { [(by, (own - gap) / 2.0), (new, (own - gap) / 2.0)] };
+            put(root, by, axis, extent, &if side.comes_first() { [two[1], two[0]] } else { two }, gap)
+        };
+        // Heights that follow from the content are worked out later.
+        match axis {
+            Axis::Vertical => self.w = (self.w + more).round(),
+            Axis::Horizontal if !r.tall_as_content => self.h = (self.h + more).round(),
+            _ => {}
+        }
+    }
+
+    fn join(&mut self, at: At, path: &[usize], index: usize, keep_before: bool) -> Result<(), No> {
+        if !self.there(at) {
+            return Err(No::Gone);
+        }
+        let placed = self.place();
+        let line = placed.lines.iter().find(|l| l.at == at && l.path == path && l.index == index).ok_or(No::Gone)?.clone();
+        let gap = self.gap(at);
+        let (keep, go) = if keep_before { (index, index + 1) } else { (index + 1, index) };
+        let children = line_at(&mut self.tree_mut(at).root, path).unwrap();
+        let Node::Leaf(gone) = children[go].node else { return Err(No::TooMuchWouldGo) };
+        let kept = children[keep].node.clone();
+        let mut sizes: Vec<f32> = children.iter().map(|c| c.frac * line.extent).collect();
+        sizes[keep] += sizes[go] + gap;
+        sizes.remove(go);
+        children.remove(go);
+        share(children, &sizes);
+        if at == At::Groups {
+            // The boxes under one that goes move up to its parent.
+            for g in self.branch_before(gone, &placed) {
+                self.group.get_mut(&g).unwrap().level -= 1;
+            }
+        }
+        if self.kind.rules().tall_as_content && line.axis == Axis::Horizontal {
+            // Heights set by hand add up; others follow the content, and what is below moves up.
+            if let (Some(a), Some(b)) = (self.by_hand(at, &kept), self.by_hand(at, &Node::Leaf(gone))) {
+                let was: BTreeMap<Id, f32> = self.slot.iter().map(|(id, s)| (*id, s.tall)).collect();
+                self.make_tall(at, &kept, a + b + gap, &|s| was[&s], &placed);
+                let slots = self.slots_in(at, &kept);
+                let mut free = self.clone();
+                slots.iter().for_each(|s| free.slot.get_mut(s).unwrap().tall = 0.0);
+                if slots.iter().all(|s| free.tall_slot(*s, placed.slot(*s).w) == self.tall_slot(*s, placed.slot(*s).w)) {
+                    *self = free;
+                }
+            }
+        }
+        self.tree_mut(at).normalize();
+        self.forget(at, gone);
+        if let At::Line(p) = at {
+            self.even_out(p, None);
+        }
+        Ok(())
+    }
+
+    /// The boxes under one, in the order in which they are placed, which still has it if the tree doesn't.
+    fn branch_before(&self, group: Id, placed: &Placed) -> Vec<Id> {
+        let level = self.group[&group].level;
+        placed.groups.iter().map(|g| g.0).skip_while(|g| *g != group).skip(1).take_while(|g| self.group[g].level > level).collect()
     }
 
     /// The edge between two things on top of each other, whose heights follow from their content: the upper one gets
     /// taller, the lower one gives what it doesn't need, and the surface grows by the rest.
     fn move_stacked(&mut self, line: &Line, by: f32, placed: &Placed) {
         let children = line_at(&mut self.tree_mut(line.at).root, &line.path).unwrap();
-        let (a, b) = (children[line.index].clone(), children[line.index + 1].clone());
-        let (ha, hb) = (a.frac * line.extent, b.frac * line.extent);
-        let least = |s: &Surface, n: &Node| {
-            let mut free = s.clone();
-            free.slot.values_mut().for_each(|s| s.tall = 0.0);
-            free.tall_node(line.at, &mut n.clone(), line.rect.x, line.rect.w)
-        };
-        let by = by.clamp(-(ha - least(self, &a.node)).max(0.0), f32::MAX);
-        self.set_tall(line.at, &a.node, (ha + by) / ha, placed);
-        self.set_tall(line.at, &b.node, ((hb - by) / hb).max(0.0), placed);
-    }
-
-    /// Makes room beyond a side of a group, and puts a pane there. All else keeps its size, or gets larger.
-    fn grow(&mut self, group: Id, side: Edge, new: Id, size: f32) {
-        let axis = side.split_axis();
-        let upright = axis == Axis::Vertical;
-        let (outer, inner) = (self.gap(At::Groups), self.gap(At::Group(group)));
-        let extent = along(self.place().group(group), axis) - if upright { 0.0 } else { self.kind.rules().bar };
-        widen(&mut self.groups.root, group, axis, if upright { self.w } else { self.h }, size + inner, outer);
-        beside_all(&mut self.tree_mut(At::Group(group)).root, axis, new, side.comes_first(), extent, size, inner);
-        if upright { self.w += size + inner } else { self.h += size + inner }
+        let (a, b) = (children[line.index].node.clone(), children[line.index + 1].node.clone());
+        let first = leaves(&a)[0];
+        self.pin(match line.at { At::Groups => Target::Group(first), At::Group(_) => Target::Pane(first), At::Line(_) => Target::Slot(first) }, placed);
+        let mut low = self.clone();
+        low.slot.values_mut().for_each(|s| s.tall = if s.holds == Holds::Nothing { 1.0 } else { 0.0 });
+        let (ra, rb) = (placed.part(line.at, &a), placed.part(line.at, &b));
+        let least = low.tall_node(line.at, &mut a.clone(), ra.x, ra.w);
+        let by = by.max(-(ra.h - least).max(0.0));
+        let slot = |s: Id| placed.slot(s).h.max(1.0);
+        self.make_tall(line.at, &a, ra.h + by, &slot, placed);
+        self.make_tall(line.at, &b, rb.h - by, &slot, placed);
     }
 
     /// Shares with five digits, the last one taking the rest: as they are in a file, so that it gives back the same pixels.
@@ -867,11 +1175,6 @@ impl Surface {
         all(&mut self.groups.root);
         self.group.values_mut().for_each(|g| all(&mut g.panes.root));
         self.pane.values_mut().for_each(|p| all(&mut p.line.root));
-        for s in self.slot.values_mut() {
-            if let Holds::Panes(t) = &mut s.holds {
-                all(&mut t.root);
-            }
-        }
     }
 
     /// Works out all that follows from the rest, which is also what a file leaves out.
@@ -884,29 +1187,15 @@ impl Surface {
         self.settle();
     }
 
-    /// How wide a slot would like to be, with all that is in it.
-    fn want(&self, at: At, node: &Node) -> f32 {
-        match node {
-            Node::Leaf(id) => match at {
-                At::Line(_) => match &self.slot[id].holds {
-                    Holds::Nothing => needs(self.kind, "", 300.0).0,
-                    Holds::Content(c) => needs(self.kind, c, 300.0).0,
-                    Holds::Panes(t) => self.want(At::Inside(*id), &t.root),
-                },
-                _ => self.want(At::Line(*id), &self.pane[id].line.root),
-            },
-            Node::Split { axis, children } => {
-                let each = children.iter().map(|c| self.want(at, &c.node));
-                if *axis == Axis::Vertical { each.sum::<f32>() + self.gap(at) * (children.len() as f32 - 1.0) } else { each.fold(0.0, f32::max) }
-            }
-        }
-    }
-
     /// Fit and even, along the line. After a change by hand, a new slot just gets the size of an average one.
     fn even_out(&mut self, pane: Id, new: Option<Id>) {
-        let sizing = self.pane[&pane].sizing;
-        let like: BTreeMap<Id, f32> = self.pane[&pane].line.leaves().into_iter().map(|s| (s, self.want(At::Line(pane), &Node::Leaf(s)))).collect();
-        let Node::Split { axis: Axis::Vertical, children } = &mut self.pane.get_mut(&pane).unwrap().line.root else { return };
+        let want = |s: Id| match &self.slot[&s].holds {
+            Holds::Nothing => needs(self.kind, "", 300.0).0,
+            Holds::Content(c) => needs(self.kind, c, 300.0).0,
+        };
+        let like: BTreeMap<Id, f32> = self.pane[&pane].line.leaves().into_iter().map(|s| (s, want(s))).collect();
+        let Pane { line, sizing } = self.pane.get_mut(&pane).unwrap();
+        let Node::Split { axis: Axis::Vertical, children } = &mut line.root else { return };
         let n = children.len() as f32;
         let id = |c: &Child| match c.node { Node::Leaf(id) => id, _ => unreachable!() };
         match sizing {
@@ -936,47 +1225,13 @@ impl Surface {
                 let g = self.group.remove(&id).unwrap();
                 g.panes.leaves().into_iter().for_each(|p| self.forget(At::Group(id), p));
             }
-            At::Group(_) | At::Inside(_) => {
+            At::Group(_) => {
                 let p = self.pane.remove(&id).unwrap();
                 p.line.leaves().into_iter().for_each(|s| self.forget(At::Line(id), s));
             }
             At::Line(_) => {
-                if let Holds::Panes(t) = self.slot.remove(&id).unwrap().holds {
-                    t.leaves().into_iter().for_each(|p| self.forget(At::Inside(id), p));
-                }
+                self.slot.remove(&id).unwrap();
             }
-        }
-    }
-
-    /// A pane whose only slot holds panes is those panes, and a slot that holds one pane with one slot is that slot.
-    fn tidy(&mut self) {
-        loop {
-            let outer = self.pane.iter().find_map(|(p, pane)| match pane.line.root {
-                Node::Leaf(s) if matches!(self.slot[&s].holds, Holds::Panes(_)) => Some((*p, s)),
-                _ => None,
-            });
-            if let Some((p, s)) = outer {
-                let home = self.home(p).unwrap();
-                self.pane.remove(&p);
-                let Holds::Panes(t) = self.slot.remove(&s).unwrap().holds else { unreachable!() };
-                graft(&mut self.tree_mut(home).root, p, &t.root);
-                self.tree_mut(home).normalize();
-                continue;
-            }
-            let inner = self.slot.iter().find_map(|(s, slot)| match &slot.holds {
-                Holds::Panes(t) => match t.root {
-                    Node::Leaf(p) => match self.pane[&p].line.root {
-                        Node::Leaf(only) => Some((*s, p, only)),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
-            });
-            let Some((s, p, only)) = inner else { return };
-            self.pane.remove(&p);
-            let only = self.slot.remove(&only).unwrap();
-            self.slot.insert(s, only);
         }
     }
 
@@ -986,11 +1241,9 @@ impl Surface {
         let r = self.kind.rules();
         self.groups.check()?;
         let (mut panes, mut slots) = (vec![], vec![]);
-        let mut trees: Vec<&Tiling> = self.group.values().map(|g| &g.panes).collect();
-        trees.extend(self.slot.values().filter_map(|s| if let Holds::Panes(t) = &s.holds { Some(t) } else { None }));
-        for t in trees {
-            t.check()?;
-            panes.extend(t.leaves());
+        for g in self.group.values() {
+            g.panes.check()?;
+            panes.extend(g.panes.leaves());
         }
         for (p, pane) in &self.pane {
             pane.line.check()?;
@@ -998,20 +1251,7 @@ impl Surface {
             match &pane.line.root {
                 Node::Split { children, .. } if children.iter().any(|c| matches!(c.node, Node::Split { .. })) => return Err(format!("pane {p} has rows and columns at once")),
                 Node::Split { .. } if !r.lines => return Err("an inner area in a line".into()),
-                Node::Leaf(s) if matches!(self.slot[s].holds, Holds::Panes(_)) => return Err(format!("pane {p} only holds panes")),
                 _ => {}
-            }
-        }
-        for (s, slot) in &self.slot {
-            if let Holds::Panes(t) = &slot.holds {
-                if !r.lines {
-                    return Err("panes inside an inner area".into());
-                }
-                if let Node::Leaf(p) = t.root {
-                    if matches!(self.pane[&p].line.root, Node::Leaf(_)) {
-                        return Err(format!("slot {s} holds a single slot"));
-                    }
-                }
             }
         }
         if r.groups == Groups::One && !matches!(self.groups.root, Node::Leaf(_)) {
@@ -1034,11 +1274,21 @@ impl Surface {
         self.covers()
     }
 
-    /// Slots, edges and bars together cover the surface once, without gaps.
-    fn covers(&self) -> Result<(), String> {
+    /// Slots, edges and bars together cover the surface once, without gaps, and no pane is in another.
+    pub fn covers(&self) -> Result<(), String> {
         let placed = self.place();
         let all = Rect::new(0.0, 0.0, self.w, self.h);
-        let mut parts: Vec<Rect> = placed.slots.iter().filter(|(s, _)| !matches!(self.slot[s].holds, Holds::Panes(_))).map(|s| s.1).collect();
+        let meet = |a: &Rect, b: &Rect| a.right().min(b.right()) - a.x.max(b.x) > 0.01 && a.bottom().min(b.bottom()) - a.y.max(b.y) > 0.01;
+        for (n, (p, a)) in placed.panes.iter().enumerate() {
+            if let Some((q, _)) = placed.panes[n + 1..].iter().find(|(_, b)| meet(a, b)) {
+                return Err(format!("panes {p} and {q} are not beside each other"));
+            }
+            // All that lies in it is its own.
+            if let Some((s, _)) = placed.slots.iter().find(|(s, r)| r.w > 0.01 && r.h > 0.01 && meet(a, r) != self.pane[p].line.contains(*s)) {
+                return Err(format!("slot {s} and pane {p}"));
+            }
+        }
+        let mut parts: Vec<Rect> = placed.slots.iter().map(|s| s.1).collect();
         parts.extend(placed.lines.iter().map(|l| l.rect));
         let bar = self.kind.rules().bar;
         if bar > 0.0 {
@@ -1052,25 +1302,28 @@ impl Surface {
             if !all.contains_rect(a) {
                 return Err(format!("{a:?} is outside"));
             }
-            for b in &parts[n + 1..] {
-                let (w, h) = (a.right().min(b.right()) - a.x.max(b.x), a.bottom().min(b.bottom()) - a.y.max(b.y));
-                if w > 0.01 && h > 0.01 {
-                    return Err(format!("{a:?} and {b:?} overlap"));
-                }
+            if let Some(b) = parts[n + 1..].iter().find(|b| meet(a, b)) {
+                return Err(format!("{a:?} and {b:?} overlap"));
             }
         }
         Ok(())
     }
 
+    /// What a side of a pane or app area belongs to when something is added there: all of the tree at an outer side, and
+    /// only itself between two.
+    pub fn along_side(&self, at: At, r: Rect, side: Edge, placed: &Placed) -> Rect {
+        let all = self.region(at, placed);
+        if touches(all, r, side) { all } else { r }
+    }
+
     /// Whether something has nothing beyond that side.
     pub fn at_edge(&self, r: Rect, side: Edge) -> bool {
-        match side {
-            Edge::Left => r.x < 0.5,
-            Edge::Right => r.right() > self.w - 0.5,
-            Edge::Top => r.y < 0.5,
-            Edge::Bottom => r.bottom() > self.h - 0.5,
-        }
+        touches(Rect::new(0.0, 0.0, self.w, self.h), r, side)
     }
+}
+
+fn below(r: Rect, bar: f32) -> Rect {
+    Rect::new(r.x, r.y + bar, r.w, (r.h - bar).max(0.0))
 }
 
 pub fn leaves(node: &Node) -> Vec<Id> {
@@ -1094,31 +1347,55 @@ fn line_at<'a>(node: &'a mut Node, path: &[usize]) -> Option<&'a mut Vec<Child>>
     }
 }
 
-fn node_at<'a>(node: &'a Node, path: &[usize]) -> Option<&'a Node> {
+pub fn node_at<'a>(node: &'a Node, path: &[usize]) -> Option<&'a Node> {
     path.iter().try_fold(node, |node, i| match node {
         Node::Leaf(_) => None,
         Node::Split { children, .. } => children.get(*i).map(|c| &c.node),
     })
 }
 
-fn children_axis(t: &Tiling, path: &[usize]) -> Option<Axis> {
-    if let Node::Split { axis, .. } = node_at(&t.root, path)? { Some(*axis) } else { None }
+/// Shares from sizes in pixels.
+fn share(children: &mut [Child], sizes: &[f32]) {
+    let sum: f32 = sizes.iter().sum();
+    children.iter_mut().zip(sizes).for_each(|(c, s)| c.frac = s / sum);
 }
 
-/// The three functions that the tree of the layout crate lacks. The first two keep the sizes in pixels.
+/// The three functions that the tree of the layout crate lacks. The first two work with pixels, so that nothing else moves.
 ///
-/// First: `leaf`, which lies at an outer side, gets `by` pixels more, and nothing else gets smaller.
-fn widen(node: &mut Node, leaf: Id, axis: Axis, extent: f32, by: f32, gap: f32) {
-    let Node::Split { axis: a, children } = node else { return };
-    let i = children.iter().position(|c| has(&c.node, leaf)).expect("the leaf is in here");
-    if *a != axis {
-        return widen(&mut children[i].node, leaf, axis, extent, by, gap);
+/// First: several, of these sizes, where one leaf was. Gives by how much all of it has to grow for that.
+fn put(node: &mut Node, leaf: Id, axis: Axis, extent: f32, parts: &[(Id, f32)], gap: f32) -> f32 {
+    let total = parts.iter().map(|p| p.1).sum::<f32>() + gap * (parts.len() as f32 - 1.0);
+    let new = || parts.iter().map(|p| Child { frac: 0.0, node: Node::Leaf(p.0) });
+    match node {
+        Node::Leaf(_) => {
+            if parts.len() > 1 {
+                let mut children: Vec<Child> = new().collect();
+                share(&mut children, &parts.iter().map(|p| p.1).collect::<Vec<_>>());
+                *node = Node::Split { axis, children };
+            }
+            total - extent
+        }
+        Node::Split { axis: a, children } => {
+            let i = children.iter().position(|c| has(&c.node, leaf)).expect("the leaf is in here");
+            if *a != axis {
+                return put(&mut children[i].node, leaf, axis, extent, parts, gap);
+            }
+            let room = extent - gap * (children.len() as f32 - 1.0);
+            let mut sizes: Vec<f32> = children.iter().map(|c| c.frac * room).collect();
+            let more = if children[i].node == Node::Leaf(leaf) {
+                let own = sizes[i];
+                children.splice(i..=i, new());
+                sizes.splice(i..=i, parts.iter().map(|p| p.1));
+                total - own
+            } else {
+                let more = put(&mut children[i].node, leaf, axis, sizes[i], parts, gap);
+                sizes[i] += more;
+                more
+            };
+            share(children, &sizes);
+            more
+        }
     }
-    let room = extent - gap * (children.len() as f32 - 1.0);
-    let mut sizes: Vec<f32> = children.iter().map(|c| c.frac * room).collect();
-    widen(&mut children[i].node, leaf, axis, sizes[i], by, gap);
-    sizes[i] += by;
-    children.iter_mut().zip(&sizes).for_each(|(c, s)| c.frac = s / (room + by));
 }
 
 /// Second: `new` gets `size` pixels beside all that is in a tree.
@@ -1137,25 +1414,25 @@ fn beside_all(node: &mut Node, axis: Axis, new: Id, first: bool, extent: f32, si
 /// each, so that equal ones stay equal.
 fn insert(root: &mut Node, path: &[usize], axis: Axis, id: Id, first: bool) {
     let new = |frac: f32| Child { frac, node: Node::Leaf(id) };
+    let in_line = |children: &mut Vec<Child>, at: usize| {
+        let all = children.len() as f32 + 1.0;
+        children.iter_mut().for_each(|c| c.frac *= (all - 1.0) / all);
+        children.insert(at, new(1.0 / all));
+    };
     if let Some((n, up)) = path.split_last() {
-        if children_axis(&Tiling { root: root.clone() }, up) == Some(axis) {
-            let children = line_at(root, up).unwrap();
-            let all = children.len() as f32 + 1.0;
-            children.iter_mut().for_each(|c| c.frac *= (all - 1.0) / all);
-            children.insert(if first { *n } else { n + 1 }, new(1.0 / all));
-            return;
+        if matches!(node_at(root, up), Some(Node::Split { axis: a, .. }) if *a == axis) {
+            return in_line(line_at(root, up).unwrap(), if first { *n } else { n + 1 });
         }
         return insert(&mut line_at(root, up).unwrap()[*n].node, &[], axis, id, first);
     }
-    let was = Child { frac: 0.5, node: root.clone() };
-    *root = Node::Split { axis, children: if first { vec![new(0.5), was] } else { vec![was, new(0.5)] } };
-}
-
-/// Puts a whole tree where a leaf was.
-fn graft(node: &mut Node, leaf: Id, tree: &Node) {
-    match node {
-        Node::Leaf(id) if *id == leaf => *node = tree.clone(),
-        Node::Leaf(_) => {}
-        Node::Split { children, .. } => children.iter_mut().for_each(|c| graft(&mut c.node, leaf, tree)),
+    match root {
+        Node::Split { axis: a, children } if *a == axis => {
+            let end = if first { 0 } else { children.len() };
+            in_line(children, end);
+        }
+        _ => {
+            let was = Child { frac: 0.5, node: root.clone() };
+            *root = Node::Split { axis, children: if first { vec![new(0.5), was] } else { vec![was, new(0.5)] } };
+        }
     }
 }
