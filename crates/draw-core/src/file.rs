@@ -249,6 +249,10 @@ impl Open {
             if all || s.changes.iter().any(|c| c.place.is_some() || c.from.is_some() || c.added.is_some() || c.removed.is_some()) {
                 let after = order.take().unwrap_or_else(|| in_order_after(&self.now, &self.names, &self.shown));
                 let before = in_order(&past, &self.names, &is);
+                // Whoever only knows the changes puts what comes on top, one after the other.
+                let at = |l: &[Id]| l.iter().enumerate().map(|(i, id)| (*id, i)).collect::<HashMap<Id, usize>>();
+                let (was, now) = (at(&before), at(&after));
+                changes.sort_by_key(|c| if c.before.is_some() { (0, was.get(&c.id).copied()) } else { (1, now.get(&c.id).copied()) });
                 places = ops::order(before.clone(), after);
                 order = Some(before);
             }

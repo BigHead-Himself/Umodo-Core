@@ -136,7 +136,7 @@ Menus, panels, boxes and windows use the same four words:
 {"beside": [{"column": [{"button": "Copy"}, {"button": "Paste"}]}, {"row": [{}, {}]}], "widths": [0.6, 0.4]}
 ```
 
-`row` and `column` hold the slots of one pane. `beside` and `stacked` hold panes next to and on top of each other. Anything else is a slot, and `{}` is an empty one. `widths` and `heights` are shares of the whole, and only there if somebody set them.
+`row` and `column` hold the slots of one pane. `beside` and `stacked` hold panes next to and on top of each other. Anything else is a slot, and `{}` is an empty one. `widths` and `heights` are shares of the whole, and only there if somebody set them. The slots of a row are all as wide as each other, and those of a column as high as what is in them; `sizes` says so if it is the other way around: `"sizes": "fit"` for a row, `"even"` for a column.
 
 ## Searches and formulas
 
@@ -144,16 +144,26 @@ The text of a search is the same in the search bar, in a [seek](seek.md), in tri
 
 ## Items
 
-Umodex knows files, folders, web pages, parts of files, and things that are none of these, such as an artist or a task. Each of them that somebody has said something about is an item, and has an ID. What is known of it comes from three places and is put together:
+Umodex knows files, folders, web pages, parts of files, and things that are none of these, such as an artist or a task. Each of them that somebody has said something about is an item, and has an ID. What is known of it comes from four places and is put together:
 
 1. the logs of all devices: what people, apps and agents have said in Umodo, one act per line ([store](store.md))
 2. a [jinfo](jinfo.md), beside the file or for many files at once
 3. the title, the tags and the infos at the beginning of Umodo's own files
+4. what stands in files of other programs, if somebody has told Umodex to look into them:
+
+| Files | Infos |
+| --- | --- |
+| sound (`mp3`, `flac`, `m4a`, `ogg`, `opus`, `wav`, …) | `title`, `artist`, `album`, `album-artist`, `composer`, `genre`, `year`, `track`, `disc`, `comment`, `length`, `bitrate`, `sample-rate`, `channels` |
+| pictures (`jpg`, `png`, `webp`, `gif`, `heic`, `tif`, `psd`, `exr`, …) | `width`, `height`, `taken`, `camera` |
+| films (`mp4`, `mkv`, `webm`, `mov`, `avi`, …) | `width`, `height`, `length`, `title`, `taken` |
+| notes (`md`) | `tag`, `heading` (`Umodo Apps; Core Apps` is "Core Apps" below "Umodo Apps"), and their properties |
 
 - **Of two that say something different, the later one holds.** What stands in a file counts as said when that file was last written. Values that were added, like tags, come together from everywhere. What a file no longer says is gone, and what the logs say shows again.
+- **What stands in a song, a picture or a film only holds where nobody has said anything else.** A title that somebody has given a song counts more than the one in the file, however old it is. Notes are written by hand, so what stands in them counts as said when they were last written.
 - **An item is mainly of one kind**, `is`. More of them are values of its info `kind`: `"add": {"kind": ["memory"]}`. It is found by each of them.
 - **A part of a file can be an item of its own**: a page, a stretch of a film, a box. It has the path of the file, and `part`. The file is its parent, without anybody having to say so.
 - **The same thing can have become an item on two devices**, with two IDs. `same-as` makes one of them: the older ID stays, and what was said about either holds for it. Umodex does that by itself where the content and the name of a file leave no doubt.
+- **An item goes with its file** when that is renamed or moved, also together with its folder: the disk has a number for each file, and that stays the same. When a program saves the file by writing a new one in its place, the item stays at that place. Many programs move the old file aside first, so what comes to a place that was left less than two seconds ago is what was there. A copy that somebody has made to another disk, or brought back from a backup, is known by its name and size, and then by its content.
 - **An item stays when its file doesn't.** If the file was deleted, or is only on another device, the item is still there with the last path that is known, and gets its file back when that turns up again.
 
 ## How Umodo writes files
