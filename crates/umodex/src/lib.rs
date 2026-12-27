@@ -38,6 +38,7 @@ use seekore::disk::Disk;
 use seekore::seeker::{Event, Seeker, View};
 use serde_json::Value as Json;
 use std::ops::Range;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
@@ -487,11 +488,19 @@ impl Core {
     fn work(&self, seeker: &Seeker) {
         let mut all = Instant::now();
         while !self.stop.load(Relaxed) {
-            if self.news.swap(false, Relaxed) {
-                self.lives().iter().for_each(|l| l.items_changed());
+            let old_ones = all.elapsed() > Duration::from_secs(60);
+            // A program that fails at what it does with the news must not be the end of this. (What went wrong has been
+            // written to the error output by then.)
+            let r = catch_unwind(AssertUnwindSafe(|| {
+                if self.news.swap(false, Relaxed) {
+                    self.lives().iter().for_each(|l| l.items_changed());
+                }
+                self.round(seeker, old_ones);
+            }));
+            if r.is_err() {
+                std::thread::sleep(Duration::from_millis(500));
             }
-            self.round(seeker, all.elapsed() > Duration::from_secs(60));
-            if all.elapsed() > Duration::from_secs(60) {
+            if old_ones {
                 all = Instant::now();
             }
             let wait = self.lives().iter().filter_map(|l| l.time_goes_on()).min();
@@ -643,10 +652,9 @@ impl Core {
                 g.how == 4
                     || match &of.quick.1 {
                         Some(q) if g.how > 1 => anchor::quick(&g.path).is_ok_and(|x| x == *q),
-                        // NTFS never gives a number twice.
                         _ => {
-                            g.how >= 3 && of.quick.1.is_none()
-                                || seekore::sys::number_of(&g.path).is_some_and(|n| n.system == "ntfs" && of.ids.iter().any(|i| i.1 == n.to_string()))
+                            let is = |n: seekore::sys::Number| of.ids.iter().any(|i| i.1.parse().is_ok_and(|i| n.is(&i) == Some(true)));
+                            g.how >= 3 && of.quick.1.is_none() || seekore::sys::number_of(&g.path).is_some_and(is)
                         }
                     }
             };

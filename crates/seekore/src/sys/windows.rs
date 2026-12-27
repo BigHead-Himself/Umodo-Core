@@ -362,7 +362,7 @@ pub fn number_of(path: &str) -> Option<Number> {
             return None;
         }
     }
-    Some(Number { system: "ntfs".into(), disk: format!("{:016x}", u64_at(&id, 0)), file: u64_at(&id, 8) })
+    Some(Number { system: "ntfs".into(), disk: format!("{:016x}", u64_at(&id, 0)), file: u64_at(&id, 8), generation: None })
 }
 
 /// The number as the index has it.

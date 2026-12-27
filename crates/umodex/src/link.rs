@@ -103,10 +103,10 @@ impl Umodex {
         let numbers: Vec<Number> = t.ids.iter().filter_map(|i| i.parse().ok()).collect();
         for n in &numbers {
             if let Some(p) = self.by_number(n, is_folder) {
-                // A disk gives the number of a deleted file to another one at some time. On NTFS it is then a new number.
+                // A disk gives the number of a deleted file to another one at some time, and not every disk can tell them apart.
                 let ok = match here(&p, Way::Number) {
                     Some(To::File { sure: Sure::Same, .. }) => true,
-                    Some(_) => n.system == "ntfs" || is_folder,
+                    Some(_) => is_folder || number_of(&p).is_some_and(|i| i.is(n) == Some(true)),
                     None => false,
                 };
                 if ok {
@@ -145,7 +145,7 @@ impl Umodex {
                 return Some(p);
             }
             // Perhaps another file has it by now, and the disk can tell them apart.
-            let is = |p: &String| number_of(p).is_none_or(|i| i.file == n.file);
+            let is = |p: &String| number_of(p).is_none_or(|i| i.is(n) != Some(false));
             d.by_id(short(n)?).into_iter().filter(|e| d.is_folder(*e) == folder).map(|e| d.path(e)).find(is)
         })
     }

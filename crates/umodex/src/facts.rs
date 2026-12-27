@@ -27,6 +27,8 @@ pub struct Facts {
     /// What the file was like when it was read.
     pub time: u32,
     pub size: u64,
+    /// The time in billionths of a second, if that was in the same second or soon after.
+    pub exactly: Option<i64>,
     pub kind: Option<Box<str>>,
     /// By the number of the key, sorted. Those with several values are there several times.
     pub infos: Box<[(u32, Val)]>,
@@ -36,7 +38,7 @@ pub struct Facts {
 
 impl Facts {
     /// `said`: it counts from when the file was last written.
-    pub fn new(items: &mut Items, a: &Act, said: bool, time: u32, size: u64) -> Facts {
+    pub fn new(items: &mut Items, a: &Act, said: bool, (time, size, exactly): (u32, u64, Option<i64>)) -> Facts {
         let mut l: Vec<(u32, Val)> = vec![];
         for (key, v) in a.set.0.iter().chain(&a.add.0) {
             let k = items.key(key);
@@ -47,7 +49,7 @@ impl Facts {
         }
         l.sort_by_key(|x| x.0);
         let at = if said { Stamp { time: (time as i64 * 1_000_000).max(1), device: 0 } } else { WEAK };
-        Facts { at, time, size, kind: a.r#is.as_deref().map(Into::into), infos: l.into(), tag: items.key("tag") }
+        Facts { at, time, size, exactly, kind: a.r#is.as_deref().map(Into::into), infos: l.into(), tag: items.key("tag") }
     }
 
     pub fn is_empty(&self) -> bool {

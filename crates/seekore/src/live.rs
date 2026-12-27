@@ -12,6 +12,9 @@ pub struct Changed {
     /// Files that somebody may have written, although size and time are what they were: twice within one second, or it was
     /// still open when it was looked at. Whoever reads what is in them wants to know.
     pub written: Vec<u32>,
+    /// Entries that went, and those that came for them: the system itself has said that these were moved. Their numbers can't
+    /// always tell: some disks have none, and others give that of a deleted file to the next one at once.
+    pub moved: Vec<(u32, u32)>,
 }
 
 impl Changed {

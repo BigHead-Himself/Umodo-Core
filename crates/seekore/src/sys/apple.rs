@@ -11,6 +11,11 @@ use std::ffi::{CStr, c_void};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
+/// The disks of these systems never give a number again.
+pub(super) fn generation(_: &[u8], _: u64) -> Option<u32> {
+    None
+}
+
 /// Other disks below the folder.
 #[derive(Debug, Default)]
 pub(crate) struct Mounts {

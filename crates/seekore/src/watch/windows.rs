@@ -1,7 +1,7 @@
 //! Windows: on NTFS the disk's own journal says which files have changed, also while nobody was watching. On other
 //! disks Windows tells it, as long as somebody listens.
 
-use super::{Changed, How, Kept, Round, State, is_still, poll};
+use super::{Changed, Ends, How, Kept, Round, State, is_still, poll};
 use crate::disk::{Disk, Ids, Journal, Meta, NONE, attr};
 use crate::ntfs::{self, Now, READ_JOURNAL, READ_JOURNAL_WITHOUT_NAMES, ROOT, Table};
 use crate::sys::{Handle, Look, NtfsFile, by_number, last_error, look, open, u32_at};
@@ -687,8 +687,9 @@ fn listen(k: &Kept) -> Result<(), String> {
         });
         // What changes before the first question to Windows is never told. (If there is none, the listener has ended.)
         let _ = begun.recv();
+        let ends = Ends(end);
         let r = follow(k, heard, lost, some);
-        end.now();
+        drop(ends);
         let ear = ear.join().unwrap_or_else(|_| Err("the listener has failed".into()));
         r.and(ear)
     })
@@ -737,8 +738,14 @@ fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some:
             // 1: it came, 2: it went, 4 and 5: it was renamed, from and to. The rest are changes of the file itself.
             match (what, old) {
                 (5, Some(f)) => r.moved((f.0, &f.1), (folder, &name)),
-                (1 | 5, _) => r.turn(folder, &name, true),
-                (2, _) => r.turn(folder, &name, false),
+                (1 | 5, _) => {
+                    r.look_anew(folder, &name);
+                    r.turn(folder, &name, true)
+                }
+                (2, _) => {
+                    r.look_anew(folder, &name);
+                    r.turn(folder, &name, false)
+                }
                 (4, _) => {
                     r.turn(folder, &name, false);
                     from = Some((folder, name));

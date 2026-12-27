@@ -2,7 +2,7 @@
 //! number of folders that the system sets. Whoever is root can ask for a whole disk at once (fanotify), which costs
 //! nothing per folder.
 
-use super::{How, Kept, Round, State, poll};
+use super::{Ends, How, Kept, Round, State, poll};
 use crate::disk::NONE;
 use crate::sys::{Dir, Look, look};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -60,8 +60,8 @@ fn wait(fds: &[i32], most: Duration) -> Option<usize> {
 enum Heard {
     /// inotify: the number of the watch, what happened, the number that both ends of a move share, the name.
     Watch(i32, u32, u32, Vec<u8>),
-    /// fanotify: a name in a folder, and for a move the other folder and name.
-    Disk(Vec<u8>, Vec<u8>, Option<(Vec<u8>, Vec<u8>)>),
+    /// fanotify: a name in a folder, whether something has come or gone there, and for a move the other folder and name.
+    Disk(Vec<u8>, Vec<u8>, bool, Option<(Vec<u8>, Vec<u8>)>),
 }
 
 #[derive(Default)]
@@ -135,9 +135,8 @@ fn with(k: &Kept, fd: i32, w: &dyn Way, parse: fn(&[u8], &Ear, &mut Vec<Heard>))
                 some.wake();
             }
         });
-        let r = follow(k, w, &ear, &some);
-        end.now();
-        r
+        let _ends = Ends(&end);
+        follow(k, w, &ear, &some)
     })
 }
 
@@ -351,6 +350,7 @@ impl Way for Watches {
             drop(of);
             match from {
                 Some(f) => r.moved((f.0, &f.1), (id, &name)),
+                None if mask & (libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_TO) != 0 => r.look_anew(id, &name),
                 None => r.look(id, &name),
             }
         }
@@ -358,7 +358,7 @@ impl Way for Watches {
         let mut of = self.of();
         let old: Vec<u32> = of.half.iter().filter(|h| h.1.2.elapsed() > Duration::from_millis(40)).map(|h| *h.0).collect();
         let old: Vec<_> = old.iter().filter_map(|h| of.half.remove(h)).collect();
-        old.iter().for_each(|h| r.look(h.0, &h.1));
+        old.iter().for_each(|h| r.look_anew(h.0, &h.1));
         !of.half.is_empty()
     }
 
@@ -401,8 +401,10 @@ const FAN_REPORT_DFID_NAME: u32 = 0xC00;
 const FAN_MARK_FILESYSTEM: u32 = 0x100;
 const FAN_RENAME: u64 = 0x1000_0000;
 const FAN_ONDIR: u64 = 0x4000_0000;
-/// Created, deleted, closed after writing, other attributes.
-const FAN_WHAT: u64 = 0x100 | 0x200 | 0x8 | 0x4 | FAN_ONDIR;
+/// Created, deleted.
+const FAN_CAME: u64 = 0x100 | 0x200;
+/// Those, closed after writing, other attributes.
+const FAN_WHAT: u64 = FAN_CAME | 0x8 | 0x4 | FAN_ONDIR;
 const FAN_MOVED: u64 = 0x40 | 0x80;
 
 impl Whole {
@@ -494,9 +496,9 @@ fn parse_whole(b: &[u8], ear: &Ear, l: &mut Vec<Heard>) {
             i += n;
         }
         match (one, old, new) {
-            (_, Some(a), Some(b)) => l.push(Heard::Disk(a.0, a.1, Some(b))),
+            (_, Some(a), Some(b)) => l.push(Heard::Disk(a.0, a.1, false, Some(b))),
             // `.` is the folder itself.
-            (Some(a), ..) if a.1 != b"." => l.push(Heard::Disk(a.0, a.1, None)),
+            (Some(a), ..) if a.1 != b"." => l.push(Heard::Disk(a.0, a.1, mask & (FAN_CAME | FAN_MOVED) != 0, None)),
             _ => {}
         }
         o += len;
@@ -506,12 +508,13 @@ fn parse_whole(b: &[u8], ear: &Ear, l: &mut Vec<Heard>) {
 impl Way for Whole {
     fn take(&self, r: &mut Round, l: Vec<Heard>) -> bool {
         for h in l {
-            let Heard::Disk(folder, name, to) = h else { continue };
+            let Heard::Disk(folder, name, anew, to) = h else { continue };
             let to = to.map(|(f, n)| (self.id(&f), n));
             match (self.id(&folder), to) {
                 (Some(a), Some((Some(b), new))) => r.moved((a, &name), (b, &new)),
-                (Some(a), _) => r.look(a, &name),
-                (None, Some((Some(b), new))) => r.look(b, &new),
+                (Some(a), None) if !anew => r.look(a, &name),
+                (Some(a), _) => r.look_anew(a, &name),
+                (None, Some((Some(b), new))) => r.look_anew(b, &new),
                 _ => {}
             }
         }

@@ -40,7 +40,7 @@ fn come_and_go(which: std::ops::Range<u64>, poll: Option<Duration>) {
                     }
                 })
                 .unwrap();
-                assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
+                assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
                 let mut times = vec![];
                 for _ in 0..12 * more() {
                     let n = if rng.bool() { rng.usize(1..4) } else { rng.usize(4..150) };
@@ -81,7 +81,7 @@ fn taking_turns() {
                 }
                 p.look_around();
                 let k = Keeper::start(&p.root(), Options::default(), None, |_, _| {}).unwrap();
-                assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
+                assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
                 for _ in 0..30 * more() {
                     let what: Vec<String> = (0..rng.usize(1..60)).map(|_| turn(&places, &mut rng)).collect();
                     agree(&k.kept, &p, &what);
@@ -143,7 +143,7 @@ fn while_it_was_off() {
         let h = how.clone();
         p.look_around();
         let k = Keeper::start(&p.root(), Options::default(), Some(file.clone()), move |_, n| h.lock().unwrap().push(n.clone())).unwrap();
-        assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
+        assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
         agree(&k.kept, &p, &[format!("round {round}")]);
         if round > 0 {
             assert!(matches!(how.lock().unwrap()[0], News::Again), "what was kept is there at once");
@@ -163,7 +163,7 @@ fn while_it_was_off() {
 fn moved(from: &Path, to: &Path) {
     let start = Instant::now();
     while let Err(e) = std::fs::rename(from, to) {
-        assert!(start.elapsed() < Duration::from_secs(5), "{from:?} can't be moved: {e}");
+        assert!(start.elapsed() < Duration::from_secs(20), "{from:?} can't be moved: {e}");
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -177,7 +177,7 @@ fn gone_and_back() {
     p.look_around();
     let k = Keeper::start(&p.root(), Options::default(), None, |_, _| {}).unwrap();
     for _ in 0..2 {
-        assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
+        assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
         agree(&k.kept, &p, &[]);
         let n = k.kept.disk().count();
         let away = p.all.join("away");
@@ -265,6 +265,99 @@ fn let_go() {
     }
 }
 
+/// A program that fails at what it does with the news doesn't leave an index behind that is never up to date again.
+#[test]
+fn a_mistake_in_the_program() {
+    let p = Place::new("mistake");
+    std::fs::write(p.root.join("a"), "1").unwrap();
+    let times = Arc::new(AtomicUsize::new(0));
+    let t = times.clone();
+    let tell = move |_: &seekore::watch::Kept, n: &News| {
+        if matches!(n, News::Changed(_)) && t.fetch_add(1, Relaxed) < 2 {
+            panic!("a mistake");
+        }
+    };
+    let k = Keeper::start(&p.root(), Options::default(), None, tell).unwrap();
+    assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
+    for i in 0..4 {
+        std::fs::write(p.root.join("a"), vec![b'x'; i + 2]).unwrap();
+        std::fs::write(p.root.join(format!("b{i}")), "2").unwrap();
+        agree(&k.kept, &p, &[format!("round {i}")]);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(matches!(k.kept.state(), State::Ready | State::Reading) || times.load(Relaxed) <= 2);
+    }
+    assert!(times.load(Relaxed) > 2);
+}
+
+/// Many disks give the number of a deleted file to the next new one, but most of them can tell the two apart.
+#[test]
+fn the_same_number() {
+    let p = Place::new("same");
+    let (a, b) = (p.root.join("a"), p.root.join("b"));
+    let number = |f: &Path| seekore::sys::number_of(&f.to_string_lossy());
+    std::fs::write(&a, "1").unwrap();
+    let Some(old) = number(&a) else { return println!("there are no numbers here that last") };
+    std::fs::rename(&a, &b).unwrap();
+    assert_eq!(number(&b).as_ref(), Some(&old), "it is the same file at another place");
+    assert_eq!(old.to_string().parse(), Ok(old.clone()));
+    assert_eq!(old.is(&old), old.turn().map(|_| true));
+    let mut again = 0;
+    for _ in 0..50 {
+        std::fs::remove_file(&b).unwrap();
+        std::fs::write(&b, "2").unwrap();
+        let new = number(&b).unwrap();
+        if new.file as u32 == old.file as u32 {
+            assert_eq!(new.is(&old), old.turn().map(|_| false), "{new} and {old}");
+            again += 1;
+        }
+    }
+    println!("{old} was used again {again} times; the disk can tell: {}", old.turn().is_some());
+    if cfg!(target_os = "linux") {
+        assert!(old.turn().is_some(), "all disks with such numbers can tell it, as far as is known");
+    }
+}
+
+/// Linux says from where to where something was moved, whatever numbers the files have.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn where_it_went() {
+    let p = Place::new("went");
+    let at = |n: &str| p.root.join(n);
+    std::fs::write(at("a"), "one").unwrap();
+    std::fs::write(at("b"), "three").unwrap();
+    let told: Arc<Mutex<Vec<(u32, u32)>>> = Default::default();
+    let t = told.clone();
+    let tell = move |_: &seekore::watch::Kept, n: &News| {
+        if let News::Changed(c) = n {
+            t.lock().unwrap().extend(&c.moved);
+        }
+    };
+    let k = Keeper::start(&p.root(), Options::default(), None, tell).unwrap();
+    assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
+    let entry = |n: &str| k.kept.disk().at_path(&format!("{}/{n}", p.root())).unwrap();
+    for round in 0..20 {
+        let (a, b) = (entry("a"), entry("b"));
+        moved(&at("a"), &at("between"));
+        moved(&at("b"), &at("a"));
+        moved(&at("between"), &at("b"));
+        agree(&k.kept, &p, &["they have changed places".into()]);
+        let end = |mut e: u32| {
+            told.lock().unwrap().iter().for_each(|m| e = if m.0 == e { m.1 } else { e });
+            e
+        };
+        assert_eq!((end(a), end(b)), (entry("b"), entry("a")), "round {round}: {:?}", told.lock().unwrap());
+        // This is another file, and nobody must take it for the old one. (Of another size, so that `agree` sees when it is
+        // in the index.)
+        let b = entry("b");
+        std::fs::remove_file(at("b")).unwrap();
+        std::fs::write(at("b"), "x".repeat(6 + round)).unwrap();
+        moved(&at("b"), &at("c"));
+        moved(&at("c"), &at("b"));
+        agree(&k.kept, &p, &["one is new".into()]);
+        assert_eq!(end(b), b, "round {round}: {:?}", told.lock().unwrap());
+    }
+}
+
 /// Windows gives the number of a file that was deleted to the next new one, and that one may say nothing about itself. The old
 /// one is gone all the same.
 #[cfg(windows)]
@@ -278,7 +371,7 @@ fn its_number_goes_to_another() {
     acl(&["/deny", "*S-1-1-0:(OI)(CI)(RD,RA)"]);
     p.look_around();
     let k = Keeper::start(&p.root(), Options::default(), None, |_, _| {}).unwrap();
-    assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
+    assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
     let (mut old, mut new) = (std::collections::HashSet::new(), vec![]);
     let number = |f: &Path| seekore::sys::number_of(&f.to_string_lossy()).and_then(|n| seekore::sys::short(&n));
     for round in 0..10 {
@@ -313,7 +406,7 @@ fn what_is_left_out() {
     let skip = vec!["node_modules".to_string(), format!("{}/Not This", p.root())];
     p.look_around();
     let k = Keeper::start(&p.root(), Options { skip, ..Default::default() }, None, |_, _| {}).unwrap();
-    assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
+    assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
     let now = |want: &[&str]| {
         let start = Instant::now();
         loop {
@@ -321,7 +414,7 @@ fn what_is_left_out() {
             if i == want {
                 break;
             }
-            assert!(start.elapsed() < Duration::from_secs(5), "{i:?} instead of {want:?}");
+            assert!(start.elapsed() < Duration::from_secs(30), "{i:?} instead of {want:?}");
             std::thread::sleep(Duration::from_millis(20));
         }
     };

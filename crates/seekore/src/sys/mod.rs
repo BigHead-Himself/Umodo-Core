@@ -39,8 +39,8 @@ pub enum Fail {
     Closed,
 }
 
-/// The number of a file, as `ntfs:0a1b2c3d4e5f6071:0005000000012ab4`. A file keeps it when it is renamed or moved on its
-/// disk, and another file can get it only after it is gone.
+/// The number of a file, as `ntfs:0a1b2c3d4e5f6071:5000000012ab4` or `ext4:cb723d5f-7cb0-411d-9788-4008673979a8:24409e.6d7c39a0`.
+/// A file keeps it when it is renamed or moved on its disk, and another file can get it only after it is gone.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Number {
     /// The file system, in small letters.
@@ -48,11 +48,34 @@ pub struct Number {
     /// The number of the disk, as [`about`] gives it.
     pub disk: String,
     pub file: u64,
+    /// What the disk calls the generation: another one each time that it gives the same number again. Not where the number
+    /// itself has something like it, or is never given again. None: it doesn't say.
+    pub generation: Option<u32>,
+}
+
+impl Number {
+    /// By this, files are told apart that have had the same number one after the other. None: the disk doesn't say.
+    pub fn turn(&self) -> Option<u32> {
+        match self.system.as_str() {
+            "ntfs" => Some((self.file >> 48) as u32),
+            "btrfs" | "apfs" | "hfs" | "hfsplus" => Some(1),
+            _ => self.generation,
+        }
+    }
+
+    /// Do both belong to the same file? None: nobody can say.
+    pub fn is(&self, other: &Number) -> Option<bool> {
+        if self.file != other.file || self.system != other.system || !self.disk.eq_ignore_ascii_case(&other.disk) {
+            return Some(false);
+        }
+        Some(self.turn()? == other.turn()?)
+    }
 }
 
 impl std::fmt::Display for Number {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "{}:{}:{:x}", self.system, self.disk, self.file)
+        write!(f, "{}:{}:{:x}", self.system, self.disk, self.file)?;
+        self.generation.map_or(Ok(()), |g| write!(f, ".{g:x}"))
     }
 }
 
@@ -61,7 +84,9 @@ impl std::str::FromStr for Number {
     fn from_str(s: &str) -> Result<Number, ()> {
         let (system, rest) = s.split_once(':').ok_or(())?;
         let (disk, file) = rest.rsplit_once(':').ok_or(())?;
-        Ok(Number { system: system.into(), disk: disk.into(), file: u64::from_str_radix(file, 16).map_err(|_| ())? })
+        let (file, generation) = file.split_once('.').map_or((file, None), |(f, g)| (f, Some(g)));
+        let generation = generation.map(|g| u32::from_str_radix(g, 16)).transpose().map_err(|_| ())?;
+        Ok(Number { system: system.into(), disk: disk.into(), file: u64::from_str_radix(file, 16).map_err(|_| ())?, generation })
     }
 }
 

@@ -184,7 +184,15 @@ pub fn number_of(path: &str) -> Option<Number> {
         l.len() - 1
     });
     let (_, system, disk) = &l[i];
-    KEEP.contains(&system.as_str()).then(|| Number { system: system.clone(), disk: disk.clone(), file: s.ino })
+    if !KEEP.contains(&system.as_str()) {
+        return None;
+    }
+    let mut n = Number { system: system.clone(), disk: disk.clone(), file: s.ino, generation: None };
+    drop(l);
+    if n.turn().is_none() {
+        n.generation = super::here::generation(path.as_bytes(), s.ino);
+    }
+    Some(n)
 }
 
 /// The number as the index has it. None: there is no such disk here.

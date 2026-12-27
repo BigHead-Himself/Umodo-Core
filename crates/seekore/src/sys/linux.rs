@@ -68,6 +68,31 @@ fn stat_old(fd: i32, path: &std::ffi::CStr, name: &[u8]) -> Result<Stat, Fail> {
     }
 }
 
+/// What the disk calls the generation of a file. The system has it in what it calls a handle: its length, its kind, and what
+/// the disk writes there. Android doesn't let anybody ask for it.
+pub(super) fn generation(path: &[u8], ino: u64) -> Option<u32> {
+    #[cfg(target_os = "android")]
+    return {
+        _ = (path, ino);
+        None
+    };
+    #[cfg(not(target_os = "android"))]
+    {
+        let (mut h, mut mount) = ([0u32; 34], 0i32);
+        h[0] = 128;
+        let p = super::unix::c(path);
+        if unsafe { libc::syscall(libc::SYS_name_to_handle_at, libc::AT_FDCWD, p.as_ptr(), h.as_mut_ptr(), &mut mount, 0) } != 0 {
+            return None;
+        }
+        // Two kinds are known: the number with 32 bits (ext2 to ext4, f2fs, jfs, xfs) or with 64 (xfs), and the generation.
+        match (h[1], h[0]) {
+            (1, 8) if h[2] as u64 == ino => Some(h[3]),
+            (0x81, 12) if h[2] as u64 | (h[3] as u64) << 32 == ino => Some(h[4]),
+            _ => None,
+        }
+    }
+}
+
 impl Dir {
     /// Where each disk begins that belongs to this folder.
     pub(crate) fn places(&self) -> Vec<Vec<u8>> {

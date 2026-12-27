@@ -6,7 +6,7 @@ use common::{Dir, found, rename, rows, say, until, until_is};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use umodex::Umodex;
 
 /// Puts a file there with this content.
@@ -637,4 +637,19 @@ fn is_kept() {
     fs::write(&kept, text.replacen("\"inside\":", "\"inside\":9", 1).replace("Nina", "Ann")).unwrap();
     let u = open(&d, ALL);
     assert_eq!((found(&u, "artist:nina").len(), found(&u, "artist:ann").len(), found(&u, "width:5").len()), (1, 0, 1));
+    drop(u);
+    // Nor about one that was changed once more in the same second, after Umodex had ended. That second is still to come, however
+    // slow this device is.
+    let second = SystemTime::UNIX_EPOCH + Duration::from_secs(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() + 600);
+    let write = |width: u32, ms: u64| {
+        let p = put(&d, "c.png", &png(width, 7));
+        fs::File::options().write(true).open(&p).unwrap().set_modified(second + Duration::from_millis(ms)).unwrap();
+        fs::metadata(&p).unwrap().modified().unwrap()
+    };
+    let was = write(1, 200);
+    assert_eq!(found(&open(&d, ALL), "width:1"), ["c.png"]);
+    if write(2, 600) != was {
+        let u = open(&d, ALL);
+        assert_eq!((found(&u, "width:2"), found(&u, "width:1").len()), (vec!["c.png".to_string()], 0));
+    }
 }

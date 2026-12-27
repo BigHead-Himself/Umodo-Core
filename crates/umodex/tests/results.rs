@@ -361,3 +361,23 @@ fn places() {
         assert_eq!(at(&format!("volume:{number}/x"), ""), Some(u.files().with(|disks| format!("{}/x", disks[0].about.root.trim_end_matches('/')))));
     }
 }
+
+/// A program that fails at what it does with the news doesn't stop Umodex: neither files nor items are lost to it later.
+#[test]
+fn a_mistake_in_the_program() {
+    let d = Dir::new("mistake");
+    let (a, b) = (d.open("a"), d.open("b"));
+    let times = Arc::new(AtomicUsize::new(0));
+    let t = times.clone();
+    let l = a.live(Ask { find: "mistake-".into(), ..Default::default() }, move |_| {
+        if t.fetch_add(1, Relaxed) < 2 {
+            panic!("a mistake");
+        }
+    });
+    for i in 0..3 {
+        d.write(&format!("mistake-{i}"), "x");
+        b.say(vec![act(json!({"item": id_text(new_id(i as i64 + 1)), "is": "note", "set": {"title": format!("mistake-{i}")}}))]).unwrap();
+        until("the file and the item", || l.page(0..50).rows.len() == 2 * (i + 1));
+    }
+    assert!(times.load(Relaxed) > 2);
+}

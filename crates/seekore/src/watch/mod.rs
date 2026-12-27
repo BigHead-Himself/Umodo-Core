@@ -11,6 +11,7 @@ use crate::live::Changed;
 use crate::scan::{Missed, Options, Progress, Walked, best, by_folders, walk};
 use crate::sys::{At, Dir, Fail, Look, Opener, look};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
@@ -47,6 +48,11 @@ pub enum State {
 }
 
 type Tell = dyn Fn(&Kept, &News) + Send + Sync;
+
+/// What somebody said who gave up.
+fn said(e: &(dyn std::any::Any + Send)) -> &str {
+    e.downcast_ref::<String>().map(|s| s.as_str()).or(e.downcast_ref::<&str>().copied()).unwrap_or("nobody knows what")
+}
 
 /// Why a disk is away that was let go.
 const LET_GO: &str = "it was let go, so that it can be taken out";
@@ -131,6 +137,16 @@ impl Drop for Keeper {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+/// Lets the thread that listens end, however whoever takes over what it hears ends.
+#[allow(dead_code)]
+struct Ends<'a>(&'a here::Stop);
+
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        self.0.now();
     }
 }
 
@@ -276,6 +292,7 @@ impl Kept {
             *self.change() = d;
             (self.tell)(self, &News::Again);
         }
+        let mut failed = 0;
         while !self.stopping() {
             if self.rest.load(Relaxed) {
                 if self.state() != State::Away(LET_GO.into()) {
@@ -290,13 +307,24 @@ impl Kept {
             }
             self.set_state(State::Reading);
             self.again.store(false, Relaxed);
-            // Comes back when it has to stop, when too much has happened at once, or when the disk is gone.
-            if let Err(e) = self.there().and_then(|_| here::keep(self)) {
+            // Comes back when it has to stop, when too much has happened at once, or when the disk is gone. A mistake in here, or
+            // in what the program does with the news, must not leave an index that is never up to date again: everything is
+            // read anew then, but not again and again without a pause.
+            let begun = Instant::now();
+            let r = catch_unwind(AssertUnwindSafe(|| self.there().and_then(|_| here::keep(self))));
+            failed = if r.is_ok() {
+                0
+            } else if begun.elapsed() > Duration::from_secs(600) {
+                1
+            } else {
+                failed + 1
+            };
+            if let Err(e) = r.unwrap_or_else(|e| Err(format!("something went wrong: {}", said(&*e)))) {
                 if self.stopping() {
                     break;
                 }
                 self.set_state(State::Away(e));
-                self.stop.wait(Duration::from_secs(2));
+                self.stop.wait(Duration::from_secs(1 << failed.clamp(1, 9)));
             }
         }
         if self.state() == State::Ready || self.disk().untidy() > 0 {
@@ -363,6 +391,9 @@ struct Round<'a> {
     asked: FxHashSet<(u32, Vec<u8>)>,
     /// For disks without numbers.
     blind: Blind,
+    /// Names where something has come or gone since the index looked there last. What is moved from there next can be another
+    /// file than the one that the index has there.
+    turned: FxHashSet<(u32, Vec<u8>)>,
 }
 
 /// What was looked at by path, where nobody can say whether that was the right folder. Noted until all is known that had
@@ -474,6 +505,7 @@ impl<'a> Round<'a> {
             twins: Default::default(),
             asked: Default::default(),
             blind: Default::default(),
+            turned: Default::default(),
         };
         r.blind.all = Some(Instant::now());
         r.renumber(&[]);
@@ -507,25 +539,42 @@ impl<'a> Round<'a> {
         }
     }
 
+    /// The same, and it was reported that something has come or gone there.
+    fn look_anew(&mut self, who: u32, name: &[u8]) {
+        self.turned.insert((who, name.to_vec()));
+        self.look(who, name);
+    }
+
     /// It was moved from one place to another. The index does the same, so that what is in a folder needn't be read
     /// again; whether that was right is looked at afterwards.
     fn moved(&mut self, from: (u32, &[u8]), to: (u32, &[u8])) {
+        // Is what the index has there what was moved?
+        let sure = !self.turned.remove(&(from.0, from.1.to_vec()));
+        let new = (to.0, to.1.to_vec());
+        if sure {
+            self.turned.remove(&new);
+        } else {
+            self.turned.insert(new);
+        }
         let mut d = self.kept.change();
         let (a, b) = (self.find(&d, from.0), self.find(&d, to.0));
         if let (&[a], &[b]) = (&a[..], &b[..]) {
             let went = self.out.went.len();
             if let Some(e) = d.kid(a, from.1) {
-                let known = d.kid(b, to.1).is_some_and(|x| x != e && self.how.numbers && d.is_folder(x) && d.is_folder(e) && d.id(x) == d.id(e));
-                if known {
+                let known = d.kid(b, to.1).filter(|x| *x != e && self.how.numbers && d.is_folder(*x) && d.is_folder(e) && d.id(*x) == d.id(e));
+                let new = if known.is_some() {
                     // It was found at its new place already, and read there.
                     d.remove(e, &mut self.out);
+                    known
                 } else {
                     let t = d.dirs[b as usize];
-                    let e = d.rename(e, t, to.1, &mut self.out);
-                    if let Some(n) = e.and_then(|e| d.folder(e)).filter(|n| self.unsure(&d, *n)) {
+                    let new = d.rename(e, t, to.1, &mut self.out);
+                    if let Some(n) = new.and_then(|e| d.folder(e)).filter(|n| self.unsure(&d, *n)) {
                         self.later.push((n, None, Instant::now()));
                     }
-                }
+                    new
+                };
+                self.out.moved.extend(new.filter(|x| sure && *x != e).map(|x| (e, x)));
             }
             let went = self.out.went[went..].to_vec();
             self.twins(&d, &went);
@@ -648,6 +697,7 @@ impl<'a> Round<'a> {
 
     /// Looks at what was reported so far.
     fn flush(&mut self) {
+        self.turned.clear();
         for _ in 0..50 {
             if self.looks.is_empty() {
                 self.others();
@@ -691,6 +741,7 @@ impl<'a> Round<'a> {
                 }
                 if !there {
                     let now = Instant::now();
+                    self.turned.extend(names.iter().map(|name| (who, name.clone())));
                     self.later.extend(names.into_iter().map(|name| (who, Some(name), now)));
                 }
             }

@@ -266,12 +266,13 @@ pub fn step(p: &Place, rng: &mut fastrand::Rng) -> String {
 /// reports were read; but after that the index has to be right soon.
 pub fn agree(k: &Kept, p: &Place, what: &[String]) -> Duration {
     let (start, idle) = (Instant::now(), k.idle());
+    let fuse = k.disk().about.system.starts_with("fuse");
     let mut read = None;
     loop {
         let (i, d) = (index(&k.disk()), disk(&p.root));
         // Paths of the disk begin as the test was given them.
         let d: Said = d.into_iter().map(|(x, y)| (format!("{}{}", k.root, &x[p.root.to_string_lossy().len()..]), y)).collect();
-        if i == d && numbers(&k.disk()) {
+        if same(&i, &d, fuse) && numbers(&k.disk()) {
             let t = start.elapsed();
             if t > Duration::from_secs(1) {
                 println!("{}: {} files took {} ms", k.root, i.len(), t.as_millis());
@@ -298,6 +299,12 @@ pub fn agree(k: &Kept, p: &Place, what: &[String]) -> Duration {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Android's shared storage first says when the program has written a file, and some time later, when nobody asks, when the
+/// disk behind it has: that can be the next second.
+fn same(i: &Said, d: &Said, fuse: bool) -> bool {
+    i == d || fuse && i.len() == d.len() && i.iter().zip(d).all(|((p, a), (q, b))| (p, a.0, a.2) == (q, b.0, b.2) && a.1.abs_diff(b.1) <= 1)
 }
 
 /// The index knows the files by the right numbers.

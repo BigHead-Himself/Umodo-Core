@@ -2,7 +2,9 @@
 //! becomes [`crate::facts`] of their items.
 //!
 //! What was read is kept in `inside.jsonl` beside the indexes of the disks, by the path, the time and the size of each file,
-//! so that every file is read only once. That file can be deleted at any time.
+//! so that every file is read only once. That file can be deleted at any time. Times count in seconds in the indexes: of a file
+//! that was read in the second in which it was changed, the exact time is kept too (`exactly`, in billionths of a second). It
+//! can have been changed once more in that second, after Umodex had ended.
 
 use crate::bind::disk_of;
 use crate::facts::Facts;
@@ -52,6 +54,7 @@ struct Line {
     time: u32,
     #[serde(default)]
     size: u64,
+    exactly: Option<i64>,
     says: Option<Says>,
 }
 
@@ -64,8 +67,8 @@ struct Says {
     add: Infos,
 }
 
-/// A file that was read, and what it was like then.
-type Done = (String, Meta, Option<Act>);
+/// A file that was read, what it was like then, its exact time if it was fresh, and what stands in it.
+type Done = (String, Meta, Option<i64>, Option<Act>);
 
 fn short(path: &str) -> u64 {
     let mut h = FxHasher::default();
@@ -73,8 +76,21 @@ fn short(path: &str) -> u64 {
     h.finish()
 }
 
-fn line(path: &str, time: u32, size: u64, says: Option<Json>) -> String {
+/// Was it changed so shortly ago that it could be changed again without another time?
+fn is_fresh(time: u32) -> bool {
+    umodo_formats::time::now().div_euclid(1_000_000) <= time as i64 + 2
+}
+
+fn exact_time(path: &str) -> Option<i64> {
+    let t = std::fs::metadata(path).ok()?.modified().ok()?;
+    i64::try_from(t.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()).ok()
+}
+
+fn line(path: &str, time: u32, size: u64, exactly: Option<i64>, says: Option<Json>) -> String {
     let mut v = json!({"file": path, "time": time, "size": size});
+    if let Some(t) = exactly {
+        v["exactly"] = t.into();
+    }
     if let Some(s) = says {
         v["says"] = s;
     }
@@ -148,7 +164,7 @@ impl Core {
             let kept: String = along
                 .iter()
                 .filter_map(|n| Some((s.items.facts(*n)?, s.path_of(*n)?)))
-                .map(|(f, p)| line(&p, f.time, f.size, Some(f.json(&s.items))))
+                .map(|(f, p)| line(&p, f.time, f.size, f.exactly, Some(f.json(&s.items))))
                 .collect();
             drop(s);
             lock(&self.reading).keep(&kept);
@@ -167,6 +183,7 @@ impl Core {
                 l.iter().cloned().filter_map(meta).collect()
             });
             let read = side_by_side(AT_ONCE, &there, |(p, m)| {
+                let exactly = if is_fresh(m.time) { Some(exact_time(p)?) } else { None };
                 let a = match inside::read(p) {
                     Ok(a) => Some(a).filter(says),
                     // Another program may keep it from others just now. Once it is through, there is news of the file, or it is
@@ -175,10 +192,15 @@ impl Core {
                     Err(_) => None,
                 };
                 // Another file may have taken its place since: there is news of that one too.
-                matches!(look(p.as_bytes()), Look::There(now) if is_same(m, &now)).then_some(a)
+                matches!(look(p.as_bytes()), Look::There(now) if is_same(m, &now)).then_some((a, exactly))
             });
-            let done: Vec<Done> = there.into_iter().zip(read).filter_map(|((p, m), a)| Some((p, m, a?))).collect();
-            let kept: String = done.iter().map(|(p, m, a)| line(p, m.time, m.size, a.as_ref().map(as_kept))).collect();
+            let mut kept = String::new();
+            let mut done: Vec<Done> = vec![];
+            for ((p, m), read) in there.into_iter().zip(read) {
+                let Some((a, exactly)) = read else { continue };
+                kept += &line(&p, m.time, m.size, exactly, a.as_ref().map(as_kept));
+                done.push((p, m, exactly, a));
+            }
             lock(&self.reading).keep(&kept);
             self.give_inside(seeker, done, &mut ids);
             lock(&self.reading).doing -= l.len();
@@ -240,6 +262,8 @@ impl Core {
         for (at, part) in lines.chunks(LINES).enumerate().rev() {
             let read: Vec<Option<Line>> = part.par_iter().with_min_len(64).map(|l| serde_json::from_str(l).ok()).collect();
             let mut done: Vec<Done> = vec![];
+            let mut fresh: Vec<(Line, Meta)> = vec![];
+            let act = |s: Says| Act { r#is: s.is, set: s.set, add: s.add, ..Default::default() };
             seeker.with(|disks| {
                 for (i, l) in read.into_iter().enumerate().rev() {
                     let Some(l) = l.filter(|l| !seen.contains(&l.file)) else { continue };
@@ -249,11 +273,14 @@ impl Core {
                     useful[at * LINES + i] = there;
                     if open.get(&l.file).is_some_and(|m| (m.time, m.size) == (l.time, l.size)) {
                         let m = open.remove(&l.file).unwrap();
-                        let act = l.says.map(|s| Act { r#is: s.is, set: s.set, add: s.add, ..Default::default() });
-                        done.push((l.file, m, act));
+                        if l.exactly.is_some() { fresh.push((l, m)) } else { done.push((l.file, m, None, l.says.map(act))) }
                     }
                 }
             });
+            let same = side_by_side(AT_ONCE, &fresh, |(l, _)| exact_time(&l.file) == l.exactly);
+            for ((l, m), same) in fresh.into_iter().zip(same) {
+                if same { done.push((l.file, m, l.exactly, l.says.map(act))) } else { _ = open.insert(l.file, m) }
+            }
             self.give_inside(seeker, done, ids);
         }
         let n = useful.iter().filter(|u| **u).count();
@@ -271,12 +298,12 @@ impl Core {
         }
         seeker.with(|disks| {
             let (mut s, mut r) = (self.write(), lock(&self.reading));
-            for (path, was, act) in done {
+            for (path, was, exactly, act) in done {
                 // The index may have heard by now that another file is there: that one is read again.
                 let is = |d: &Disk, e: u32| as_known(d, e).is_some_and(|m| is_same(&was, &m) && (m.time, m.size) == (was.time, was.size));
                 let Some((d, e)) = disk_of(disks, &path).and_then(|d| Some((d, d.at_path(&path).filter(|e| is(d, *e))?))) else { continue };
                 let (time, size) = (was.time, was.size);
-                let facts = act.map(|a| Facts::new(&mut s.items, &a, inside::is_said(&path), time, size)).filter(|f| !f.is_empty());
+                let facts = act.map(|a| Facts::new(&mut s.items, &a, inside::is_said(&path), (time, size, exactly))).filter(|f| !f.is_empty());
                 let n = match facts {
                     Some(f) => {
                         r.silent.remove(&short(&path));
