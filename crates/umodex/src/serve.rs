@@ -17,7 +17,8 @@
 //! `find` and `watch` also take what a `.seek` file has in it, or the path of one. `sort`, `group` and `show` count more
 //! than what stands there.
 //!
-//! `"ready": false` in an answer means that a disk is still being read, so that there may be more.
+//! `"ready": false` in an answer means that a disk is still being read, so that there may be more. `"to-read": 1200`: so many
+//! files are still to be looked into for what stands in them.
 //!
 //! The answer to `say` has the IDs of the items, in the same order. What can't be said is left out, for example about a file
 //! that isn't there any more: `{"id": 3, "said": ["01a2b478-7852-75c7-bf6d-26746106b25a", null], "failed": [{"act": 1, "why":
@@ -158,6 +159,9 @@ impl Server {
             o.insert("ms".into(), json!(start.elapsed().as_micros() as f64 / 1000.0));
             if !ready {
                 o.insert("ready".into(), false.into());
+            }
+            if let n @ 1.. = u.to_read() {
+                o.insert("to-read".into(), n.into());
             }
             if !hints.is_empty() {
                 o.insert("hints".into(), hints.into_iter().map(|h| h.say).collect());
