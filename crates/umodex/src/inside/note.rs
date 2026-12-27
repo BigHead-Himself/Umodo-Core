@@ -206,7 +206,7 @@ fn properties(front: &str) -> Vec<(String, Vec<Json>)> {
                     .filter(|l| deep(l) == first)
                     .filter_map(|l| l.trim_start().strip_prefix('-'))
                     .filter(|v| v.is_empty() || v.starts_with(' '))
-                    .filter_map(|v| scalar(v))
+                    .filter_map(scalar)
                     .collect()
             }
             Some('[') if !value.starts_with("[[") => {

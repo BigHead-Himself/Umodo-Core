@@ -52,6 +52,12 @@ cargo run --release -p seekore --example seek -- watch C:/Work 30        # says 
   network), a folder is read once more when it was moved a moment after somebody looked into it.
 - **It needs no administrator rights.** On Windows a normal user can't open the file table of `C:`. It is then read folder by
   folder, which takes seconds more, and folders that are closed to the user are missing.
+- **A number isn't a name for ever.** NTFS, ext4 and f2fs give the number of a deleted file to the next new one, often at once.
+  NTFS counts how many times a number was given, Linux has a generation for it; both are part of `Number`, so that the
+  two files are told apart. Android says neither. Where the system reports a move with both names, `Changed.moved` has the
+  pair: that helps there too.
+- **A mistake in a program** that is told of the news (`tell` panics) doesn't end the index: it says `State::Away`, reads all
+  of it again after 2 seconds, and waits longer each time that it happens again.
 - **Before a disk is taken out**, call `Seeker::let_go(path, …)`: nothing on it stays open, and it is watched again once it
   was away. On Linux a disk that is only watched can be unmounted without that.
 - **Android** shows all files of the shared storage only to apps with the permission "All files access". The app's own

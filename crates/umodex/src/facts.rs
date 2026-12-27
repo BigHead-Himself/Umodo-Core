@@ -91,9 +91,7 @@ impl Items {
     /// Returns what it was before.
     fn put_facts(&mut self, n: u32, f: Option<Box<Facts>>) -> Option<Box<Facts>> {
         if self.facts.len() <= n as usize {
-            if f.is_none() {
-                return None;
-            }
+            f.as_ref()?;
             self.facts.resize_with(self.list.len(), || None);
         }
         let old = std::mem::replace(&mut self.facts[n as usize], f);

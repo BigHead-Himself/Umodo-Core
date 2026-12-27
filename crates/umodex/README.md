@@ -63,6 +63,10 @@ should be there. What it finds, it finds only when the computer is busy:
 python tools/many-seeds.py umodex inside whatever_happens --seeds 320 --at-once 32
 ```
 
+A file is known again by its number on the disk, also when several files have changed places while Umodex wasn't running, or
+when its index was lost. If a program has saved in the meantime, the number of the item's file is gone, and what is at its
+place is taken for it.
+
 Files that are saved and moved within the same twentieth of a second are taken for new ones, if the program saves through
 another file. So are those to which both happened while Umodex wasn't running.
 

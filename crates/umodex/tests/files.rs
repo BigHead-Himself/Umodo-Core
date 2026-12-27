@@ -335,7 +335,7 @@ type Seen = (u64, Option<String>, Option<String>);
 impl Places {
     /// (No two folders have files with the same content: a missing one would be looked for in the other.)
     fn put(&self, p: &str, text: &str) -> String {
-        let p = self.0.write(p, &format!("{text} {p}").split_inclusive('/').next().unwrap().to_string());
+        let p = self.0.write(p, &format!("{text} {}", p.split('/').next().unwrap()));
         let time = std::time::SystemTime::now() - Duration::from_secs(5000);
         fs::File::options().write(true).open(&p).unwrap().set_modified(time).unwrap();
         p
