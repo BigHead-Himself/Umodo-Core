@@ -10,8 +10,9 @@ use crate::items::Id;
 use crate::{Core, inside, lock, side_by_side};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
-use seekore::disk::Disk;
+use seekore::disk::{Disk, Meta};
 use seekore::seeker::Seeker;
+use seekore::sys::{Look, look};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use std::collections::VecDeque;
@@ -63,8 +64,8 @@ struct Says {
     add: Infos,
 }
 
-/// A file that was read, with its time and size.
-type Done = (String, u32, u64, Option<Act>);
+/// A file that was read, and what it was like then.
+type Done = (String, Meta, Option<Act>);
 
 fn short(path: &str) -> u64 {
     let mut h = FxHasher::default();
@@ -158,22 +159,26 @@ impl Core {
                 break;
             }
             // As the index knows them: if they are changed while they are read, it says so afterwards.
-            let there: Vec<(String, u32, u64)> = seeker.with(|disks| {
+            let there: Vec<(String, Meta)> = seeker.with(|disks| {
                 let meta = |p: String| {
-                    let m = disk_of(disks, &p).and_then(|d| Some(d.meta_but_id(d.at_path(&p)?)))?;
-                    Some((p, m.time, m.size))
+                    let m = disk_of(disks, &p).and_then(|d| as_known(d, d.at_path(&p)?))?;
+                    Some((p, m))
                 };
                 l.iter().cloned().filter_map(meta).collect()
             });
-            let read = side_by_side(AT_ONCE, &there, |x| match inside::read(&x.0) {
-                Ok(a) => Some(Some(a).filter(says)),
-                // Another program may keep it from others just now. Once it is through, there is news of the file, or it is
-                // tried again with the next start.
-                Err(_) if std::fs::File::open(&x.0).is_err() => None,
-                Err(_) => Some(None),
+            let read = side_by_side(AT_ONCE, &there, |(p, m)| {
+                let a = match inside::read(p) {
+                    Ok(a) => Some(a).filter(says),
+                    // Another program may keep it from others just now. Once it is through, there is news of the file, or it is
+                    // tried again with the next start.
+                    Err(_) if std::fs::File::open(p).is_err() => return None,
+                    Err(_) => None,
+                };
+                // Another file may have taken its place since: there is news of that one too.
+                matches!(look(p.as_bytes()), Look::There(now) if is_same(m, &now)).then_some(a)
             });
-            let done: Vec<Done> = there.into_iter().zip(read).filter_map(|((p, t, s), a)| Some((p, t, s, a?))).collect();
-            let kept: String = done.iter().map(|(p, t, s, a)| line(p, *t, *s, a.as_ref().map(as_kept))).collect();
+            let done: Vec<Done> = there.into_iter().zip(read).filter_map(|((p, m), a)| Some((p, m, a?))).collect();
+            let kept: String = done.iter().map(|(p, m, a)| line(p, m.time, m.size, a.as_ref().map(as_kept))).collect();
             lock(&self.reading).keep(&kept);
             self.give_inside(seeker, done, &mut ids);
             lock(&self.reading).doing -= l.len();
@@ -190,7 +195,7 @@ impl Core {
 
     /// Which files on all disks have to be looked into. Most were read before.
     fn list_inside(&self, seeker: &Seeker, ids: &mut Vec<Id>) {
-        let mut open: FxHashMap<String, (u32, u64)> = seeker.with(|disks| {
+        let mut open: FxHashMap<String, Meta> = seeker.with(|disks| {
             let (s, r) = (self.read(), lock(&self.reading));
             let mut out = FxHashMap::default();
             for d in disks {
@@ -203,7 +208,7 @@ impl Core {
                         }
                         let path = d.path(e);
                         if r.silent.get(&short(&path)) != Some(&(m.time, m.size)) {
-                            out.insert(path, (m.time, m.size));
+                            out.insert(path, m);
                         }
                     }
                 }
@@ -219,7 +224,7 @@ impl Core {
     }
 
     /// Takes in what was read earlier, of these files.
-    fn take_kept(&self, seeker: &Seeker, open: &mut FxHashMap<String, (u32, u64)>, ids: &mut Vec<Id>) {
+    fn take_kept(&self, seeker: &Seeker, open: &mut FxHashMap<String, Meta>, ids: &mut Vec<Id>) {
         let Some(path) = lock(&self.reading).kept.clone() else { return };
         let Ok(text) = std::fs::read_to_string(&path) else { return };
         let mut lines: Vec<&str> = text.lines().collect();
@@ -242,10 +247,10 @@ impl Core {
                     // What is on a disk that isn't there just now is kept.
                     let there = disk_of(disks, &l.file).is_none_or(|d| d.at_path(&l.file).is_some_and(|e| is_as(d, e, &l)));
                     useful[at * LINES + i] = there;
-                    if open.get(&l.file) == Some(&(l.time, l.size)) {
-                        open.remove(&l.file);
+                    if open.get(&l.file).is_some_and(|m| (m.time, m.size) == (l.time, l.size)) {
+                        let m = open.remove(&l.file).unwrap();
                         let act = l.says.map(|s| Act { r#is: s.is, set: s.set, add: s.add, ..Default::default() });
-                        done.push((l.file, l.time, l.size, act));
+                        done.push((l.file, m, act));
                     }
                 }
             });
@@ -266,8 +271,11 @@ impl Core {
         }
         seeker.with(|disks| {
             let (mut s, mut r) = (self.write(), lock(&self.reading));
-            for (path, time, size, act) in done {
-                let Some((d, e)) = disk_of(disks, &path).and_then(|d| Some((d, d.at_path(&path)?))) else { continue };
+            for (path, was, act) in done {
+                // The index may have heard by now that another file is there: that one is read again.
+                let is = |d: &Disk, e: u32| as_known(d, e).is_some_and(|m| is_same(&was, &m) && (m.time, m.size) == (was.time, was.size));
+                let Some((d, e)) = disk_of(disks, &path).and_then(|d| Some((d, d.at_path(&path).filter(|e| is(d, *e))?))) else { continue };
+                let (time, size) = (was.time, was.size);
                 let facts = act.map(|a| Facts::new(&mut s.items, &a, inside::is_said(&path), time, size)).filter(|f| !f.is_empty());
                 let n = match facts {
                     Some(f) => {
@@ -284,6 +292,17 @@ impl Core {
             }
         });
     }
+}
+
+/// What the index knows of a file, with its number.
+fn as_known(d: &Disk, e: u32) -> Option<Meta> {
+    (!d.is_folder(e)).then(|| Meta { id: d.id(e), ..d.meta_but_id(e) })
+}
+
+/// Is it still the same file? Where files have no numbers, their time and size have to say so. (Where they have, a folder may
+/// not know the present time and size of one that has several names.)
+fn is_same(was: &Meta, now: &Meta) -> bool {
+    if was.id != 0 && now.id != 0 { was.id == now.id } else { (was.time, was.size) == (now.time, now.size) }
 }
 
 fn is_as(d: &Disk, e: u32, l: &Line) -> bool {
