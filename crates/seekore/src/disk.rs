@@ -187,6 +187,8 @@ pub struct Disk {
     pub(crate) root: u32,
     /// Another number for every state in which the entries have the same numbers.
     pub stamp: u64,
+    /// How often something has come or gone in this state.
+    pub changes: u64,
 }
 
 pub(crate) fn next_stamp() -> u64 {
@@ -224,6 +226,7 @@ impl Disk {
             ids,
             root,
             stamp: next_stamp(),
+            changes: 0,
         }
     }
 

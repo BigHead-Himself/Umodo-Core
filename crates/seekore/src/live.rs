@@ -72,6 +72,7 @@ impl Disk {
     /// Adds the entry alone, without its weight.
     fn add(&mut self, d: u32, name: &[u8], mut m: Meta) -> u32 {
         let e = self.len() as u32;
+        self.changes += 1;
         if m.attr & attr::FOLDER != 0 {
             m.size = 0;
         }
@@ -169,6 +170,7 @@ impl Disk {
 
     /// Takes the entry out of all lists, but doesn't count.
     fn drop_entry(&mut self, e: u32) {
+        self.changes += 1;
         let name = if e as usize >= self.base.len() { Some(self.name_bytes(e).into_owned()) } else { None };
         let (p, i) = self.part_mut(e);
         p.gone.set(i);

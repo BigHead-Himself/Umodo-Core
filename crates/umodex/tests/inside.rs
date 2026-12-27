@@ -329,7 +329,8 @@ fn random(seed: u64) {
         Some(u) => {
             marks.set(marks.get() + 1);
             let mark = d.write(&format!("Not/mark-{}", marks.get()), "");
-            until("the index has heard of it", || u.row_of(&mark).is_some());
+            // The items hear of it when the index is through with all that was reported.
+            until("the index has heard of it", || u.row_of(&mark).is_some() && !u.files().with(|d| u.state().is_late(d)));
             fs::remove_file(mark).unwrap();
         }
         None => drop(saved.insert(p.to_string())),
@@ -427,12 +428,12 @@ fn random(seed: u64) {
                     did.add(format!("move {from} {to}"));
                     rename(d.path(&from), d.path(&to)).unwrap();
                     folders = folders.iter().map(new).collect();
-                    left.extend(files.iter().filter(|(p, r)| r.is_some() && p.starts_with(&from)).map(|x| x.0.clone()));
+                    left = left.iter().map(new).chain(files.iter().filter(|(p, r)| r.is_some() && p.starts_with(&from)).map(|x| x.0.clone())).collect();
                     files = files.iter().map(|(p, r)| (new(p), *r)).collect();
                     away = away.iter().map(new).chain(files.keys().filter(|p| u.is_none() && p.starts_with(&to)).cloned()).collect();
                 }
             }
-            (12, Some((p, _))) if !away.contains(&p) => {
+            (12, Some((p, _))) if !away.contains(&p) && !left.contains(&format!("{p}~")) => {
                 settle(&u, &mut saved, &p);
                 // As many programs save: the old one stays there under another name, or is deleted then.
                 let old = format!("{p}~");
@@ -482,6 +483,7 @@ fn random(seed: u64) {
             }
             (11, _) => match rng.u8(..3) {
                 0 if u.is_some() => {
+                    settle(&u, &mut saved, "");
                     u = None;
                     left.clear();
                     did.add("closed".into());
@@ -535,7 +537,8 @@ fn random(seed: u64) {
             }
         }
     }
-    until_is(&format!("seed {seed}"), (vec![], true), || (wrong(&u), there(&u) == paths));
+    let odd = |u: &Umodex| there(u).symmetric_difference(&paths).cloned().collect::<Vec<_>>();
+    until_is(&format!("seed {seed}"), (vec![], vec![]), || (wrong(&u), odd(&u)));
     let all = |u: &Umodex| rows(u, "@file", "path").into_iter().map(|r| (r.file.unwrap().path, r.kind, r.title, Value::Object(r.infos))).collect::<Vec<_>>();
     let was = all(&u);
     drop(u);

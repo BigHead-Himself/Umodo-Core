@@ -295,7 +295,11 @@ impl Drop for Umodex {
         if let Some(w) = self.worker.take() {
             let _ = w.join();
         }
-        // Nobody sees where files go from now on.
+        // Nobody sees where files go from now on. What the index knows already is heard of in a moment.
+        let start = Instant::now();
+        while start.elapsed() < A_WHILE && self.seeker.with(|disks| self.core.read().is_late(disks)) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
         self.core.write_moved(&self.seeker, true);
         self.core.note_again(&self.seeker, None);
     }

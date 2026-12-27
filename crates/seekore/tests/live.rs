@@ -265,6 +265,38 @@ fn let_go() {
     }
 }
 
+/// Windows gives the number of a file that was deleted to the next new one, and that one may say nothing about itself. The old
+/// one is gone all the same.
+#[cfg(windows)]
+#[test]
+fn its_number_goes_to_another() {
+    let p = Place::new("number");
+    let closed = p.out.join("closed");
+    std::fs::create_dir_all(&closed).unwrap();
+    let acl = |what: &[&str]| assert!(std::process::Command::new("icacls").arg(&closed).args(what).output().unwrap().status.success());
+    // Nobody can list this folder, or see what is in it.
+    acl(&["/deny", "*S-1-1-0:(OI)(CI)(RD,RA)"]);
+    p.look_around();
+    let k = Keeper::start(&p.root(), Options::default(), None, |_, _| {}).unwrap();
+    assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
+    let (mut old, mut new) = (std::collections::HashSet::new(), vec![]);
+    let number = |f: &Path| seekore::sys::number_of(&f.to_string_lossy()).and_then(|n| seekore::sys::short(&n));
+    for round in 0..10 {
+        let mine: Vec<_> = (0..20).map(|i| p.root.join(format!("{round} {i}"))).collect();
+        mine.iter().for_each(|f| std::fs::write(f, "x").unwrap());
+        agree(&k.kept, &p, &["written".into()]);
+        old.extend(mine.iter().filter_map(|f| number(f)));
+        for f in &mine {
+            std::fs::remove_file(f).unwrap();
+            new.push(closed.join(f.file_name().unwrap()));
+            std::fs::write(new.last().unwrap(), "y").unwrap();
+        }
+        agree(&k.kept, &p, &["deleted, and its number given away".into()]);
+    }
+    acl(&["/remove:d", "*S-1-1-0", "/t"]);
+    println!("{} of {} numbers were used again", new.iter().filter_map(|f| number(f)).filter(|n| old.contains(n)).count(), old.len());
+}
+
 /// Folders that are left out, also when something is moved into them and out again.
 #[test]
 fn what_is_left_out() {

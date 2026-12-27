@@ -379,8 +379,14 @@ impl Source {
                         }
                     }
                     Found::Gone => p.d.by_id(f.file as u32).into_iter().for_each(|e| p.d.remove(e, &mut p.out)),
-                    // Its folder may still tell what it is like.
-                    Found::Closed => lists.extend(p.d.by_id(f.folder).first().map(|e| p.d.folder(*e).unwrap_or(NONE))),
+                    Found::Closed => {
+                        // The one that had this number before is gone, whatever this is.
+                        if n == 0 && f.reason & DELETED != 0 {
+                            p.d.by_id(f.file as u32).into_iter().for_each(|e| p.d.remove(e, &mut p.out));
+                        }
+                        // Its folder may still tell what it is like.
+                        lists.extend(p.d.by_id(f.folder).first().map(|e| p.d.folder(*e).unwrap_or(NONE)));
+                    }
                 }
                 if !std::mem::take(&mut p.again).is_empty() {
                     let mut doubt = self.doubt.borrow_mut();

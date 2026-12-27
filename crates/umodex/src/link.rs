@@ -8,7 +8,7 @@ use crate::Umodex;
 use crate::anchor;
 use crate::items::{id_text, read_id};
 use seekore::disk::attr;
-use seekore::sys::{Number, short};
+use seekore::sys::{Number, number_of, short};
 use std::path::Path;
 use umodo_formats::address::{Address, path_text};
 use umodo_formats::fold::fold;
@@ -144,8 +144,9 @@ impl Umodex {
             if let Some(p) = seekore::sys::path_of(&d.about.root, n.file) {
                 return Some(p);
             }
-            let l = d.by_id(short(n)?);
-            l.into_iter().find(|e| d.is_folder(*e) == folder).map(|e| d.path(e))
+            // Perhaps another file has it by now, and the disk can tell them apart.
+            let is = |p: &String| number_of(p).is_none_or(|i| i.file == n.file);
+            d.by_id(short(n)?).into_iter().filter(|e| d.is_folder(*e) == folder).map(|e| d.path(e)).find(is)
         })
     }
 
