@@ -284,7 +284,9 @@ fn follows_files() {
     }
     assert_eq!(all(&u).len(), was.len());
     let now = fs::read_to_string(d.0.join("index-pc/inside.jsonl")).unwrap();
-    assert!(now == read, "these had to be read again: {}", now.replacen(&read, "", 1));
+    let again: Vec<&str> = now.strip_prefix(&read).unwrap().lines().collect();
+    // The note can have been read while it was being written: its time changes once more when it is closed.
+    assert!(again.iter().all(|l| l.contains("/n.md\"")), "these had to be read again: {again:#?}");
 }
 
 /// Whatever is done with files: in the end each has what stands in it, and what was said about it.
@@ -329,6 +331,9 @@ fn random(seed: u64) {
     let look = &["<@audio | @image | @note> !in:Not"];
     let mut u = Some(open(&d, look));
     let numbered = seekore::sys::number_of(&d.path("")).is_some();
+    // Is there more to tell a file by than its number, which the next new one gets once it is deleted? On Android there often
+    // isn't. Then only its size and time can tell, and a file that was both moved and changed can't be known again.
+    let told_apart = seekore::sys::number_of(&d.path("")).is_some_and(|n| n.turn().is_some()) || fs::metadata(d.path("")).unwrap().created().is_ok();
     let mut left: BTreeSet<String> = Default::default();
     // These were moved or saved while nobody was there to see it. After both, nobody could know them again.
     let (mut away, mut saved): (BTreeSet<String>, BTreeSet<String>) = Default::default();
@@ -344,15 +349,19 @@ fn random(seed: u64) {
         }
         None => drop(saved.insert(p.to_string())),
     };
+    let made = std::cell::Cell::new(0);
     let content = |rng: &mut fastrand::Rng, ext: &str| -> Vec<u8> {
         let word = ["one", "two", "six", "eleven", "Sinnerman"][rng.usize(..5)];
-        match ext {
+        made.set(made.get() + usize::from(!told_apart));
+        let mut c = match ext {
             "flac" => song(word, ["Nina", "Bob"][rng.usize(..2)], ["", "Album"][rng.usize(..2)], "1965"),
-            "wav" => wav(&[("INAM", word), ("IART", "Nina")][..rng.usize(..3)], 100),
+            "wav" => return wav(&[("INAM", word), ("IART", "Nina")][..rng.usize(..3)], 100 + made.get() as u32),
             "png" => png(rng.u32(1..4), 7),
             _ if rng.u8(..4) == 0 => b"nothing\n".to_vec(),
             _ => format!("---\nstatus: {word}\n---\n# {word}\n#{word} #more\n").into(),
-        }
+        };
+        c.extend(vec![b'\n'; made.get()]);
+        c
     };
     let did = Did(Default::default());
     const EXT: [&str; 4] = ["flac", "wav", "png", "md"];
@@ -369,7 +378,8 @@ fn random(seed: u64) {
             (0..=2, _) => {
                 // New, or something else in it from now on.
                 let p = free(&mut rng, ext);
-                if !left.contains(&p) {
+                if !left.contains(&p) && (told_apart || !away.contains(&p)) {
+                    saved.extend((u.is_none() && !told_apart).then(|| p.clone()));
                     did.add(format!("write {p}"));
                     put(&d, &p, &content(&mut rng, ext));
                     files.entry(p).or_default();

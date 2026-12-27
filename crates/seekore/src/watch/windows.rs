@@ -144,6 +144,8 @@ const REASONS: u32 = 0x7 | 0x100 | 0x200 | 0x3000 | 0x8000 | 0x10000 | 0x60000 |
 const CREATED: u32 = 0x100;
 const DELETED: u32 = 0x200;
 const MOVED: u32 = 0x3000;
+/// It has got another name, or has lost one of several.
+const LINKED: u32 = 0x10000;
 
 /// What a file is like now, whoever was asked.
 enum Found {
@@ -268,6 +270,10 @@ impl Source {
             if k.stopping() || k.again.load(Relaxed) || round.gone() {
                 return Ok(());
             }
+            let all = files.len();
+            let mine = may_be_in(&k.disk(), &files, &place);
+            let mut mine = mine.into_iter();
+            files.retain(|_| mine.next().unwrap());
             let then = Instant::now();
             let mut asked: FxHashMap<u32, usize> = FxHashMap::default();
             {
@@ -283,14 +289,14 @@ impl Source {
             if !self.settle(&mut round, &files, &asked, at) {
                 return Ok(());
             }
-            if !ready && files.len() < 1000 {
+            if !ready && all < 1000 {
                 ready = true;
                 k.set_state(State::Ready);
             }
             k.tidy(files.is_empty(), |to| round.renumber(to));
             if round.waits() || !self.doubt.borrow().is_empty() {
                 std::thread::sleep(Duration::from_millis(50));
-            } else if files.len() < 1000 {
+            } else if all < 1000 {
                 k.has_nothing_to_do();
                 match self.read(at, true, &mut buf, &mut ask, &k.stop, &mut || round.gone()) {
                     Ok(Some(_)) => std::thread::sleep(Duration::from_millis(30)),
@@ -421,6 +427,30 @@ impl Source {
         k.change().about.journal = (!away && r.later.is_empty()).then_some(at);
         !away
     }
+}
+
+/// The journal tells of all files of the disk. Which of these can have to do with the index? Those that it has, those in its
+/// folders, and those in folders that have come there just now themselves. The others needn't be asked for.
+fn may_be_in(d: &Disk, files: &[ntfs::Entry], place: &FxHashMap<u32, usize>) -> Vec<bool> {
+    // Of a file with several names, only one folder is reported.
+    let sure = |f: &ntfs::Entry| f.folder == 0 || f.reason & LINKED != 0 || d.has_id(f.folder) || d.has_id(f.file as u32);
+    let mut is: Vec<Option<bool>> = files.iter().map(|f| sure(f).then_some(true)).collect();
+    for i in 0..files.len() {
+        let (mut way, mut last) = (vec![], i);
+        let yes = loop {
+            if let Some(yes) = is[last] {
+                break yes;
+            }
+            is[last] = Some(true);
+            way.push(last);
+            match place.get(&files[last].folder) {
+                Some(up) => last = *up,
+                None => break false,
+            }
+        };
+        way.into_iter().for_each(|i| is[i] = Some(yes));
+    }
+    is.into_iter().map(|x| x == Some(true)).collect()
 }
 
 /// Some files on their way into the index.

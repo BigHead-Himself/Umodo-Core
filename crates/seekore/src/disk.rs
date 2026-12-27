@@ -352,6 +352,16 @@ impl Disk {
         }
     }
 
+    /// Is there an entry with this number?
+    pub fn has_id(&self, id: u32) -> bool {
+        match &self.ids {
+            Ids::ByEntry(v) => v.iter().zip(0..).any(|(x, e)| *x == id && self.is_there(e)),
+            Ids::ByRecord { first, more } => {
+                first.get(id as usize).into_iter().chain(more.get(&id).into_iter().flatten()).any(|e| *e != NONE && self.is_there(*e))
+            }
+        }
+    }
+
     /// The same for many numbers, in one go: numbers and their entries.
     pub fn by_ids(&self, ids: &FxHashSet<u32>) -> Vec<(u32, u32)> {
         match &self.ids {

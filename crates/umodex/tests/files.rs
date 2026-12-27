@@ -333,8 +333,9 @@ struct Places(Dir);
 type Seen = (u64, Option<String>, Option<String>);
 
 impl Places {
+    /// (No two folders have files with the same content: a missing one would be looked for in the other.)
     fn put(&self, p: &str, text: &str) -> String {
-        let p = self.0.write(p, text);
+        let p = self.0.write(p, &format!("{text} {p}").split_inclusive('/').next().unwrap().to_string());
         let time = std::time::SystemTime::now() - Duration::from_secs(5000);
         fs::File::options().write(true).open(&p).unwrap().set_modified(time).unwrap();
         p
@@ -364,7 +365,7 @@ impl Places {
         let of = |r: umodex::results::Row| {
             let path = r.file.map(|f| f.path);
             // The index may still have the place where it was a moment ago.
-            let text = path.as_ref().and_then(|p| fs::read_to_string(p).ok());
+            let text = path.as_ref().and_then(|p| Some(fs::read_to_string(p).ok()?[..2].to_string()));
             (r.infos["rating"].as_u64().unwrap(), path.map(|p| p[self.0.path(to).len() + 1..].to_string()), text)
         };
         let near = |r: &umodex::results::Row| r.file.as_ref().map(|f| f.path.clone()).or(r.path.clone()).is_some_and(|p| p.starts_with(&self.0.path(to)));
@@ -407,6 +408,31 @@ fn changed_places() {
     }
 }
 
+/// Two change places, and right after that somebody speaks of them: of those that are there now.
+#[test]
+fn changed_places_and_said() {
+    let d = Dir::new("and-said");
+    let u = d.open("pc");
+    let (a, b, c) = (d.write("one/a.txt", "1"), d.write("two/b.txt", "22"), d.path("between"));
+    if seekore::sys::number_of(&a).is_none() {
+        return;
+    }
+    say(&u, &a, json!({"set": {"rating": 1}}));
+    say(&u, &b, json!({"set": {"rating": 2}}));
+    let is = |p: &str| u.about(p).unwrap().item.unwrap();
+    let mut ids = [is(&a), is(&b)];
+    let mut rng = fastrand::Rng::with_seed(1);
+    for i in 0..300 {
+        for (from, to) in [(&a, &c), (&b, &a), (&c, &b)] {
+            std::thread::sleep(Duration::from_micros([0, rng.u64(0..300), rng.u64(0..9000)][rng.usize(0..3)]));
+            rename(from, to).unwrap();
+        }
+        ids.swap(0, 1);
+        let now = [is(&b), is(&a)];
+        assert!(now[0] == ids[1] && now[1] == ids[0], "{i}: {now:?} and not {ids:?} the other way around");
+    }
+}
+
 /// Two change places, their folder gets another name, and one of them is saved right after that, as Word does it: what is said
 /// about it is about the file that is there now, not about the one that was there first.
 #[test]
@@ -443,6 +469,32 @@ fn moved_and_saved() {
         // Nobody had to look for that one: its size would be written down again then.
         let l: Vec<&str> = log.lines().filter(|l| l.contains(&id) && l.contains("\"size\"")).collect();
         assert_eq!(l.len(), 1, "{l:#?}");
+    }
+}
+
+/// One goes to where nobody looks and comes back with the name of another one, together with the folder of both that has a new
+/// name by then.
+#[test]
+fn out_and_back() {
+    let d = Dir::new("back");
+    let u = d.open("pc");
+    for i in 0..4 {
+        let at = |p: &str| d.path(&format!("{i}{p}"));
+        let (a, b) = (d.write(&format!("{i} was/a.md"), "1"), d.write(&format!("{i} was/b.md"), "two"));
+        if seekore::sys::number_of(&a).is_none() {
+            return;
+        }
+        say(&u, &a, json!({"set": {"rating": 1, "round": i}}));
+        say(&u, &b, json!({"set": {"rating": 2, "round": i}}));
+        let is = |n: u8| rows(&u, &format!("round:={i} rating:{n}"), "name").pop().and_then(|r| r.file).map(|f| (f.path, f.size));
+        until("both are there", || is(1).is_some() && is(2).is_some());
+        let out = d.0.join("out");
+        rename(&b, &out).unwrap();
+        until("one is out", || is(2).is_none());
+        rename(&a, &b).unwrap();
+        rename(&out, &a).unwrap();
+        rename(at(" was"), at(" is")).unwrap();
+        until_is("back again", (Some((at(" is/b.md"), 1)), Some((at(" is/a.md"), 3))), || (is(1), is(2)));
     }
 }
 

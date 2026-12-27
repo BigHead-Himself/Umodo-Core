@@ -184,7 +184,7 @@ fn gone_and_back() {
         moved(&p.root, &away);
         let start = Instant::now();
         while !matches!(k.kept.state(), State::Away(_)) {
-            assert!(start.elapsed() < Duration::from_secs(20), "it doesn't notice that the folder is gone");
+            assert!(start.elapsed() < Duration::from_secs(20), "it doesn't notice that the folder is gone: {:?}", k.kept.state());
             std::thread::sleep(Duration::from_millis(20));
         }
         println!("{}: missed after {} ms", k.kept.root, start.elapsed().as_millis());
@@ -194,7 +194,7 @@ fn gone_and_back() {
         (0..5).for_each(|_| drop(step(&p, &mut rng)));
         let start = Instant::now();
         while k.kept.state() != State::Ready {
-            assert!(start.elapsed() < Duration::from_secs(20), "it doesn't notice that the folder is back");
+            assert!(start.elapsed() < Duration::from_secs(20), "it doesn't notice that the folder is back: {:?}", k.kept.state());
             std::thread::sleep(Duration::from_millis(20));
         }
         println!("{}: back after {} ms", k.kept.root, start.elapsed().as_millis());
@@ -336,11 +336,14 @@ fn where_it_went() {
     let at = |n: &str| p.root.join(n);
     std::fs::write(at("a"), "one").unwrap();
     std::fs::write(at("b"), "three").unwrap();
-    let told: Arc<Mutex<Vec<(u32, u32)>>> = Default::default();
+    // The moves, and the entries of files that were changed.
+    let told: Arc<Mutex<(Vec<(u32, u32)>, Vec<u32>)>> = Default::default();
     let t = told.clone();
     let tell = move |_: &seekore::watch::Kept, n: &News| {
         if let News::Changed(c) = n {
-            t.lock().unwrap().extend(&c.moved);
+            let mut t = t.lock().unwrap();
+            t.0.extend(&c.moved);
+            t.1.extend(c.other.iter().chain(&c.written));
         }
     };
     let k = Keeper::start(&p.root(), Options::default(), None, tell).unwrap();
@@ -354,20 +357,23 @@ fn where_it_went() {
         agree(&k.kept, &p, &["they have changed places".into()]);
         settled(&k.kept);
         let end = |mut e: u32| {
-            told.lock().unwrap().iter().for_each(|m| e = if m.0 == e { m.1 } else { e });
+            told.lock().unwrap().0.iter().for_each(|m| e = if m.0 == e { m.1 } else { e });
             e
         };
         assert_eq!((end(a), end(b)), (entry("b"), entry("a")), "round {round}: {:?}", told.lock().unwrap());
         // This is another file, and nobody must take it for the old one. (Of another size, so that `agree` sees when it is
         // in the index.)
         let b = entry("b");
+        told.lock().unwrap().1.clear();
         std::fs::remove_file(at("b")).unwrap();
         std::fs::write(at("b"), "x".repeat(6 + round)).unwrap();
         moved(&at("b"), &at("c"));
         moved(&at("c"), &at("b"));
         agree(&k.kept, &p, &["one is new".into()]);
         settled(&k.kept);
-        assert_eq!(end(b), b, "round {round}: {:?}", told.lock().unwrap());
+        // Unless it was seen in the place of the old one before it was moved: then that one has changed, as far as anybody can
+        // tell. On Android's shared storage it is like that.
+        assert!(end(b) == b || told.lock().unwrap().1.contains(&b), "round {round}, {b}: {:?}", told.lock().unwrap());
     }
 }
 

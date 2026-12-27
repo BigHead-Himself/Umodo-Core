@@ -388,10 +388,14 @@ impl State {
                 }
             }
         }
-        let told: FxHashSet<u32> = if self.lost.is_empty() { Default::default() } else { items.iter().copied().collect() };
-        let lost = self.no_longer_lost(|l| told.contains(&l.item)).into_iter().map(|l| (l.item, l)).collect();
-        self.find(items, disks, &lost, false);
+        self.find_again(items, disks);
         self.adopt(items);
+    }
+
+    fn find_again(&mut self, items: &[u32], disks: &[&Disk]) {
+        let those: FxHashSet<u32> = if self.lost.is_empty() { Default::default() } else { items.iter().copied().collect() };
+        let lost = self.no_longer_lost(|l| those.contains(&l.item)).into_iter().map(|l| (l.item, l)).collect();
+        self.find(items, disks, &lost, false);
     }
 
     /// Looks for these items at their places. `lost`: those of them that were missing until now, and what is known of their
@@ -591,11 +595,13 @@ impl State {
                 }
                 self.renamed.entry(fold(&r.from)).or_default().push(r);
             }
-            // What was missing is there now, or it is missing at another place.
+            // What was missing is there now, or it is missing at another place. If there is another file, `back_again` will say
+            // whose it is, once all others are where they belong.
             if !self.lost.is_empty() {
                 let told: FxHashSet<u32> = told.items.iter().copied().collect();
                 for l in self.no_longer_lost(|l| told.contains(&l.item)) {
-                    match self.path_here(l.item).and_then(|p| d.at_path(&p)) {
+                    let its = |p: &str, e: &u32| l.was.number == 0 || d.is_number(*e, l.was.number) && self.is_it(&l, &d.meta_but_id(*e), p);
+                    match self.path_here(l.item).and_then(|p| d.at_path(&p).filter(|e| its(&p, e))) {
                         Some(e) => _ = self.settle(d, l.item, State::look(d, e, d.id(e)).counted(d), l.was),
                         None => self.lose(l),
                     }
@@ -620,17 +626,19 @@ impl State {
                 gone.extend(self.on(d.stamp).items.get(e).into_iter().flatten().copied());
             }
         }
-        // Where nobody tells of moves, only the numbers say that files have changed places.
-        let mut turned: Vec<(u32, u32)> = vec![];
+        // If the file of another item is at its place now, it isn't there any more itself. Perhaps nobody has told yet that they
+        // were moved, or nobody ever does.
+        let mut turned: Vec<(u32, u32, u32)> = vec![];
         for e in c.other.iter().chain(&c.written).filter(|e| d.is_there(**e)) {
             if let Some(id) = d.own_id(*e) {
-                turned.extend(self.all_at(d, *e).filter(|n| ![0, id].contains(&self.placed(*n).number)).map(|n| (n, id)));
+                turned.extend(self.all_at(d, *e).filter(|n| ![0, id].contains(&self.placed(*n).number)).map(|n| (n, *e, id)));
             }
         }
         turned.sort_unstable();
         turned.dedup();
-        let were: FxHashSet<u32> = turned.iter().map(|x| self.placed(x.0).number).collect();
-        gone.extend(turned.iter().filter(|x| were.contains(&x.1)).map(|x| x.0));
+        let were: FxHashSet<u32> = gone.iter().chain(turned.iter().map(|x| &x.0)).map(|n| self.placed(*n).number).collect();
+        turned.retain(|(n, e, id)| were.contains(id) || !self.is_made(*n) && self.is_of_another(d, *e, *id, Some(*n)));
+        gone.extend(turned.iter().map(|x| x.0));
         let just: Vec<Lost> = gone.iter().map(|n| Lost::now(*n, self.take(*n))).collect();
         let came: FxHashSet<u32> = c.came.iter().copied().filter(|e| d.is_there(*e) && d.is_folder(*e)).collect();
         for l in just.iter().filter(|_| !came.is_empty()) {
@@ -644,8 +652,15 @@ impl State {
         }
         // Where it was last, by what the system has said itself: it can be gone from there too.
         let next: FxHashMap<u32, u32> = c.moved.iter().copied().collect();
-        let end = |e: u32| std::iter::successors(next.get(&e).copied(), |e| next.get(e).copied()).last();
-        let to: Vec<Option<u32>> = just.iter().map(|l| end(l.was.entry).filter(|e| d.is_there(*e)).or_else(|| self.moved_to(d, l))).collect();
+        let end = |l: &Lost| std::iter::successors(next.get(&l.was.entry).copied(), |e| next.get(e).copied()).last();
+        // But another file can be there by now.
+        let same = |l: &Lost, e: &u32| l.was.number == 0 || d.own_id(*e).is_none_or(|id| id == l.was.number);
+        let mut to: Vec<Option<u32>> = just.iter().map(|l| end(l).filter(|e| d.is_there(*e) && same(l, e)).or_else(|| self.moved_to(d, l))).collect();
+        let sure: FxHashSet<u32> = to.iter().flatten().copied().collect();
+        for (l, to) in just.iter().zip(&mut to).filter(|x| x.1.is_none()) {
+            let nobodys = |e: &u32| d.is_there(*e) && !sure.contains(e) && !self.is_of_another(d, *e, d.id(*e), Some(l.item));
+            *to = end(l).filter(nobodys);
+        }
         // What is at its place now. But if that is the file of another item, it was moved over this one.
         let theirs = || just.iter().zip(&to).filter_map(|(l, e)| Some(((*e)?, l))).filter(|l| !self.is_made(l.1.item));
         let others: FxHashMap<u32, u32> = theirs().map(|(_, l)| (l.was.number, l.item)).collect();
@@ -680,7 +695,7 @@ impl State {
             if there.is_none() && !l.was.folder && l.was.number != 0 && !self.is_made(l.item) {
                 let gone = || c.went.iter().filter(|e| !d.is_there(**e)).map(|e| (d.id(*e), *e)).collect();
                 let last = last.get_or_insert_with(gone).get(&l.was.number).copied().filter(|e| l.was.is_still(&d.meta_but_id(*e)));
-                if let Some(e) = end(l.was.entry).or(last).filter(|e| *e != l.was.entry && folders_of(d, *e).is_some()) {
+                if let Some(e) = end(&l).or(last).filter(|e| *e != l.was.entry && folders_of(d, *e).is_some()) {
                     let path = plain(d, e);
                     there = d.at_path(&path).filter(|e| its(self, &l, e));
                     self.moved(d, Moved::Item(l.item, path), &mut out);
@@ -719,7 +734,7 @@ impl State {
         let mut later = std::mem::take(&mut self.on(d.stamp).later);
         if !later.is_empty() {
             later.retain(|n| self.path_here(*n).is_some_and(|p| disk_of(&[d], &p).is_some()));
-            self.find(&later, &[d], &Default::default(), false);
+            self.find_again(&later, &[d]);
         }
         out
     }
@@ -1103,7 +1118,7 @@ pub struct Numbered {
     was: Place,
     counts: Counts,
     /// Where the index has it.
-    path: Option<String>,
+    pub path: Option<String>,
 }
 
 impl Numbered {

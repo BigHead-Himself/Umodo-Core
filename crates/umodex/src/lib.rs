@@ -398,12 +398,20 @@ impl Core {
                 late = behind();
             }
         }
-        if let Some((short, number)) = number.filter(|_| late) {
-            let l = seeker.with(|disks| bind::disk_of(disks, path).map_or(vec![], |d| self.read().by_number(d, short, numbers)));
-            let is = |n: &bind::Numbered| n.part == part && n.is_at(path, &number);
-            if let Some(n) = l.into_iter().filter(is).min_by_key(|n| n.id) {
-                return Some(n.id);
-            }
+        // The index can have a file at its new place already, and at its old one still. Then its item is at the old one, and
+        // another one can be here: the one whose file was here before.
+        let mut known: Vec<(u8, Id)> = vec![];
+        if let Some((short, number)) = &number {
+            let l = seeker.with(|disks| bind::disk_of(disks, path).map_or(vec![], |d| self.read().by_number(d, *short, numbers)));
+            let rank = |n: &bind::Numbered| match &n.path {
+                Some(p) if p == path => Some(1),
+                p => n.is_at(path, number).then_some(if p.is_some() { 0 } else { 2 }),
+            };
+            known.extend(l.iter().filter(|n| n.part == part).filter_map(|n| Some((rank(n)?, n.id))));
+        }
+        let known = known.into_iter().min();
+        if let Some((_, id)) = known.filter(|k| late || k.0 < 2) {
+            return Some(id);
         }
         seeker.with(|disks| {
             let s = self.read();
@@ -413,8 +421,9 @@ impl Core {
                     .filter(|n| s.part_of(*n) == part && s.items.list[*n as usize].is_there())
                     .min_by_key(|n| s.items.list[*n as usize].id)
             });
+            let id = |n: u32| s.items.list[n as usize].id;
             // Where nothing is, or nothing is indexed, only what was said about the paths can tell.
-            found.or_else(|| s.missing_at(path, part, d)).map(|n| s.items.list[n as usize].id)
+            found.map(id).or(known.map(|k| k.1)).or_else(|| s.missing_at(path, part, d).map(id))
         })
     }
 
