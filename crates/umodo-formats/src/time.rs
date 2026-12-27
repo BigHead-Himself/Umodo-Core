@@ -456,7 +456,7 @@ pub fn duration_text(us: i64) -> String {
     if rest > 0 {
         if rest < 1000 {
             out.push_str(&format!("{rest}us"));
-        } else if rest < SECOND as u64 && rest % 1000 == 0 {
+        } else if rest < SECOND as u64 && rest.is_multiple_of(1000) {
             out.push_str(&format!("{}ms", rest / 1000));
         } else {
             let s = format!("{}.{:06}", rest / SECOND as u64, rest % SECOND as u64);

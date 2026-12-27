@@ -332,7 +332,7 @@ fn in_folder(h: &Handle) -> Option<(u64, Vec<u8>)> {
         return None;
     }
     let mut name = vec![];
-    from_wide(b[at..at + len].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])), &mut name);
+    from_wide(b[at..at + len].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])), &mut name);
     Some((u64_at(&b, 16), name))
 }
 
@@ -401,7 +401,7 @@ pub fn disks() -> Vec<Place> {
             let kind = unsafe { GetDriveTypeW(w.as_ptr()) };
             let root = String::from_utf16_lossy(s).replace('\\', "/");
             let a = about(&root);
-            (matches!(kind, 2..=4 | 6) && !a.system.is_empty()).then(|| Place { root, system: a.system, label: a.label, number: a.number, loose: kind == 2, far: kind == 4 })
+            (matches!(kind, 2..=4 | 6) && !a.system.is_empty()).then_some(Place { root, system: a.system, label: a.label, number: a.number, loose: kind == 2, far: kind == 4 })
         })
         .collect()
 }

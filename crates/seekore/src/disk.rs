@@ -105,7 +105,7 @@ impl Part {
     /// The number of the name of the entry `i`.
     #[inline]
     pub fn name(&self, i: u32) -> usize {
-        if self.starts.len() == 0 { i as usize } else { self.ranks.before(&self.starts, i) + self.starts.get(i) as usize - 1 }
+        if self.starts.is_empty() { i as usize } else { self.ranks.before(&self.starts, i) + self.starts.get(i) as usize - 1 }
     }
 
     #[inline]
@@ -417,11 +417,10 @@ impl Disk {
 
     /// The entry with exactly this name in a folder.
     pub(crate) fn kid(&self, d: u32, name: &[u8]) -> Option<u32> {
-        if !self.new_names.is_empty() {
-            if let Some(e) = self.new_names.get(&(d, Box::from(name))) {
+        if !self.new_names.is_empty()
+            && let Some(e) = self.new_names.get(&(d, Box::from(name))) {
                 return Some(*e);
             }
-        }
         let list = self.base_kids(d);
         if list.is_empty() {
             return None;

@@ -1004,9 +1004,9 @@ impl Parser<'_> {
             return Some(Test::Has);
         }
         // a..b, but not ../x or a../b
-        if !p.has_wildcards() {
-            if let Some(text) = p.plain().filter(|_| !raw.contains('"')) {
-                if let Some((a, b)) = text.split_once("..") {
+        if !p.has_wildcards()
+            && let Some(text) = p.plain().filter(|_| !raw.contains('"'))
+                && let Some((a, b)) = text.split_once("..") {
                     let edge = |c: Option<char>| c.is_none_or(|c| !matches!(c, '/' | '\\' | '.'));
                     // A colon belongs to a time of day here, 9:30, and not to another key.
                     let plain = |s: &str| s.chars().all(|c| c.is_alphanumeric() || "-+.:%$€_".contains(c)) && (!s.contains(':') || s.starts_with(|c: char| c.is_ascii_digit()));
@@ -1018,8 +1018,6 @@ impl Parser<'_> {
                         });
                     }
                 }
-            }
-        }
         if p.is_empty() { None } else { Some(Test::Like(p)) }
     }
 

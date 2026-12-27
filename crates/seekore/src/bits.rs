@@ -20,11 +20,10 @@ impl Bits {
 
     /// Bits behind the end stay 0, so that they are never counted.
     fn trim(&mut self) {
-        if self.len % 64 != 0 {
-            if let Some(w) = self.words.last_mut() {
+        if !self.len.is_multiple_of(64)
+            && let Some(w) = self.words.last_mut() {
                 *w &= (1 << (self.len % 64)) - 1;
             }
-        }
     }
 
     pub fn from_words(words: Vec<u64>, len: usize) -> Bits {
@@ -180,7 +179,7 @@ impl Ranks {
         for x in &b.words[w / 8 * 8..w] {
             n += x.count_ones() as usize;
         }
-        if i % 64 != 0 {
+        if !i.is_multiple_of(64) {
             n += (b.words[w] & ((1 << (i % 64)) - 1)).count_ones() as usize;
         }
         n

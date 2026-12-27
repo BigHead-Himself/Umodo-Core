@@ -207,7 +207,7 @@ impl Tree {
         let l = self.list(h.owner.as_deref(), &h.list)?;
         let i = which(l, id, h.near)?;
         let near = |n: Option<usize>| n.and_then(|n| l.get(n)).and_then(id_of).map(str::to_string);
-        Some((Spot { after: near(i.checked_sub(1)), before: near(Some(i + 1)), r#in: h.owner, list: h.list, ..Default::default() }, i))
+        Some((Spot { after: near(i.checked_sub(1)), before: near(Some(i + 1)), r#in: h.owner, list: h.list }, i))
     }
 
     fn take(&mut self, id: &str) -> Option<(Value, Spot)> {
@@ -429,7 +429,7 @@ fn by_things(before: &Value, after: &Value) -> (Vec<Change>, Value) {
             let after = i.checked_sub(1).map(|i| want[i].to_string());
             let next = after.as_ref().and_then(|a| t.spot(a)).map_or(0, |s| s.1 + 1);
             let before = t.list(l.owner, &l.path).and_then(|l| l.get(next..)?.iter().filter_map(id_of).find(|x| x != id).map(Into::into));
-            let place = Some(Spot { r#in: l.owner.map(Into::into), list: l.path.clone(), after, before, ..Default::default() });
+            let place = Some(Spot { r#in: l.owner.map(Into::into), list: l.path.clone(), after, before });
             let from = t.spot(id).map(|s| s.0);
             let added = if from.is_none() { Some(without(&l.items[i], &mut |id| t.has(id))) } else { None };
             make(&mut t, Change { id: Some(id.to_string()), added, from, place, ..Default::default() });
@@ -1247,7 +1247,7 @@ mod tests {
                 1 => drop(h.redo(&mut f, "user", own && rng.bool())),
                 _ => {
                     let new = changed(&f, &mut rng, &mut next);
-                    h.note(&f, &new, *rng.choice(&["user", "agent:x"]).unwrap(), "changed", "");
+                    h.note(&f, &new, rng.choice(&["user", "agent:x"]).unwrap(), "changed", "");
                     f = new;
                 }
             }
@@ -1384,7 +1384,7 @@ mod tests {
     fn somebody_else_wrote_steps_meanwhile() {
         let d = std::env::temp_dir().join(format!("umodo-history-{}-two", std::process::id()));
         let path = d.join("a.draw");
-        let step = |h: &mut History, n: u8, by: &str| drop(h.note(&json!({"objects": [], "n": n}), &json!({"objects": [], "n": n + 1}), by, "counted", ""));
+        let step = |h: &mut History, n: u8, by: &str| _ = h.note(&json!({"objects": [], "n": n}), &json!({"objects": [], "n": n + 1}), by, "counted", "");
         let mut a = History::load(&path, None).unwrap();
         step(&mut a, 0, "user");
         assert_eq!(a.save(&path), Ok(vec![]));

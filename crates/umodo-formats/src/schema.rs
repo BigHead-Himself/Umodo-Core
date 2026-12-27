@@ -108,13 +108,12 @@ impl<'a> Checker<'a> {
         let wrong = |out: &mut Vec<Problem>, say: String| out.push(Problem { grade: Grade::Wrong, at: at.into(), say });
         let s = self.follow(schema);
         // Beside a $ref there can be more keys; both count.
-        if schema.get("$ref").is_some() && !std::ptr::eq(s, schema) {
-            if let (Some(Value::Object(p)), Value::Object(m)) = (schema.get("properties"), v) {
+        if schema.get("$ref").is_some() && !std::ptr::eq(s, schema)
+            && let (Some(Value::Object(p)), Value::Object(m)) = (schema.get("properties"), v) {
                 for k in m.keys().filter(|k| p.get(*k) == Some(&Value::Bool(false))) {
                     out.push(Problem { grade: Grade::Wrong, at: format!("{at}/{k}"), say: format!("\"{k}\" can't stand here") });
                 }
             }
-        }
         if let Some(Value::Array(all)) = s.get("allOf") {
             all.iter().for_each(|x| self.value(x, v, at, out, depth + 1));
         }
@@ -140,17 +139,15 @@ impl<'a> Checker<'a> {
                 return;
             }
         }
-        if let Some(c) = s.get("const") {
-            if !same(c, v) {
+        if let Some(c) = s.get("const")
+            && !same(c, v) {
                 wrong(out, format!("should be {}, not {}", short(c), short(v)));
             }
-        }
-        if let Some(Value::Array(e)) = s.get("enum") {
-            if !e.iter().any(|x| same(x, v)) {
+        if let Some(Value::Array(e)) = s.get("enum")
+            && !e.iter().any(|x| same(x, v)) {
                 let words: Vec<&str> = e.iter().filter_map(Value::as_str).collect();
                 self.word(&words, v, at, out);
             }
-        }
         match v {
             Value::Number(n) => {
                 let n = n.as_f64().unwrap_or(0.0);
@@ -162,12 +159,11 @@ impl<'a> Checker<'a> {
                 }
             }
             Value::String(t) => {
-                if let Some(p) = s.get("pattern").and_then(Value::as_str) {
-                    if regex::Regex::new(p).is_ok_and(|r| !r.is_match(t)) {
+                if let Some(p) = s.get("pattern").and_then(Value::as_str)
+                    && regex::Regex::new(p).is_ok_and(|r| !r.is_match(t)) {
                         let like = s.get("examples").and_then(|e| e.get(0)).map_or(String::new(), |e| format!(", like {}", short(e)));
                         wrong(out, format!("{} hasn't the form that is needed here{like}", short(v)));
                     }
-                }
             }
             Value::Array(l) => {
                 let first = s.get("prefixItems").and_then(Value::as_array);
@@ -389,11 +385,10 @@ pub fn publish<T: schemars::JsonSchema>(name: &str, version: u32, title: &str, a
     }
     let mut v = Value::Object(out);
     tidy(&mut v);
-    if part != Some("line") {
-        if let Some(u) = v.pointer_mut("/properties/umodo") {
+    if part != Some("line")
+        && let Some(u) = v.pointer_mut("/properties/umodo") {
             *u = json!({"const": format!("{name}/{version}"), "description": "The type of the file and the version of its meaning. Always the first key."});
         }
-    }
     v
 }
 
@@ -401,11 +396,10 @@ pub fn publish<T: schemars::JsonSchema>(name: &str, version: u32, title: &str, a
 fn tidy(v: &mut Value) {
     match v {
         Value::Object(m) => {
-            if let Some(f) = m.get("format").and_then(Value::as_str) {
-                if matches!(f, "double" | "float" | "uint" | "uint8" | "uint16" | "uint32" | "uint64" | "int" | "int32" | "int64") {
+            if let Some(f) = m.get("format").and_then(Value::as_str)
+                && matches!(f, "double" | "float" | "uint" | "uint8" | "uint16" | "uint32" | "uint64" | "int" | "int32" | "int64") {
                     m.remove("format");
                 }
-            }
             if m.get("default").is_some_and(|d| d.is_null() || *d == json!([]) || *d == json!({}) || *d == json!("") || *d == json!(false)) {
                 m.remove("default");
             }

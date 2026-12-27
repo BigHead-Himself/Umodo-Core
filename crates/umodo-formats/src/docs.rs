@@ -16,20 +16,19 @@ pub fn all(formats: &Path) -> Vec<(String, String)> {
         }
         out.push((format!("{}.md", t.name), page(t, formats)));
     }
-    if let Ok(readme) = crate::disk::read(&formats.join("README.md")) {
-        if let (Some(a), Some(b)) = (readme.find("-->\n"), readme.find("<!-- end -->")) {
+    if let Ok(readme) = crate::disk::read(&formats.join("README.md"))
+        && let (Some(a), Some(b)) = (readme.find("-->\n"), readme.find("<!-- end -->")) {
             out.push(("README.md".into(), format!("{}{}{}", &readme[..a + 4], table(), &readme[b..])));
         }
-    }
     out
 }
 
 fn files(t: &Type) -> String {
     match (t.ext, t.file, t.role) {
         (Some(e), _, Role::Item) => format!("`name.{e}`"),
-        (Some(e), _, Role::Companion) if e == "ulink" => "`name.ext.ulink`".into(),
-        (Some(e), _, Role::Companion) if e == "ican" => format!("`_idek/idex/_.{e}`"),
-        (Some(e), _, Role::Companion) if e == "udoo" => "`code.py.udoo`".into(),
+        (Some("ulink"), _, Role::Companion) => "`name.ext.ulink`".into(),
+        (Some("ican"), _, Role::Companion) => "`_idek/idex/_.ican`".into(),
+        (Some("udoo"), _, Role::Companion) => "`code.py.udoo`".into(),
         (Some(e), _, Role::Companion) => format!("`name.ext.{e}`, `_.{e}`"),
         (Some(e), ..) => format!("`name.{e}`, `name.ext.{e}`, `_.{e}`"),
         (None, Some(f), _) => format!("`{f}`"),

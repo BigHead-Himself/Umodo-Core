@@ -294,8 +294,8 @@ impl Matcher {
             }
             _ => {}
         }
-        if !matches!(v, Value::Text(_)) || r.number.is_none() {
-            if let Some(t) = v.span(&self.now.zone) {
+        if (!matches!(v, Value::Text(_)) || r.number.is_none())
+            && let Some(t) = v.span(&self.now.zone) {
                 if let Some(want) = r.time {
                     return match op {
                         Op::Less => t.from < want.from,
@@ -314,7 +314,6 @@ impl Matcher {
                     };
                 }
             }
-        }
         if let (Some(x), Some((a, b))) = (v.number(), r.number) {
             return by(op, x, a, b, false);
         }

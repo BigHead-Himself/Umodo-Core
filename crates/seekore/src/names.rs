@@ -128,13 +128,12 @@ impl Names {
                 }
             }
         }
-        if !o.odd.is_empty() {
-            if let Ok(k) = o.odd.binary_search(&(i as u32)) {
+        if !o.odd.is_empty()
+            && let Ok(k) = o.odd.binary_search(&(i as u32)) {
                 self.odd.push(self.len() as u32);
                 self.raw.extend_from_slice(&o.raw[o.odd_at[k] as usize..o.odd_at[k + 1] as usize]);
                 self.odd_at.push(self.raw.len() as u32);
             }
-        }
         self.at.push(self.text.len() as u32);
     }
 

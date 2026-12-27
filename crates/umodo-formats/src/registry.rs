@@ -131,11 +131,10 @@ impl Lined for track::TrackHead {
             if r.t.micros().is_none() {
                 out.push(Problem { grade: Grade::Wrong, at: format!("line {n}/t"), say: "isn't a moment: microseconds since 1970, or a text like 2026-12-26T09:12:03Z".into() });
             }
-            if let (Some(a), Some(b)) = (last, r.seq) {
-                if b <= a {
+            if let (Some(a), Some(b)) = (last, r.seq)
+                && b <= a {
                     out.push(Problem { grade: Grade::Odd, at: format!("line {n}/seq"), say: format!("{b} comes after {a}") });
                 }
-            }
             last = r.seq.or(last);
         }
     }

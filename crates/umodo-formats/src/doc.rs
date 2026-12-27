@@ -208,12 +208,11 @@ impl<T: Format> File<T> {
         let now = value(&self.data);
         let mut v = if now == *before && before.as_object().is_some_and(|m| !m.is_empty()) { raw.clone() } else { merge::patch(raw, before, &now) };
         // The type stands first, also in a file that was made without it.
-        if let Value::Object(m) = &mut v {
-            if m.iter().next().is_none_or(|(k, t)| k != "umodo" || t == "") {
+        if let Value::Object(m) = &mut v
+            && m.iter().next().is_none_or(|(k, t)| k != "umodo" || t == "") {
                 let t = m.shift_remove("umodo").filter(|t| t != "").unwrap_or_else(|| format!("{}/{}", T::TYPE, T::VERSION).into());
                 m.shift_insert(0, "umodo".into(), t);
             }
-        }
         v
     }
 

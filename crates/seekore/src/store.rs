@@ -227,7 +227,7 @@ impl Disk {
             made: r.get("made", false)?,
             attr: r.get("attr", false)?,
             gone: Bits::from_words(r.get("gone", false)?, n),
-            big: r.get::<u64>("big", false)?.chunks_exact(2).map(|c| (c[0] as u32, c[1])).collect(),
+            big: r.get::<u64>("big", false)?.as_chunks::<2>().0.iter().map(|c| (c[0] as u32, c[1])).collect(),
         };
         let dirs: Vec<u32> = r.get("dirs", true)?;
         let base_dirs = Bits::from_words(r.get("folders", false)?, n);

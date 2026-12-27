@@ -254,7 +254,7 @@ fn many(kind: &str) -> String {
 /// `songs with a rating above 4, whose parent is …`
 fn phrase(q: &Query, now: &Now) -> String {
     match q {
-        Query::One(l) if l.iter().any(|q| has_kind(q)) || l.iter().any(|q| matches!(q, Query::All(_))) => list(&l.iter().map(|q| phrase(q, now)).collect::<Vec<_>>(), "or"),
+        Query::One(l) if l.iter().any(has_kind) || l.iter().any(|q| matches!(q, Query::All(_))) => list(&l.iter().map(|q| phrase(q, now)).collect::<Vec<_>>(), "or"),
         Query::All(l) => {
             let kinds: Vec<&Query> = l.iter().filter(|q| matches!(q, Query::Kind(_))).collect();
             let noun = match kinds.first() {

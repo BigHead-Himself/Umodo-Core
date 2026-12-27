@@ -286,7 +286,7 @@ impl State {
     fn moved(&mut self, d: &Disk, m: Moved, out: &mut Noted) {
         let by = Some("umodex".to_string());
         let mut act = match m {
-            Moved::Folder(from, to) => Act { by, moved: Some(umodo_formats::types::info::Moved { from, to, ..Default::default() }), ..Default::default() },
+            Moved::Folder(from, to) => Act { by, moved: Some(umodo_formats::types::info::Moved { from, to }), ..Default::default() },
             Moved::Item(n, path) => {
                 let name = |p: &str| p.rsplit('/').next().unwrap_or("").to_string();
                 let old = self.path_here(n).map_or(String::new(), |p| name(&p));

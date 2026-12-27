@@ -82,16 +82,14 @@ impl Value {
         match kind {
             None => {
                 // Only what can't be anything else: a full date, a color with its sign.
-                if s.len() >= 10 && s.as_bytes()[4] == b'-' {
-                    if let Some(t) = Time::read(s) {
+                if s.len() >= 10 && s.as_bytes()[4] == b'-'
+                    && let Some(t) = Time::read(s) {
                         return Value::Time(t, s.to_string());
                     }
-                }
-                if s.len() >= 7 && s.starts_with('#') {
-                    if let Some(c) = read_color(s) {
+                if s.len() >= 7 && s.starts_with('#')
+                    && let Some(c) = read_color(s) {
                         return Value::Color(c);
                     }
-                }
                 text()
             }
             Some(Kind::Time) => Time::read(s).map_or_else(text, |t| Value::Time(t, s.to_string())),

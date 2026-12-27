@@ -278,11 +278,10 @@ impl Menu {
             out.push(Problem { grade: Grade::Odd, at: String::new(), say: "the menu has no slots".into() });
         }
         for (at, p) in &slots {
-            if let Some(a) = p.text(super::metal::Control::Auto) {
-                if !self.autos.good().any(|x| x.auto == a) {
+            if let Some(a) = p.text(super::metal::Control::Auto)
+                && !self.autos.good().any(|x| x.auto == a) {
                     out.push(Problem { grade: Grade::Wrong, at: format!("{at}/auto"), say: format!("`autos` says nothing of \"{a}\"") });
                 }
-            }
         }
         for (i, a) in self.autos.each() {
             check_does(&a.runs, &format!("/autos/{i}/runs"), out);

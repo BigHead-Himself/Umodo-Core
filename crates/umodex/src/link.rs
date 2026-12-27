@@ -75,13 +75,11 @@ impl Umodex {
             Some(To::File { path: path.trim_end_matches('/').into(), folder: m.is_dir(), sure, way })
         };
         // Whatever is in its place is what the link means: files are changed and written anew all the time.
-        if let Some(a) = t.file.as_deref().or(t.folder.as_deref()) {
-            if let Some(p) = self.place(a, Path::new(folder)) {
-                if let Some(f) = here(&path_text(&p), Way::Beside) {
+        if let Some(a) = t.file.as_deref().or(t.folder.as_deref())
+            && let Some(p) = self.place(a, Path::new(folder))
+                && let Some(f) = here(&path_text(&p), Way::Beside) {
                     return Some(f);
                 }
-            }
-        }
         let device = { let s = self.state(); s.items.devices.name(s.device).to_string() };
         if let Some(f) = t.paths.get(&device).and_then(|p| p.as_str()).and_then(|p| here(p, Way::Device)) {
             return Some(f);

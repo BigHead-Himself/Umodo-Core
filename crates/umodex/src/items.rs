@@ -658,7 +658,7 @@ fn add(to: &mut Vec<String>, more: &[String]) {
 
 /// A file has one number per disk: the last that was said for it.
 fn number(ids: &mut Vec<(Stamp, String)>, at: Stamp, id: &str) {
-    let disk = |s: &str| s.rfind(':').map_or(0, |i| i);
+    let disk = |s: &str| s.rfind(':').unwrap_or(0);
     match ids.iter_mut().find(|x| x.1[..disk(&x.1)] == id[..disk(id)]) {
         Some(x) => {
             if at > x.0 {

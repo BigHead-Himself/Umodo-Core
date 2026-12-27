@@ -77,7 +77,7 @@ struct Record {
 
 impl Record {
     fn meta(&self, number: u32) -> Meta {
-        let a = what(self.attributes, self.tag) | u16::from(self.folder) * attr::FOLDER;
+        let a = what(self.attributes, self.tag) | (u16::from(self.folder) * attr::FOLDER);
         Meta { size: if self.folder { 0 } else { self.size.unwrap_or(0) }, time: self.time, made: self.made, attr: a, id: number }
     }
 }
@@ -385,7 +385,7 @@ impl Table {
         }
         let name = |r: &[u8], (d, a, n): (u32, usize, usize)| {
             let mut b = vec![];
-            from_wide(r[a..a + n].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])), &mut b);
+            from_wide(r[a..a + n].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])), &mut b);
             (d, b)
         };
         let mut names: Vec<(u32, Vec<u8>)> = x.names.iter().map(|n| name(&r, *n)).collect();
@@ -604,7 +604,7 @@ impl Part {
             }
             let say = |(d, a, len): (u32, usize, usize), out: &mut Vec<u8>| {
                 out.clear();
-                from_wide(r[a..a + len].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])), out);
+                from_wide(r[a..a + len].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])), out);
                 d
             };
             if x.base != 0 || x.list.is_some() {

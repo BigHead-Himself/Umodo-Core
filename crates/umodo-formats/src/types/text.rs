@@ -369,11 +369,10 @@ pub fn check_page(head: &PageHead, lines: &[(usize, Line)], single: bool, out: &
             out.extend(inner.into_iter().map(|p| Problem { at: format!("line {n}/panes{}", p.at), ..p }));
             slots.get_or_insert_default().extend(names);
         }
-        if let Some(s) = &l.slot {
-            if !slots.as_ref().is_some_and(|o| o.contains(s)) {
+        if let Some(s) = &l.slot
+            && !slots.as_ref().is_some_and(|o| o.contains(s)) {
                 out.push(say(n, "slot", Grade::Wrong, format!("no `panes` line of this box names the slot \"{s}\"; the line goes below the panes")));
             }
-        }
         if let Some(m) = &l.metal {
             let mut inner = vec![];
             check_metal(m, "", &mut inner);

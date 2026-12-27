@@ -150,11 +150,10 @@ fn says(a: &Act) -> bool {
 
 /// The place that a link in this folder leads to.
 fn place(l: &Link, folder: &str, here: &Here) -> Option<Whom> {
-    if let Link::More(t) = l {
-        if let Some(id) = t.item.as_deref().and_then(read_id) {
+    if let Link::More(t) = l
+        && let Some(id) = t.item.as_deref().and_then(read_id) {
             return Some(Whom::Item(id));
         }
-    }
     let p = Address::read(l.address()?).path(Path::new(folder), &Seen(here, Path::new(folder)))?;
     Some(Whom::Path(path_text(&p).trim_end_matches('/').to_string()))
 }
@@ -379,11 +378,10 @@ impl State {
                 let Some(n) = self.whom(&w, &r.path, disks) else { continue };
                 // Ties to files, now that their items are known.
                 for v in a.ties.values_mut().filter_map(Json::as_array_mut).flatten() {
-                    if let Some(p) = v.as_str().and_then(|s| s.strip_prefix("path:")).map(str::to_string) {
-                        if let Some(o) = self.whom(&Whom::Path(p), &r.path, disks) {
+                    if let Some(p) = v.as_str().and_then(|s| s.strip_prefix("path:")).map(str::to_string)
+                        && let Some(o) = self.whom(&Whom::Path(p), &r.path, disks) {
                             *v = Json::String(id_text(self.items.list[o as usize].id));
                         }
-                    }
                 }
                 a.time = utc_text(at.time);
                 let bare = &self.items.list[n as usize];

@@ -105,11 +105,10 @@ pub(super) fn keep(k: &Kept) -> Result<(), String> {
     if system.is_empty() {
         return Err(format!("{} isn't there", k.root));
     }
-    if system == "NTFS" {
-        if let Some(j) = Source::open(letter) {
+    if system == "NTFS"
+        && let Some(j) = Source::open(letter) {
             return j.keep(k);
         }
-    }
     listen(k)
 }
 
@@ -303,11 +302,10 @@ impl Source {
                         Some((In::Path(p[..i].to_vec()), p[i + 1..].to_vec()))
                     })
                     .collect();
-                if let (Some((folder, name)), Some((place, n))) = (one, l.first_mut()) {
-                    if let In::Path(p) = place {
+                if let (Some((folder, name)), Some((place, n))) = (one, l.first_mut())
+                    && let In::Path(p) = place {
                         (*place, *n) = (In::Both(folder, std::mem::take(p)), name);
                     }
-                }
                 Found::There(m, l)
             }
             NtfsFile::Gone => Found::Gone,
@@ -386,7 +384,7 @@ impl Source {
         // Kept with the entries, so that both are saved together. What was reported while the root was elsewhere couldn't be
         // told from things that have nothing to do with it, so then all has to be read again; also if it ends here while
         // folders still wait to be read.
-        k.change().about.journal = Some(at).filter(|_| !away && r.later.is_empty());
+        k.change().about.journal = (!away && r.later.is_empty()).then_some(at);
         !away
     }
 }
@@ -470,11 +468,10 @@ impl Pass<'_> {
                 let Spot::In(now) = self.spot(&place, &name, number, deep) else { continue };
                 f = now;
             }
-            if let Some(e) = self.d.put(f, &name, m, &mut self.out) {
-                if read && m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER {
+            if let Some(e) = self.d.put(f, &name, m, &mut self.out)
+                && read && m.attr & (attr::FOLDER | attr::LINK) == attr::FOLDER {
                     self.fresh.push(self.d.folder(e).unwrap_or(NONE));
                 }
-            }
         }
         // A name whose folder was moved just now is still there.
         if moving {
@@ -529,11 +526,10 @@ impl Pass<'_> {
         if number == ROOT || deep > 200 || self.outside.contains(&number) {
             return None;
         }
-        if let Found::There(m, names) = self.s.now(whole) {
-            if m.attr & attr::FOLDER != 0 {
+        if let Found::There(m, names) = self.s.now(whole)
+            && m.attr & attr::FOLDER != 0 {
                 self.there(number, m, names, true, deep + 1);
             }
-        }
         let e = self.known(number);
         if e.is_none() {
             self.outside.insert(number);
@@ -629,7 +625,7 @@ fn listen(k: &Kept) -> Result<(), String> {
                     loop {
                         let len = u32_at(b, o + 8) as usize;
                         let mut name = vec![];
-                        crate::names::from_wide(b[o + 12..o + 12 + len].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])), &mut name);
+                        crate::names::from_wide(b[o + 12..o + 12 + len].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])), &mut name);
                         name.iter_mut().filter(|c| **c == b'\\').for_each(|c| *c = b'/');
                         l.push((u32_at(b, o + 4), name));
                         match u32_at(b, o) as usize {
