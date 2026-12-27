@@ -8,8 +8,15 @@
 //!   dive-and-jump --numbers       what a picture costs, and whether both ends match
 //!   dive-and-jump --late          how far a slow app's last picture is stretched
 
+#[allow(dead_code)]
 #[path = "../../infinite-loop/src/gpu.rs"]
 mod gpu;
+#[allow(dead_code)]
+#[cfg(windows)]
+#[path = "../../linux-companion/src/hold.rs"]
+mod hold;
+#[cfg(windows)]
+mod hook;
 mod look;
 mod motion;
 mod scene;
@@ -18,7 +25,7 @@ use egui::{Pos2, Rect, Vec2, vec2};
 use gpu::{Gpu, Layer};
 use look::Pen;
 use motion::{Settle, number};
-use scene::{HOWS, How, PAIRS, Pair, Show, paint, split};
+use scene::{PAIRS, Pair, Show, paint, split};
 use std::io::Write;
 use std::time::Instant;
 
@@ -66,7 +73,7 @@ impl Studio {
             if let Some((at, held)) = mouse {
                 let mut pen = Pen::new(&p, screen(), 1.0);
                 look::pointer(&mut pen, at, held);
-                layers.push((pen.out, None));
+                layers.extend(pen.out);
             }
             paint(&p, layers);
         });
@@ -93,8 +100,7 @@ impl Studio {
     }
 
     /// One jump and one dive, as a hand does them: the mouse leads, the area follows, and it settles after letting go.
-    fn round(&mut self, how: How, pair: Pair) {
-        self.show.how = how;
+    fn round(&mut self, pair: Pair) {
         self.show.pair = pair;
         self.show.t = 1.0;
         let (_, _, area) = split(screen());
@@ -133,14 +139,9 @@ fn film(path: &str) {
     let mut s = Studio::new();
     let size = format!("{W}x{H}");
     s.sink = Some(std::process::Command::new("ffmpeg").args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &size, "-r", "60", "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart", path]).stdin(std::process::Stdio::piped()).spawn().expect("ffmpeg"));
-    for how in HOWS {
-        s.round(how, PAIRS[0]);
+    for pair in PAIRS {
+        s.round(pair);
     }
-    for how in HOWS {
-        s.round(how, PAIRS[1]);
-    }
-    s.round(How::Push, PAIRS[2]);
-    s.round(How::Push, PAIRS[3]);
     let mut sink = s.sink.take().unwrap();
     drop(sink.stdin.take());
     println!("film: {} pictures, {:?}", s.frames, sink.wait().expect("ffmpeg ends"));
@@ -159,15 +160,12 @@ fn shots(dir: &str) {
     let mut s = Studio::new();
     s.show.time = 1.0;
     for (n, pair) in PAIRS.into_iter().enumerate() {
-        for how in HOWS {
-            for t in [100, 85, 70, 50, 30, 15, 0] {
-                s.show.how = how;
-                s.show.pair = pair;
-                s.show.t = t as f32 / 100.0;
-                s.picture(1.0, false);
-                s.picture(1.0, false);
-                save(&std::path::Path::new(dir).join(format!("{}-{how:?}-{t:03}.png", n + 1)), &s.gpu.read());
-            }
+        for t in [100, 85, 70, 50, 30, 15, 0] {
+            s.show.pair = pair;
+            s.show.t = t as f32 / 100.0;
+            s.picture(1.0, false);
+            s.picture(1.0, false);
+            save(&std::path::Path::new(dir).join(format!("{}-{t:03}.png", n + 1)), &s.gpu.read());
         }
     }
 }
@@ -191,51 +189,40 @@ fn differ(a: &[u8], b: &[u8]) -> usize {
 }
 
 fn numbers() {
-    let mut boxed: Vec<Vec<u8>> = Vec::new();
     for steps in [false, true] {
         println!("{}", if steps { "Letters in steps while a canvas moves:" } else { "Letters made in every size:" });
         for pair in PAIRS {
             if steps && !pair.canvas {
                 continue;
             }
-            boxed.clear();
-            for how in HOWS {
-                // A new one each time, so that nothing is ready from the round before.
-                let mut s = Studio::new();
-                s.show.steps = steps;
-                s.show.how = how;
-                s.show.pair = pair;
-                for _ in 0..3 {
-                    s.picture(1.0, true);
-                }
-                let alone = s.gpu.read();
-                s.show.t = 1.0;
-                s.picture(1.0, false);
-                let full = differ(&alone, &s.gpu.read());
-                let mut all: Vec<[f64; 3]> = Vec::new();
-                for i in 0..240 {
-                    s.show.t = (1.0 - (i as f32 + 0.5) / 120.0).abs();
-                    s.show.time += 1.0 / FPS;
-                    all.push(s.picture(0.28, false));
-                }
-                s.show.t = 0.0;
-                s.show.time = 1.0;
-                s.picture(1.0, false);
-                s.picture(1.0, false);
-                boxed.push(s.gpu.read());
-                let rest = differ(&boxed[0], &boxed[boxed.len() - 1]);
-                let mut sum: Vec<f64> = all.iter().map(|c| c.iter().sum()).collect();
-                sum.sort_by(f64::total_cmp);
-                let mid = |n: usize| {
-                    let mut v: Vec<f64> = all.iter().map(|c| c[n]).collect();
-                    v.sort_by(f64::total_cmp);
-                    v[v.len() / 2]
-                };
-                println!(
-                    "{:<20} {:<8} layout {:.2} + triangles {:.2} + card {:.2}; together {:.2} ms, 1 in 100 above {:.2}, most {:.2}; pixels that differ: in full from the app alone {full}, in the box from the first way {rest}",
-                    pair.keys(), format!("{how:?}"), mid(0), mid(1), mid(2), sum[sum.len() / 2], sum[sum.len() * 99 / 100], sum[sum.len() - 1]
-                );
+            // A new one each time, so that nothing is ready from the round before.
+            let mut s = Studio::new();
+            s.show.steps = steps;
+            s.show.pair = pair;
+            for _ in 0..3 {
+                s.picture(1.0, true);
             }
+            let alone = s.gpu.read();
+            s.show.t = 1.0;
+            s.picture(1.0, false);
+            let full = differ(&alone, &s.gpu.read());
+            let mut all: Vec<[f64; 3]> = Vec::new();
+            for i in 0..240 {
+                s.show.t = (1.0 - (i as f32 + 0.5) / 120.0).abs();
+                s.show.time += 1.0 / FPS;
+                all.push(s.picture(0.28, false));
+            }
+            let mut sum: Vec<f64> = all.iter().map(|c| c.iter().sum()).collect();
+            sum.sort_by(f64::total_cmp);
+            let mid = |n: usize| {
+                let mut v: Vec<f64> = all.iter().map(|c| c[n]).collect();
+                v.sort_by(f64::total_cmp);
+                v[v.len() / 2]
+            };
+            println!(
+                "{:<20} layout {:.2} + triangles {:.2} + card {:.2}; together {:.2} ms, 1 in 100 above {:.2}, most {:.2}; pixels that differ in full from the app alone: {full}",
+                pair.keys(), mid(0), mid(1), mid(2), sum[sum.len() / 2], sum[sum.len() * 99 / 100], sum[sum.len() - 1]
+            );
         }
     }
 }
@@ -281,11 +268,15 @@ fn late() {
 // ----- the window --------------------------------------------------------------------------------------
 
 struct Drag {
-    from: Pos2,
     began: f32,
+    /// How far it had gone when it was caught on its way, in shares of the whole way.
+    caught: f32,
+    /// How far the hand went, in points: right minus down.
+    gone: f32,
     last: Vec<(f64, f32)>,
-    /// Where the pointer was before, and how far the mouse has gone on where the pointer couldn't: at the edge of
-    /// the screen.
+    /// Without the hook: where the drag began and where the pointer was before, and how far the mouse has gone on where
+    /// the pointer couldn't, at the edge of the screen.
+    from: Pos2,
     seen: Pos2,
     beyond: Vec2,
     /// The way of the pointer and the way of the mouse, to know how much the one is of the other.
@@ -293,12 +284,12 @@ struct Drag {
 }
 
 impl Drag {
-    fn new(at: Pos2, from: Pos2, began: f32) -> Drag {
-        Drag { from, began, last: vec![], seen: at, beyond: Vec2::ZERO, ways: Vec2::ZERO }
+    fn new(at: Pos2, began: f32, caught: f32) -> Drag {
+        Drag { began, caught, gone: 0.0, last: vec![], from: at, seen: at, beyond: Vec2::ZERO, ways: Vec2::ZERO }
     }
 
-    /// The pointer's place as if the screen had no edge.
-    fn place(&mut self, at: Pos2, mouse: Option<Vec2>) -> Pos2 {
+    /// The pointer moved. Its place counts as if the screen had no edge.
+    fn follow(&mut self, at: Pos2, mouse: Option<Vec2>) {
         let went = at - self.seen;
         self.seen = at;
         for axis in 0..2 {
@@ -309,7 +300,7 @@ impl Drag {
                 self.beyond[axis] += raw * if self.ways.y > 20.0 { self.ways.x / self.ways.y } else { 1.0 };
             }
         }
-        at + self.beyond
+        self.gone = number(self.from, at + self.beyond);
     }
 }
 
@@ -319,20 +310,17 @@ struct Window {
     settle: Option<(Settle, f64)>,
     travel: f32,
     slow: f32,
+    /// Drags come from here, if there is a hook. Otherwise the window looks at its own input.
+    #[cfg(windows)]
+    hook: Option<std::sync::mpsc::Receiver<hold::Out>>,
 }
 
-impl Window {
-    /// Which pair the held key and the pressed button stand for.
-    fn wanted(i: &egui::InputState, keys: (bool, bool)) -> Option<Pair> {
-        let left = i.pointer.button_pressed(egui::PointerButton::Primary);
-        let right = i.pointer.button_pressed(egui::PointerButton::Secondary);
-        (left || right).then_some(())?;
-        match keys {
-            (true, _) => Some(Pair { whole: true, canvas: right }),
-            (_, true) => Some(Pair { whole: false, canvas: right }),
-            _ => None,
-        }
-    }
+/// What the hand did since the last picture.
+enum Hand {
+    Begin(Pair),
+    /// How far it has gone since then, in points.
+    Gone(f32),
+    End,
 }
 
 impl eframe::App for Window {
@@ -344,23 +332,81 @@ impl eframe::App for Window {
 
 impl Window {
     fn new() -> Window {
-        Window { show: Show::new(), drag: None, settle: None, travel: TRAVEL, slow: 1.0 }
+        Window {
+            show: Show::new(),
+            drag: None,
+            settle: None,
+            travel: TRAVEL,
+            slow: 1.0,
+            #[cfg(windows)]
+            hook: None,
+        }
+    }
+
+    /// The drags that the hook saw. `None`: there is no hook.
+    #[cfg(windows)]
+    fn hooked(&self, ctx: &egui::Context) -> Option<Vec<Hand>> {
+        use hold::{Button, ESC, Out};
+        let hook = self.hook.as_ref()?;
+        let one = |o| match o {
+            Out::Drag { key, button, .. } => Some(Hand::Begin(Pair { whole: key == ESC, canvas: button == Button::Right })),
+            Out::By(n) => Some(Hand::Gone(n as f32 / ctx.pixels_per_point())),
+            Out::End => Some(Hand::End),
+            _ => None,
+        };
+        Some(hook.try_iter().filter_map(one).collect())
+    }
+
+    #[cfg(not(windows))]
+    fn hooked(&self, _: &egui::Context) -> Option<Vec<Hand>> {
+        None
+    }
+
+    /// The same from the window's own input.
+    fn own(&mut self, ctx: &egui::Context) -> Vec<Hand> {
+        let mut hand = vec![];
+        ctx.input(|i| {
+            let left = i.pointer.button_pressed(egui::PointerButton::Primary);
+            let right = i.pointer.button_pressed(egui::PointerButton::Secondary);
+            // The key left of 1, whatever it types: ` on a US keyboard, ' on a Brazilian one.
+            let grave = i.key_down(egui::Key::Backtick) || i.key_down(egui::Key::Quote);
+            let esc = i.key_down(egui::Key::Escape);
+            if (left || right) && (esc || grave) {
+                hand.push(Hand::Begin(Pair { whole: esc, canvas: right }));
+            }
+            if let (Some(d), Some(at)) = (&mut self.drag, i.pointer.latest_pos()) {
+                d.follow(at, i.pointer.motion());
+                hand.push(Hand::Gone(d.gone));
+                if !i.pointer.any_down() {
+                    hand.push(Hand::End);
+                }
+            }
+        });
+        hand
+    }
+
+    /// A drag begins: a jump from the area, a dive from inside the box, or one that is still on its way is caught.
+    fn begin(&mut self, at: Pos2, area: Rect, pair: Pair) {
+        let t = self.show.t;
+        if t >= 0.999 {
+            self.show.scroll = 0.0;
+        }
+        if t >= 0.999 && (Show { pair, ..Show::new() }).ends(area).full.contains(at) {
+            self.show.pair = pair;
+            self.drag = Some(Drag::new(at, 1.0, 0.0));
+        } else if t < 0.5 && self.show.ends(area).hole.contains(at) {
+            self.drag = Some(Drag::new(at, 0.0, 0.0));
+        } else if self.settle.is_some() {
+            self.drag = Some(Drag::new(at, t.round(), t - t.round()));
+        }
+        self.settle = None;
     }
 
     fn step(&mut self, ctx: &egui::Context) {
         let win = ctx.content_rect();
         let (_, _, area) = split(win);
         let (now, dt) = ctx.input(|i| (i.time, i.stable_dt.min(0.1)));
-        // The key left of 1, whatever it types: ` on a US keyboard, ' on a Brazilian one.
-        // Ctrl and Shift do the same, for when another program (such as AutoHotkey) keeps these two keys to itself.
-        let grave = ctx.input(|i| i.key_down(egui::Key::Backtick) || i.key_down(egui::Key::Quote) || i.modifiers.ctrl);
-        let esc = ctx.input(|i| i.key_down(egui::Key::Escape) || i.modifiers.shift);
         ctx.input(|i| {
-            for (key, how) in [(egui::Key::Num1, How::Cover), (egui::Key::Num2, How::Push), (egui::Key::Num3, How::Squeeze)] {
-                if i.key_pressed(key) {
-                    self.show.how = how;
-                }
-            }
             if i.key_pressed(egui::Key::R) {
                 self.show.shape = if self.show.shape.x == 1.0 { vec2(0.7, 1.05) } else if self.show.shape.x < 1.0 { vec2(1.1, 0.62) } else { vec2(1.0, 1.0) };
             }
@@ -374,37 +420,35 @@ impl Window {
                 self.travel = (self.travel - 60.0).max(120.0);
             }
         });
-        let at = ctx.input(|i| i.pointer.latest_pos());
-        if let (Some(at), None) = (at, &self.drag) {
-            if let Some(pair) = ctx.input(|i| Window::wanted(i, (esc, grave))) {
-                let t = self.show.t;
-                let ends = self.show.ends(area);
-                if t >= 0.999 {
-                    self.show.scroll = 0.0;
+        let hand = match self.hooked(ctx) {
+            Some(hand) => hand,
+            None => self.own(ctx),
+        };
+        for h in hand {
+            match h {
+                Hand::Begin(pair) => {
+                    if let (Some(at), None) = (ctx.input(|i| i.pointer.latest_pos()), &self.drag) {
+                        self.begin(at, area, pair);
+                    }
                 }
-                if t >= 0.999 && (Show { pair, ..Show::new() }).ends(area).full.contains(at) {
-                    self.show.pair = pair;
-                    self.drag = Some(Drag::new(at, at, 1.0));
-                } else if t < 0.5 && ends.hole.contains(at) {
-                    self.drag = Some(Drag::new(at, at, 0.0));
-                } else if self.settle.is_some() {
-                    // Caught on its way.
-                    self.drag = Some(Drag::new(at, at - vec2((t - t.round()) * self.travel, 0.0), t.round()));
+                Hand::Gone(n) => {
+                    if let Some(d) = &mut self.drag {
+                        d.gone = n;
+                        self.show.t = (d.began + d.caught + n / self.travel).clamp(0.0, 1.0);
+                    }
                 }
-                self.settle = None;
+                Hand::End => {
+                    if let Some(d) = self.drag.take() {
+                        let (t0, v0) = d.last.iter().find(|(time, _)| now - time < 0.08).copied().unwrap_or((now, self.show.t));
+                        let speed = if now > t0 { (self.show.t - v0) / (now - t0) as f32 } else { 0.0 };
+                        self.settle = Some((Settle::new(d.began, self.show.t, speed), now));
+                    }
+                }
             }
         }
-        if let (Some(d), Some(at)) = (&mut self.drag, at) {
-            let place = d.place(at, ctx.input(|i| i.pointer.motion()));
-            self.show.t = (d.began + number(d.from, place) / self.travel).clamp(0.0, 1.0);
+        if let Some(d) = &mut self.drag {
             d.last.push((now, self.show.t));
             d.last.retain(|(time, _)| now - time < 0.08);
-            if !ctx.input(|i| i.pointer.any_down()) {
-                let (t0, v0) = d.last[0];
-                let speed = if now > t0 { (self.show.t - v0) / (now - t0) as f32 } else { 0.0 };
-                self.settle = Some((Settle::new(d.began, self.show.t, speed), now));
-                self.drag = None;
-            }
         }
         if let Some((s, since)) = &self.settle {
             self.show.t = s.at((now - since) as f32, self.slow);
@@ -419,8 +463,8 @@ impl Window {
         let notes = [
             "Left or down: jump. The area becomes a box.".to_string(),
             "Right or up, from inside the box: dive. The box becomes the area.".to_string(),
-            "vkC0 is the key left of 1. If another program keeps it or Esc to itself (AutoHotkey does), hold Ctrl for vkC0 and Shift for Esc.".to_string(),
-            "The other keys: 1, 2, 3 choose what the panels do, the wheel scrolls the page, R gives the box on the canvas another shape, S makes the end slow, Up and Down change how far one drags.".to_string(),
+            "vkC0 is the key left of 1.".to_string(),
+            "The other keys: the wheel scrolls the page, R gives the box on the canvas another shape, S makes the end slow, Up and Down change how far one drags.".to_string(),
             format!("Now {:.0} pixels for the whole way{}.", self.travel, if self.slow > 1.0 { ", slow" } else { "" }),
         ];
         let p = ctx.layer_painter(egui::LayerId::background());
@@ -440,7 +484,12 @@ fn main() {
         _ => {
             let viewport = egui::ViewportBuilder::default().with_title("Dive and jump").with_inner_size([1500.0, 900.0]).with_active(!args.iter().any(|a| a == "--no-focus"));
             let options = eframe::NativeOptions { viewport, ..Default::default() };
-            eframe::run_native("Dive and jump", options, Box::new(|_| Ok(Box::new(Window::new())))).expect("a window");
+            let make = || Window {
+                #[cfg(windows)]
+                hook: hook::listen(),
+                ..Window::new()
+            };
+            eframe::run_native("Dive and jump", options, Box::new(move |_| Ok(Box::new(make())))).expect("a window");
         }
     }
 }

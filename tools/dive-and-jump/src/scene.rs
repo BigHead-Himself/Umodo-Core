@@ -2,19 +2,9 @@
 //! around the box, and the moving area over or between them.
 
 use crate::look::{self, App, EXPLORER, IDEX, Info, Pen, Places, STAX};
-use crate::motion::{Give, Press, between};
+use crate::motion::{Give, between};
 use egui::epaint::ClippedShape;
-use egui::{Painter, Rect, Shape, Vec2, pos2, vec2};
-
-/// What the bars and panels around the moving area do.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum How {
-    Cover,
-    Push,
-    Squeeze,
-}
-
-pub const HOWS: [How; 3] = [How::Cover, How::Push, How::Squeeze];
+use egui::{Painter, Rect, Vec2, pos2, vec2};
 
 /// What moves (the whole app area, or one inner area) and where its box is (on a page, or on a canvas).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -52,7 +42,6 @@ pub struct Ends {
 }
 
 pub struct Show {
-    pub how: How,
     pub pair: Pair,
     /// 0: in the box, 1: in full.
     pub t: f32,
@@ -60,14 +49,10 @@ pub struct Show {
     pub places: Places,
     /// The box's shape on a canvas, as a share of the area's: (1, 1) right after a jump, anything after someone changed it.
     pub shape: Vec2,
-    /// For an app that needs time for every new size: the size it was last drawn for. `None`: it keeps up.
-    pub drawn_for: Option<Vec2>,
     pub steps: bool,
     /// How far the page is scrolled: a box can be partly out of sight.
     pub scroll: f32,
 }
-
-type Drawn = (Vec<ClippedShape>, Option<Press>);
 
 pub fn split(win: Rect) -> (Rect, Rect, Rect) {
     let bar = Rect::from_min_max(win.min, pos2(win.max.x, win.min.y + 30.0));
@@ -77,7 +62,7 @@ pub fn split(win: Rect) -> (Rect, Rect, Rect) {
 
 impl Show {
     pub fn new() -> Show {
-        Show { how: How::Push, pair: PAIRS[0], t: 1.0, time: 0.0, places: Places::default(), shape: vec2(1.0, 1.0), drawn_for: None, steps: true, scroll: 0.0 }
+        Show { pair: PAIRS[0], t: 1.0, time: 0.0, places: Places::default(), shape: vec2(1.0, 1.0), steps: true, scroll: 0.0 }
     }
 
     fn host(&self) -> &'static App {
@@ -107,13 +92,12 @@ impl Show {
     }
 
     /// The picture. `ease`: how far the folder's pictures glide to new places in this step.
-    pub fn layers(&mut self, p: &Painter, win: Rect, notes: &[String], ease: f32) -> Vec<Drawn> {
+    pub fn layers(&mut self, p: &Painter, win: Rect, notes: &[String], ease: f32) -> Vec<ClippedShape> {
         let (bar, side, area) = split(win);
-        let mut out: Vec<Drawn> = Vec::new();
         let mut still = Pen::new(p, win, 1.0);
         still.rect(win, 0.0, look::WINDOW);
         look::window_bar(&mut still, bar);
-        still.within(side, |pen| look::info(pen, side, &Info { how: self.how as usize, pair: self.pair.index(), notes }));
+        still.within(side, |pen| look::info(pen, side, &Info { pair: self.pair.index(), notes }));
 
         let ends = self.ends(area);
         let now = between(ends.hole, ends.full, self.t);
@@ -128,81 +112,58 @@ impl Show {
         if !self.pair.whole {
             still.within(area, |pen| look::outer(pen, area, owner, tab, 1.0));
         }
-        out.push((still.out, None));
+        let mut out = still.out;
 
         // At rest, letters are made in exactly their size.
         let steps = self.pair.canvas && self.steps && self.t > 0.0 && self.t < 1.0;
         let place = ends.full;
         if self.t < 1.0 {
-            let (lay, at) = if self.how == How::Cover { (place, ends.hole) } else { (Give::of(ends.content, seen).grown(place), now) };
-            let squeeze = self.how == How::Squeeze && lay != place;
-            let mut chrome = Pen::new(p, if squeeze { lay } else { place }, 1.0);
+            // Laid out in a larger rectangle and cut off at the old one: the area's edge pushes the bars and panels out.
+            let lay = Give::of(ends.content, seen).grown(place);
+            let mut chrome = Pen::new(p, place, 1.0);
             let below = if self.pair.whole { look::outer(&mut chrome, lay, owner, tab, 1.0) } else { lay };
             let content = look::inner(&mut chrome, below, host, 1.0);
             let mut around = Pen::new(p, content.intersect(place), 1.0);
             around.steps = steps;
             if self.pair.canvas {
-                look::canvas(&mut around, content, if self.how == How::Cover { ends.size } else { units }, at, self.time);
+                look::canvas(&mut around, content, units, now, self.time);
             } else {
-                look::page(&mut around, content, ends.hole, at, self.time);
+                look::page(&mut around, content, ends.hole, now, self.time);
             }
-            out.push((around.out, None));
-            out.push((chrome.out, squeeze.then_some(Press { lay, place, content: Some(content) })));
+            out.extend(around.out);
+            out.extend(chrome.out);
         }
         let k = if self.pair.canvas { now.width() / units.x } else { 1.0 };
-        // The outline and the shadow lie outside the area, except where it is cut off.
+        // The outline lies outside the area, except where it is cut off.
         let out_by = |a: f32, b: f32| if (a - b).abs() < 0.5 { 60.0 } else { 0.0 };
         let around = Rect::from_min_max(
             seen.min - vec2(out_by(seen.min.x, now.min.x), out_by(seen.min.y, now.min.y)),
             seen.max + vec2(out_by(seen.max.x, now.max.x), out_by(seen.max.y, now.max.y)),
         );
         let mut edge = Pen::new(p, place.intersect(around), 1.0);
-        look::frame(&mut edge, now, self.t, self.how == How::Cover);
-        out.push((edge.out, None));
-        // An app that is late is shown as it was drawn last, stretched to where the edge is now.
-        let drawn = self.drawn_for.map(|d| Rect::from_min_size(now.min, d * k)).filter(|d| d.size() != now.size());
-        let lay = drawn.unwrap_or(now);
-        let mut moving = Pen::new(p, if drawn.is_some() { lay } else { seen }, k);
+        look::frame(&mut edge, now, self.t);
+        out.extend(edge.out);
+        let mut moving = Pen::new(p, seen, k);
         moving.steps = steps;
-        look::explorer(&mut moving, lay, self.pair.whole, if self.pair.canvas { 1.0 } else { self.t }, &mut self.places, ease);
-        out.push((moving.out, drawn.map(|lay| Press { lay, place: now, content: None })));
+        look::explorer(&mut moving, now, self.pair.whole, if self.pair.canvas { 1.0 } else { self.t }, &mut self.places, ease);
+        out.extend(moving.out);
         out
     }
 
     /// Only the app, as it is without any of this.
-    pub fn alone(&mut self, p: &Painter, win: Rect, notes: &[String]) -> Vec<Drawn> {
+    pub fn alone(&mut self, p: &Painter, win: Rect, notes: &[String]) -> Vec<ClippedShape> {
         let (bar, side, area) = split(win);
         let mut pen = Pen::new(p, win, 1.0);
         pen.rect(win, 0.0, look::WINDOW);
         look::window_bar(&mut pen, bar);
-        pen.within(side, |pen| look::info(pen, side, &Info { how: self.how as usize, pair: self.pair.index(), notes }));
+        pen.within(side, |pen| look::info(pen, side, &Info { pair: self.pair.index(), notes }));
         look::explorer(&mut pen, area, true, 1.0, &mut self.places, 1.0);
-        vec![(pen.out, None)]
+        pen.out
     }
 }
 
-/// Paints the layers. What is squeezed is made into triangles first, and their corners are moved.
-/// All text has been laid out before, so the letters' texture no longer changes.
-pub fn paint(p: &Painter, layers: Vec<Drawn>) {
-    let scale = p.ctx().pixels_per_point();
-    for (shapes, press) in layers {
-        match press {
-            None => {
-                for s in shapes {
-                    p.with_clip_rect(s.clip_rect).add(s.shape);
-                }
-            }
-            Some(press) => {
-                for part in p.ctx().tessellate(shapes, scale) {
-                    if let egui::epaint::Primitive::Mesh(mut m) = part.primitive {
-                        for v in &mut m.vertices {
-                            v.pos = press.at(v.pos);
-                        }
-                        let clip = Rect::from_min_max(press.at(part.clip_rect.min), press.at(part.clip_rect.max));
-                        p.with_clip_rect(clip.intersect(press.place)).add(Shape::mesh(m));
-                    }
-                }
-            }
-        }
+pub fn paint(p: &Painter, shapes: Vec<ClippedShape>) {
+    for s in shapes {
+        p.with_clip_rect(s.clip_rect).add(s.shape);
     }
 }

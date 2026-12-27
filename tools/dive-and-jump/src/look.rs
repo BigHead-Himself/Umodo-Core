@@ -468,7 +468,6 @@ pub fn canvas(pen: &mut Pen, content: Rect, full: Vec2, now: Rect, time: f32) {
 // ----- the area beside it, which never moves ------------------------------------------------------------
 
 pub struct Info<'a> {
-    pub how: usize,
     pub pair: usize,
     pub notes: &'a [String],
 }
@@ -480,17 +479,6 @@ pub fn info(pen: &mut Pen, r: Rect, i: &Info) {
     pen.rect(r, 0.0, rgb(17, 21, 27));
     let x = r.min.x + 22.0;
     let mut y = r.min.y + 26.0;
-    pen.text(pos2(x, y), Align2::LEFT_TOP, 13.0, DIM, "The bars and panels around it are");
-    y += 28.0;
-    for (n, (name, what)) in [("Covered", "They hold still under the moving area."), ("Pushed", "The moving area's edge pushes them out."), ("Squeezed", "They get thinner between the two edges.")].into_iter().enumerate() {
-        let on = i.how == n;
-        let b = Rect::from_min_size(pos2(x - 10.0, y), vec2(r.width() - 24.0, 56.0));
-        pen.rect(b, 6.0, if on { MINT.gamma_multiply(0.2) } else { Color32::from_white_alpha(8) });
-        pen.text(b.min + vec2(12.0, 8.0), Align2::LEFT_TOP, 18.0, if on { TEXT } else { DIM }, &format!("{}   {name}", n + 1));
-        pen.text(b.min + vec2(37.0, 33.0), Align2::LEFT_TOP, 12.5, DIM, what);
-        y += 63.0;
-    }
-    y += 16.0;
     pen.text(pos2(x, y), Align2::LEFT_TOP, 13.0, DIM, "Hold the key and drag");
     y += 28.0;
     for (n, (keys, what)) in [("Esc + left button", "app area and Stax's page"), ("Esc + right button", "app area and Idex's canvas"), ("vkC0 + left button", "inner area and page"), ("vkC0 + right button", "inner area and canvas")].into_iter().enumerate() {
@@ -516,14 +504,10 @@ pub fn window_bar(pen: &mut Pen, r: Rect) {
     pen.text(tab.center(), Align2::CENTER_CENTER, 13.0, TEXT, "Holidays");
 }
 
-/// The outline of the moving area, gone when it is in full, and its shadow, only there while it is on its way.
-pub fn frame(pen: &mut Pen, r: Rect, t: f32, shadow: bool) {
+/// The outline of the moving area, gone when it is in full.
+pub fn frame(pen: &mut Pen, r: Rect, t: f32) {
     if t >= 1.0 {
         return;
-    }
-    if shadow {
-        let a = (150.0 * (6.0 * t * (1.0 - t)).min(1.0)) as u8;
-        pen.add(egui::epaint::Shadow { offset: [0, 8], blur: 34, spread: 2, color: Color32::from_black_alpha(a) }.as_shape(r, 4.0));
     }
     let a = ((1.0 - t) * 5.0).min(1.0);
     pen.edge(r, 2.0, 1.6, PURPLE.gamma_multiply(0.75 * a), StrokeKind::Outside);

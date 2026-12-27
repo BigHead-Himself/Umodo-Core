@@ -36,34 +36,6 @@ impl Give {
     }
 }
 
-/// Presses what was laid out in `lay` together into `place`, and leaves what is inside `content` alone.
-/// Without a `content`, everything is stretched evenly.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Press {
-    pub lay: Rect,
-    pub place: Rect,
-    pub content: Option<Rect>,
-}
-
-impl Press {
-    pub fn at(&self, p: Pos2) -> Pos2 {
-        let Some(c) = self.content else {
-            return self.place.min + (p - self.lay.min) * self.place.size() / self.lay.size();
-        };
-        let one = |v: f32, lay: (f32, f32), place: (f32, f32), content: (f32, f32)| {
-            if v < content.0 && content.0 > lay.0 {
-                place.0 + (v - lay.0) * (content.0 - place.0) / (content.0 - lay.0)
-            } else if v > content.1 && content.1 < lay.1 {
-                place.1 - (lay.1 - v) * (place.1 - content.1) / (lay.1 - content.1)
-            } else {
-                v
-            }
-        };
-        let (l, p2) = (self.lay, self.place);
-        pos2(one(p.x, (l.min.x, l.max.x), (p2.min.x, p2.max.x), (c.min.x, c.max.x)), one(p.y, (l.min.y, l.max.y), (p2.min.y, p2.max.y), (c.min.y, c.max.y)))
-    }
-}
-
 /// What happens after the button is let go: back or on, and how fast.
 #[derive(Clone, Copy, Debug)]
 pub struct Settle {
@@ -110,15 +82,8 @@ mod tests {
             let top = lay.min.y + (content.min.y - place.min.y);
             assert!((left - content.min.x.min(now.min.x)).abs() < 1e-3);
             assert!((top - content.min.y.min(now.min.y)).abs() < 1e-3);
-            // Pressed together, the same picture fills exactly the strip between the edge and the moving area.
-            let press = Press { lay, place, content: Some(r(left, top, lay.max.x - (place.max.x - content.max.x), lay.max.y)) };
-            assert!((press.at(lay.min).x - place.min.x).abs() < 1e-3);
-            assert!((press.at(pos2(left, top)).x - left).abs() < 1e-3);
-            assert!((press.at(lay.max).x - place.max.x).abs() < 1e-3);
         }
         assert_eq!(Give::of(content, small), Give::default());
-        let even = Press { lay: r(10.0, 10.0, 110.0, 60.0), place: r(10.0, 10.0, 210.0, 70.0), content: None };
-        assert_eq!(even.at(pos2(60.0, 35.0)), pos2(110.0, 40.0));
         assert_eq!(between(small, place, 1.0), place);
     }
 
