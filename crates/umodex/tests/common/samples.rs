@@ -56,9 +56,21 @@ pub fn mp3(infos: &[(&str, &str)], frames: usize) -> Vec<u8> {
         .collect();
     let n = tag.len() as u32;
     let size = [(n >> 21) as u8 & 127, (n >> 14) as u8 & 127, (n >> 7) as u8 & 127, n as u8 & 127];
-    let mut frame = vec![0xFF, 0xFB, 0x90, 0x00];
-    frame.resize(417, 0);
-    all(&[b"ID3\x03\x00\x00", &size, &tag, &frame.repeat(frames)])
+    all(&[b"ID3\x03\x00\x00", &size, &tag, &mp3_frame(9, b"").repeat(frames)])
+}
+
+/// One frame, 1152 samples at 44100 Hz, with this at its beginning. `bits`: 1 is 32 kbit/s, 9 is 128, 14 is 320.
+pub fn mp3_frame(bits: u8, says: &[u8]) -> Vec<u8> {
+    let kbits = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320][bits as usize - 1];
+    let mut frame = all(&[&[0xFF, 0xFB, bits << 4, 0], &[0; 32], says]);
+    frame.resize(144_000 * kbits / 44_100, 0);
+    frame
+}
+
+/// Frames of all sizes, as most programs write them. `says`: the first one says how many there are, and how many bytes.
+pub fn mp3_varied(frames: u32, says: bool) -> Vec<u8> {
+    let rest: Vec<u8> = (0..frames).flat_map(|n| mp3_frame(1 + (n / 7 % 14) as u8, b"")).collect();
+    if says { all(&[&mp3_frame(9, &all(&[b"Xing", &be(3), &be(frames), &be(rest.len() as u32)])), &rest]) } else { rest }
 }
 
 pub fn png(width: u32, height: u32) -> Vec<u8> {

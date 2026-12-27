@@ -60,12 +60,21 @@ fn what_is_read() {
         (
             "a.mp3",
             mp3(&[("TIT2", "Você é linda"), ("TPE1", "Caetano Veloso"), ("TYER", "1983"), ("TRCK", "2")], 200),
-            json!({"is": "song", "set": {"title": "Você é linda", "artist": "Caetano Veloso", "year": 1983, "track": 2, "length": {"duration": "5.213s"}, "bitrate": 128, "sample-rate": 44100, "channels": 2}}),
+            json!({"is": "song", "set": {"title": "Você é linda", "artist": "Caetano Veloso", "year": 1983, "track": 2, "length": {"duration": "5.212s"}, "bitrate": 128, "sample-rate": 44100, "channels": 2}}),
         ),
         (
             "talk.mp3",
             mp3(&[("TIT2", "Part 1"), ("TPE1", "Somebody"), ("TCON", "Audiobook")], 200),
-            json!({"set": {"title": "Part 1", "artist": "Somebody", "genre": "Audiobook", "length": {"duration": "5.213s"}, "bitrate": 128, "sample-rate": 44100, "channels": 2}}),
+            json!({"set": {"title": "Part 1", "artist": "Somebody", "genre": "Audiobook", "length": {"duration": "5.212s"}, "bitrate": 128, "sample-rate": 44100, "channels": 2}}),
+        ),
+        // The first frame takes 32 kbit/s, and all of them much more. 1,000 of them are 26.122 s.
+        ("says it.mp3", mp3_varied(1000, true), json!({"set": {"length": {"duration": "26.122s"}, "bitrate": 127, "sample-rate": 44100, "channels": 2}})),
+        ("counted.mp3", mp3_varied(1000, false), json!({"set": {"length": {"duration": "26.122s"}, "bitrate": 127, "sample-rate": 44100, "channels": 2}})),
+        // Two of them, one after the other. The first one only knows of itself.
+        (
+            "two in one.mp3",
+            [mp3_varied(1000, true), mp3_varied(9000, false)].concat(),
+            json!({"set": {"length": {"duration": "4m21.25s"}, "bitrate": 129, "sample-rate": 44100, "channels": 2}}),
         ),
         ("a.png", png(640, 480), json!({"set": {"width": 640, "height": 480}})),
         ("a.bmp", bmp(300, -200), json!({"set": {"width": 300, "height": 200}})),

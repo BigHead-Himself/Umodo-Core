@@ -1,8 +1,8 @@
 //! Songs and other sound: their tags, and how long they are.
 
-use super::{bytes, length, open, put, text};
+use super::{bytes, length, mpeg, open, put, text};
 use lofty::config::{ParseOptions, ParsingMode};
-use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag};
 use serde_json::Value as Json;
@@ -44,14 +44,16 @@ pub fn read(path: &str, ext: &str, a: &mut Act) -> Result<(), String> {
     }
     texts(a, "comment", all(ItemKey::Comment));
     let p = f.properties();
-    put(a, "length", length(p.duration().as_micros() as i64).into_iter().collect());
+    let known = if f.file_type() == FileType::Mpeg { mpeg::length(&mut open(path)?) } else { None };
+    let micros = known.map_or(p.duration().as_micros() as i64, |x| x.0);
+    put(a, "length", length(micros).into_iter().collect());
     let some = |n: Option<u32>| n.filter(|n| *n > 0).map(Json::from).into_iter().collect();
-    put(a, "bitrate", some(p.audio_bitrate().or(p.overall_bitrate())));
+    put(a, "bitrate", some(known.map(|x| x.1 as u32).or(p.audio_bitrate()).or(p.overall_bitrate())));
     put(a, "sample-rate", some(p.sample_rate()));
     put(a, "channels", some(p.channels().map(u32::from)));
     // Somebody sings it, it has a name, and it isn't a book or a talk.
     let talk = |g: &String| ["podcast", "audiobook", "audio book", "speech", "spoken", "hörbuch"].iter().any(|t| g.to_lowercase().contains(t));
-    if !all(ItemKey::TrackArtist).is_empty() && a.set.0.contains_key("title") && p.duration().as_secs() < 1800 && !genres.iter().any(talk) {
+    if !all(ItemKey::TrackArtist).is_empty() && a.set.0.contains_key("title") && micros < 1_800_000_000 && !genres.iter().any(talk) {
         a.is = Some("song".into());
     }
     Ok(())

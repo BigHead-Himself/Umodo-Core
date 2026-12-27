@@ -4,6 +4,7 @@
 //! Only as much of a file is read as that needs, never all of a film. What becomes of it is in [`crate::facts`].
 
 mod film;
+mod mpeg;
 mod note;
 mod picture;
 mod sound;
