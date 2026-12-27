@@ -64,8 +64,8 @@ enum Order {
     /// By name: for the folders and the files, or for both together, one row of hits per disk.
     Names(Vec<Vec<Row>>),
     /// By something else, in the same groups; with where the numbers of each disk begin, because disks can have more
-    /// entries by the time that rows are asked for.
-    Codes(Vec<Codes>, Vec<u32>),
+    /// entries by the time that rows are asked for, and which places the new ones have by name.
+    Codes(Vec<Codes>, Vec<u32>, Vec<Late>),
 }
 
 /// The first `ready` are in their order, what comes behind them isn't.
@@ -193,8 +193,12 @@ impl Found {
         let mut out = Vec::with_capacity(rows.len());
         match &mut *o {
             Order::Names(groups) => each(groups, &rows, |g| g.iter().map(Row::len).sum(), |g, r| merged(disks, g, r, self.sort.down, &mut out)),
-            Order::Codes(groups, at) => {
-                each(groups, &rows, |g| g.all.len(), |g, r| out.extend(g.rows(r).iter().map(|c| hit(at, *c as u32))));
+            Order::Codes(groups, at, late) => {
+                let hit = |c: &u64| {
+                    let h = hit(at, *c as u32);
+                    Hit { entry: late[h.disk].entry(h.entry), ..h }
+                };
+                each(groups, &rows, |g| g.all.len(), |g, r| out.extend(g.rows(r).iter().map(hit)));
             }
             Order::Unknown => {}
         }
@@ -233,10 +237,11 @@ impl Found {
         Order::Names(self.groups(disks).into_iter().map(|g| g.into_iter().zip(disks).map(|(b, d)| Row::new(d, b)).collect()).collect())
     }
 
-    /// One number for each hit: what it is sorted by, and behind that the number of the entry, so that hits that are
-    /// the same stand by their names.
+    /// One number for each hit: what it is sorted by, and behind that its place by name, so that hits that are the same
+    /// stand by their names.
     fn codes(&self, disks: &[&Disk]) -> Order {
         let at = offsets(disks);
+        let names: Vec<Late> = disks.iter().zip(&self.on).map(|(d, b)| Late::new(d, b)).collect();
         let down = self.sort.down;
         let groups = self.groups(disks);
         let make = |code: &(dyn Fn(usize, u32) -> u32 + Sync)| -> Vec<Codes> {
@@ -247,7 +252,7 @@ impl Found {
                         b.words().par_iter().enumerate().with_min_len(512).flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x)).map(
                             |e| {
                                 let c = code(k, e);
-                                ((if down { !c } else { c }) as u64) << 32 | (at[k] + e) as u64
+                                ((if down { !c } else { c }) as u64) << 32 | (at[k] + names[k].place(e)) as u64
                             },
                         ),
                     );
@@ -267,6 +272,7 @@ impl Found {
                 }
             },
             at,
+            names,
         )
     }
 
@@ -402,6 +408,61 @@ fn by_name(d: &Disk, a: u32, o: &Disk, b: u32) -> Ordering {
     order((d.folded(a), &d.name_bytes(a)), (o.folded(b), &o.name_bytes(b)))
 }
 
+/// The hits that came after the disk was sorted, by their names; each with how many of the sorted ones come before it.
+fn late(d: &Disk, bits: &Bits) -> Vec<(u32, u32)> {
+    let (n, names) = (d.base.len(), &d.base.names);
+    let mut new: Vec<u32> = (n as u32..d.len() as u32).filter(|e| bits.get(*e)).collect();
+    new.par_sort_by(|a, b| by_name(d, *a, d, *b));
+    let before = |e: u32| {
+        let name = (d.folded(e), &*d.name_bytes(e));
+        let (mut a, mut b) = (0, names.len());
+        while a < b {
+            let m = (a + b) / 2;
+            if order((names.folded(m), &names.exact(m)), name).is_le() { a = m + 1 } else { b = m }
+        }
+        if n == 0 { 0 } else { d.base.first[a] }
+    };
+    new.into_iter().map(|e| (before(e), e)).collect()
+}
+
+/// Entries of the sorted part have their numbers in the order of their names. This puts the new hits in between.
+struct Late {
+    /// The number from which on these don't matter: the sorted ones end there.
+    sorted: u32,
+    /// For each new one, how many sorted ones come before it.
+    before: Vec<u32>,
+    /// The new ones: place, entry.
+    new: Vec<(u32, u32)>,
+    /// The same by entry.
+    places: Vec<(u32, u32)>,
+}
+
+impl Late {
+    fn new(d: &Disk, bits: &Bits) -> Late {
+        let l = late(d, bits);
+        let new: Vec<(u32, u32)> = l.iter().zip(0..).map(|((b, e), i)| (b + i, *e)).collect();
+        let mut places: Vec<(u32, u32)> = new.iter().map(|(p, e)| (*e, *p)).collect();
+        places.sort_unstable();
+        Late { sorted: d.base.len() as u32, before: l.into_iter().map(|x| x.0).collect(), new, places }
+    }
+
+    fn place(&self, e: u32) -> u32 {
+        match self.new.is_empty() {
+            true => e,
+            false if e < self.sorted => e + self.before.partition_point(|b| *b <= e) as u32,
+            false => self.places.binary_search_by_key(&e, |x| x.0).map_or(e, |i| self.places[i].1),
+        }
+    }
+
+    fn entry(&self, place: u32) -> u32 {
+        let k = self.new.partition_point(|x| x.0 < place);
+        match self.new.get(k) {
+            Some((p, e)) if *p == place => *e,
+            _ => place - k as u32,
+        }
+    }
+}
+
 /// The hits of one disk by their names: those of the sorted part, with the new ones in between.
 struct Row {
     bits: Bits,
@@ -413,26 +474,12 @@ struct Row {
 impl Row {
     fn new(d: &Disk, bits: Bits) -> Row {
         let n = d.base.len();
-        let mut new: Vec<u32> = (n as u32..d.len() as u32).filter(|e| bits.get(*e)).collect();
-        new.sort_by(|a, b| by_name(d, *a, d, *b));
+        let new = late(d, &bits);
         let mut bits = bits;
         bits.resize(n);
         let ranks = Ranks::new(&bits);
-        let names = &d.base.names;
-        let new = new
-            .into_iter()
-            .enumerate()
-            .map(|(i, e)| {
-                let name = (d.folded(e), &*d.name_bytes(e));
-                let (mut a, mut b) = (0, names.len());
-                while a < b {
-                    let m = (a + b) / 2;
-                    if order((names.folded(m), &names.exact(m)), name).is_le() { a = m + 1 } else { b = m }
-                }
-                let before = if n == 0 { 0 } else { d.base.first[a] };
-                (if before as usize >= n { ranks.total() } else { ranks.before(&bits, before) } + i, e)
-            })
-            .collect();
+        let before = |b: u32| if b as usize >= n { ranks.total() } else { ranks.before(&bits, b) };
+        let new = new.into_iter().enumerate().map(|(i, (b, e))| (before(b) + i, e)).collect();
         Row { bits, ranks, new }
     }
 

@@ -473,7 +473,7 @@ impl Pass<'_> {
             match want.iter().position(|w| w.0 == here.0 && w.1 == here.1).filter(|_| d.is_folder(*e) == folder) {
                 Some(i) => {
                     want.swap_remove(i);
-                    d.change(*e, m, &mut self.out);
+                    d.touch(*e, m, &mut self.out);
                     false
                 }
                 None => true,

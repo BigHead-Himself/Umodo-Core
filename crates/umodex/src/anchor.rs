@@ -38,7 +38,7 @@ pub fn quick(path: &str) -> std::io::Result<String> {
 }
 
 /// The file of a cloud, whose content would have to be fetched first: Umodex never reads one of these by itself.
-fn is_elsewhere(m: &std::fs::Metadata) -> bool {
+pub(crate) fn is_elsewhere(m: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     return {
         use std::os::windows::fs::MetadataExt;

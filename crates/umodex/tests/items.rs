@@ -15,13 +15,14 @@ fn seen(i: &Items) -> Value {
     let mut l: Vec<(Id, Value)> = i
         .list
         .iter()
-        .map(|x| {
+        .zip(0..)
+        .map(|(x, n)| {
             let of = x.of.clone().unwrap_or_default();
             let mut paths: Vec<String> = of.paths.iter().map(|p| format!("{}: {} since {}", i.devices.name(p.device), p.path.1, p.since.time)).collect();
             paths.sort();
             let mut ties: Vec<String> = x.tied().map(|t| format!("{} {}", i.keys.name(t.0), id_text(t.1))).collect();
             ties.sort();
-            let mut infos: Vec<(String, Value)> = infos_json(i, x).into_iter().map(|(k, v)| (umodo_formats::query::words::key_stem(&k), v)).collect();
+            let mut infos: Vec<(String, Value)> = infos_json(i, n).into_iter().map(|(k, v)| (umodo_formats::query::words::key_stem(&k), v)).collect();
             infos.sort_by(|a, b| a.0.cmp(&b.0));
             // Of one that is the same as another one, only that matters.
             if let Some(s) = x.same.1 {
@@ -119,7 +120,7 @@ fn what_is_said() {
     say(json!({"time": "2026-01-01T00:00:03Z", "item": b, "set": {"rating": {"value": 5, "by": "me"}, "city": "Rome"}, "ties": {"parent": [a]}}));
     // Older than what is known: only what nobody has said since counts.
     say(json!({"time": "2026-01-01T00:00:00Z", "item": a, "set": {"rating": 1, "year": 1965}}));
-    let x = |i: &Items, id: &str| infos_json(i, &i.list[i.by_id[&umodex::items::read_id(id).unwrap()] as usize]);
+    let x = |i: &Items, id: &str| infos_json(i, i.by_id[&umodex::items::read_id(id).unwrap()]);
     assert_eq!(json!(x(&i, &a)), json!({"rating": 4, "genre": ["jazz", "blues"], "year": 1965}));
     // Two items turn out to be the same.
     let mut say = |v: Value| i.act(&act(v), "phone", &mut t).unwrap();

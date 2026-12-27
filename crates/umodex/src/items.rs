@@ -348,6 +348,8 @@ pub struct Items {
     quiet: bool,
     /// Folders that were moved on each device, in that order.
     moves: FxHashMap<u32, Vec<Move>>,
+    /// What stands in the file of each.
+    pub(crate) facts: Vec<Option<Box<crate::facts::Facts>>>,
     /// For items that others were found to be the same as: those, and what was said about the item itself. The item in the
     /// list has all of it.
     same: FxHashMap<u32, Vec<u32>>,
@@ -567,7 +569,7 @@ impl Items {
         new.into_iter().for_each(|k| self.having[k as usize].push(n));
     }
 
-    fn be(&mut self, n: u32, kind: &str) {
+    pub(crate) fn be(&mut self, n: u32, kind: &str) {
         let k = self.kind(kind);
         if self.been.insert((k, n)) {
             self.being[k as usize].push(n);
@@ -713,12 +715,12 @@ fn of(o: &mut Of, t: &Target, at: Stamp, dev: u32, devices: &mut Names, moves: &
 }
 
 /// The infos as they are written: one value, or a list of them.
-pub fn infos_json(items: &Items, i: &Item) -> Map<String, Json> {
+pub fn infos_json(items: &Items, n: u32) -> Map<String, Json> {
     let mut m = Map::new();
-    for (k, info) in &i.infos {
-        let mut l: Vec<Json> = info.values().map(|s| s.value.json()).collect();
+    for k in items.keys_of(n) {
+        let mut l: Vec<Json> = items.values(n, k).map(Val::json).collect();
         if !l.is_empty() {
-            m.insert(items.written[*k as usize].clone(), if l.len() == 1 { l.pop().unwrap() } else { Json::Array(l) });
+            m.insert(items.written[k as usize].clone(), if l.len() == 1 { l.pop().unwrap() } else { Json::Array(l) });
         }
     }
     m

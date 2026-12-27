@@ -31,6 +31,8 @@ options
   --device <name>           the name of this device [the computer's name]
   --root <folder>           only index this folder; can be given several times [all disks]
   --index <folder>          where the file indexes are kept [<profile>/local/index]
+  --inside <search>         looks into these files too, for the artist of a song, the size of a picture or the headings of
+                            a note, e.g. --inside "@audio in:C:/Music"; can be given several times [none]
   --sort <keys>             by any infos and formulas, e.g. --sort "rating desc; modified desc" [name]
   --group <keys>            in groups, e.g. --group "genre; year by decade"
   --show <infos>            which infos each line has, e.g. --show "rating; p.album.year; =size / 1mb" [its own]
@@ -43,6 +45,7 @@ struct Options {
     device: String,
     roots: Vec<String>,
     index: Option<PathBuf>,
+    inside: Vec<String>,
     ask: Ask,
     count: usize,
     form: Form,
@@ -76,6 +79,7 @@ fn options() -> Result<Options, String> {
         device: clean(&name.unwrap_or("this".into())),
         roots: vec![],
         index: None,
+        inside: vec![],
         ask: Ask::default(),
         count: 50,
         form: Form::Text,
@@ -89,6 +93,7 @@ fn options() -> Result<Options, String> {
             "--device" => o.device = clean(&next()?),
             "--root" => o.roots.push(whole(&next()?)?),
             "--index" => o.index = Some(next()?.into()),
+            "--inside" => o.inside.push(next()?),
             "--sort" => o.ask = o.ask.sort(&next()?)?,
             "--group" => o.ask = o.ask.group(&next()?)?,
             "--show" => o.ask = o.ask.show(&next()?)?,
@@ -228,6 +233,7 @@ fn run() -> Result<(), String> {
             ..Default::default()
         },
         umodo: Some(o.profile.clone()),
+        inside: o.inside.clone(),
     };
     let start = Instant::now();
     let u = Arc::new(Umodex::open(setup, |_| {})?);

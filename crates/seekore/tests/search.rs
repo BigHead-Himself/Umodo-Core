@@ -429,8 +429,12 @@ fn rows_in_every_order() {
                         }
                         By::Path => std::cmp::Ordering::Equal,
                     };
+                    let o = if down { o.reverse() } else { o };
+                    // What is the same stands by its name; the disk itself is in no folder.
+                    let top = |h: &Hit| disks[h.disk].parent(h.entry).is_none();
+                    let same = by != By::Name && o.is_eq() && a.disk == b.disk && !(by == By::Path && (top(a) || top(b)));
                     assert!(
-                        if down { o.is_ge() } else { o.is_le() },
+                        if same { umodo_formats::query::natural(&fold(&name(a)), &fold(&name(b))).is_le() } else { o.is_le() },
                         "seed {seed} {by:?} down {down} folders first {folders_first}: {} and {}",
                         disks[a.disk].path(a.entry),
                         disks[b.disk].path(b.entry)

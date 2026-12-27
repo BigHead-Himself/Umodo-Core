@@ -13,12 +13,15 @@ pub mod bind;
 pub mod bundle;
 pub mod companion;
 pub mod export;
+pub mod facts;
 pub mod find;
+pub mod inside;
 pub mod items;
 pub mod link;
 pub mod live;
 pub mod log;
 pub mod places;
+mod reading;
 pub mod results;
 pub mod see;
 pub mod serve;
@@ -55,6 +58,9 @@ pub struct Setup {
     pub files: seekore::seeker::Setup,
     /// Where Umodo is installed, for addresses like `umodo:/apps`.
     pub umodo: Option<PathBuf>,
+    /// Files into which it looks for infos ([`inside`]), as searches by names, places, sizes and times: `@audio in:C:/Music`,
+    /// `@note`. None: only what is said about files is known, and what stands in Umodo's own ones.
+    pub inside: Vec<String>,
 }
 
 /// Does something with each of these, with so many at a time. It has its own threads: those of the searches mustn't wait
@@ -99,8 +105,12 @@ struct Core {
     wake: Condvar,
     /// Files that were missing may be there now.
     search: AtomicBool,
-    /// Files with infos in them have to be looked for on all disks.
+    /// Files with infos in them have to be looked for on all disks: Umodo's own ones, and others.
     companions: AtomicBool,
+    inside: AtomicBool,
+    reading: Mutex<reading::Reading>,
+    /// Only one looks into files at a time.
+    looking: Mutex<()>,
     /// Files of items came or went, and the open searches haven't been told yet.
     news: AtomicBool,
     stop: AtomicBool,
@@ -121,6 +131,7 @@ impl Umodex {
     pub fn open(setup: Setup, tell: impl Fn(&News) + Send + Sync + 'static) -> Result<Umodex, String> {
         let places = Here { profile: setup.logs.parent().map(Into::into), umodo: setup.umodo, disks: vec![] };
         let mut state = State::new(&setup.device);
+        state.looks = setup.inside.iter().map(|s| seekore::plan::Plan::read(s, &Now::here())).collect();
         let mut logs = Logs::new(&setup.logs, &setup.device);
         state.clock = logs.clock.clone();
         let told = logs.refresh(&mut state.items);
@@ -136,6 +147,9 @@ impl Umodex {
             wake: Default::default(),
             search: AtomicBool::new(true),
             companions: AtomicBool::new(true),
+            inside: AtomicBool::new(true),
+            reading: Mutex::new(reading::Reading::new(setup.files.dir.as_ref())),
+            looking: Default::default(),
             news: Default::default(),
             stop: Default::default(),
             tell: Box::new(tell),
@@ -156,6 +170,11 @@ impl Umodex {
     /// The files.
     pub fn files(&self) -> &Seeker {
         &self.seeker
+    }
+
+    /// So many files are still to be looked into.
+    pub fn to_read(&self) -> usize {
+        lock(&self.core.reading).left() + self.core.read().to_look.len()
     }
 
     /// The items as they are now. Nothing can be said while this is held.
@@ -192,9 +211,10 @@ impl Umodex {
     /// if there are more than a few, that is done afterwards.
     pub fn about_all(&self, l: &[(&str, &str)]) -> Vec<Result<Act, String>> {
         let read = l.len() <= 16;
+        let numbers = (!read).then(|| self.core.read().numbers());
         let mut found = side_by_side(8, l, |(path, part)| {
             let path = self.seeker.real_path(path);
-            if let Some(id) = self.core.id_at(&self.seeker, &path, part).filter(lasts) {
+            if let Some(id) = self.core.id_at(&self.seeker, &path, part, numbers.as_ref()).filter(lasts) {
                 return Ok((path, Act { item: Some(id_text(id)), ..Default::default() }));
             }
             let mut of = anchor::target(&path, read).ok_or_else(|| format!("there is nothing at {path}"))?;
@@ -217,7 +237,7 @@ impl Umodex {
     }
 
     pub fn id_of_part(&self, path: &str, part: &str) -> Option<Id> {
-        self.core.id_at(&self.seeker, &self.seeker.real_path(path), part)
+        self.core.id_at(&self.seeker, &self.seeker.real_path(path), part, None)
     }
 
     /// Searches once, and shows these rows.
@@ -260,10 +280,11 @@ impl Umodex {
     }
 
     /// Does everything now that the worker would do in its own time: reads what other devices have said, looks for missing
-    /// files.
+    /// files, and looks into all files that it should.
     pub fn catch_up(&self) {
         self.core.search.store(true, Relaxed);
         self.core.round(&self.seeker, true);
+        self.core.read_inside(&self.seeker, true);
     }
 }
 
@@ -275,7 +296,7 @@ impl Drop for Umodex {
             let _ = w.join();
         }
         // Nobody sees where files go from now on.
-        self.core.write_moved(&self.seeker);
+        self.core.write_moved(&self.seeker, true);
         self.core.note_again(&self.seeker, None);
     }
 }
@@ -314,17 +335,24 @@ impl Core {
                 let wake = v.with(|disks| {
                     let Some(d) = disks.get(*at) else { return false };
                     let mut s = self.write();
-                    s.touched(c.came.iter().chain(&c.went).chain(&c.other).map(|e| d.path(*e)));
+                    s.touched(d, c);
                     let version = s.version;
                     let noted = s.changed(d, c);
                     // Before anybody can see that it was moved: he may be the last one, and end the program.
                     let mut m = lock(&self.moved);
+                    for a in noted.back {
+                        match m.acts.iter().rposition(|x| x.item == a.item) {
+                            // Nobody has written down yet that it was away.
+                            Some(i) => drop(m.acts.remove(i)),
+                            None => m.acts.push(a),
+                        }
+                    }
                     m.acts.extend(noted.acts);
                     m.items.extend(noted.items);
                     if s.version != version {
                         self.news.store(true, Relaxed);
                     }
-                    s.version != version || !s.companions.dirty.is_empty()
+                    s.version != version || !s.companions.dirty.is_empty() || !s.to_look.is_empty()
                 });
                 if wake {
                     self.wake();
@@ -338,6 +366,7 @@ impl Core {
                 self.news.store(true, Relaxed);
                 self.search.store(true, Relaxed);
                 self.companions.store(true, Relaxed);
+                self.inside.store(true, Relaxed);
                 self.wake();
                 if matches!(e, Event::Disks) {
                     (self.tell)(&News::Disks);
@@ -346,8 +375,31 @@ impl Core {
         }
     }
 
-    /// The item, or the part of it, at a path as the index writes it.
-    fn id_at(&self, seeker: &Seeker, path: &str, part: &str) -> Option<Id> {
+    /// The item, or the part of it, at a path as the index writes it. `numbers`: see [`State::by_number`].
+    ///
+    /// Programs and people speak of files right after they have made or moved them, and the index hears of that a moment later:
+    /// it gets the time for it. If it doesn't hear, the number that the disk has for the file can tell what it is. The disk is
+    /// asked while nothing is locked: it may have to wake up first.
+    fn id_at(&self, seeker: &Seeker, path: &str, part: &str, numbers: Option<&bind::Numbers>) -> Option<Id> {
+        let number = seekore::sys::number_of(path).and_then(|n| Some((seekore::sys::short(&n)?, n)));
+        let is_there = number.is_some() || std::fs::symlink_metadata(path).is_ok();
+        let short = number.as_ref().map(|n| n.0);
+        let behind = || seeker.with(|disks| bind::disk_of(disks, path).is_some_and(|d| self.read().is_behind(d, path, short)));
+        let mut late = is_there && behind();
+        if late && seeker.follows(path) {
+            let start = Instant::now();
+            while late && start.elapsed() < A_WHILE {
+                std::thread::sleep(Duration::from_millis(2));
+                late = behind();
+            }
+        }
+        if let Some((short, number)) = number.filter(|_| late) {
+            let l = seeker.with(|disks| bind::disk_of(disks, path).map_or(vec![], |d| self.read().by_number(d, short, numbers)));
+            let is = |n: &bind::Numbered| n.part == part && n.is_at(path, &number);
+            if let Some(n) = l.into_iter().filter(is).min_by_key(|n| n.id) {
+                return Some(n.id);
+            }
+        }
         seeker.with(|disks| {
             let s = self.read();
             let d = bind::disk_of(disks, path);
@@ -393,7 +445,8 @@ impl Core {
             };
             acts.iter().filter_map(new).collect()
         };
-        let is = |(id, path, part): (String, String, String)| Some((id, id_text(self.id_at(seeker, &path, &part).filter(lasts)?)));
+        let numbers = (new.len() > 16).then(|| self.read().numbers());
+        let is = |(id, path, part): (String, String, String)| Some((id, id_text(self.id_at(seeker, &path, &part, numbers.as_ref()).filter(lasts)?)));
         let to: rustc_hash::FxHashMap<String, String> = new.into_iter().filter_map(is).collect();
         if to.is_empty() {
             return;
@@ -447,18 +500,23 @@ impl Core {
         }
     }
 
-    /// Writes down what was moved.
-    fn write_moved(&self, seeker: &Seeker) {
-        let m = std::mem::take(&mut *lock(&self.moved));
-        if let Err(e) = self.say(m.acts, seeker) {
+    /// Writes down what was moved: not at once, because it may only be a program that saves. `all`: whatever there is.
+    fn write_moved(&self, seeker: &Seeker, all: bool) {
+        let (acts, items) = {
+            let mut m = lock(&self.moved);
+            let old = now() - bind::A_MOMENT.as_micros() as Micros;
+            let n = m.acts.iter().take_while(|a| all || umodo_formats::time::read_utc(&a.time).is_none_or(|t| t < old)).count();
+            (m.acts.drain(..n).collect(), std::mem::take(&mut m.items))
+        };
+        if let Err(e) = self.say(acts, seeker) {
             eprintln!("umodex: {e}");
         }
-        self.items_changed(m.items, seeker);
+        self.items_changed(items, seeker);
     }
 
     /// `all`: looks at the old logs too, which hardly ever change.
     fn round(&self, seeker: &Seeker, all: bool) {
-        self.write_moved(seeker);
+        self.write_moved(seeker, all);
         let one = lock(&self.saying);
         let mut logs = lock(&self.logs);
         let new = logs.new_lines(all);
@@ -476,8 +534,9 @@ impl Core {
             drop((logs, one));
         }
         self.read_companions(seeker);
+        self.read_inside(seeker, false);
         if self.search.swap(false, Relaxed) {
-            self.find_missing(seeker);
+            self.find_missing(seeker, all);
         }
         self.note_again(seeker, Some(A_DAY));
     }
@@ -555,10 +614,14 @@ impl Core {
     }
 
     /// Looks for the files of items that aren't where they were, or that only another device has said something about.
-    fn find_missing(&self, seeker: &Seeker) {
+    fn find_missing(&self, seeker: &Seeker, all: bool) {
         let l = {
             let _one = lock(&self.saying);
-            self.read().searched()
+            let (l, soon) = self.read().searched(if all { Duration::ZERO } else { bind::A_MOMENT });
+            if soon {
+                self.search.store(true, Relaxed);
+            }
+            l
         };
         let guesses = if l.is_empty() { vec![] } else { seeker.with(|disks| self.read().guesses(&l, disks)) };
         let by = Some("umodex".to_string());
@@ -630,6 +693,8 @@ fn lasts(id: &Id) -> bool {
     id >> 76 & 0xf != 8
 }
 
+/// So long the index may take to hear of a file that somebody speaks of. Mostly it is a tenth of that.
+const A_WHILE: Duration = Duration::from_millis(500);
 const A_MINUTE: Micros = 60_000_000;
 const A_DAY: Micros = 24 * 60 * A_MINUTE;
 

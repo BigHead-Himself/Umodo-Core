@@ -307,6 +307,14 @@ impl Disk {
         }
     }
 
+    /// Has the disk this number for it?
+    pub fn is_number(&self, e: u32, id: u32) -> bool {
+        match &self.ids {
+            Ids::ByEntry(v) => v[e as usize] == id,
+            Ids::ByRecord { first, more } => first.get(id as usize) == Some(&e) || more.get(&id).is_some_and(|l| l.contains(&e)),
+        }
+    }
+
     /// The numbers that the disk has for many entries, in one go.
     pub fn ids_of(&self, entries: &[u32]) -> Vec<u32> {
         let Ids::ByRecord { first, more } = &self.ids else { return entries.iter().map(|e| self.id(*e)).collect() };

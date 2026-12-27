@@ -187,6 +187,16 @@ impl Seeker {
         real
     }
 
+    /// Does the index hear by itself, a moment later, of what happens at this path? Not of what is left out, and not on disks
+    /// that aren't there or don't tell.
+    pub fn follows(&self, path: &str) -> bool {
+        let l = self.disks();
+        let Some(k) = l.iter().filter(|k| below(path, &k.root).is_some()).max_by_key(|k| k.root.trim_end_matches('/').len()) else { return false };
+        let from = k.root.trim_end_matches('/').len() + 1;
+        let folders = path.match_indices('/').map(|x| x.0).chain([path.len()]).filter(|i| *i > from);
+        k.state() == State::Ready && k.options.poll.is_none() && !folders.into_iter().any(|i| k.options.skips(&path.as_bytes()[..i]))
+    }
+
     /// Files and folders in all disks.
     pub fn count(&self) -> usize {
         self.disks().iter().map(|k| k.disk().count()).sum()

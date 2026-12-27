@@ -9,11 +9,14 @@ pub struct Changed {
     pub came: Vec<u32>,
     pub went: Vec<u32>,
     pub other: Vec<u32>,
+    /// Files that somebody may have written, although size and time are what they were: twice within one second, or it was
+    /// still open when it was looked at. Whoever reads what is in them wants to know.
+    pub written: Vec<u32>,
 }
 
 impl Changed {
     pub fn is_empty(&self) -> bool {
-        self.came.is_empty() && self.went.is_empty() && self.other.is_empty()
+        self.came.is_empty() && self.went.is_empty() && self.other.is_empty() && self.written.is_empty()
     }
 }
 
@@ -131,6 +134,15 @@ impl Disk {
             self.weigh(d, size as i64 - was.0 as i64, 0);
         }
         out.other.push(e);
+    }
+
+    /// The same after the system has said that something happened to it.
+    pub fn touch(&mut self, e: u32, m: Meta, out: &mut Changed) {
+        let n = out.other.len();
+        self.change(e, m, out);
+        if out.other.len() == n && !self.is_folder(e) {
+            out.written.push(e);
+        }
     }
 
     /// It is gone, with everything below it.

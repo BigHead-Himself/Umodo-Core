@@ -245,7 +245,7 @@ impl Umodex {
                 Some((disk, entry)) => Ref::file(seekore::found::Hit { disk, entry }),
                 None => see.of(state.items.by_id.get(&read_id(what)?).map(|n| state.items.real(*n))?),
             };
-            Some(see.row(r, &[]))
+            Some(see.whole_row(r, &[]))
         })
     }
 }

@@ -4,7 +4,7 @@
 //! ([`Others`]). Items that aren't files on this device are looked through here for the whole search.
 
 use crate::bind::State;
-use crate::items::{Item, Items, Val};
+use crate::items::{Items, Val};
 use crate::see::{See, Way};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -151,7 +151,7 @@ pub fn known(s: &State, n: u32, k: &Key) -> Vec<Value> {
         "created" => time(i.of.as_ref().and_then(|o| o.created.1)),
         "name-length" => vec![Value::Number(name().chars().count() as f64)],
         "id" => text(crate::items::id_text(i.id)),
-        "kind" => text(i.kind.1.clone()).into_iter().filter(|_| !i.kind.1.is_empty()).collect(),
+        "kind" => Some(s.items.kind_of(n)).filter(|k| !k.is_empty()).map(|k| Value::Text(k.into())).into_iter().collect(),
         // When something was last said about it.
         "said" => time(Some(i.last.time)),
         // Who has said something about it.
@@ -183,10 +183,8 @@ pub fn relation(name: &str) -> Relation {
 impl State {
     /// The values of this info that somebody has said.
     pub fn said(&self, n: u32, k: &Key) -> Vec<Value> {
-        let i = &self.items.list[n as usize];
         for key in &k.keys {
-            let Some(x) = i.info(*key) else { continue };
-            let l: Vec<Value> = x.values().map(|v| self.read(i, *key, &v.value)).collect();
+            let l: Vec<Value> = self.items.values(n, *key).map(|v| self.read(n, *key, v)).collect();
             if !l.is_empty() {
                 return l;
             }
@@ -195,21 +193,16 @@ impl State {
     }
 
     /// A value as what its key is declared to be.
-    pub fn read(&self, i: &Item, key: u32, v: &Val) -> Value {
-        let kind = if self.companions.types.is_empty() { None } else { self.companions.type_of(self.items.keys.name(key), &i.kind.1) };
+    pub fn read(&self, n: u32, key: u32, v: &Val) -> Value {
+        let kind = if self.companions.types.is_empty() { None } else { self.companions.type_of(self.items.keys.name(key), self.items.kind_of(n)) };
         Value::read(&v.core().json(), kind)
     }
 
     /// Is it an item of this kind? It has one that it mainly is, and can have others as an info: `"add": {"kind": "task"}`.
     pub fn is_a(&self, n: u32, stem: &str) -> bool {
-        let i = &self.items.list[n as usize];
-        !i.kind.1.is_empty() && kind_stem(&i.kind.1) == stem
-            || self
-                .items
-                .keys
-                .find("kind")
-                .and_then(|k| i.info(k))
-                .is_some_and(|x| x.values().any(|v| matches!(&v.value, Val::Text(t) if kind_stem(t) == stem)))
+        let k = self.items.kind_of(n);
+        !k.is_empty() && kind_stem(k) == stem
+            || self.items.keys.find("kind").is_some_and(|k| self.items.values(n, k).any(|v| matches!(v, Val::Text(t) if kind_stem(t) == stem)))
     }
 
     /// Does this item fit? Conditions on connected items are answered by `near`, one set for each of them.
@@ -232,8 +225,8 @@ impl State {
                             _ => !ext.is_empty() && self.name_of(n).rsplit_once('.').is_some_and(|x| ext.contains(&fold(x.1).as_str())),
                         }
             }),
-            Want::Tag(l) => self.items.keys.find("tag").and_then(|k| i.info(k)).is_some_and(|x| {
-                x.values().any(|v| match &v.value {
+            Want::Tag(l) => self.items.keys.find("tag").is_some_and(|k| {
+                self.items.values(n, k).any(|v| match v {
                     Val::Text(t) => l.iter().any(|w| is_tag(t, w)),
                     v => l.iter().any(|w| is_tag(&Value::read(&v.json(), None).say(), w)),
                 })
@@ -414,9 +407,8 @@ impl State {
 
     /// What people see as its name.
     pub fn title_of(&self, n: u32) -> String {
-        let i: &Item = &self.items.list[n as usize];
-        match self.items.keys.find("title").and_then(|k| i.info(k)).and_then(|x| x.values().next()) {
-            Some(v) => Value::read(&v.value.core().json(), None).say(),
+        match self.items.keys.find("title").and_then(|k| self.items.values(n, k).next()) {
+            Some(v) => Value::read(&v.core().json(), None).say(),
             // `report.pdf, page 3`
             None if self.is_part(n) => format!("{}, {}", self.name_of(n), self.part_of(n).replace('=', " ")),
             None => self.name_of(n),

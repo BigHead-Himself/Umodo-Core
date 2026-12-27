@@ -7,7 +7,6 @@
 
 use crate::bind::State;
 use crate::find::Say;
-use crate::items::Item;
 use crate::see::{Rank, Ref, See, sign};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -487,28 +486,30 @@ fn letter(r: Relation) -> &'static str {
 impl State {
     fn net(&self) -> Net {
         let mut m = Net { kinds: Default::default(), has: Default::default(), ties: Default::default() };
-        let kind = |i: &Item| -> String {
-            match i.of.as_ref().and_then(|o| o.file.1.as_ref()) {
-                _ if !i.kind.1.is_empty() => i.kind.1.clone(),
+        let kind = |n: u32| -> String {
+            match self.items.list[n as usize].of.as_ref().and_then(|o| o.file.1.as_ref()) {
+                _ if !self.items.kind_of(n).is_empty() => self.items.kind_of(n).into(),
                 Some((_, true)) => "folder".into(),
                 Some(_) => "file".into(),
                 None => "item".into(),
             }
         };
-        for i in self.items.list.iter().filter(|i| i.is_there()) {
-            let k = kind(i);
+        for (n, i) in (0..).zip(&self.items.list).filter(|x| x.1.is_there()) {
+            let k = kind(n);
             let stem = kind_stem(&k);
             m.kinds.entry(stem.clone()).or_insert(k);
-            for (key, x) in &i.infos {
-                for (nr, v) in x.values().enumerate() {
-                    let u = m.has.entry((stem.clone(), *key)).or_default();
-                    u.count += u64::from(nr == 0);
-                    u.last = u.last.max((v.on.time, v.by));
-                    u.sort = u.sort.or_else(|| Some(sort_of(&self.read(i, *key, &v.value))));
+            for key in self.items.keys_of(n) {
+                let Some(first) = self.items.values(n, key).next() else { continue };
+                let u = m.has.entry((stem.clone(), key)).or_default();
+                u.count += 1;
+                u.sort = u.sort.or_else(|| Some(sort_of(&self.read(n, key, first))));
+                for s in i.info(key).into_iter().flat_map(|x| x.values()) {
+                    u.last = u.last.max((s.on.time, s.by));
                 }
             }
             for (r, to) in i.tied() {
-                let Some(to) = self.items.by_id.get(&to).map(|n| &self.items.list[self.items.real(*n) as usize]).filter(|i| i.is_there()) else { continue };
+                let there = |n: &u32| self.items.list[*n as usize].is_there();
+                let Some(to) = self.items.by_id.get(&to).map(|n| self.items.real(*n)).filter(there) else { continue };
                 let (r, other) = (crate::find::relation(self.items.keys.name(r)), kind_stem(&kind(to)));
                 *m.ties.entry((stem.clone(), letter(r), other.clone())).or_default() += 1;
                 *m.ties.entry((other, letter(r.back()), stem.clone())).or_default() += 1;

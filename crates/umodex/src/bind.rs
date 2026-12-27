@@ -8,11 +8,12 @@ use crate::items::{Id, Items, Told, below, id_text};
 use crate::log::Clock;
 use rustc_hash::{FxHashMap, FxHashSet};
 use seekore::bits::Bits;
-use seekore::disk::{Disk, attr};
+use seekore::disk::{Disk, Meta, attr};
 use seekore::live::Changed;
-use seekore::sys::{Number, short};
+use seekore::sys::{Look, Number, look, number_of, short};
+use std::time::{Duration, Instant};
 use umodo_formats::fold::fold;
-use umodo_formats::time::{Micros, read_utc, utc_text};
+use umodo_formats::time::{Micros, now, read_utc, utc_text};
 use umodo_formats::types::common::Target;
 use umodo_formats::types::info::Act;
 
@@ -21,6 +22,8 @@ use umodo_formats::types::info::Act;
 pub struct On {
     /// The state of the disk's index in which these numbers are right.
     pub stamp: u64,
+    /// How much had come and gone there when it was last heard of.
+    seen: usize,
     pub items: FxHashMap<u32, Vec<u32>>,
 }
 
@@ -30,11 +33,23 @@ pub struct Place {
     /// Which disk; 0: none.
     pub stamp: u64,
     pub entry: u32,
-    /// What it was like when it was last looked at: its number on the disk, size and time.
+    /// What it was like when it was last looked at: its number on the disk, its size, and when it was changed and made.
     pub number: u32,
     pub size: u64,
     pub time: u32,
+    pub made: u32,
+    /// When that was.
+    pub seen: u32,
     pub folder: bool,
+}
+
+impl Place {
+    /// Is that the same file, if it has the same number? Disks give the numbers of what is gone to something else, at once
+    /// even; but that is made later than the time when this one was still there.
+    fn is_still(&self, m: &Meta) -> bool {
+        let sure = self.made != 0 && m.made == self.made && self.seen > self.made;
+        (m.attr & attr::FOLDER != 0) == self.folder && (sure || m.time == self.time && (self.folder || m.size == self.size))
+    }
 }
 
 /// An item whose file is gone from its place, and what could tell that a new file is it.
@@ -42,7 +57,25 @@ pub struct Place {
 struct Lost {
     item: u32,
     was: Place,
+    since: Instant,
 }
+
+impl Lost {
+    fn now(item: u32, was: Place) -> Lost {
+        Lost { item, was, since: Instant::now() }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Renamed {
+    item: u32,
+    from: String,
+    at: Instant,
+}
+
+/// What comes to a place that was left so shortly ago is what was there: many programs give the old file another name when they
+/// save (`scene.blend1`, `notes.txt~`), and put the new one in its place then.
+pub(crate) const A_MOMENT: Duration = Duration::from_secs(2);
 
 /// The items, and where they are on this device.
 #[derive(Debug, Default)]
@@ -59,7 +92,7 @@ pub struct State {
     pub back: FxHashMap<u32, Vec<u32>>,
     /// Items that have a path on this device, but nothing is there: by that path, compared as names are.
     lost: FxHashMap<String, Vec<Lost>>,
-    /// When the files of those were changed that were seen on a disk. There can be more here: it only saves going through
+    /// When the files of those were changed and made that were seen on a disk. There can be more here: it only saves going through
     /// all of them for every file that is new.
     lost_times: FxHashSet<u32>,
     pub companions: crate::companion::Companions,
@@ -67,6 +100,13 @@ pub struct State {
     pub version: u64,
     /// Items whose files were changed since it was noted by what they are found again, or were never read for that.
     pub stale: FxHashSet<u32>,
+    /// Items whose files were given another name just now, by the path that they had before.
+    renamed: FxHashMap<String, Vec<Renamed>>,
+    /// The searches that say which files are looked into, and those of them that have to be: new ones, and changed ones.
+    pub(crate) looks: Vec<seekore::plan::Plan>,
+    pub(crate) to_look: Vec<String>,
+    /// Items whose files were moved, with what stands in these.
+    pub(crate) along: Vec<u32>,
     /// Those that were read and gave nothing to note, by the size and time that the file had: the content is what it was, or
     /// it can't be read.
     read: FxHashMap<u32, (u64, u32)>,
@@ -84,6 +124,8 @@ enum Moved {
 pub struct Noted {
     /// What was moved. The items know it already, but it has to be written down.
     pub acts: Vec<Act>,
+    /// Items that are where they were before they were moved, which needn't be written down either then.
+    pub back: Vec<Act>,
     /// Items in folders that were moved.
     pub items: Vec<Id>,
 }
@@ -104,7 +146,16 @@ impl State {
 
     fn look(d: &Disk, e: u32, number: u32) -> Place {
         let m = d.meta_but_id(e);
-        Place { stamp: d.stamp, entry: e, number, size: m.size, time: m.time, folder: m.attr & attr::FOLDER != 0 }
+        Place {
+            stamp: d.stamp,
+            entry: e,
+            number,
+            size: m.size,
+            time: m.time,
+            made: m.made,
+            seen: (now() / 1_000_000) as u32,
+            folder: m.attr & attr::FOLDER != 0,
+        }
     }
 
     fn on(&mut self, stamp: u64) -> &mut On {
@@ -113,6 +164,11 @@ impl State {
             self.on.len() - 1
         });
         &mut self.on[i]
+    }
+
+    pub(crate) fn place_at(&mut self, d: &Disk, e: u32, n: u32) {
+        self.place.resize(self.items.list.len(), Place::default());
+        self.put(n, State::look(d, e, d.id(e)));
     }
 
     fn put(&mut self, n: u32, p: Place) {
@@ -173,26 +229,34 @@ impl State {
             };
             if since(n) <= since(o) {
                 self.take(n);
-                self.lose(Lost { item: n, was });
+                self.lose(Lost::now(n, was));
                 return false;
             }
             let was = self.take(o);
-            self.lose(Lost { item: o, was });
+            self.lose(Lost::now(o, was));
         }
         self.put(n, p);
+        if rival(self, n) && self.on(p.stamp).items.get(&p.entry).is_some_and(|l| l.len() > 1) {
+            self.adopt(&[n]);
+        }
         true
     }
 
     fn lose(&mut self, l: Lost) {
+        self.drop_facts(l.item);
+        // Nobody has written down that there is such an item.
+        if self.is_made(l.item) {
+            return;
+        }
         if let Some(p) = self.path_here(l.item) {
             if l.was.number != 0 {
-                self.lost_times.insert(l.was.time);
+                self.lost_times.extend([l.was.time, l.was.made]);
             }
             self.lost.entry(fold(&p)).or_default().push(l);
         }
     }
 
-    fn take(&mut self, n: u32) -> Place {
+    pub(crate) fn take(&mut self, n: u32) -> Place {
         let p = std::mem::take(&mut self.place[n as usize]);
         self.version += u64::from(p.stamp != 0);
         if let Some(l) = self.on.iter_mut().find(|o| o.stamp == p.stamp)
@@ -216,7 +280,7 @@ impl State {
             self.place.iter_mut().filter(|p| p.stamp != 0 && !known.contains(&p.stamp)).for_each(|p| p.stamp = 0);
         }
         for d in disks {
-            self.on(d.stamp);
+            self.on(d.stamp).seen = d.untidy();
         }
         self.lost.clear();
         self.lost_times.clear();
@@ -276,9 +340,26 @@ impl State {
         for (n, p, _) in at.into_iter().filter(|x| x.2.is_none()) {
             let was = self.take(n);
             if p.is_some() {
-                self.lose(Lost { item: n, was });
+                self.lose(Lost::now(n, was));
+            } else if self.drop_facts(n).is_some() {
+                // The file is still there, but it is no item any more, or another one.
+                self.to_look.extend(self.path_here(n));
             }
         }
+    }
+
+    /// Where the file of this item is, which was at another place a moment ago.
+    fn moved_to(&self, d: &Disk, l: &Lost) -> Option<u32> {
+        let is = |e: &u32| l.was.is_still(&d.meta_but_id(*e)) && self.has_number(l.item, l.was.number, &d.path(*e));
+        d.by_id(l.was.number).into_iter().filter(|_| l.was.number != 0).find(is)
+    }
+
+    /// NTFS counts how many files have had a number, and gives a new file the time of an old one that had its name. The index
+    /// doesn't have that count, but the disk and mostly the item know it.
+    fn has_number(&self, n: u32, number: u32, path: &str) -> bool {
+        let Some(o) = self.items.list[n as usize].of.as_ref().filter(|_| cfg!(windows)) else { return true };
+        let known: Vec<Number> = o.ids.iter().filter_map(|i| i.1.parse().ok()).filter(|i| short(i) == Some(number)).collect();
+        known.is_empty() || number_of(path).is_none_or(|i| known.iter().any(|k| k.file == i.file))
     }
 
     /// Something was moved: the items know it from now on. Whoever waited until it is written down would take the next move for
@@ -289,7 +370,12 @@ impl State {
             Moved::Folder(from, to) => Act { by, moved: Some(umodo_formats::types::info::Moved { from, to }), ..Default::default() },
             Moved::Item(n, path) => {
                 let name = |p: &str| p.rsplit('/').next().unwrap_or("").to_string();
-                let old = self.path_here(n).map_or(String::new(), |p| name(&p));
+                let from = self.path_here(n).unwrap_or_default();
+                let old = name(&from);
+                if !from.is_empty() && !self.placed(n).folder {
+                    self.renamed.retain(|_, l| l.iter().any(|r| r.at.elapsed() < A_MOMENT));
+                    self.renamed.entry(fold(&from)).or_default().push(Renamed { item: n, from, at: Instant::now() });
+                }
                 let mut of = Target::default();
                 if !old.is_empty() && name(&path) != old {
                     of.names.push(old);
@@ -329,6 +415,7 @@ impl State {
         if !self.on.iter().any(|o| o.stamp == d.stamp) {
             return out;
         }
+        self.on(d.stamp).seen = d.untidy();
         let mut gone: Vec<u32> = vec![];
         for e in &c.went {
             // A name can go and come back within one report.
@@ -336,20 +423,30 @@ impl State {
                 gone.extend(self.on(d.stamp).items.get(e).into_iter().flatten().copied());
             }
         }
-        let just: Vec<Lost> = gone.iter().map(|n| Lost { item: *n, was: self.take(*n) }).collect();
-        let mut just: Vec<(Lost, Option<u32>)> = just.into_iter().map(|l| (l, self.path_here(l.item).and_then(|p| d.at_path(&p)))).collect();
-        // The same file in another place, if nothing is where it was.
-        just.retain(|(l, there)| match moved_to(d, &l.was).filter(|_| there.is_none()) {
-            Some(e) => {
-                if self.settle(d, l.item, Place { entry: e, ..l.was }, l.was) {
+        let just: Vec<Lost> = gone.iter().map(|n| Lost::now(*n, self.take(*n))).collect();
+        let to: Vec<Option<u32>> = just.iter().map(|l| self.moved_to(d, l)).collect();
+        // What is at its place now. But if that is the file of another item, it was moved over this one.
+        let others: FxHashMap<u32, u32> = just.iter().zip(&to).filter(|l| !self.is_made(l.0.item)).filter_map(|(l, e)| Some(((*e)?, l.item))).collect();
+        let there = |l: &Lost| d.at_path(&self.path_here(l.item)?).filter(|e| others.get(e).is_none_or(|n| *n == l.item));
+        let there: Vec<Option<u32>> = just.iter().map(there).collect();
+        // Files that are what they were when somebody looked into them.
+        let mut known: FxHashSet<u32> = Default::default();
+        let mut left = vec![];
+        for ((l, to), there) in just.into_iter().zip(to).zip(there) {
+            // The same file in another place, if nothing is where it was.
+            if let Some(e) = to.filter(|_| there.is_none()) {
+                if self.is_made(l.item) {
+                    self.take_along(d, l.item, e, &mut known);
+                } else if self.settle(d, l.item, State::look(d, e, l.was.number), l.was) {
                     self.moved(d, Moved::Item(l.item, plain(d, e)), &mut out);
+                    self.take_along(d, l.item, e, &mut known);
                 }
-                false
+            } else {
+                left.push((l, there));
             }
-            None => true,
-        });
+        }
         // Another file in the same place: programs save like that.
-        for (l, there) in just {
+        for (l, there) in left {
             match there {
                 Some(e) => {
                     let id = d.id(e);
@@ -359,9 +456,10 @@ impl State {
             }
         }
         for e in c.came.iter().filter(|e| d.is_there(**e)) {
-            self.came(d, *e, &mut out);
+            self.came(d, *e, &mut out, &mut known);
         }
-        let other: Vec<(u32, Vec<u32>)> = c.other.iter().filter_map(|e| Some((*e, self.on(d.stamp).items.get(e)?.clone()))).collect();
+        // Size and time can be what they were, and it is another file all the same.
+        let other: Vec<(u32, Vec<u32>)> = c.other.iter().chain(&c.written).filter_map(|e| Some((*e, self.on(d.stamp).items.get(e)?.clone()))).collect();
         let ids = d.ids_of(&other.iter().map(|x| x.0).collect::<Vec<_>>());
         for ((e, l), id) in other.into_iter().zip(ids) {
             for n in l {
@@ -370,19 +468,48 @@ impl State {
                 self.is_as_noted(n);
             }
         }
+        // Nor is the content what was noted, perhaps.
+        for n in c.written.iter().flat_map(|e| self.all_at(d, *e)).filter(|n| !self.is_made(*n)).collect::<Vec<_>>() {
+            self.read.remove(&n);
+            self.stale.insert(n);
+        }
+        self.look_again(d, c, &known);
         out
+    }
+
+    /// Which of the files that came or were changed have to be looked into?
+    fn look_again(&mut self, d: &Disk, c: &Changed, known: &FxHashSet<u32>) {
+        if self.looks.is_empty() {
+            return;
+        }
+        let mut l = vec![];
+        for e in c.came.iter().chain(&c.other).chain(&c.written).filter(|e| !known.contains(e) && d.is_there(**e) && self.looks_into(d, **e)) {
+            l.push(plain(d, *e));
+        }
+        for e in new_folders(d, c) {
+            each_in(d, e, &plain(d, e), &mut |k, p| {
+                if !known.contains(&k) && self.looks_into(d, k) {
+                    l.push(p.into());
+                }
+                true
+            });
+        }
+        self.to_look.extend(l);
     }
 
     fn path_here(&self, n: u32) -> Option<String> {
         self.items.list[n as usize].of.as_ref()?.path(self.device).map(|p| p.trim_end_matches('/').to_string())
     }
 
-    fn came(&mut self, d: &Disk, e: u32, out: &mut Noted) {
+    fn came(&mut self, d: &Disk, e: u32, out: &mut Noted, known: &mut FxHashSet<u32>) {
         let i = self.on.iter().position(|o| o.stamp == d.stamp).unwrap();
         if self.on[i].items.is_empty() && self.lost.is_empty() {
             return;
         }
         let path = plain(d, e);
+        if !d.is_folder(e) && self.saved_anew(d, e, &path, out) {
+            return;
+        }
         self.back_again(d, e, &path, out);
         if !d.is_folder(e) {
             return;
@@ -390,7 +517,7 @@ impl State {
         // A folder that was moved comes with all that is in it, and only itself is reported. Any item in it knows from where.
         let mut from = None;
         each_in(d, e, &path, &mut |k, p| {
-            let was = self.on[i].items.get(&k).and_then(|l| self.path_here(*l.first()?)).filter(|w| w != p);
+            let was = self.on[i].items.get(&k).and_then(|l| self.path_here(*l.iter().find(|n| !self.is_made(**n))?)).filter(|w| w != p);
             // Not a whole disk.
             from = was.and_then(|w| Some(w.strip_suffix(below(p, &path)?)?.to_string())).filter(|f| f.rfind('/').is_some_and(|i| i + 1 < f.len()));
             from.is_none()
@@ -398,18 +525,70 @@ impl State {
         if let Some(from) = from {
             self.moved(d, Moved::Folder(from, path.clone()), out);
         }
+        let mut along = vec![];
         each_in(d, e, &path, &mut |k, p| {
             let here = self.on[i].items.get(&k).cloned().unwrap_or_default();
             if here.is_empty() {
                 self.back_again(d, k, p, out);
             }
             for n in here {
+                if self.items.facts(n).is_some() {
+                    along.push((n, k));
+                }
                 if self.path_here(n).is_some_and(|w| w != p) {
-                    self.moved(d, Moved::Item(n, p.into()), out);
+                    if self.is_made(n) {
+                        self.take(n);
+                    } else {
+                        self.moved(d, Moved::Item(n, p.into()), out);
+                    }
                 }
             }
             true
         });
+        for (n, k) in along {
+            self.take_along(d, n, k, known);
+        }
+    }
+
+    /// Has this file come to a place that was left a moment ago?
+    fn saved_anew(&mut self, d: &Disk, e: u32, path: &str, out: &mut Noted) -> bool {
+        if self.renamed.is_empty() {
+            return false;
+        }
+        let Some(l) = self.renamed.remove(&fold(path)) else { return false };
+        // Another item that was moved here, or the same one.
+        if self.at(d, e).any(|n| !self.is_made(n)) {
+            return false;
+        }
+        let good = |r: &Renamed| r.at.elapsed() < A_MOMENT && (r.from == path || !d.minds_capitals()) && self.items.list[r.item as usize].is_there();
+        let l: Vec<u32> = l.iter().filter(|r| good(r)).map(|r| r.item).collect();
+        let now = State::look(d, e, d.id(e));
+        for n in &l {
+            // The old file is one for itself now, or what was there before it.
+            let old = self.path_here(*n);
+            if self.drop_facts(*n).is_some() {
+                self.to_look.extend(old.clone());
+            }
+            self.take(*n);
+            if let Some((o, p)) = old.and_then(|p| Some((d.at_path(&p)?, p))) {
+                self.back_again(d, o, &p, out);
+            }
+            if self.settle(d, *n, now, Place::default()) {
+                let mut m = Noted::default();
+                self.moved(d, Moved::Item(*n, path.to_string()), &mut m);
+                out.back.append(&mut m.acts);
+            }
+        }
+        // That it was at the other place is no news for anybody, nor that it is gone there.
+        self.renamed.retain(|_, r| {
+            r.retain(|r| !l.contains(&r.item));
+            !r.is_empty()
+        });
+        self.lost.retain(|_, r| {
+            r.retain(|r| !l.contains(&r.item) || self.place[r.item as usize].stamp == 0);
+            !r.is_empty()
+        });
+        !l.is_empty()
     }
 
     /// Is this a file that was missing?
@@ -434,21 +613,15 @@ impl State {
         }
         // Moved, and only now reported at its new place.
         let m = d.meta_but_id(e);
-        let folder = m.attr & attr::FOLDER != 0;
-        let like = |l: &Lost| l.was.number != 0 && l.was.stamp == d.stamp && l.was.folder == folder && l.was.time == m.time && (folder || l.was.size == m.size);
-        if !self.lost_times.contains(&m.time) || !self.lost.values().flatten().any(like) {
+        let like = |l: &Lost| l.was.number != 0 && l.was.stamp == d.stamp && l.was.is_still(&m);
+        if !self.lost_times.contains(&m.time) && !self.lost_times.contains(&m.made) || !self.lost.values().flatten().any(like) {
             return;
         }
         let id = d.id(e);
-        let mut found = vec![];
+        let found: Vec<Lost> = self.lost.values().flatten().filter(|l| like(l) && l.was.number == id && self.has_number(l.item, id, path)).copied().collect();
+        let items: FxHashSet<u32> = found.iter().map(|l| l.item).collect();
         self.lost.retain(|_, v| {
-            v.retain(|l| {
-                let yes = like(l) && l.was.number == id;
-                if yes {
-                    found.push(*l);
-                }
-                !yes
-            });
+            v.retain(|l| !items.contains(&l.item));
             !v.is_empty()
         });
         for l in found {
@@ -467,20 +640,57 @@ impl State {
         self.lost.get(&fold(path))?.iter().map(|l| l.item).filter(is_it).min_by_key(|n| self.items.list[*n as usize].id)
     }
 
+    /// Which items have files with which numbers on which disks: also those that were gone when the index last heard of them.
+    pub fn numbers(&self) -> Numbers {
+        let mut l: Numbers = self.numbered().filter(|(p, n)| p.number != 0 && !self.is_made(*n)).map(|(p, n)| (p.stamp, p.number, n)).collect();
+        l.sort_unstable();
+        l
+    }
+
+    fn numbered(&self) -> impl Iterator<Item = (&Place, u32)> {
+        self.place.iter().zip(0..).chain(self.lost.values().flatten().map(|l| (&l.was, l.item)))
+    }
+
+    /// Has something happened at this path that hasn't been heard of here? `number`: what the file there has now, if it has one.
+    pub fn is_behind(&self, d: &Disk, path: &str, number: Option<u32>) -> bool {
+        let same = |e: u32| number.is_none_or(|n| d.is_number(e, n));
+        !d.at_path(path).is_some_and(same) || !self.on.iter().any(|o| o.stamp == d.stamp && o.seen == d.untidy())
+    }
+
+    /// Items that had a file with this number on this disk. `known`: what [`State::numbers`] has said, if many are asked for.
+    pub fn by_number(&self, d: &Disk, number: u32, known: Option<&Numbers>) -> Vec<Numbered> {
+        let found: Vec<(Place, u32)> = match known {
+            Some(l) => {
+                let l = l[l.partition_point(|x| (x.0, x.1) < (d.stamp, number))..].iter().take_while(|x| (x.0, x.1) == (d.stamp, number));
+                let lost = |n: u32| self.lost.values().flatten().find(|l| l.item == n).map(|l| l.was);
+                l.filter_map(|x| Some((Some(self.placed(x.2)).filter(|p| p.stamp != 0).or_else(|| lost(x.2))?, x.2))).collect()
+            }
+            None => self.numbered().filter(|(p, n)| (p.stamp, p.number) == (d.stamp, number) && !self.is_made(*n)).map(|(p, n)| (*p, n)).collect(),
+        };
+        let one = |(p, n): (Place, u32)| {
+            let i = &self.items.list[n as usize];
+            let path = (self.placed(n).stamp == d.stamp && d.is_there(p.entry)).then(|| plain(d, p.entry));
+            (i.is_there() && p.stamp == d.stamp).then(|| Numbered { id: i.id, part: self.part_of(n).to_string(), was: p, path })
+        };
+        found.into_iter().filter_map(one).collect()
+    }
+
     /// Its file was on this device, and isn't where it was.
     pub fn is_missing(&self, n: u32) -> bool {
         self.placed(n).stamp == 0 && self.items.list[n as usize].of.as_ref().is_some_and(|o| o.path(self.device).is_some())
     }
 
     /// Items that nothing on this device was found for, and that have something by which it could be found: those that
-    /// only have a path on another device too.
-    pub fn searched(&self) -> Vec<u32> {
-        (0..self.items.list.len() as u32)
-            .filter(|n| {
-                let i = &self.items.list[*n as usize];
-                self.placed(*n).stamp == 0 && i.is_there() && i.of.as_ref().is_some_and(|o| o.file.1.is_some() && (!o.ids.is_empty() || o.size.1.is_some()))
-            })
-            .collect()
+    /// only have a path on another device too. Not those that were still there a moment ago (`most`): programs delete the old
+    /// file and put the new one in its place, and there may be a copy of it somewhere. Whether there are such ones comes second.
+    pub fn searched(&self, most: Duration) -> (Vec<u32>, bool) {
+        let just: FxHashSet<u32> = self.lost.values().flatten().filter(|l| l.was.stamp != 0 && l.since.elapsed() < most).map(|l| l.item).collect();
+        let open = |n: &u32| {
+            let i = &self.items.list[*n as usize];
+            self.placed(*n).stamp == 0 && i.is_there() && i.of.as_ref().is_some_and(|o| o.file.1.is_some() && (!o.ids.is_empty() || o.size.1.is_some()))
+        };
+        let (l, soon) = (0..self.items.list.len() as u32).filter(open).partition::<Vec<u32>, _>(|n| !just.contains(n));
+        (l, !soon.is_empty())
     }
 
     /// Files that could be these items, the surest first: by their number on the disk, and by name and size. Nothing is
@@ -594,19 +804,36 @@ pub struct Guess {
     pub tail: u32,
 }
 
-/// Where a file is that was at another place a moment ago.
-fn moved_to(d: &Disk, was: &Place) -> Option<u32> {
-    if was.number == 0 {
-        return None;
+/// Disk, number, item; sorted.
+pub type Numbers = Vec<(u64, u32, u32)>;
+
+/// An item, and what its file was like when the index last heard of it.
+#[derive(Clone, Debug)]
+pub struct Numbered {
+    pub id: Id,
+    pub part: String,
+    was: Place,
+    /// Where the index has it.
+    path: Option<String>,
+}
+
+impl Numbered {
+    /// Is it the file with this number, that is at this path now? This asks the disk.
+    pub fn is_at(&self, path: &str, number: &Number) -> bool {
+        let Look::There(m) = look(path.as_bytes()) else { return false };
+        // The same file can have several names, and then this is another one.
+        self.was.is_still(&m) && self.path.as_deref().is_none_or(|p| p == path || number_of(p).as_ref() != Some(number))
     }
-    d.by_id(was.number).into_iter().find(|e| {
-        let m = d.meta_but_id(*e);
-        (m.attr & attr::FOLDER != 0) == was.folder && m.time == was.time && (was.folder || m.size == was.size)
-    })
+}
+
+/// Folders that came with all that is in them: not those in others that came too.
+pub(crate) fn new_folders(d: &Disk, c: &Changed) -> Vec<u32> {
+    let l: FxHashSet<u32> = c.came.iter().copied().filter(|e| d.is_there(*e) && d.is_folder(*e)).collect();
+    l.iter().copied().filter(|e| d.parent(*e).is_none_or(|p| !l.contains(&p))).collect()
 }
 
 /// Everything in a folder that is at this path, as long as `f` wants more.
-fn each_in(d: &Disk, folder: u32, path: &str, f: &mut dyn FnMut(u32, &str) -> bool) {
+pub(crate) fn each_in(d: &Disk, folder: u32, path: &str, f: &mut dyn FnMut(u32, &str) -> bool) {
     let mut open = vec![(folder, path.to_string())];
     while let Some((e, path)) = open.pop() {
         for k in d.kids(e) {
@@ -625,7 +852,7 @@ fn seconds(t: Option<Micros>) -> Option<i64> {
     t.map(|t| t.div_euclid(1_000_000))
 }
 
-fn plain(d: &Disk, e: u32) -> String {
+pub(crate) fn plain(d: &Disk, e: u32) -> String {
     let mut p = d.path(e);
     if p.ends_with('/') && p.len() > 1 {
         p.pop();

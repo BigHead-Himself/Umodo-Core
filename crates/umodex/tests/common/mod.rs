@@ -1,6 +1,8 @@
 //! A folder of its own for each test, and a way to wait until something is as it should be.
 #![allow(dead_code)]
 
+pub mod samples;
+
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -55,6 +57,7 @@ impl Dir {
             device: device.into(),
             files: seekore::seeker::Setup { dir: Some(self.0.join(format!("index-{device}"))), roots: vec![self.path("")], ..Default::default() },
             umodo: None,
+            inside: vec![],
         }
     }
 

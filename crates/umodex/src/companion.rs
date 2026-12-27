@@ -3,12 +3,14 @@
 //! They count as if they had been said when the file was last written. So of a rating in a jinfo and one that somebody
 //! gave in Umodo, the later one holds, while tags from both add up. What a file no longer says is no longer there.
 
-use crate::bind::{State, disk_of};
+use crate::bind::{State, disk_of, each_in, new_folders, plain};
+use crate::facts::{WEAK, file_id};
 use crate::items::{Id, Item, Stamp, Told, id_text, read_id};
 use crate::places::{Here, Seen};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use seekore::disk::Disk;
+use seekore::live::Changed;
 use seekore::plan::Plan;
 use serde_json::{Map, Value as Json};
 use std::collections::BTreeMap;
@@ -98,8 +100,9 @@ pub struct Companions {
     /// What the values of keys are: for a kind of items, or for all.
     pub types: FxHashMap<String, Vec<(String, Kind)>>,
     pub layers: FxHashMap<u32, Layer>,
-    /// By the path of the companion: when it was read, and the items that it speaks of.
-    given: FxHashMap<String, (u32, Vec<u32>)>,
+    /// By the path of the companion: when it was read, and the items that it speaks of. In order, for finding all that were
+    /// in a folder.
+    given: BTreeMap<String, (u32, Vec<u32>)>,
     /// Paths that companions speak of: when something comes or goes there, they are read again.
     waits: FxHashMap<String, Vec<String>>,
     /// Folders below which every file can matter.
@@ -131,7 +134,7 @@ fn is_companion(path: &str) -> bool {
 }
 
 /// The same ID each time for the same thing in the same place. Nobody writes it down.
-fn made_id(text: &str) -> Id {
+pub(crate) fn made_id(text: &str) -> Id {
     let h = blake3::hash(text.as_bytes());
     u128::from_le_bytes(h.as_bytes()[..16].try_into().unwrap()) & !(0xf << 76) | 8 << 76
 }
@@ -322,10 +325,22 @@ pub fn spread(r: &Read, disks: &[&Disk]) -> Vec<(Whom, Act)> {
 }
 
 impl State {
-    /// Something came to these places, went, or was changed: which companions does that concern?
-    pub fn touched(&mut self, paths: impl Iterator<Item = String>) {
+    /// Something came, went, or was changed: which companions does that concern?
+    pub fn touched(&mut self, d: &Disk, changed: &Changed) {
         let c = &mut self.companions;
-        for p in paths {
+        // A folder brings all that is in it, and takes it along, without anybody saying so.
+        for e in new_folders(d, changed) {
+            each_in(d, e, &plain(d, e), &mut |_, p| {
+                if is_companion(p) {
+                    c.dirty.insert(p.into());
+                }
+                true
+            });
+        }
+        for p in changed.went.iter().map(|e| d.path(*e)).filter(|p| p.ends_with('/')) {
+            c.dirty.extend(c.given.range(p.clone()..).map(|g| g.0).take_while(|g| g.starts_with(&p)).cloned());
+        }
+        for p in changed.came.iter().chain(&changed.went).chain(&changed.other).chain(&changed.written).map(|e| d.path(*e)) {
             let f = fold(p.trim_end_matches('/'));
             if is_companion(&p) || c.given.contains_key(&p) {
                 c.dirty.insert(p);
@@ -436,10 +451,9 @@ impl State {
                 let e = d.at_path(p)?;
                 let known = self.at(d, e).find(|n| !self.is_made(*n));
                 Some(known.unwrap_or_else(|| {
-                    let n = self.items.item(made_id(&format!("file:{}", fold(p))));
+                    let n = self.items.item(file_id(d, p));
                     let of = self.items.list[n as usize].of.get_or_insert_default();
-                    let at = Stamp { time: 1, device: 0 };
-                    of.put_here(self.device, at, p, d.is_folder(e));
+                    of.put_here(self.device, WEAK, p, d.is_folder(e));
                     n
                 }))
             }
@@ -451,7 +465,7 @@ impl State {
     pub(crate) fn adopt(&mut self, items: &[u32]) {
         for n in items {
             let p = self.placed(*n);
-            if p.stamp == 0 || self.is_made(*n) {
+            if p.stamp == 0 || self.is_made(*n) || self.is_part(*n) {
                 continue;
             }
             let made: Vec<u32> = self
@@ -462,10 +476,12 @@ impl State {
                 .into_iter()
                 .flatten()
                 .copied()
-                .filter(|m| self.is_made(*m) && self.companions.layers.contains_key(m))
+                .filter(|m| self.is_made(*m))
                 .collect();
             for m in made {
-                let said = std::mem::take(&mut self.companions.layers.get_mut(&m).unwrap().said);
+                self.hand_over(m, *n);
+                let Some(l) = self.companions.layers.get_mut(&m) else { continue };
+                let said = std::mem::take(&mut l.said);
                 for (c, ..) in &said {
                     if let Some(g) = self.companions.given.get_mut(c) {
                         g.1.iter_mut().filter(|x| **x == m).for_each(|x| *x = *n);
@@ -495,6 +511,10 @@ impl State {
         l.said.sort_by(|a, b| (a.2, &a.0).cmp(&(b.2, &b.0)));
         for (_, a, at) in &l.said {
             self.items.lay(n, a, *at);
+        }
+        if self.items.facts(n).is_some() {
+            let i = &mut self.items.list[n as usize];
+            i.last = i.last.max(WEAK);
         }
         self.items.had(n, &was);
         if !l.said.is_empty() {

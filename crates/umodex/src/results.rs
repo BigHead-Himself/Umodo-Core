@@ -463,6 +463,15 @@ fn in_front(see: &See, own: &[Ref], found: &Found, sort: &[By], lead: usize) -> 
 impl See<'_> {
     /// A result as a line of a list, with these infos, or with all of its own.
     pub fn row(&self, r: Ref, show: &[(String, Get)]) -> Row {
+        let mut row = self.whole_row(r, show);
+        if show.is_empty() {
+            row.infos.retain(|k, _| !crate::facts::is_long(k));
+        }
+        row
+    }
+
+    /// The same with those infos too that are left out in lists because they are long.
+    pub fn whole_row(&self, r: Ref, show: &[(String, Get)]) -> Row {
         let mut row = Row { title: self.title(r), ..Default::default() };
         if let Some(b) = r.is_bundle() {
             row.kind = self.bundles[b].kind.clone();
@@ -470,8 +479,8 @@ impl See<'_> {
         }
         if let Some(n) = self.item(r) {
             let i = &self.state.items.list[n as usize];
-            (row.id, row.kind) = (Some(i.id), i.kind.1.clone());
-            row.infos = infos_json(&self.state.items, i);
+            (row.id, row.kind) = (Some(i.id), self.state.items.kind_of(n).into());
+            row.infos = infos_json(&self.state.items, n);
             if r.hit().is_none() {
                 (row.path, row.missing) = (self.state.path_of(n), self.state.is_missing(n));
                 row.part = i.of.as_ref().and_then(|o| o.part.1.clone());

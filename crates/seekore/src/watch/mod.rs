@@ -717,7 +717,7 @@ impl<'a> Round<'a> {
                                     self.twins(&d, &[o]);
                                     d.set_id(o, m.id);
                                 }
-                                d.change(o, m, &mut self.out);
+                                d.touch(o, m, &mut self.out);
                                 // Another folder can have the name and the number of one that was deleted just now.
                                 if folder && !(self.how.watched)(m.id) {
                                     new = Some(o);
