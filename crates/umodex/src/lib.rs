@@ -647,16 +647,21 @@ impl Core {
                 let i = &s.items.list[l[0].item as usize];
                 (i.of.clone().unwrap_or_default(), i.id)
             };
-            // Reading a little of it says whether it is the same.
+            let ids: Vec<seekore::sys::Number> = of.ids.iter().filter_map(|i| i.1.parse().ok()).collect();
+            // The number that it has now says whether it is the same, or else reading a little of it.
             let same = |g: &Guess| {
-                g.how == 4
-                    || match &of.quick.1 {
-                        Some(q) if g.how > 1 => anchor::quick(&g.path).is_ok_and(|x| x == *q),
-                        _ => {
-                            let is = |n: seekore::sys::Number| of.ids.iter().any(|i| i.1.parse().is_ok_and(|i| n.is(&i) == Some(true)));
-                            g.how >= 3 && of.quick.1.is_none() || seekore::sys::number_of(&g.path).is_some_and(is)
-                        }
-                    }
+                let now = seekore::sys::number_of(&g.path);
+                let is = |r: Option<bool>| now.as_ref().is_some_and(|n| ids.iter().any(|i| n.is(i) == r));
+                if is(Some(true)) {
+                    return true;
+                }
+                // By now there can be something else, or nothing.
+                let sure = !g.numbered || is(None);
+                match &of.quick.1 {
+                    _ if g.how == 4 && sure => true,
+                    Some(q) => g.how > 1 && anchor::quick(&g.path).is_ok_and(|x| x == *q),
+                    None => g.how >= 3 && sure,
+                }
             };
             // What these files are already.
             let taken: Vec<Option<(Id, items::Of)>> = seeker.with(|disks| {
@@ -677,7 +682,9 @@ impl Core {
                 if self.read().placed(g.item).stamp != 0 {
                     continue;
                 }
-                acts.push(Act { item: Some(id_text(id)), by: by.clone(), of: anchor::target(&g.path, true), ..Default::default() });
+                if let Some(of) = anchor::target(&g.path, true) {
+                    acts.push(Act { item: Some(id_text(id)), by: by.clone(), of: Some(of), ..Default::default() });
+                }
                 continue;
             };
             // The same file on two devices, about which something was said on both. Not if it could be another one here just as

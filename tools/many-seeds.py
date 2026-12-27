@@ -31,8 +31,9 @@ def build(crate, test):
     r = subprocess.run(["cargo", "test", "-p", crate, *what, "--no-run", "--message-format=json"], cwd=ROOT, stdout=subprocess.PIPE, text=True, encoding="utf-8")
     if r.returncode:
         sys.exit(r.returncode)
-    made = [json.loads(l).get("executable") for l in r.stdout.splitlines() if l.startswith("{")]
-    exe = Path([m for m in made if m][-1])
+    # The program of the crate itself is built too, if it has one.
+    made = [json.loads(l) for l in r.stdout.splitlines() if l.startswith("{")]
+    exe = Path([m["executable"] for m in made if m.get("executable") and m["profile"]["test"]][-1])
     folder = Path(tempfile.mkdtemp(prefix="umodo-seeds-"))
     return folder, Path(shutil.copy(exe, folder / exe.name))
 

@@ -8,7 +8,7 @@
 
 use crate::bits::{Bits, Ranks};
 use crate::names::{Names, order};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
@@ -310,6 +310,15 @@ impl Disk {
         }
     }
 
+    /// The same where another file with the same name can get the entry of the old one, and so an entry another number. None on
+    /// NTFS: there it gets an entry of its own.
+    pub fn own_id(&self, e: u32) -> Option<u32> {
+        match &self.ids {
+            Ids::ByEntry(v) => Some(v[e as usize]).filter(|id| *id != 0),
+            Ids::ByRecord { .. } => None,
+        }
+    }
+
     /// Has the disk this number for it?
     pub fn is_number(&self, e: u32, id: u32) -> bool {
         match &self.ids {
@@ -340,6 +349,15 @@ impl Disk {
             Ids::ByRecord { first, more } => {
                 first.get(id as usize).into_iter().chain(more.get(&id).into_iter().flatten()).copied().filter(|e| *e != NONE && self.is_there(*e)).collect()
             }
+        }
+    }
+
+    /// The same for many numbers, in one go: numbers and their entries.
+    pub fn by_ids(&self, ids: &FxHashSet<u32>) -> Vec<(u32, u32)> {
+        match &self.ids {
+            _ if ids.is_empty() => vec![],
+            Ids::ByEntry(v) => v.iter().zip(0..).filter(|(id, e)| ids.contains(id) && self.is_there(*e)).map(|(id, e)| (*id, e)).collect(),
+            Ids::ByRecord { .. } => ids.iter().flat_map(|id| self.by_id(*id).into_iter().map(|e| (*id, e))).collect(),
         }
     }
 

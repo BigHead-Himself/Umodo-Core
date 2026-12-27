@@ -39,11 +39,13 @@ impl Disk {
         let d = self.folder(folder)?;
         if let Some(e) = self.kid(d, name) {
             // On NTFS it is another file if it has another record: the old one was replaced, and will be reported gone.
+            let mut other = false;
             let same = match &mut self.ids {
                 Ids::ByEntry(v) => {
                     // Where all files have numbers, a folder with another number is another folder.
                     let was = v[e as usize];
-                    let same = !cfg!(unix) || m.attr & attr::FOLDER == 0 || was == m.id || was == 0 || m.id == 0;
+                    other = was != m.id && was != 0 && m.id != 0;
+                    let same = !cfg!(unix) || m.attr & attr::FOLDER == 0 || !other;
                     if same {
                         v[e as usize] = m.id;
                     }
@@ -52,7 +54,12 @@ impl Disk {
                 Ids::ByRecord { first, more } => m.id == 0 || first.get(m.id as usize) == Some(&e) || more.get(&m.id).is_some_and(|l| l.contains(&e)),
             };
             if same && self.is_folder(e) == (m.attr & attr::FOLDER != 0) {
-                self.change(e, m, out);
+                // Another file can have the size and the time of the old one.
+                if other {
+                    self.touch(e, m, out)
+                } else {
+                    self.change(e, m, out)
+                }
                 return Some(e);
             }
             // Or a file where a folder was, or the other way around.

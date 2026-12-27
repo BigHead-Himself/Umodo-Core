@@ -495,7 +495,12 @@ fn random(seed: u64) {
                     settle(&u, &mut saved, "");
                     u = None;
                     left.clear();
-                    did.add("closed".into());
+                    // Without what was known of the disk, only the numbers of the files can tell.
+                    let gone = rng.u8(..3) == 0;
+                    if gone {
+                        fs::remove_dir_all(d.0.join("index-pc")).unwrap();
+                    }
+                    did.add(format!("closed{}", if gone { ", and the index is gone" } else { "" }));
                 }
                 _ if u.is_none() => {
                     did.add("open".into());

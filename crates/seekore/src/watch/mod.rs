@@ -1030,12 +1030,7 @@ impl Disk {
 
     /// All entries that are one of these files.
     fn named(&self, ids: &FxHashSet<u32>) -> Vec<u32> {
-        match &self.ids {
-            crate::disk::Ids::ByEntry(v) => {
-                v.iter().enumerate().filter(|(e, i)| ids.contains(i) && self.is_there(*e as u32) && !self.is_folder(*e as u32)).map(|(e, _)| e as u32).collect()
-            }
-            _ => ids.iter().flat_map(|i| self.by_id(*i)).collect(),
-        }
+        self.by_ids(ids).into_iter().map(|x| x.1).filter(|e| !self.is_folder(*e)).collect()
     }
 
     fn set_id(&mut self, e: u32, id: u32) {

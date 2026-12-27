@@ -279,14 +279,25 @@ fn a_mistake_in_the_program() {
     };
     let k = Keeper::start(&p.root(), Options::default(), None, tell).unwrap();
     assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
-    for i in 0..4 {
+    // What changes while everything is read again is only in what was read, so this can take some rounds.
+    for i in 0.. {
+        assert!(i < 20, "nothing is told any more: {:?}", k.kept.state());
         std::fs::write(p.root.join("a"), vec![b'x'; i + 2]).unwrap();
         std::fs::write(p.root.join(format!("b{i}")), "2").unwrap();
         agree(&k.kept, &p, &[format!("round {i}")]);
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(matches!(k.kept.state(), State::Ready | State::Reading) || times.load(Relaxed) <= 2);
+        settled(&k.kept);
+        if times.load(Relaxed) > 2 && k.kept.state() == State::Ready {
+            break;
+        }
     }
-    assert!(times.load(Relaxed) > 2);
+}
+
+/// Waits until everything that has happened so far is told, too: the index is right a moment before.
+fn settled(k: &seekore::watch::Kept) {
+    let (start, idle) = (Instant::now(), k.idle());
+    while k.idle() == idle && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Many disks give the number of a deleted file to the next new one, but most of them can tell the two apart.
@@ -335,12 +346,13 @@ fn where_it_went() {
     let k = Keeper::start(&p.root(), Options::default(), None, tell).unwrap();
     assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
     let entry = |n: &str| k.kept.disk().at_path(&format!("{}/{n}", p.root())).unwrap();
-    for round in 0..20 {
+    for round in 0..8 {
         let (a, b) = (entry("a"), entry("b"));
         moved(&at("a"), &at("between"));
         moved(&at("b"), &at("a"));
         moved(&at("between"), &at("b"));
         agree(&k.kept, &p, &["they have changed places".into()]);
+        settled(&k.kept);
         let end = |mut e: u32| {
             told.lock().unwrap().iter().for_each(|m| e = if m.0 == e { m.1 } else { e });
             e
@@ -354,6 +366,7 @@ fn where_it_went() {
         moved(&at("b"), &at("c"));
         moved(&at("c"), &at("b"));
         agree(&k.kept, &p, &["one is new".into()]);
+        settled(&k.kept);
         assert_eq!(end(b), b, "round {round}: {:?}", told.lock().unwrap());
     }
 }

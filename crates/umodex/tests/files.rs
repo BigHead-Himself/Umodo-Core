@@ -4,6 +4,9 @@ mod common;
 use common::{Dir, act, found, rename, rows, say, until, until_is};
 use serde_json::{Value, json};
 use std::fs;
+use std::time::Duration;
+use umodex::Umodex;
+use umodo_formats::types::info::Act;
 
 #[test]
 fn said_and_found() {
@@ -51,9 +54,8 @@ fn files_that_move() {
     say(&u, &d.path("one/sub/b.txt"), json!({"set": {"rating": 2}}));
     say(&u, &d.path("one"), json!({"set": {"rating": 1}}));
     let id = u.id_of(&a).unwrap();
-    let at = |u: &umodex::Umodex, text: &str| {
-        rows(u, text, "name").into_iter().filter_map(|r| r.file).map(|f| f.path.trim_end_matches('/').to_string()).collect::<Vec<_>>()
-    };
+    let at =
+        |u: &Umodex, text: &str| rows(u, text, "name").into_iter().filter_map(|r| r.file).map(|f| f.path.trim_end_matches('/').to_string()).collect::<Vec<_>>();
     // Renamed.
     rename(&a, d.path("one/new name.txt")).unwrap();
     until("renamed", || at(&u, "rating:4") == [d.path("one/new name.txt")]);
@@ -150,8 +152,8 @@ fn into_a_new_folder() {
     let u = d.open("pc");
     files.iter().enumerate().for_each(|(i, f)| say(&u, f, json!({"set": {"rating": i}})));
     // Where the items are, as far as they know.
-    let at = |u: &umodex::Umodex| (0..4).map(|i| u.state().path_of(i).unwrap().strip_prefix(&d.path("")).unwrap()[1..].to_string()).collect::<Vec<_>>();
-    let there = |u: &umodex::Umodex| (0..4).all(|i| !u.state().is_missing(i));
+    let at = |u: &Umodex| (0..4).map(|i| u.state().path_of(i).unwrap().strip_prefix(&d.path("")).unwrap()[1..].to_string()).collect::<Vec<_>>();
+    let there = |u: &Umodex| (0..4).all(|i| !u.state().is_missing(i));
     drop(u);
     fs::create_dir(d.path("one")).unwrap();
     rename(&files[0], d.path("one/a.txt")).unwrap();
@@ -299,7 +301,7 @@ fn one_over_another() {
     say(&u, &b, json!({"set": {"rating": 2}}));
     let (x, y) = (u.id_of(&a), u.id_of(&b));
     rename(&b, &a).unwrap();
-    let seen = |u: &umodex::Umodex| rows(u, "rating:1..2", "rating").into_iter().map(|r| (r.missing, r.file.map(|f| f.path))).collect::<Vec<_>>();
+    let seen = |u: &Umodex| rows(u, "rating:1..2", "rating").into_iter().map(|r| (r.missing, r.file.map(|f| f.path))).collect::<Vec<_>>();
     let numbered = seekore::sys::number_of(&a).is_some();
     if numbered {
         let want = vec![(true, None), (false, Some(a.clone()))];
@@ -322,6 +324,176 @@ fn one_over_another() {
     } else {
         // Where files have no numbers, nobody can know that it isn't a new one.
         until("the first one", || seen(&u).contains(&(false, Some(a.clone()))));
+    }
+}
+
+/// Files that change places, all with the same size and time, and each with its own number in it as its rating.
+struct Places(Dir);
+
+type Seen = (u64, Option<String>, Option<String>);
+
+impl Places {
+    fn put(&self, p: &str, text: &str) -> String {
+        let p = self.0.write(p, text);
+        let time = std::time::SystemTime::now() - Duration::from_secs(5000);
+        fs::File::options().write(true).open(&p).unwrap().set_modified(time).unwrap();
+        p
+    }
+
+    /// Makes them in this folder, and says something about each. Returns whether files have numbers here.
+    fn make(&self, u: &Umodex, to: &str) -> bool {
+        for (f, n) in ["two/a", "two/b", "three/a", "three/b", "three/c", "on/a", "on/b", "over/a", "over/b", "saved/a", "saved/b"].into_iter().zip(1..) {
+            say(u, &self.put(&format!("{to}/{f}"), &format!("{n:>2}")), json!({"set": {"rating": n}}));
+        }
+        until_is(to, (1..12).collect::<Vec<_>>(), || self.seen(u, to).into_iter().filter(|x| x.1.is_some()).map(|x| x.0).collect());
+        seekore::sys::number_of(&self.0.path(&format!("{to}/two/a"))).is_some()
+    }
+
+    fn mv(&self, to: &str, l: &[(&str, &str)]) {
+        l.iter().for_each(|(a, b)| rename(self.0.path(&format!("{to}/{a}")), self.0.path(&format!("{to}/{b}"))).unwrap());
+    }
+
+    fn change(&self, to: &str) {
+        self.mv(to, &[("two/a", "two/x"), ("two/b", "two/a"), ("two/x", "two/b")]);
+        self.mv(to, &[("three/a", "three/x"), ("three/c", "three/a"), ("three/b", "three/c"), ("three/x", "three/b")]);
+        self.mv(to, &[("on/b", "on/c"), ("on/a", "on/b"), ("over/a", "over/b")]);
+    }
+
+    /// Each rating, where its file is, if it is there, and what is in that one.
+    fn seen(&self, u: &Umodex, to: &str) -> Vec<Seen> {
+        let of = |r: umodex::results::Row| {
+            let path = r.file.map(|f| f.path);
+            // The index may still have the place where it was a moment ago.
+            let text = path.as_ref().and_then(|p| fs::read_to_string(p).ok());
+            (r.infos["rating"].as_u64().unwrap(), path.map(|p| p[self.0.path(to).len() + 1..].to_string()), text)
+        };
+        let near = |r: &umodex::results::Row| r.file.as_ref().map(|f| f.path.clone()).or(r.path.clone()).is_some_and(|p| p.starts_with(&self.0.path(to)));
+        rows(u, "rating:*", "rating").into_iter().filter(near).map(of).collect()
+    }
+
+    fn want() -> Vec<Seen> {
+        let is = |(p, n): (&str, u64)| (n, Some(p.to_string()).filter(|p| !p.is_empty()), Some(format!("{n:>2}")).filter(|_| !p.is_empty()));
+        ["two/b", "two/a", "three/b", "three/c", "three/a", "on/b", "on/c", "over/b", "", "saved/a", "saved/b"].into_iter().zip(1..).map(is).collect()
+    }
+}
+
+#[test]
+fn changed_places() {
+    let p = Places(Dir::new("places"));
+    let d = &p.0;
+    let u = d.open("pc");
+    if !p.make(&u, "while it is there") {
+        return;
+    }
+    p.change("while it is there");
+    until_is("while it is there", Places::want(), || p.seen(&u, "while it is there"));
+    drop(u);
+    for to in ["what was known is kept", "all is new"] {
+        let u = d.open("pc");
+        p.make(&u, to);
+        drop(u);
+        p.change(to);
+        // This one was only saved, and what it was before is in the place of another one.
+        p.mv(to, &[("saved/a", "saved/a~")]);
+        p.put(&format!("{to}/saved/a"), "10");
+        p.mv(to, &[("saved/a~", "saved/b")]);
+        if to == "all is new" {
+            fs::remove_dir_all(d.0.join("index-pc")).unwrap();
+        }
+        let u = d.open("pc");
+        let mut want = Places::want();
+        want[10].2 = Some("10".into());
+        until_is(to, want, || p.seen(&u, to));
+    }
+}
+
+/// Two change places, their folder gets another name, and one of them is saved right after that, as Word does it: what is said
+/// about it is about the file that is there now, not about the one that was there first.
+#[test]
+fn moved_and_saved() {
+    let d = Dir::new("saved");
+    let u = d.open("pc");
+    for i in 0..6 {
+        let at = |p: &str| d.path(&format!("{i}{p}"));
+        let (a, b) = (d.write(&format!("{i} was/a.md"), "1"), d.write(&format!("{i} was/b.md"), "two"));
+        say(&u, &a, json!({"set": {"rating": 1, "round": i}}));
+        say(&u, &b, json!({"set": {"rating": 2, "round": i}}));
+        if seekore::sys::number_of(&a).is_none() {
+            return;
+        }
+        let is = |n: u8| rows(&u, &format!("round:={i} rating:{n}"), "name").pop().and_then(|r| r.file).map(|f| (f.path, f.size));
+        until("both are there", || is(1).is_some() && is(2).is_some());
+        for (n, (from, to)) in [(&b, &at(" between")), (&a, &b), (&at(" between"), &a), (&at(" was"), &at(" is"))].into_iter().enumerate() {
+            rename(from, to).unwrap();
+            // Some of it is reported together, and some of it isn't.
+            std::thread::sleep(Duration::from_millis(if n == i % 4 { 80 } else { 0 }));
+        }
+        until_is("they have changed places", (Some((at(" is/b.md"), 1)), Some((at(" is/a.md"), 3))), || (is(1), is(2)));
+        d.write(&format!("{i} is/new"), "saved");
+        rename(at(" is/a.md"), at(" is/old")).unwrap();
+        until("it has another name", || is(2) == Some((at(" is/old"), 3)));
+        rename(at(" is/new"), at(" is/a.md")).unwrap();
+        fs::remove_file(at(" is/old")).unwrap();
+        until_is("saved", (Some((at(" is/b.md"), 1)), Some((at(" is/a.md"), 5))), || (is(1), is(2)));
+    }
+    let first: Vec<String> = (0..6).map(|i| umodex::items::id_text(u.id_of(&d.path(&format!("{i} is/b.md"))).unwrap())).collect();
+    drop(u);
+    let log: String = fs::read_dir(d.0.join("logs/pc")).unwrap().flatten().map(|f| fs::read_to_string(f.path()).unwrap()).collect();
+    for id in first {
+        // Nobody had to look for that one: its size would be written down again then.
+        let l: Vec<&str> = log.lines().filter(|l| l.contains(&id) && l.contains("\"size\"")).collect();
+        assert_eq!(l.len(), 1, "{l:#?}");
+    }
+}
+
+/// Each of many files gets the name of the next one: while somebody looks, while nobody does, and when the index is gone too.
+#[test]
+fn all_names_one_further() {
+    let d = Dir::new("further");
+    let n = 400;
+    let at = |i: usize| d.path(&format!("row/img_{i:04}.txt"));
+    let all: Vec<String> = (0..n).map(|i| d.write(&format!("row/img_{i:04}.txt"), &format!("{i:04}"))).collect();
+    if seekore::sys::number_of(&all[0]).is_none() {
+        return;
+    }
+    let mut u = d.open("pc");
+    let about = u.about_all(&all.iter().map(|p| (p.as_str(), "")).collect::<Vec<_>>());
+    let nr = |(a, i): (Result<Act, String>, usize)| Act { set: act(json!({"set": {"nr": i}})).set, ..a.unwrap() };
+    u.say(about.into_iter().zip(0..).map(nr).collect()).unwrap();
+    let right = |u: &Umodex, by: usize| {
+        let r = u.search(umodex::ask::Ask::from("nr:*"), 0..n + 9).rows;
+        let is = |r: &&umodex::results::Row| r.file.as_ref().is_some_and(|f| f.path == at(r.infos["nr"].as_u64().unwrap() as usize + by));
+        (r.len(), r.iter().filter(is).count())
+    };
+    until_is("as they were", (n, n), || right(&u, 0));
+    for (by, how) in ["somebody looks", "nobody looks", "the index is gone too"].into_iter().enumerate() {
+        let further = || (0..n).rev().for_each(|i| rename(at(i + by), at(i + by + 1)).unwrap());
+        if by == 0 {
+            further();
+        } else {
+            drop(u);
+            further();
+            if by == 2 {
+                fs::remove_dir_all(d.0.join("index-pc")).unwrap();
+            }
+            u = d.open("pc");
+        }
+        until_is(how, (n, n), || right(&u, by + 1));
+    }
+}
+
+/// The same where nobody tells of changes, and the index looks for them again and again.
+#[test]
+#[cfg(unix)]
+fn changed_places_unseen() {
+    let p = Places(Dir::new("unseen"));
+    let mut s = p.0.setup("pc");
+    s.files.options.poll = Some(Duration::from_millis(50));
+    let u = Umodex::open(s, |_| {}).unwrap();
+    assert!(u.wait(Duration::from_secs(60)));
+    if p.make(&u, "asked") {
+        p.change("asked");
+        until_is("asked", Places::want(), || p.seen(&u, "asked"));
     }
 }
 
