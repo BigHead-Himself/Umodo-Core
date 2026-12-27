@@ -2,7 +2,7 @@
 //! Three levels, three colors, on every surface: blue for boxes, mint for panes and app areas, purple for slots and inner
 //! areas. Nothing is bright all around: borders light up near the cursor only, and the active pane's is a little lighter.
 
-use crate::grips::{Cut, Does, Focus, Grip, Hand, Handle, Held, Level, Near, beyond, level, pick};
+use crate::grips::{Cut, Does, Focus, Grip, Hand, Handle, Held, Level, Near, beyond, divides_pane, level, on_side, pick};
 use crate::tmec::{At, BAR, Groups, Holds, Kind, Line, Placed, Surface, Target};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Shape, Stroke, StrokeKind, pos2, vec2};
 use umodo_layout::{Axis, Edge, Rect};
@@ -34,7 +34,7 @@ pub fn falloff(far: f32) -> f32 {
     (1.0 - t) / (1.0 + SHARP * t)
 }
 
-/// The color of a level: bullets, trapeziums and cuts, and the borders next to the cursor.
+/// The color of a level: bullets and cuts, and the borders next to the cursor.
 pub fn color(level: Level) -> (Color32, Color32) {
     match level {
         Level::Box => (BLUE, BLUE_LINE),
@@ -306,11 +306,16 @@ fn bullet_shape(r: egui::Rect, points: Edge) -> Vec<Pos2> {
     }).collect()
 }
 
-fn bullet(p: &Painter, r: egui::Rect, points: Edge, c: Color32, hot: bool) {
+/// A bullet, or a circle if it points nowhere.
+fn bullet(p: &Painter, r: egui::Rect, points: Option<Edge>, c: Color32, hot: bool) {
     // A dark rim, so that it stands out from whatever it covers. The one under the mouse has a white one. None gets larger,
     // since others can be right beside it.
-    p.add(Shape::convex_polygon(bullet_shape(r.expand(1.0), points), if hot { Color32::WHITE } else { BACK.gamma_multiply(0.85) }, Stroke::NONE));
-    p.add(Shape::convex_polygon(bullet_shape(r, points), c, Stroke::NONE));
+    for (r, c) in [(r.expand(1.0), if hot { Color32::WHITE } else { BACK.gamma_multiply(0.85) }), (r, c)] {
+        match points {
+            Some(points) => p.add(Shape::convex_polygon(bullet_shape(r, points), c, Stroke::NONE)),
+            None => p.circle_filled(r.center(), r.width() / 2.0, c),
+        };
+    }
     let d = r.width() * 0.27;
     let s = Stroke::new(1.6, BACK);
     p.line_segment([r.center() - vec2(d, 0.0), r.center() + vec2(d, 0.0)], s);
@@ -462,42 +467,33 @@ pub fn surface(p: &Painter, v: View, s: &Surface, placed: &Placed, near: Option<
     }
 }
 
-/// The four trapeziums of what is being divided. The one on the side of the new part is lit.
-fn zones(p: &Painter, r: egui::Rect, lit: Edge, c: Color32) {
-    let d = r.width().min(r.height()) / 2.0;
-    let (a, b, f, e) = (r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom());
-    let wide = r.width() >= r.height();
-    // The four zones meet in a line (or a point) in the middle.
-    let (m, n) = if wide { (pos2(r.min.x + d, r.center().y), pos2(r.max.x - d, r.center().y)) } else { (pos2(r.center().x, r.min.y + d), pos2(r.center().x, r.max.y - d)) };
-    let zone = |side: Edge| match (side, wide) {
-        (Edge::Top, true) => vec![a, b, n, m],
-        (Edge::Bottom, true) => vec![e, m, n, f],
-        (Edge::Left, true) => vec![a, m, e],
-        (Edge::Right, true) => vec![b, f, n],
-        (Edge::Top, false) => vec![a, b, m],
-        (Edge::Bottom, false) => vec![e, n, f],
-        (Edge::Left, false) => vec![a, m, n, e],
-        (Edge::Right, false) => vec![b, f, n, m],
+/// Where something is divided: a line from side to side.
+fn cut_line(p: &Painter, new: egui::Rect, side: Edge, c: Color32) {
+    let ends = match side {
+        Edge::Left => [new.right_top(), new.right_bottom()],
+        Edge::Right => [new.left_top(), new.left_bottom()],
+        Edge::Top => [new.left_bottom(), new.right_bottom()],
+        Edge::Bottom => [new.left_top(), new.right_top()],
     };
-    for side in Edge::ALL {
-        if side == lit {
-            p.add(Shape::convex_polygon(zone(side), c.gamma_multiply(0.22), Stroke::NONE));
-        }
-        p.add(Shape::closed_line(zone(side), Stroke::new(1.0, c.gamma_multiply(0.35))));
-    }
+    p.line_segment(ends, Stroke::new(2.5, c));
 }
 
-/// The new part, and the cut beside it.
-fn cut_line(p: &Painter, n: egui::Rect, axis: Axis, new_first: bool, c: Color32) {
-    p.rect_filled(n, 2.0, c.gamma_multiply(0.16));
-    let cut = if axis == Axis::Vertical {
-        let x = if new_first { n.max.x } else { n.min.x };
-        [pos2(x, n.min.y), pos2(x, n.max.y)]
-    } else {
-        let y = if new_first { n.max.y } else { n.min.y };
-        [pos2(n.min.x, y), pos2(n.max.x, y)]
-    };
-    p.line_segment(cut, Stroke::new(2.5, c));
+/// The outer border that is being dragged. On a page, that of all boxes of the last row.
+fn mark_border(p: &Painter, v: View, s: &Surface, placed: &Placed, sides: [Option<Edge>; 2]) {
+    let boxes = s.kind.rules().groups == Groups::Boxes;
+    let all: Vec<Rect> = if boxes { placed.groups.iter().map(|g| g.1).filter(|r| r.bottom() > s.h - 0.5).collect() } else { vec![Rect::new(0.0, 0.0, s.w, s.h)] };
+    let c = if boxes { BLUE_LINE } else { MINT_LINE };
+    for r in all {
+        let r = v.sharp(r);
+        for side in sides.into_iter().flatten() {
+            p.line_segment(match side {
+                Edge::Left => [r.left_top(), r.left_bottom()],
+                Edge::Right => [r.right_top(), r.right_bottom()],
+                Edge::Top => [r.left_top(), r.right_top()],
+                Edge::Bottom => [r.left_bottom(), r.right_bottom()],
+            }, Stroke::new(3.0, c));
+        }
+    }
 }
 
 /// The edge that is being dragged.
@@ -514,10 +510,11 @@ pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mo
     match &hand.held {
         Some(Held::Bullet { moved: true, .. } | Held::Cut { .. }) => {
             if let Some(cut) = hand.cut(s, placed, mouse.0, mouse.1, ctrl) {
-                divide(p, v, s, placed, &cut, matches!(hand.held, Some(Held::Bullet { .. })), mouse);
+                divide(p, v, s, placed, &cut, mouse);
             }
             return;
         }
+        Some(Held::Border { sides, .. }) => return mark_border(p, v, s, placed, [sides.0, sides.1]),
         Some(Held::Line { line, .. }) => {
             if let Some(l) = placed.lines.iter().find(|l| l.at == line.at && l.path == line.path && l.index == line.index) {
                 mark(p, v, l, s);
@@ -570,7 +567,7 @@ pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mo
         let r = v.r(h.rect);
         let hot = over == Some(n);
         match &h.grip {
-            Grip::Bullet { of, .. } => bullet(p, r, h.points, color(level(s.kind, *of)).0, hot),
+            Grip::Bullet { of, .. } => bullet(p, r, if h.round { None } else { Some(h.points) }, color(level(s.kind, *of)).0, hot),
             Grip::More { .. } => {
                 for x in [-5.0, 0.0, 5.0] {
                     p.circle_filled(r.center() + vec2(x, 0.0), if hot { 2.0 } else { 1.5 }, if hot { TEXT } else { DIM });
@@ -584,23 +581,24 @@ pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mo
                 let (c, d) = (r.center(), if *deeper { 2.5 } else { -2.5 });
                 p.add(Shape::line(vec![c + vec2(-d, -5.5), c + vec2(d, 0.0), c + vec2(-d, 5.5)], Stroke::new(2.0, if hot { BLUE } else { DIM })));
             }
-            Grip::Line(_) => {}
+            Grip::Line(_) | Grip::Border { .. } => {}
         }
     }
 }
 
-/// The trapezium of a bullet that is dragged, and the cut.
-fn divide(p: &Painter, v: View, s: &Surface, placed: &Placed, cut: &Cut, trapezium: bool, mouse: (f32, f32)) {
+/// The cut of a bullet that is dragged, or from the menu of an edge.
+fn divide(p: &Painter, v: View, s: &Surface, placed: &Placed, cut: &Cut, mouse: (f32, f32)) {
     let r = v.r(cut.of.rect(placed));
     let Some((_, new)) = &cut.to else {
         p.rect_stroke(r, 2.0, Stroke::new(1.0, DIM.gamma_multiply(0.6)), StrokeKind::Inside);
         return label(p, v.to(mouse) + vec2(0.0, 32.0), "Too small to split");
     };
-    let c = color(level(s.kind, cut.of)).0;
-    if trapezium {
-        zones(p, r, cut.side, c);
-    }
-    cut_line(p, v.r(*new), cut.side.split_axis(), cut.side.comes_first(), c);
+    cut_line(p, v.r(*new), cut.side, color(new_level(s, cut.of, cut.side)).0);
+}
+
+/// The level of what comes. Across its row or column, a slot takes its pane apart, so that is a pane.
+pub fn new_level(s: &Surface, of: Target, side: Edge) -> Level {
+    if divides_pane(s, of, side) { Level::Pane } else { level(s.kind, of) }
 }
 
 fn label(p: &Painter, at: Pos2, s: &str) {
@@ -618,6 +616,7 @@ fn preview(p: &Painter, v: View, s: &Surface, placed: &Placed, h: &Handle) {
             let rules = s.kind.rules();
             let r = match of {
                 Target::Slot(_) => of.rect(placed),
+                _ if h.both => s.between_at(*of, *side, placed),
                 Target::Group(g) if rules.groups == Groups::Boxes => beyond(s, placed, *g, *side),
                 // At an outer side, along all of it.
                 Target::Group(_) => s.along_side(At::Groups, of.rect(placed), *side, placed),
@@ -630,7 +629,8 @@ fn preview(p: &Painter, v: View, s: &Surface, placed: &Placed, h: &Handle) {
                 Edge::Top => egui::Rect::from_min_max(q.min - vec2(0.0, 1.5), q.right_top() + vec2(0.0, 1.5)),
                 Edge::Bottom => egui::Rect::from_min_max(q.left_bottom() - vec2(0.0, 1.5), q.max + vec2(0.0, 1.5)),
             };
-            p.rect_filled(bar, 1.0, color(level(s.kind, *of)).0);
+            let bar = if h.both { bar.translate(v.r(h.rect).center() - v.to(on_side(of.rect(placed), *side, 0.0))) } else { bar };
+            p.rect_filled(bar, 1.0, color(new_level(s, *of, *side)).0);
         }
         Grip::Offer { with, .. } => label(p, under, with),
         Grip::Level { group, deeper } => {

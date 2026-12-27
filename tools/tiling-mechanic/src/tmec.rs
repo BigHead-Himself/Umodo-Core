@@ -64,7 +64,7 @@ impl Kind {
             Kind::Menu => content,
             Kind::IdexBox => Rules { gaps: [0.0, 8.0, 8.0], new: [220.0, 72.0], least: 32.0, floor: 12.0, ..content },
             // The page decides how wide its boxes are together, so one that is added at a side shares the width.
-            Kind::Page => Rules { groups: Groups::Boxes, bar: 30.0, grows: &[Edge::Top, Edge::Bottom], gaps: [16.0, 8.0, 8.0], narrowest: 80.0, ..Kind::IdexBox.rules() },
+            Kind::Page => Rules { groups: Groups::Boxes, bar: 30.0, grows: &[Edge::Top, Edge::Bottom], gaps: [8.0, 8.0, 8.0], narrowest: 80.0, ..Kind::IdexBox.rules() },
             Kind::Window => Rules { lines: false, groups: Groups::Apps, bar: BAR, grows: &Edge::ALL, tall_as_content: false, gaps: [5.0, 3.0, 0.0], new: [260.0, 180.0], least: 60.0, floor: 60.0, narrowest: 0.0 },
             Kind::FullWindow => Rules { grows: &[], ..Kind::Window.rules() },
         }
@@ -174,7 +174,7 @@ impl Placed {
         self.slots.iter().find(|(_, r)| r.contains(x, y)).map(|s| s.0)
     }
     /// Something in one of the trees.
-    fn leaf(&self, at: At, id: Id) -> Rect {
+    pub fn leaf(&self, at: At, id: Id) -> Rect {
         match at {
             At::Groups => self.group(id),
             At::Group(_) => self.pane(id),
@@ -211,13 +211,21 @@ pub enum Op {
     /// slot that is divided along its row or column, or alone in its pane, gives another slot in that pane. Across it, two
     /// panes: then its pane is divided too, as a pane only holds slots.
     Split { of: Target, side: Edge, new: f32 },
-    /// A bullet is clicked: another one on that side.
+    /// A bullet is clicked: another one on that side. For a slot of a row or column, across it, that is a split in the
+    /// middle.
     Add { by: Target, side: Edge },
-    /// From the menu of an edge: one side goes, and the other takes its place.
-    Join { at: At, path: Vec<usize>, index: usize, keep_before: bool },
+    /// A bullet between two panes, app areas or boxes is clicked with Ctrl: another one between them, for which both sides
+    /// give the same.
+    Between { by: Target, side: Edge },
+    /// From the menu of an edge: one grows over the other as far as it is long itself. The other keeps the rest, and goes
+    /// if there is none.
+    Join { at: At, grow: Id, into: Id },
     Swap { at: At, path: Vec<usize>, index: usize },
     /// An edge is dragged by some pixels.
     Move { at: At, path: Vec<usize>, index: usize, by: f32 },
+    /// An outer border is dragged: all of it gets that size, in proportion. A page has the width of its window, and only
+    /// its last row of boxes follows.
+    Resize { w: f32, h: f32 },
     Size { pane: Id, sizing: Sizing },
     Fill { slot: Id, with: Option<String> },
     /// A box becomes a child of the one before it, or leaves its parent, together with all boxes under it.
@@ -228,10 +236,10 @@ pub enum Op {
 pub enum No {
     /// This kind of surface doesn't have that.
     NotHere,
-    /// A row only takes slots at its sides, a column only above and below.
-    AcrossItsLine,
-    /// Only a single slot, pane or area can go.
+    /// More than one slot, pane or area would have to give way.
     TooMuchWouldGo,
+    /// What is left couldn't be divided by straight lines from side to side any more.
+    Crossed,
     TooSmall,
     /// No box before it could be its parent, or it has none to leave.
     NoParent,
@@ -770,7 +778,7 @@ impl Surface {
             // Where it is too low for two, the new part gets the size that was asked for, and the surface grows.
             match self.heights(placed, of) {
                 Some((low, high)) => want.round().clamp(low, high),
-                None => want.round().max(bar + LOWEST),
+                None => want.max(if to.is_none() { bar + rules.new[1] } else { 0.0 }).round().max(bar + LOWEST),
             }
         } else {
             let low = if axis == Axis::Vertical { if at == At::Groups { rules.least.max(rules.narrowest) } else { rules.least } } else { rules.least + bar };
@@ -788,11 +796,16 @@ impl Surface {
     pub fn heights(&self, placed: &Placed, of: Target) -> Option<(f32, f32)> {
         let (at, id, gap) = self.inside(of, Axis::Horizontal)?;
         let r = of.rect(placed);
+        let low = LOWEST + if at == At::Groups { self.kind.rules().bar } else { 0.0 };
+        let high = r.h - gap - self.lowest_of(at, &Node::Leaf(id), r.x, r.w);
+        (low <= high).then_some((low, high))
+    }
+
+    /// How low a part of a tree can get at a width, with all that is in it as low as it can be.
+    fn lowest_of(&self, at: At, node: &Node, x: f32, width: f32) -> f32 {
         let mut own = self.clone();
         own.slot.values_mut().for_each(|s| s.tall = if s.holds == Holds::Nothing { 1.0 } else { 0.0 });
-        let low = LOWEST + if at == At::Groups { self.kind.rules().bar } else { 0.0 };
-        let high = r.h - gap - own.tall_node(at, &mut Node::Leaf(id), r.x, r.w);
-        (low <= high).then_some((low, high))
+        own.tall_node(at, &mut node.clone(), x, width)
     }
 
     /// Whether a change would work.
@@ -848,9 +861,9 @@ impl Surface {
             _ => vec![],
         };
         // Divided into upper and lower parts, something narrow gives two that are just as narrow.
-        let sideways = !matches!(op, Op::Split { side, .. } | Op::Add { side, .. } if !side.is_side());
+        let sideways = !matches!(op, Op::Split { side, .. } | Op::Add { side, .. } | Op::Between { side, .. } if !side.is_side());
         // Where one slot of a row becomes a pane, wider gaps take their room from all.
-        let gaps = if matches!(op, Op::Split { of: Target::Slot(_), .. }) { 2.0 * (r.gaps[1] - r.gaps[2]).max(0.0) } else { 0.0 };
+        let gaps = if matches!(op, Op::Split { of: Target::Slot(_), .. } | Op::Add { by: Target::Slot(_), .. }) { 2.0 * (r.gaps[1] - r.gaps[2]).max(0.0) } else { 0.0 };
         for (s, q) in &now.slots {
             let old = was.slot(*s);
             let is_new = !before.slot.contains_key(s);
@@ -871,9 +884,9 @@ impl Surface {
     fn change(&mut self, op: &Op) -> Result<(), No> {
         let r = self.kind.rules();
         match op {
-            Op::Split { of, .. } | Op::Add { by: of, .. } if !self.has(*of) => return Err(No::Gone),
-            Op::Split { of: Target::Group(_), .. } | Op::Add { by: Target::Group(_), .. } if r.groups == Groups::One => return Err(No::NotHere),
-            Op::Split { of: Target::Pane(_), .. } | Op::Add { by: Target::Pane(_), .. } if !r.lines => return Err(No::NotHere),
+            Op::Split { of, .. } | Op::Add { by: of, .. } | Op::Between { by: of, .. } if !self.has(*of) => return Err(No::Gone),
+            Op::Split { of: Target::Group(_), .. } | Op::Add { by: Target::Group(_), .. } | Op::Between { by: Target::Group(_), .. } if r.groups == Groups::One => return Err(No::NotHere),
+            Op::Split { of: Target::Pane(_), .. } | Op::Add { by: Target::Pane(_), .. } | Op::Between { by: Target::Pane(_), .. } if !r.lines => return Err(No::NotHere),
             Op::Split { of, side, new } => self.divide(*of, *side, *new),
             Op::Add { by: Target::Slot(slot), side } => {
                 if !r.lines {
@@ -884,7 +897,9 @@ impl Surface {
                 let pane = self.pane_of(*slot).unwrap();
                 let axis = axis_of(&self.pane[&pane].line);
                 if axis.is_some_and(|a| a != side.split_axis()) {
-                    return Err(No::AcrossItsLine);
+                    // A row has no place above its slots. The one that was clicked shares its room.
+                    let half = self.cut(&self.place(), Target::Slot(*slot), *side, None).ok_or(No::TooSmall)?.0;
+                    return self.change(&half);
                 }
                 let new = self.new_slot();
                 let p = self.pane.get_mut(&pane).unwrap();
@@ -923,7 +938,9 @@ impl Surface {
                     *level = if *deeper { *level + 1 } else { *level - 1 };
                 }
             }
-            Op::Join { at, path, index, keep_before } => self.join(*at, path, *index, *keep_before)?,
+            Op::Between { by, side } => self.between(*by, *side)?,
+            Op::Join { at, grow, into } => self.join(*at, *grow, *into)?,
+            Op::Resize { w, h } => self.resize(*w, *h)?,
             Op::Swap { at, path, index } => {
                 if !self.there(*at) {
                     return Err(No::Gone);
@@ -1089,33 +1106,151 @@ impl Surface {
         }
     }
 
-    fn join(&mut self, at: At, path: &[usize], index: usize, keep_before: bool) -> Result<(), No> {
-        if !self.there(at) {
+    /// The edge at a side of something, as its place in the tree: between which two children of which split. Nothing at an
+    /// outer side.
+    pub fn seam(&self, at: At, id: Id, side: Edge) -> Option<(Vec<usize>, usize)> {
+        let mut path = self.tree(at).path_to(id)?;
+        while let Some(n) = path.pop() {
+            let Some(Node::Split { axis, children }) = node_at(&self.tree(at).root, &path) else { return None };
+            if *axis == side.split_axis() {
+                match side.comes_first() {
+                    true if n > 0 => return Some((path, n - 1)),
+                    false if n + 1 < children.len() => return Some((path, n)),
+                    _ => {}
+                }
+            }
+        }
+        None
+    }
+
+    /// What lies at an edge, before it and after it.
+    pub fn beside_seam(&self, at: At, path: &[usize], index: usize, placed: &Placed) -> Option<(Axis, [Vec<(Id, Rect)>; 2])> {
+        let Some(Node::Split { axis, children }) = node_at(&self.tree(at).root, path) else { return None };
+        let part = |n: usize, side: Edge| -> Option<Vec<(Id, Rect)>> {
+            let node = &children.get(n)?.node;
+            let all = placed.part(at, node);
+            Some(leaves(node).into_iter().map(|id| (id, placed.leaf(at, id))).filter(|(_, r)| touches(all, *r, side)).collect())
+        };
+        let (last, first) = if *axis == Axis::Vertical { (Edge::Right, Edge::Left) } else { (Edge::Bottom, Edge::Top) };
+        Some((*axis, [part(index, last)?, part(index + 1, first)?]))
+    }
+
+    /// Two children of a split beside each other lie in another way now: where each leaf goes, and which are new or gone.
+    /// Their part of the tree is made anew, and nothing outside of it changes.
+    fn relay(&mut self, at: At, path: &[usize], index: usize, all: &[(Id, Rect)], placed: &Placed) -> Result<(), No> {
+        let root = self.tree(at).root.clone();
+        let Some(Node::Split { axis, children }) = node_at(&root, path) else { return Err(No::Gone) };
+        // Best where everything has its gap. Otherwise what is off by less than that gets in line.
+        let node = tree_for(all, turned(*axis), self.gap(at) - 1.01).or_else(|| tree_for(all, turned(*axis), -0.01)).ok_or(No::Crossed)?;
+        let mut rects: BTreeMap<Id, Rect> = leaves(&root).into_iter().map(|id| (id, placed.leaf(at, id))).collect();
+        let (from, to) = (span(placed.part(at, &children[index + 1].node), *axis).1, span(around(all.iter().map(|a| a.1)), *axis).1);
+        if to > from + 0.01 {
+            // It got longer, and what follows moves on.
+            for id in children[index + 2..].iter().flat_map(|c| leaves(&c.node)) {
+                let r = rects.get_mut(&id).unwrap();
+                *r = if *axis == Axis::Vertical { Rect::new(r.x + to - from, r.y, r.w, r.h) } else { Rect::new(r.x, r.y + to - from, r.w, r.h) };
+            }
+        }
+        rects.extend(all.iter().copied());
+        let tree = self.tree_mut(at);
+        let list = line_at(&mut tree.root, path).unwrap();
+        list.splice(index..index + 2, [Child { frac: 0.0, node }]);
+        flat(&mut tree.root);
+        let ids: Vec<Id> = all.iter().map(|a| a.0).collect();
+        measure(&mut tree.root, &rects, &ids);
+        Ok(())
+    }
+
+    /// What `grow` takes when it is joined with `into`: a piece of it as long as itself, up to its other side. With the
+    /// edge between them, and what is left of the other one before and after that piece.
+    #[allow(clippy::type_complexity)]
+    fn piece(&self, at: At, grow: Id, into: Id, placed: &Placed) -> Result<((Vec<usize>, usize), Rect, [Option<Rect>; 2]), No> {
+        if !self.there(at) || !self.tree(at).contains(grow) || !self.tree(at).contains(into) {
             return Err(No::Gone);
         }
-        let placed = self.place();
-        let line = placed.lines.iter().find(|l| l.at == at && l.path == path && l.index == index).ok_or(No::Gone)?.clone();
+        let side = Edge::ALL.into_iter().find(|e| self.seam(at, grow, *e).is_some_and(|s| Some(s) == self.seam(at, into, e.opposite()))).ok_or(No::Gone)?;
+        let along = turned(side.split_axis());
+        let (a, r) = (span(placed.leaf(at, grow), along), placed.leaf(at, into));
+        let b = span(r, along);
+        if a.1 < b.0 + 0.5 || a.0 > b.1 - 0.5 {
+            return Err(No::Gone); // they aren't at the same part of the edge
+        }
+        if a.0 < b.0 - 1.01 || a.1 > b.1 + 1.01 {
+            return Err(No::TooMuchWouldGo);
+        }
         let gap = self.gap(at);
-        let (keep, go) = if keep_before { (index, index + 1) } else { (index + 1, index) };
+        let rest = |from: f32, to: f32, edge: f32| match to - from {
+            _ if edge <= 1.01 => Ok(None),
+            size if size < 1.0 => Err(No::TooSmall),
+            _ => Ok(Some(with_span(r, along, (from, to)))),
+        };
+        let left = [rest(b.0, a.0 - gap, a.0 - b.0)?, rest(a.1 + gap, b.1, b.1 - a.1)?];
+        Ok((self.seam(at, grow, side).unwrap(), with_span(r, along, a), left))
+    }
+
+    /// The part that would be taken.
+    pub fn takes(&self, at: At, grow: Id, into: Id, placed: &Placed) -> Option<Rect> {
+        self.piece(at, grow, into, placed).ok().map(|p| p.1)
+    }
+
+    fn join(&mut self, at: At, grow: Id, into: Id) -> Result<(), No> {
+        let placed = self.place();
+        let ((path, index), taken, left) = self.piece(at, grow, into, &placed)?;
+        let Some(Node::Split { axis, children }) = node_at(&self.tree(at).root, &path) else { return Err(No::Gone) };
+        let (axis, pair) = (*axis, [children[index].node.clone(), children[index + 1].node.clone()]);
+        let goes = left == [None, None];
+        let under = if goes && at == At::Groups { self.branch_before(into, &placed) } else { vec![] };
+        if goes && pair.iter().all(|n| matches!(n, Node::Leaf(_))) {
+            self.join_two(at, &path, index, grow, into, axis, &placed);
+        } else {
+            let mut all: Vec<(Id, Rect)> = pair.iter().flat_map(leaves).filter(|id| *id != into).map(|id| (id, placed.leaf(at, id))).collect();
+            let own = all.iter_mut().find(|a| a.0 == grow).unwrap();
+            own.1 = around([own.1, taken].into_iter());
+            // From the middle, two parts are left. The other one keeps the larger, and the smaller becomes an empty one.
+            let along = turned(axis);
+            let mut rest: Vec<Rect> = left.into_iter().flatten().collect();
+            rest.sort_by(|a, b| crate::tmec::along(*b, along).total_cmp(&crate::tmec::along(*a, along)));
+            let mut new = None;
+            for (n, r) in rest.into_iter().enumerate() {
+                let id = if n == 0 { into } else { *new.insert(if at == At::Groups { self.new_group() } else { self.new_pane() }) };
+                all.push((id, r));
+            }
+            if let (Some(new), At::Groups) = (new, at) {
+                self.group.get_mut(&new).unwrap().level = self.group[&into].level;
+            }
+            self.relay(at, &path, index, &all, &placed)?;
+            self.keep_heights(at, &all, into, &placed);
+        }
+        for g in under {
+            // The boxes under one that goes move up to its parent.
+            self.group.get_mut(&g).unwrap().level -= 1;
+        }
+        if goes {
+            self.forget(at, into);
+        }
+        if let At::Line(p) = at {
+            self.even_out(p, None);
+        }
+        Ok(())
+    }
+
+    /// Two in the same row or column, one of which goes.
+    #[allow(clippy::too_many_arguments)]
+    fn join_two(&mut self, at: At, path: &[usize], index: usize, grow: Id, into: Id, axis: Axis, placed: &Placed) {
+        let gap = self.gap(at);
         let children = line_at(&mut self.tree_mut(at).root, path).unwrap();
-        let Node::Leaf(gone) = children[go].node else { return Err(No::TooMuchWouldGo) };
-        let kept = children[keep].node.clone();
-        let mut sizes: Vec<f32> = children.iter().map(|c| c.frac * line.extent).collect();
+        let (keep, go) = if children[index].node == Node::Leaf(grow) { (index, index + 1) } else { (index + 1, index) };
+        let mut sizes: Vec<f32> = children.iter().map(|c| along(placed.part(at, &c.node), axis)).collect();
         sizes[keep] += sizes[go] + gap;
         sizes.remove(go);
         children.remove(go);
         share(children, &sizes);
-        if at == At::Groups {
-            // The boxes under one that goes move up to its parent.
-            for g in self.branch_before(gone, &placed) {
-                self.group.get_mut(&g).unwrap().level -= 1;
-            }
-        }
-        if self.kind.rules().tall_as_content && line.axis == Axis::Horizontal {
+        let kept = Node::Leaf(grow);
+        if self.kind.rules().tall_as_content && axis == Axis::Horizontal {
             // Heights set by hand add up; others follow the content, and what is below moves up.
-            if let (Some(a), Some(b)) = (self.by_hand(at, &kept), self.by_hand(at, &Node::Leaf(gone))) {
+            if let (Some(a), Some(b)) = (self.by_hand(at, &kept), self.by_hand(at, &Node::Leaf(into))) {
                 let was: BTreeMap<Id, f32> = self.slot.iter().map(|(id, s)| (*id, s.tall)).collect();
-                self.make_tall(at, &kept, a + b + gap, &|s| was[&s], &placed);
+                self.make_tall(at, &kept, a + b + gap, &|s| was[&s], placed);
                 let slots = self.slots_in(at, &kept);
                 let mut free = self.clone();
                 slots.iter().for_each(|s| free.slot.get_mut(s).unwrap().tall = 0.0);
@@ -1125,13 +1260,192 @@ impl Surface {
             }
         }
         self.tree_mut(at).normalize();
-        self.forget(at, gone);
-        if let At::Line(p) = at {
-            self.even_out(p, None);
+    }
+
+    /// After things were laid in another way: each gets the height that is meant for it, by hand where its content alone
+    /// wouldn't give it. `lower` is one that lost a part.
+    fn keep_heights(&mut self, at: At, all: &[(Id, Rect)], lower: Id, placed: &Placed) {
+        if !self.kind.rules().tall_as_content {
+            return;
+        }
+        let slot = |s: Id| placed.slot(s).h.max(1.0);
+        for (id, r) in all.iter().filter(|a| a.0 == lower) {
+            if self.by_hand(at, &Node::Leaf(*id)).is_some_and(|h| h > r.h + 0.5) {
+                self.make_tall(at, &Node::Leaf(*id), r.h, &slot, placed);
+            }
+        }
+        // Mostly the rows and columns give them that already.
+        let mut free = self.clone();
+        free.freshen();
+        let now = free.place();
+        if all.iter().all(|(id, r)| (now.leaf(at, *id).h - r.h).abs() <= 1.01) {
+            return;
+        }
+        for (id, r) in all {
+            let leaf = Node::Leaf(*id);
+            if self.clone().tall_node(at, &mut leaf.clone(), r.x, r.w) + 0.5 < r.h {
+                self.make_tall(at, &leaf, r.h, &|s| if placed.slots.iter().any(|p| p.0 == s) { slot(s) } else { 1.0 }, placed);
+            }
+        }
+    }
+
+    /// Something new between two, for which all at both sides of the edge give the same. It is as long as the shortest part
+    /// of the edge at which something ends on both sides, from the middle of the one that was clicked.
+    fn between(&mut self, of: Target, side: Edge) -> Result<(), No> {
+        let (at, id) = match of {
+            Target::Group(g) => (At::Groups, g),
+            Target::Pane(p) => (At::Group(self.home(p).unwrap()), p),
+            Target::Slot(_) => return Err(No::NotHere),
+        };
+        let placed = self.place();
+        let (path, index) = self.seam(at, id, side).ok_or(No::NotHere)?;
+        let (axis, sides) = self.beside_seam(at, &path, index, &placed).unwrap();
+        let along = turned(axis);
+        let every: Vec<(f32, f32)> = sides.iter().flatten().map(|a| span(a.1, along)).collect();
+        let mut part = span(placed.leaf(at, id), along);
+        loop {
+            while let Some(more) = every.iter().find(|e| e.1.min(part.1) - e.0.max(part.0) > 1.01 && (e.0 < part.0 - 1.01 || e.1 > part.1 + 1.01)) {
+                part = (part.0.min(more.0), part.1.max(more.1));
+            }
+            let mut next = self.clone();
+            match next.squeeze(at, id, (&path, index), &sides, part, &placed) {
+                Ok(()) => {
+                    *self = next;
+                    return Ok(());
+                }
+                Err(No::Crossed) => {}
+                Err(no) => return Err(no),
+            }
+            // Something behind crosses the ends of that part, so it gets longer, up to all of the edge.
+            let far = |e: &(f32, f32)| (part.0 - e.1).max(e.0 - part.1);
+            let more = every.iter().filter(|e| e.0 < part.0 - 1.01 || e.1 > part.1 + 1.01).min_by(|a, b| far(a).total_cmp(&far(b))).ok_or(No::Crossed)?;
+            part = (part.0.min(more.0), part.1.max(more.1));
+        }
+    }
+
+    /// The side of something along which a new one would go between it and what is there.
+    pub fn between_at(&self, of: Target, side: Edge, placed: &Placed) -> Rect {
+        let (r, mut next) = (of.rect(placed), self.clone());
+        if next.apply(&Op::Between { by: of, side }).is_err() {
+            return r;
+        }
+        let now = next.place();
+        let new = match of {
+            Target::Group(_) => now.groups.iter().find(|g| !self.group.contains_key(&g.0)),
+            _ => now.panes.iter().find(|p| !self.pane.contains_key(&p.0)),
+        };
+        let along = turned(side.split_axis());
+        new.map_or(r, |n| with_span(r, along, span(n.1, along)))
+    }
+
+    fn squeeze(&mut self, at: At, of: Id, (path, index): (&[usize], usize), sides: &[Vec<(Id, Rect)>; 2], part: (f32, f32), placed: &Placed) -> Result<(), No> {
+        let r = self.kind.rules();
+        let gap = self.gap(at);
+        let Some(Node::Split { axis, children }) = node_at(&self.tree(at).root, path) else { return Err(No::Gone) };
+        let (axis, pair) = (*axis, [children[index].node.clone(), children[index + 1].node.clone()]);
+        let by_content = r.tall_as_content && axis == Axis::Horizontal;
+        let bar = if at == At::Groups { r.bar } else { 0.0 };
+        let within = |a: &(Id, Rect)| { let e = span(a.1, turned(axis)); e.1.min(part.1) - e.0.max(part.0) > 1.01 };
+        let give: Vec<Vec<(Id, Rect)>> = sides.iter().map(|s| s.iter().filter(|a| within(a)).copied().collect()).collect();
+        // How much each of them could give.
+        let spare = give.iter().flatten().map(|(id, q)| {
+            let least = if by_content { self.lowest_of(at, &Node::Leaf(*id), q.x, q.w) } else { self.least(at, &Node::Leaf(*id), axis, r.floor) };
+            (along(*q, axis) - least).max(0.0)
+        }).fold(f32::MAX, f32::min).floor();
+        let least = if by_content { LOWEST + bar } else if axis == Axis::Horizontal { r.least + bar } else if at == At::Groups { r.least.max(r.narrowest) } else { r.least };
+        // A third for each, if both sides are equal.
+        let depth = |n: usize| give[n].iter().map(|a| along(a.1, axis)).fold(f32::MAX, f32::min);
+        let third = ((depth(0) + depth(1)) / 3.0).round().max(least);
+        let (new, room) = if third + gap <= 2.0 * spare {
+            (third, third + gap)
+        } else if by_content {
+            // They have no room to give, so the surface grows by what is missing.
+            let new = r.new[1] + bar;
+            (new, (new + gap).min(2.0 * spare))
+        } else {
+            (2.0 * spare - gap, 2.0 * spare)
+        };
+        if new < least {
+            return Err(No::TooSmall);
+        }
+        let more = new + gap - room;
+        let gives = [(room / 2.0).floor(), room - (room / 2.0).floor()];
+        let edge = span(placed.part(at, &pair[0]), axis).1;
+        let mut all: Vec<(Id, Rect)> = vec![];
+        for (n, node) in pair.iter().enumerate() {
+            for id in leaves(node) {
+                let q = placed.leaf(at, id);
+                let (mut from, mut to) = span(q, axis);
+                if n == 1 {
+                    (from, to) = (from + more, to + more);
+                }
+                if give[n].iter().any(|g| g.0 == id) {
+                    if n == 0 { to -= gives[0] } else { from += gives[1] }
+                } else if n == 0 && sides[0].iter().any(|s| s.0 == id) {
+                    to += more;
+                }
+                all.push((id, with_span(q, axis, (from, to))));
+            }
+        }
+        let old = self.groups.leaves();
+        let id = if at == At::Groups { self.new_group() } else { self.new_pane() };
+        let from = edge - gives[0] + gap;
+        let place = with_span(with_span(Rect::ZERO, turned(axis), part), axis, (from, from + new));
+        all.push((id, place));
+        self.relay(at, path, index, &all, placed)?;
+        if at == At::Groups && self.groups.leaves().into_iter().filter(|g| *g != id).ne(old) {
+            return Err(No::Crossed); // the boxes would be read in another order
+        }
+        if by_content {
+            for (n, list) in give.iter().enumerate() {
+                for (id, q) in list {
+                    self.pin(if at == At::Groups { Target::Group(*id) } else { Target::Pane(*id) }, placed);
+                    if gives[n] > 0.0 {
+                        self.make_tall(at, &Node::Leaf(*id), q.h - gives[n], &|s| placed.slot(s).h.max(1.0), placed);
+                    }
+                }
+            }
+            self.make_tall(at, &Node::Leaf(id), new, &|_| 1.0, placed);
+        } else if r.tall_as_content && place.h < needs(self.kind, "", place.w).1 + bar {
+            // Beside something low it is as low.
+            self.make_tall(at, &Node::Leaf(id), place.h, &|_| 1.0, placed);
+        }
+        if at == At::Groups {
+            let like = self.group[&of].level;
+            self.take_level(id, like);
         }
         Ok(())
     }
 
+    /// The part of the surface that follows when its lower border is dragged: on a page, its last row of boxes.
+    pub fn last_row(&self) -> &Node {
+        match &self.groups.root {
+            Node::Split { axis: Axis::Horizontal, children } if self.kind.rules().groups == Groups::Boxes => &children.last().unwrap().node,
+            all => all,
+        }
+    }
+
+    fn resize(&mut self, w: f32, h: f32) -> Result<(), No> {
+        let r = self.kind.rules();
+        if self.kind == Kind::FullWindow {
+            return Err(No::NotHere);
+        }
+        let placed = self.place();
+        let least = |axis: Axis| self.least(At::Groups, &self.groups.root, axis, r.floor).ceil();
+        // What is smaller already can stay so.
+        let wide = if r.groups == Groups::Boxes { self.w } else { w.round().max(least(Axis::Vertical).min(self.w)) };
+        if !r.tall_as_content {
+            self.h = h.round().max(least(Axis::Horizontal).min(self.h));
+        } else if (h - self.h).abs() > 0.5 {
+            let row = self.last_row().clone();
+            let q = placed.part(At::Groups, &row);
+            let k = wide / self.w;
+            let low = self.lowest_of(At::Groups, &row, (q.x * k).round(), (q.w * k).round());
+            self.make_tall(At::Groups, &row, (q.h + h.round() - self.h).max(low), &|s| placed.slot(s).h.max(1.0), &placed);
+        }
+        self.w = wide;
+        Ok(())
+    }
     /// The boxes under one, in the order in which they are placed, which still has it if the tree doesn't.
     fn branch_before(&self, group: Id, placed: &Placed) -> Vec<Id> {
         let level = self.group[&group].level;
@@ -1145,10 +1459,8 @@ impl Surface {
         let (a, b) = (children[line.index].node.clone(), children[line.index + 1].node.clone());
         let first = leaves(&a)[0];
         self.pin(match line.at { At::Groups => Target::Group(first), At::Group(_) => Target::Pane(first), At::Line(_) => Target::Slot(first) }, placed);
-        let mut low = self.clone();
-        low.slot.values_mut().for_each(|s| s.tall = if s.holds == Holds::Nothing { 1.0 } else { 0.0 });
         let (ra, rb) = (placed.part(line.at, &a), placed.part(line.at, &b));
-        let least = low.tall_node(line.at, &mut a.clone(), ra.x, ra.w);
+        let least = self.lowest_of(line.at, &a, ra.x, ra.w);
         let by = by.max(-(ra.h - least).max(0.0));
         let slot = |s: Id| placed.slot(s).h.max(1.0);
         self.make_tall(line.at, &a, ra.h + by, &slot, placed);
@@ -1358,6 +1670,74 @@ pub fn node_at<'a>(node: &'a Node, path: &[usize]) -> Option<&'a Node> {
 fn share(children: &mut [Child], sizes: &[f32]) {
     let sum: f32 = sizes.iter().sum();
     children.iter_mut().zip(sizes).for_each(|(c, s)| c.frac = s / sum);
+}
+
+/// A tree for things that lie like this, cut from side to side along one axis first, where they are at least `gap` apart.
+/// Nothing if they can't be cut so.
+fn tree_for(all: &[(Id, Rect)], axis: Axis, gap: f32) -> Option<Node> {
+    if let [one] = all {
+        return Some(Node::Leaf(one.0));
+    }
+    for axis in [axis, turned(axis)] {
+        let mut all = all.to_vec();
+        all.sort_by(|a, b| span(a.1, axis).0.total_cmp(&span(b.1, axis).0));
+        let mut parts: Vec<(f32, Vec<(Id, Rect)>)> = vec![];
+        for (id, r) in all {
+            let (from, to) = span(r, axis);
+            match parts.last_mut().filter(|p| from < p.0 + gap) {
+                Some(p) => {
+                    p.0 = p.0.max(to);
+                    p.1.push((id, r));
+                }
+                None => parts.push((to, vec![(id, r)])),
+            }
+        }
+        if parts.len() > 1 {
+            let children = parts.iter().map(|p| tree_for(&p.1, turned(axis), gap).map(|node| Child { frac: 0.0, node })).collect::<Option<Vec<_>>>()?;
+            return Some(Node::Split { axis, children });
+        }
+    }
+    None
+}
+
+/// A split in one along the same axis becomes a part of it. The shares are measured after that.
+fn flat(node: &mut Node) {
+    let Node::Split { axis, children } = node else { return };
+    children.iter_mut().for_each(|c| flat(&mut c.node));
+    if children.len() == 1 {
+        *node = children.pop().unwrap().node;
+        return;
+    }
+    let axis = *axis;
+    *children = std::mem::take(children).into_iter().flat_map(|c| match c.node {
+        Node::Split { axis: a, children } if a == axis => children,
+        _ => vec![c],
+    }).collect();
+}
+
+/// The shares of all splits that hold one of these, from where everything is.
+fn measure(node: &mut Node, rects: &BTreeMap<Id, Rect>, ids: &[Id]) {
+    let Node::Split { axis, children } = node else { return };
+    if !children.iter().any(|c| leaves(&c.node).iter().any(|id| ids.contains(id))) {
+        return;
+    }
+    let sizes: Vec<f32> = children.iter().map(|c| along(around(leaves(&c.node).iter().map(|id| rects[id])), *axis).max(0.01)).collect();
+    share(children, &sizes);
+    children.iter_mut().for_each(|c| measure(&mut c.node, rects, ids));
+}
+
+/// Where something begins and ends along an axis.
+pub fn span(r: Rect, axis: Axis) -> (f32, f32) {
+    if axis == Axis::Vertical { (r.x, r.right()) } else { (r.y, r.bottom()) }
+}
+
+/// The same with another beginning and end.
+fn with_span(r: Rect, axis: Axis, (from, to): (f32, f32)) -> Rect {
+    if axis == Axis::Vertical { Rect::new(from, r.y, to - from, r.h) } else { Rect::new(r.x, from, r.w, to - from) }
+}
+
+fn turned(axis: Axis) -> Axis {
+    if axis == Axis::Vertical { Axis::Horizontal } else { Axis::Vertical }
 }
 
 /// The three functions that the tree of the layout crate lacks. The first two work with pixels, so that nothing else moves.

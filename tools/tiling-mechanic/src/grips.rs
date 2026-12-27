@@ -1,10 +1,10 @@
 //! What one can take hold of on a surface, and what a hand does with it. The same for menus, boxes and windows.
 //!
 //! Plus bullets add and divide. They only show after a tap on Shift, and belong to what is active. A click on one adds
-//! something on its side, and dragging it inwards divides what it belongs to.
+//! something on its side, and dragging it inwards divides what it belongs to. A circle instead of a bullet says that what
+//! comes stays in the row or column that is there; with Ctrl, that it comes between two and takes its room from both.
 
-use crate::tmec::{At, Groups, Holds, Id, Kind, Line, Op, Placed, Surface, Target, axis_of, node_at};
-use umodo_layout::tiling::Node;
+use crate::tmec::{At, Groups, Holds, Id, Kind, Line, Op, Placed, Surface, Target, axis_of, span};
 use umodo_layout::{Axis, Edge, Rect};
 
 /// How large a bullet is, in pixels of the screen: 60 % of the round buttons before it, which were 16 (9.6, on whole pixels).
@@ -20,8 +20,11 @@ pub const AROUND: f32 = 30.0;
 /// While bullets show, how far the mouse can leave a pane before another one is active: those of a pane are outside of it.
 pub const SLACK: f32 = 14.0;
 
-/// Whose bullets show at once: those of the active pane and its slots (in a window: the active app area and its inner
-/// areas), or those of every pane of the active box. Those of the box itself always do.
+/// How far from an outer border it can be taken hold of, to either side.
+pub const BORDER: f32 = 5.0;
+
+/// Whose bullets show at once: those of the active pane (in a window: the active app area), or those of every pane of the
+/// active box. Those of the box itself always do, and of the slots only those of the active one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Scope {
     #[default]
@@ -38,6 +41,18 @@ pub enum Level {
     Box,
     /// Purple: a slot, or an inner area.
     Slot,
+}
+
+/// Whether a slot is divided across the row or column that it is in, so that its pane becomes two or three.
+pub fn divides_pane(s: &Surface, of: Target, side: Edge) -> bool {
+    let Target::Slot(slot) = of else { return false };
+    s.pane_of(slot).and_then(|p| axis_of(&s.pane[&p].line)).is_some_and(|a| a != side.split_axis())
+}
+
+/// Whether what comes stays in the row or column that the slot is in.
+fn stays_in_line(s: &Surface, of: Target, side: Edge) -> bool {
+    let Target::Slot(slot) = of else { return false };
+    s.pane_of(slot).and_then(|p| axis_of(&s.pane[&p].line)) == Some(side.split_axis())
 }
 
 pub fn level(kind: Kind, of: Target) -> Level {
@@ -58,6 +73,9 @@ pub enum Grip {
     /// Where a slot is too small for its offers, one button opens them as a menu.
     More { slot: Id },
     Line(Line),
+    /// The outer border of a menu, a window or a box on a canvas: a side, or a corner where two meet. On a page, the lower
+    /// border of the last boxes.
+    Border { x: Option<Edge>, y: Option<Edge> },
 }
 
 #[derive(Clone, Debug)]
@@ -69,11 +87,15 @@ pub struct Handle {
     pub hit: Rect,
     /// Where the round side of a bullet points.
     pub points: Edge,
+    /// A circle instead of a bullet.
+    pub round: bool,
+    /// A click takes the room from both sides of the edge.
+    pub both: bool,
 }
 
 impl Handle {
     fn new(grip: Grip, rect: Rect) -> Handle {
-        Handle { grip, rect, hit: rect, points: Edge::Top }
+        Handle { grip, rect, hit: rect, points: Edge::Top, round: false, both: false }
     }
     pub fn is_bullet(&self) -> bool {
         matches!(self.grip, Grip::Bullet { .. })
@@ -141,17 +163,20 @@ pub fn beyond(s: &Surface, placed: &Placed, by: Id, side: Edge) -> Rect {
     crate::tmec::around(s.beyond_boxes(by, side).into_iter().map(|g| placed.group(g)))
 }
 
-/// The slot after this one in its row or column, on that side.
+/// The slot beside this one in its row or column, on that side.
 fn next_in_line(s: &Surface, slot: Id, side: Edge) -> Option<Id> {
     let line = &s.pane[&s.pane_of(slot)?].line;
-    if side.comes_first() || axis_of(line) != Some(side.split_axis()) {
+    if axis_of(line) != Some(side.split_axis()) {
         return None;
     }
-    line.leaves().into_iter().skip_while(|s| *s != slot).nth(1)
+    let all = line.leaves();
+    let n = all.iter().position(|s| *s == slot)?;
+    if side.comes_first() { n.checked_sub(1).map(|n| all[n]) } else { all.get(n + 1).copied() }
 }
 
-/// The bullets that show while something is active. Only those that would do something when they are clicked.
-pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, k: f32) -> Vec<Handle> {
+/// The bullets that show while something is active. Only those that would do something when they are clicked. With `ctrl`,
+/// those of panes, app areas and boxes that lie between two take the room from both.
+pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, ctrl: bool, k: f32) -> Vec<Handle> {
     let rules = s.kind.rules();
     let px = 1.0 / k;
     let size = BULLET * px;
@@ -162,30 +187,26 @@ pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, k: f32) -
             of.push(Target::Group(on.group));
         }
         of.extend(panes.iter().map(|p| Target::Pane(*p)));
-        of.extend(panes.iter().flat_map(|p| s.pane[p].line.leaves()).map(Target::Slot));
     } else {
         let apps = if scope == Scope::Pane { vec![on.group] } else { s.groups.leaves() };
         of.extend(apps.iter().map(|g| Target::Group(*g)));
-        of.extend(apps.iter().flat_map(|g| s.group[g].panes.leaves()).flat_map(|p| s.pane[&p].line.leaves()).map(Target::Slot));
     }
+    of.push(Target::Slot(on.slot));
     let mut out = vec![];
     for of in of {
         let r = of.rect(placed);
         for side in Edge::ALL {
             let mut points = side;
+            let both = ctrl && !matches!(of, Target::Slot(_)) && s.can(&Op::Between { by: of, side });
             let at = if let Target::Slot(slot) = of {
-                let line = &s.pane[&s.pane_of(slot).unwrap()].line;
-                if axis_of(line).is_some_and(|a| a == side.split_axis()) && side.comes_first() && line.leaves()[0] != slot {
-                    continue; // the edge between two slots has one bullet, which belongs to both
+                points = side.opposite();
+                match next_in_line(s, slot, side) {
+                    // Right between the two.
+                    Some(next) => on_side(r, side, gap_to(r, placed.slot(next), side) / 2.0),
+                    None => on_side(r, side, -inside(r, size, px)),
                 }
-                if let Some(next) = next_in_line(s, slot, side) {
-                    // It points into the active one.
-                    points = if on.slot == next || on.slot != slot { side } else { side.opposite() };
-                    on_side(r, side, along_gap(r, placed.slot(next), side) / 2.0)
-                } else {
-                    points = side.opposite();
-                    on_side(r, side, -inside(r, size, px))
-                }
+            } else if both {
+                on_side(r, side, s.gap(if matches!(of, Target::Group(_)) { At::Groups } else { At::Group(0) }) / 2.0)
             } else if s.kind == Kind::FullWindow && s.at_edge(r, side) {
                 // A maximized window has no room outside of it.
                 points = side.opposite();
@@ -193,8 +214,8 @@ pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, k: f32) -
             } else {
                 on_side(r, side, size / 2.0 + px)
             };
-            if s.can(&Op::Add { by: of, side }) {
-                out.push(Handle { grip: Grip::Bullet { of, side }, rect: square(at, size), hit: square(at, HIT * px), points });
+            if both || s.can(&Op::Add { by: of, side }) {
+                out.push(Handle { grip: Grip::Bullet { of, side }, rect: square(at, size), hit: square(at, HIT * px), points, round: both || stays_in_line(s, of, side), both });
             }
         }
     }
@@ -206,8 +227,14 @@ fn inside(r: Rect, size: f32, px: f32) -> f32 {
     size / 2.0 + if r.w.min(r.h) > 3.5 * size { px } else { 0.0 }
 }
 
-fn along_gap(a: Rect, b: Rect, side: Edge) -> f32 {
-    if side.is_side() { b.x - a.right() } else { b.y - a.bottom() }
+/// The gap between one and the next one on that side.
+fn gap_to(a: Rect, b: Rect, side: Edge) -> f32 {
+    match side {
+        Edge::Left => a.x - b.right(),
+        Edge::Right => b.x - a.right(),
+        Edge::Top => a.y - b.bottom(),
+        Edge::Bottom => b.y - a.bottom(),
+    }
 }
 
 pub fn overlap(a: &Rect, b: &Rect) -> bool {
@@ -304,6 +331,30 @@ pub fn handles(s: &Surface, placed: &Placed, near: Option<&Near>) -> Vec<Handle>
     out
 }
 
+/// The outer border at a point, if it can be dragged there. `None` for an axis: not at such a side.
+pub fn border_at(s: &Surface, placed: &Placed, x: f32, y: f32, k: f32) -> Option<Grip> {
+    let near = BORDER / k;
+    let within = |a: f32, to: f32| a > -near && a < to + near;
+    if s.kind == Kind::FullWindow || !within(x, s.w) || !within(y, s.h) {
+        return None;
+    }
+    if s.kind.rules().groups == Groups::Boxes {
+        let there = (y - s.h).abs() < near && placed.groups.iter().any(|(_, r)| r.bottom() > s.h - 0.5 && x >= r.x && x <= r.right());
+        return there.then_some(Grip::Border { x: None, y: Some(Edge::Bottom) });
+    }
+    // A corner reaches a little further than a side.
+    let side = |a: f32, to: f32, near: f32, sides: [Edge; 2]| if a.abs() < near.min(to / 2.0) { Some(sides[0]) } else if (a - to).abs() < near.min(to / 2.0) { Some(sides[1]) } else { None };
+    let (across, down) = ([Edge::Left, Edge::Right], [Edge::Top, Edge::Bottom]);
+    let at = (side(x, s.w, near, across), side(y, s.h, near, down));
+    let (x, y) = match at {
+        (None, None) => return None,
+        (Some(e), None) => (Some(e), side(y, s.h, 2.0 * near, down)),
+        (None, Some(e)) => (side(x, s.w, 2.0 * near, across), Some(e)),
+        both => both,
+    };
+    Some(Grip::Border { x, y })
+}
+
 /// The one of several handles that a point is on: the closest bullet, or else the first of the others.
 pub fn pick(all: &[Handle], x: f32, y: f32) -> Option<usize> {
     let there = |n: &usize| all[*n].hit.contains(x, y);
@@ -374,7 +425,7 @@ pub enum Does {
 pub struct Entry {
     pub name: &'static str,
     pub does: Does,
-    /// What would go.
+    /// What would be taken.
     pub goes: Option<Rect>,
 }
 
@@ -396,29 +447,28 @@ impl EdgeMenu {
     }
 }
 
-/// The menu of an edge. "Join Right" as in Blender: what is at the left grows to the right, over what is there.
+/// The menu of an edge, at the place where it was clicked. "Join Right" as in Blender: what is at the left grows to the
+/// right, over the part of the other one that is beside it.
 pub fn edge_menu(s: &Surface, placed: &Placed, l: &Line, x: f32, y: f32) -> EdgeMenu {
     let side_by_side = l.axis == Axis::Vertical;
-    let Some(Node::Split { children, .. }) = node_at(&s.tree(l.at).root, &l.path) else { unreachable!() };
-    let what = |n: usize| match children[n].node {
-        Node::Leaf(id) => Some(match l.at {
-            At::Groups => placed.group(id),
-            At::Group(_) => placed.pane(id),
-            At::Line(_) => placed.slot(id),
-        }),
-        _ => None,
-    };
+    let (_, sides) = s.beside_seam(l.at, &l.path, l.index, placed).expect("an edge");
+    let at = if side_by_side { y } else { x };
+    let along = if side_by_side { Axis::Horizontal } else { Axis::Vertical };
+    let far = |r: Rect| { let (from, to) = span(r, along); (from - at).max(at - to).max(0.0) };
+    let [before, after] = sides.map(|all| all.into_iter().min_by(|a, b| far(a.1).total_cmp(&far(b.1))).expect("something at the edge").0);
     // What wouldn't work is greyed out.
     let works = |op: Op| if s.can(&op) { Does::Op(op) } else { Does::Nothing };
-    let join = |keep_before: bool| {
-        let goes = what(if keep_before { l.index + 1 } else { l.index });
-        let name = match (side_by_side, keep_before) {
+    let join = |forward: bool| {
+        let (grow, into) = if forward { (before, after) } else { (after, before) };
+        let name = match (side_by_side, forward) {
             (true, true) => "Join Right",
             (true, false) => "Join Left",
             (false, true) => "Join Down",
             (false, false) => "Join Up",
         };
-        Entry { name, does: works(Op::Join { at: l.at, path: l.path.clone(), index: l.index, keep_before }), goes }
+        let does = works(Op::Join { at: l.at, grow, into });
+        let goes = if matches!(does, Does::Op(_)) { s.takes(l.at, grow, into, placed) } else { None };
+        Entry { name, does, goes }
     };
     let mut entries: Vec<Entry> = [("Vertical Split", Axis::Vertical), ("Horizontal Split", Axis::Horizontal)].map(|(name, axis)| Entry { name, does: Does::Cut(axis, l.at), goes: None }).into();
     entries.extend(if side_by_side { [join(true), join(false)] } else { [join(false), join(true)] });
@@ -446,7 +496,10 @@ pub struct Cut {
 #[derive(Clone, Debug)]
 pub enum Held {
     /// A bullet, and whether the mouse has moved so far that it is a drag.
-    Bullet { of: Target, side: Edge, rect: Rect, x: f32, y: f32, moved: bool },
+    Bullet { of: Target, side: Edge, both: bool, rect: Rect, x: f32, y: f32, moved: bool },
+    /// An outer border, and where the mouse took hold of it. Until it lets go, points are counted from where the surface
+    /// began then.
+    Border { sides: (Option<Edge>, Option<Edge>), x: f32, y: f32, was: Surface },
     Line { line: Line, x: f32, y: f32, was: Surface },
     /// The right button is down on an edge, and nothing is decided yet.
     Right { line: Line, x: f32, y: f32, since: f64, moved: bool },
@@ -467,6 +520,8 @@ pub struct Hand {
     /// Whether the bullets show: a tap on Shift turns that on and off, and what is done with a bullet turns it off.
     pub bullets: bool,
     pub scope: Scope,
+    /// Whether Ctrl is held.
+    pub ctrl: bool,
     was: Mouse,
 }
 
@@ -495,18 +550,26 @@ impl Hand {
     /// of it, unless `now` is set.
     fn look(&mut self, s: &Surface, placed: &Placed, m: &Mouse, now: bool) {
         let (x, y, k) = (m.x, m.y, m.k);
+        self.ctrl = m.ctrl;
         let under = Hand::under(s, placed, x, y, k);
         let old = self.focus.filter(|f| f.there(s));
         let first = || placed.slots.first().and_then(|s1| Focus::on(s, s1.0));
         let stays = |old: &Focus| {
             let Some(new) = under else { return true };
-            if now || new.pane == old.pane || (!s.kind.rules().lines && new.group == old.group) {
+            if now {
+                return false;
+            }
+            // Those between two slots reach into the other one.
+            if pick(&bullets(s, placed, old, self.scope, self.ctrl, k), x, y).is_some() {
+                return true;
+            }
+            if new.pane == old.pane || (!s.kind.rules().lines && new.group == old.group) {
                 return false;
             }
             let r = placed.slot(new.slot);
             // Never as far as the middle of the other one, however small it is.
             let own = if s.kind.rules().lines { placed.pane(old.pane) } else { placed.group(old.group) };
-            distance(own, x, y) <= (SLACK / k).min(r.w.min(r.h) * 0.45) || pick(&bullets(s, placed, old, self.scope, k), x, y).is_some()
+            distance(own, x, y) <= (SLACK / k).min(r.w.min(r.h) * 0.45)
         };
         self.focus = match old {
             Some(old) if self.bullets && stays(&old) => Some(old),
@@ -523,7 +586,7 @@ impl Hand {
     /// All that shows now and can be taken hold of.
     pub fn shows(&self, s: &Surface, placed: &Placed, k: f32) -> Vec<Handle> {
         let mut out = match self.focus.filter(|f| self.bullets && f.there(s)) {
-            Some(on) => bullets(s, placed, &on, self.scope, k),
+            Some(on) => bullets(s, placed, &on, self.scope, self.ctrl, k),
             None => vec![],
         };
         let n = out.len();
@@ -542,7 +605,15 @@ impl Hand {
     pub fn over(&mut self, s: &Surface, placed: &Placed, m: &Mouse) -> Option<Handle> {
         self.look(s, placed, m, false);
         let all = self.shows(s, placed, m.k);
-        pick(&all, m.x, m.y).map(|n| all[n].clone())
+        let n = pick(&all, m.x, m.y);
+        // An inner edge ends at the border, and there it goes first.
+        n.map(|n| all[n].clone()).or_else(|| border_at(s, placed, m.x, m.y, m.k).map(|grip| Handle::new(grip, Rect::new(m.x, m.y, 0.0, 0.0))))
+    }
+
+    /// How far the upper left corner of the surface has moved while its left or upper border is dragged.
+    pub fn shift(&self, s: &Surface) -> (f32, f32) {
+        let Some(Held::Border { sides, was, .. }) = &self.held else { return (0.0, 0.0) };
+        (if sides.0 == Some(Edge::Left) { was.w - s.w } else { 0.0 }, if sides.1 == Some(Edge::Top) { was.h - s.h } else { 0.0 })
     }
 
     /// What is being divided right now: by a bullet that is dragged, or by the cut that the mouse carries. While Ctrl is
@@ -607,14 +678,17 @@ impl Hand {
                 return None;
             }
             let cut = self.cut(s, &placed, m.x, m.y, m.ctrl);
-            let Some(Held::Bullet { of, side, moved, .. }) = self.held.take() else { unreachable!() };
-            let op = if moved { cut?.to?.0 } else { Op::Add { by: of, side } };
+            let Some(Held::Bullet { of, side, both, moved, .. }) = self.held.take() else { unreachable!() };
+            let op = if moved { cut?.to?.0 } else if both { Op::Between { by: of, side } } else { Op::Add { by: of, side } };
             self.bullets = false;
             return Some(op);
         }
         if left_down {
-            match self.over(s, &placed, &m).map(|h| (h.grip, h.rect)) {
-                Some((Grip::Bullet { of, side }, rect)) => self.held = Some(Held::Bullet { of, side, rect, x: m.x, y: m.y, moved: false }),
+            let over = self.over(s, &placed, &m);
+            let both = over.as_ref().is_some_and(|h| h.both);
+            match over.map(|h| (h.grip, h.rect)) {
+                Some((Grip::Bullet { of, side }, rect)) => self.held = Some(Held::Bullet { of, side, both, rect, x: m.x, y: m.y, moved: false }),
+                Some((Grip::Border { x, y }, _)) => self.held = Some(Held::Border { sides: (x, y), x: m.x, y: m.y, was: s.clone() }),
                 Some((Grip::Line(line), _)) => self.held = Some(Held::Line { line, x: m.x, y: m.y, was: s.clone() }),
                 Some((grip, _)) => self.held = Some(Held::Button { grip }),
                 // A click puts the focus where it is.
@@ -652,6 +726,10 @@ impl Hand {
             let by = if line.axis == Axis::Vertical { m.x - x } else { m.y - y };
             return Some(Op::Move { at: line.at, path: line.path.clone(), index: line.index, by });
         }
+        if let (Some(Held::Border { sides, x, y, was }), true) = (&self.held, m.left) {
+            let by = |side: Option<Edge>, by: f32| side.map_or(0.0, |e| if e.comes_first() { -by } else { by });
+            return Some(Op::Resize { w: was.w + by(sides.0, m.x - x), h: was.h + by(sides.1, m.y - y) });
+        }
         if right_up && matches!(self.held, Some(Held::Line { .. })) {
             self.held = None;
         }
@@ -670,9 +748,9 @@ impl Hand {
         None
     }
 
-    /// The surface as it was when the edge was taken hold of: each `Move` starts from there.
+    /// The surface as it was when the edge was taken hold of: each `Move` or `Resize` starts from there.
     pub fn before_drag(&self) -> Option<&Surface> {
-        if let Some(Held::Line { was, .. }) = &self.held { Some(was) } else { None }
+        if let Some(Held::Line { was, .. } | Held::Border { was, .. }) = &self.held { Some(was) } else { None }
     }
 }
 

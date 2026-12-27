@@ -24,15 +24,18 @@ fn some_focus(s: &Surface, rng: &mut Rng) -> Focus {
 fn any(s: &Surface, placed: &Placed, rng: &mut Rng) -> Op {
     let size = |rng: &mut Rng| Op::Size { pane: *rng.choice(s.pane.keys()).unwrap(), sizing: if rng.bool() { Sizing::Fit } else { Sizing::Even } };
     // Kinds of grips are chosen first, so that the many of one kind don't crowd out the rest.
-    let kind = rng.u32(0..10);
+    let kind = rng.u32(0..11);
     if kind < 5 {
         let on = some_focus(s, rng);
         let level = rng.u32(0..3);
         let of = |t: &Target| match t { Target::Slot(_) => 0, Target::Pane(_) => 1, Target::Group(_) => 2 };
-        let all = bullets(s, placed, &on, if rng.u32(0..6) > 0 { Scope::Pane } else { Scope::Box }, 1.0);
-        let some: Vec<(Target, Edge)> = all.iter().filter_map(|h| if let Grip::Bullet { of, side } = &h.grip { Some((*of, *side)) } else { None }).collect();
-        let mine: Vec<_> = some.iter().filter(|(t, _)| of(t) == level).copied().collect();
-        let Some((of, side)) = rng.choice(if mine.is_empty() { some } else { mine }) else { return size(rng) };
+        let all = bullets(s, placed, &on, if rng.u32(0..6) > 0 { Scope::Pane } else { Scope::Box }, rng.u32(0..4) == 0, 1.0);
+        let some: Vec<(Target, Edge, bool)> = all.iter().filter_map(|h| if let Grip::Bullet { of, side } = &h.grip { Some((*of, *side, h.both)) } else { None }).collect();
+        let mine: Vec<_> = some.iter().filter(|(t, ..)| of(t) == level).copied().collect();
+        let Some((of, side, both)) = rng.choice(if mine.is_empty() { some } else { mine }) else { return size(rng) };
+        if kind < 2 && both {
+            return Op::Between { by: of, side };
+        }
         if kind < 2 {
             return Op::Add { by: of, side };
         }
@@ -43,6 +46,14 @@ fn any(s: &Surface, placed: &Placed, rng: &mut Rng) -> Op {
         let (x, y) = if side.is_side() { (x + far * r.w, y) } else { (x, y + far * r.h) };
         let Some((of, side)) = aim(s, placed, of, side, x, y).or(aim(s, placed, of, side, r.center().0, r.center().1)) else { return size(rng) };
         return s.cut(placed, of, side, (rng.u32(0..5) > 0).then_some((x, y))).map_or_else(|| size(rng), |c| c.0);
+    }
+    if kind == 10 {
+        // An outer border or a corner.
+        if s.kind == Kind::FullWindow {
+            return size(rng);
+        }
+        let by = |rng: &mut Rng| if rng.u32(0..3) == 0 { 0.0 } else { (rng.f32() - 0.4) * 300.0 };
+        return Op::Resize { w: s.w + if s.kind.rules().groups == Groups::Boxes { 0.0 } else { by(rng) }, h: s.h + by(rng) };
     }
     let all = handles(s, placed, None);
     let of: Vec<&Handle> = all.iter().filter(|h| matches!((&h.grip, kind), (Grip::Offer { .. }, 5) | (Grip::Level { .. }, 6) | (Grip::Line(_), 7 | 8 | 9))).collect();
@@ -79,9 +90,10 @@ fn nonsense(s: &Surface, rng: &mut Rng) -> Op {
     let group = *rng.choice(s.group.keys()).unwrap();
     let side = *rng.choice(&Edge::ALL).unwrap();
     let of = *rng.choice(&[Target::Slot(slot), Target::Pane(pane), Target::Group(group), Target::Slot(9999)]).unwrap();
-    match rng.u32(0..5) {
+    match rng.u32(0..6) {
         0 | 1 => Op::Add { by: of, side },
-        2 => Op::Join { at: At::Line(pane), path: vec![], index: rng.usize(0..3), keep_before: rng.bool() },
+        5 => Op::Between { by: of, side },
+        2 => Op::Join { at: *rng.choice(&[At::Line(pane), At::Groups, At::Group(group)]).unwrap(), grow: rng.u64(0..12), into: rng.u64(0..12) },
         3 => Op::Level { group, deeper: rng.bool() },
         _ => Op::Fill { slot, with: Some(rng.choice(offers(s.kind)).unwrap().to_string()) },
     }
@@ -99,6 +111,12 @@ pub struct Count {
     pub grew: usize,
     /// A slot of a row or column was divided across it, and its pane with it.
     pub panes_divided: usize,
+    /// One took a piece of another, which kept the rest; or all of it.
+    pub joined_a_piece: usize,
+    pub joined_all: usize,
+    /// Added between two, and both sides gave the same.
+    pub squeezed_both: usize,
+    pub resized: usize,
     pub read_again: usize,
     pub older_files: usize,
     pub lines_lost: usize,
@@ -132,11 +150,15 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
     }
     let on = some_focus(s, rng);
     for (scope, k) in [(Scope::Pane, 1.0), (Scope::Box, 1.0), (Scope::Pane, 0.3 + 0.7 * rng.f32())] {
-        let all = bullets(s, placed, &on, scope, k);
+        let all = bullets(s, placed, &on, scope, rng.u32(0..3) == 0, k);
         c.looks += 1;
         c.bullets += all.len();
         c.most_at_once = c.most_at_once.max(all.len());
         let size = BULLET / k;
+        // Purple only on the active one.
+        if let Some(h) = all.iter().find(|h| matches!(h.grip, Grip::Bullet { of: Target::Slot(slot), .. } if slot != on.slot)) {
+            return Some(format!("{:?} shows, and {on:?} is active", h.grip));
+        }
         for (n, h) in all.iter().enumerate() {
             let Grip::Bullet { of, side } = h.grip else { unreachable!() };
             if let Some(o) = all[n + 1..].iter().find(|o| overlap(&h.rect, &o.rect)) {
@@ -160,12 +182,12 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
             // On the right side of the edge: that of a slot inside, others outside.
             let out = match side { Edge::Left => r.x - x, Edge::Right => x - r.right(), Edge::Top => r.y - y, Edge::Bottom => y - r.bottom() };
             let inside = matches!(of, Target::Slot(_)) || (s.kind == Kind::FullWindow && s.at_edge(r, side));
-            if if inside { out > s.gap(At::Line(0)) } else { out < size / 2.0 } {
+            if if inside { out > s.gap(At::Line(0)) } else if h.both { out < 0.0 } else { out < size / 2.0 } {
                 return Some(format!("{:?} is {out} beyond its edge", h.grip));
             }
         }
         if k < 1.0 {
-            let full = bullets(s, placed, &on, scope, 1.0).len();
+            let full = bullets(s, placed, &on, scope, false, 1.0).len();
             c.left_out += full.saturating_sub(all.len());
         }
         debug_assert!(HIT > BULLET);
@@ -173,12 +195,109 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
     None
 }
 
-/// Where two neighbors in a tree meet.
-fn between(s: &Surface, at: At, a: Id, b: Id) -> Option<(Vec<usize>, usize)> {
-    let t = s.tree(at);
-    let (pa, pb) = (t.path_to(a)?, t.path_to(b)?);
-    let ((na, up), (nb, other)) = (pa.split_last()?, pb.split_last()?);
-    (up == other && na.abs_diff(*nb) == 1).then(|| (up.to_vec(), *na.min(nb)))
+/// What has to be true after two were joined, something was squeezed between two, or an outer border was dragged. `Err`
+/// says what isn't.
+fn moved(op: &Op, before: &Surface, placed: &Placed, s: &Surface, after: &Placed, c: &mut Count) -> Result<(), String> {
+    let by_content = s.kind.rules().tall_as_content;
+    // Rows that become one round their pixels together, which can add up to two. And where two edges nearly meet, they get
+    // in line.
+    let off = if let Op::Join { at, .. } = op { s.gap(*at) } else { 0.0 };
+    let close = |a: f32, b: f32| (a - b).abs() <= 2.51 + off;
+    // Heights follow the content where there is some.
+    let still = |a: Rect, b: Rect| close(a.x, b.x) && close(a.w, b.w) && (by_content || close(a.y, b.y) && close(a.h, b.h));
+    let held = |s: &Surface, but: &[Id]| { let mut all: Vec<String> = s.slot.iter().filter(|(id, _)| !but.contains(id)).filter_map(|(_, s)| if let Holds::Content(c) = &s.holds { Some(c.clone()) } else { None }).collect(); all.sort(); all };
+    match op {
+        Op::Join { at, grow, into } => {
+            let taken = before.takes(*at, *grow, *into, placed).ok_or("nothing to take")?;
+            let (was, now) = (placed.leaf(*at, *grow), after.leaf(*at, *grow));
+            let want = tmec::around([was, taken].into_iter());
+            // A row that is even or fit shares its width anew.
+            let shared = matches!(at, At::Line(p) if before.pane[p].sizing != Sizing::Hand);
+            if !shared && !still(want, now) {
+                return Err(format!("it should be {want:?} and is {now:?}"));
+            }
+            let there = s.tree(*at).contains(*into);
+            let rest = placed.leaf(*at, *into);
+            if there == (same(taken, rest, 1.51)) {
+                return Err(format!("{taken:?} was taken from {rest:?}, and the other one is there: {there}"));
+            }
+            let lost: Vec<Id> = if there { vec![] } else { before.slot.keys().filter(|id| !s.slot.contains_key(id)).copied().collect() };
+            if held(before, &lost) != held(s, &[]) || (there && s.slot.len() < before.slot.len()) {
+                return Err("something is lost".into());
+            }
+            for id in before.tree(*at).leaves().into_iter().filter(|id| id != grow && id != into) {
+                let (a, b) = (placed.leaf(*at, id), after.leaf(*at, id));
+                if !shared && !still(a, b) {
+                    return Err(format!("{id} was at {a:?} and is at {b:?}"));
+                }
+            }
+            if there {
+                c.joined_a_piece += 1;
+                let now = after.leaf(*at, *into);
+                let side_by_side = (taken.x - was.x).abs() > (taken.y - was.y).abs();
+                if if side_by_side { !close(now.x, rest.x) || !close(now.w, rest.w) || (!by_content && now.h >= rest.h) } else { now.w >= rest.w } {
+                    return Err(format!("what is left of {rest:?} is {now:?}"));
+                }
+            } else {
+                c.joined_all += 1;
+            }
+        }
+        Op::Between { by, side } => {
+            c.squeezed_both += 1;
+            let (at, id) = match by { Target::Group(g) => (At::Groups, *g), Target::Pane(p) => (At::Group(before.home(*p).unwrap()), *p), _ => return Err("a slot".into()) };
+            let new = *s.tree(at).leaves().iter().find(|id| !before.tree(at).contains(**id)).ok_or("nothing new")?;
+            if (s.w, by_content || s.h == before.h) != (before.w, true) {
+                return Err("the surface has another size".into());
+            }
+            if by_content && !side.is_side() {
+                return Ok(()); // the heights are looked at in a test
+            }
+            let across = if side.is_side() { Axis::Horizontal } else { Axis::Vertical };
+            let n = tmec::span(after.leaf(at, new), across);
+            let size = |r: Rect| tmec::along(r, side.split_axis());
+            let mut gives = vec![];
+            for other in before.tree(at).leaves() {
+                let (a, b) = (placed.leaf(at, other), after.leaf(at, other));
+                let gave = size(a) - size(b);
+                if gave > 1.51 {
+                    gives.push(gave);
+                } else if !still(a, b) || other == id {
+                    return Err(format!("{other} was at {a:?} and is at {b:?}"));
+                }
+            }
+            let (most, least) = (gives.iter().copied().fold(0.0, f32::max), gives.iter().copied().fold(f32::MAX, f32::min));
+            if gives.len() < 2 || most - least > 3.01 || n.1 <= n.0 {
+                return Err(format!("they gave {gives:?}"));
+            }
+        }
+        Op::Resize { w, h } => {
+            c.resized += 1;
+            let (a, b) = (s.w / before.w, s.h / before.h);
+            if (*w - before.w) * (s.w - before.w) < -0.5 * (before.w - s.w).abs() || (!by_content && (*h - before.h) * (s.h - before.h) < 0.0) {
+                return Err("it went the other way".into());
+            }
+            for (id, r) in &placed.slots {
+                let q = after.slot(*id);
+                // Gaps and bars keep their size, and the shares count from what is left.
+                let slack = 3.0 + 40.0 * (a - 1.0).abs().max((b - 1.0).abs()) * (before.slot.len() as f32).sqrt();
+                if (r.x * a - q.x).abs() > slack || (r.w * a - q.w).abs() > slack || (!by_content && ((r.y * b - q.y).abs() > slack || (r.h * b - q.h).abs() > slack)) {
+                    return Err(format!("slot {id} isn't in proportion: {r:?} and {q:?}"));
+                }
+            }
+            if by_content && s.w == before.w && *h > before.h + 1.0 && (s.h - h).abs() > 1.51 {
+                return Err(format!("it should be {h} high and is {}", s.h));
+            }
+            if s.kind == Kind::Page {
+                // Only the last row follows.
+                let row = tmec::leaves(before.last_row());
+                if let Some((g, r)) = placed.groups.iter().find(|(g, r)| !row.contains(g) && !same(after.group(*g), *r, 1.01)) {
+                    return Err(format!("box {g} was at {r:?} and is at {:?}", after.group(*g)));
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn smaller(s: &Surface, before: &Placed, after: &Placed) -> Option<String> {
@@ -215,7 +334,7 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
                 if !silly && !matches!(op, Op::Size { .. }) {
                     return Err(fail(format!("it could be clicked, and was refused: {why:?}"), &s));
                 }
-                *c.refused.entry(match why { No::NotHere => "not here", No::AcrossItsLine => "across its line", No::TooMuchWouldGo => "too much would go", No::TooSmall => "too small", No::NoParent => "no parent", No::Gone => "gone" }).or_default() += 1;
+                *c.refused.entry(match why { No::NotHere => "not here", No::Crossed => "crossed", No::TooMuchWouldGo => "too much would go", No::TooSmall => "too small", No::NoParent => "no parent", No::Gone => "gone" }).or_default() += 1;
                 continue;
             }
             Ok(()) => c.done += 1,
@@ -237,7 +356,8 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
                 return Err(fail(e, &s));
             }
         }
-        if matches!(op, Op::Add { by: Target::Group(_), .. } | Op::Split { of: Target::Group(_), .. }) && kind.rules().groups == Groups::Boxes {
+        moved(&op, &before, &placed, &s, &after, &mut c).map_err(|e| fail(e, &s))?;
+        if matches!(op, Op::Add { by: Target::Group(_), .. } | Op::Between { by: Target::Group(_), .. } | Op::Split { of: Target::Group(_), .. }) && kind.rules().groups == Groups::Boxes {
             c.parents_kept += 1;
             if let Some(g) = before.group.keys().find(|g| s.parent(**g) != before.parent(**g)) {
                 return Err(fail(format!("box {g} had the parent {:?}, now {:?}", before.parent(*g), s.parent(*g)), &s));
@@ -262,12 +382,14 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
             let other = side.is_side() && (both.h - r.h).abs() > 1.01;
             // It only grows where it is too low for two.
             let grew = !side.is_side() && kind.rules().tall_as_content && before.heights(&placed, *of).is_none();
+            // A picture that gets one pixel wider gets taller too, and moves what is below it, by two pixels at most.
+            let lower = if side.is_side() && kind.rules().tall_as_content { 2.01 } else { 1.01 };
             if grew {
                 c.grew += 1;
             } else if !other && (both.h - r.h).abs() > 1.01 + gaps {
                 return Err(fail(format!("it went from {r:?} to {both:?}, and there was room for two"), &s));
             } else if gaps == 0.0 && !other {
-                if let Some((id, was)) = placed.slots.iter().find(|(id, q)| !overlap(q, &r) && !same(*q, after.slot(*id), 1.01)) {
+                if let Some((id, was)) = placed.slots.iter().find(|(id, q)| !overlap(q, &r) && !like(*q, after.slot(*id), 1.01, lower)) {
                     return Err(fail(format!("slot {id} moved from {was:?} to {:?}", after.slot(*id)), &s));
                 }
             }
@@ -278,9 +400,8 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
                 Target::Slot(slot) if s.pane_of(*slot) == s.pane_of(new_slot) => (At::Line(s.pane_of(new_slot).unwrap()), *slot, new_slot),
                 Target::Slot(slot) => (At::Group(s.group_of(*slot).unwrap()), s.pane_of(*slot).unwrap(), s.pane_of(new_slot).unwrap()),
             };
-            let Some((path, index)) = between(&s, at, kept, new) else { return Err(fail("the two parts don't meet".into(), &s)) };
             let mut back = s.clone();
-            back.apply(&Op::Join { at, path, index, keep_before: !side.comes_first() }).map_err(|e| fail(format!("the parts can't be joined again: {e:?}"), &s))?;
+            back.apply(&Op::Join { at, grow: kept, into: new }).map_err(|e| fail(format!("the parts can't be joined again: {e:?}"), &s))?;
             c.split_and_joined += 1;
             // Several in one that gets lower give up what they can spare, so afterwards they share it in another way.
             let its = |id: &Id| match of { Target::Slot(slot) => id == slot, Target::Pane(p) => before.pane_of(*id) == Some(*p), Target::Group(g) => before.group_of(*id) == Some(*g) };
@@ -291,7 +412,7 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
                 let q = back.place();
                 same(of.rect(&q), r, 1.01) && placed.slots.iter().all(|(id, was)| its(id) || same(q.slot(*id), *was, 1.01))
             } else {
-                near(&back, &before, 1.01 + gaps)
+                near(&back, &before, 1.01 + gaps, lower + gaps)
             };
             if !good {
                 return Err(fail(format!("joined again it is not what it was: {}", file::write(&back)), &s));
@@ -308,7 +429,7 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
             if kind == Kind::FullWindow {
                 again.set_size(s.w, s.h); // a file has the size to which it goes back, and the screen gives the other
             }
-            if !near(&again, &s, 0.01) {
+            if !near(&again, &s, 0.01, 0.01) {
                 return Err(fail(format!("read again it is {}", file::write(&again)), &s));
             }
             if kind.rules().lines {
@@ -316,7 +437,7 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
                 if let Some((old, want)) = older(&file::write(&s)) {
                     c.older_files += 1;
                     let (a, b) = (file::read(kind, s.w, &old), file::read(kind, s.w, &want));
-                    let same = matches!((&a, &b), (Ok(a), Ok(b)) if a.pane.len() == b.pane.len() && near(a, b, 6.01));
+                    let same = matches!((&a, &b), (Ok(a), Ok(b)) if a.pane.len() == b.pane.len() && near(a, b, 6.01, 6.01));
                     if !same {
                         return Err(fail(format!("an older file {old} is read as {:?}", a.map(|a| file::write(&a))), &s));
                     }
@@ -325,7 +446,7 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
             if matches!(kind, Kind::Page | Kind::IdexBox) {
                 let lines = file::write_lines(&s);
                 let again = file::read_lines(kind, s.w, &lines).map_err(|e| fail(format!("read again from lines: {e}"), &s))?;
-                if !near(&again, &s, 0.01) {
+                if !near(&again, &s, 0.01, 0.01) {
                     return Err(fail(format!("read again from its lines it is {}\n{lines:?}", file::write(&again)), &s));
                 }
                 // Any one line may be lost: the rest is still read, and nothing else is lost with it.
@@ -351,7 +472,12 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
 }
 
 fn same(a: Rect, b: Rect, by: f32) -> bool {
-    [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)].iter().all(|(p, q)| (p - q).abs() < by)
+    like(a, b, by, by)
+}
+
+/// The same, with one limit for left and width and another one for top and height.
+fn like(a: Rect, b: Rect, by: f32, lower: f32) -> bool {
+    [(a.x, b.x), (a.w, b.w)].iter().all(|(p, q)| (p - q).abs() < by) && [(a.y, b.y), (a.h, b.h)].iter().all(|(p, q)| (p - q).abs() < lower)
 }
 
 /// Turns panes on top of each other into a column, one slot of which holds the panes that lie side by side: how a file
@@ -375,13 +501,13 @@ fn older(v: &serde_json::Value) -> Option<(serde_json::Value, serde_json::Value)
 }
 
 /// The same slots with the same content at the same places, up to rounding, and the same boxes in the same order.
-fn near(a: &Surface, b: &Surface, by: f32) -> bool {
+fn near(a: &Surface, b: &Surface, by: f32, lower: f32) -> bool {
     if file::outline(a) != file::outline(b) {
         return false;
     }
     let (a, mut b) = (file::seen(a), file::seen(b));
     a.len() == b.len() && a.iter().all(|x| {
-        let twin = b.iter().position(|y| x.1 == y.1 && same(x.0, y.0, by));
+        let twin = b.iter().position(|y| x.1 == y.1 && like(x.0, y.0, by, lower));
         twin.map(|n| b.swap_remove(n)).is_some()
     })
 }
@@ -403,6 +529,10 @@ pub fn all(steps: usize, seeds: std::ops::Range<u64>) -> bool {
                         sum.split_and_joined += c.split_and_joined;
                         sum.panes_divided += c.panes_divided;
                         sum.grew += c.grew;
+                        sum.joined_a_piece += c.joined_a_piece;
+                        sum.joined_all += c.joined_all;
+                        sum.squeezed_both += c.squeezed_both;
+                        sum.resized += c.resized;
                         sum.read_again += c.read_again;
                         sum.older_files += c.older_files;
                         sum.lines_lost += c.lines_lost;

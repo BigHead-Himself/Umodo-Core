@@ -34,18 +34,21 @@ struct Desk {
     last: Option<Result<(), tmec::No>>,
     /// What the mouse is over.
     over: Option<Handle>,
+    /// Where its upper left corner is in its panel, and how large it shows, since a border was dragged. Before that it is
+    /// in the middle.
+    pin: Option<(egui::Vec2, f32)>,
 }
 
 impl Desk {
     fn new(s: Surface) -> Desk {
-        Desk { s, hand: Hand::default(), undo: vec![], mouse: (-999.0, -999.0), ctrl: false, last: None, over: None }
+        Desk { s, hand: Hand::default(), undo: vec![], mouse: (-999.0, -999.0), ctrl: false, last: None, over: None, pin: None }
     }
 
     fn step(&mut self, m: Mouse) {
         (self.mouse, self.ctrl) = ((m.x, m.y), m.ctrl);
         let before = self.hand.before_drag().cloned();
         let op = self.hand.step(&self.s, m);
-        if let (Some(op @ Op::Move { .. }), Some(was)) = (&op, before) {
+        if let (Some(op @ (Op::Move { .. } | Op::Resize { .. })), Some(was)) = (&op, before) {
             // A drag always starts from how it was, so that going back gives back.
             let mut next = was.clone();
             self.last = Some(next.apply(op));
@@ -79,6 +82,7 @@ impl Desk {
     }
 }
 
+#[cfg(test)]
 fn filled(kind: Kind, w: f32, h: f32, what: &[&str]) -> Surface {
     let mut s = Surface::new(kind, w, h);
     // A column with one thing in each slot.
@@ -195,7 +199,8 @@ fn a_page() -> Surface {
     let of = pane(&s, left);
     split(&mut s, of, Edge::Right);
     let right = fill(&mut s, "picture");
-    below(&mut s, right);
+    let of = pane(&s, right);
+    split(&mut s, of, Edge::Bottom);
     let row = empty(&s);
     slot(&mut s, row, Edge::Right);
     slot(&mut s, row, Edge::Right);
@@ -242,9 +247,9 @@ struct App {
 
 const NAMES: [(&str, &str); 3] = [("Standard menu", "One tower of panes. It grows on all four sides"), ("Page of Stax", "Boxes with headings; in them, panes of slots. It grows down, and the boxes share its width"), ("Umodo window", "App areas, and in them inner areas. It grows on all four sides, unless it is maximized")];
 
-const HELP: &str = "Tap Shift (quickly, without moving the mouse) to show or hide the plus bullets of what is active. Blue: the box. Mint: the pane or app area. Purple: its slots or inner areas.   B: those of all panes of the box.\n\
-Click a bullet to add one more on that side. Drag it inwards to split there, or in the middle while Ctrl is held. After either, the bullets are gone.   M: maximize the window.\n\
-Drag an edge to move it; right-click it (quickly, without moving) to split, join or swap.   \u{2039} \u{203a} in a heading: level of a box.   F, E: fit, even.   Delete: empty a slot.   Ctrl+Z: undo.   R: start again.   Ctrl+S, Ctrl+O: save, open.";
+const HELP: &str = "Tap Shift (quickly, without moving the mouse) to show or hide the plus bullets. Blue: the box. Mint: the pane or app area. Purple: the slot or inner area under the mouse. Circles: one more in the same row or column.   B: mint for all panes.\n\
+Click to add one more on that side. Drag inwards to split there, or in the middle while Ctrl is held. Ctrl+click on a circle between two panes or boxes: both make room.   M: maximize the window.\n\
+Drag an edge or an outer border to size it; right-click an edge (quickly, without moving) to split, join or swap.   \u{2039} \u{203a} in a heading: level of a box.   F, E: fit, even.   Delete: empty a slot.   Ctrl+Z: undo.   R: start again.   Ctrl+S, Ctrl+O: save, open.";
 
 /// The room beside the boxes of a page, left and right. At the right it holds the bullets of a box, and then the scroll
 /// bar.
@@ -305,22 +310,37 @@ impl App {
                 button(&p, *column, at, d.s.kind);
             }
             (d.hand.bullets, d.hand.scope) = (self.bullets && n == self.active, self.scope);
+            let mut v = *v;
             if n == self.active {
-                // What has scrolled out of sight can't be reached.
+                // What has scrolled out of sight can't be reached. A border stays in the panel.
+                let at = if matches!(d.hand.held, Some(Held::Border { .. })) && n != 1 { at.clamp(area.min + vec2(8.0, 8.0), area.max - vec2(8.0, 8.0)) } else { at };
                 let (x, y) = if area.contains(at) || busy { v.back(at) } else { (-999.0, -999.0) };
+                let shift = d.hand.shift(&d.s);
                 d.step(Mouse { x, y, left, right, ctrl, k: v.k, time });
                 keys(ctx, d, n);
                 // After something is done with a bullet, they are gone.
                 self.bullets = d.hand.bullets;
                 ctx.set_cursor_icon(cursor(d));
+                if matches!(d.hand.held, Some(Held::Border { .. })) {
+                    if n != 1 {
+                        d.pin = Some((v.at - area.min, v.k));
+                    }
+                    let (x, y) = d.hand.shift(&d.s);
+                    v.at += vec2(x, y) * v.k;
+                } else if shift != (0.0, 0.0) {
+                    // Let go: it stays where it is.
+                    let by = vec2(shift.0, shift.1) * v.k;
+                    v.at += by;
+                    d.pin = d.pin.map(|(at, k)| (at + by, k));
+                }
             } else {
                 d.hand = d.hand.free();
             }
             let placed = d.s.place();
             let clip = p.with_clip_rect(*area);
-            look::surface(&clip, *v, &d.s, &placed, d.hand.near.as_ref(), d.hand.active());
+            look::surface(&clip, v, &d.s, &placed, d.hand.near.as_ref(), d.hand.active());
             if n == self.active {
-                look::doing(&clip, *v, &d.s, &placed, &d.hand, d.mouse, d.ctrl);
+                look::doing(&clip, v, &d.s, &placed, &d.hand, d.mouse, d.ctrl);
             }
             if n == 1 {
                 let (track, thumb) = scroll_bar(*area, page_tall(&d.s), self.scroll);
@@ -386,7 +406,10 @@ impl App {
             *left = false; // this press is the scroll bar's
             self.scroll = (at.y - from - track.min.y) / (track.height() - thumb.height()).max(1.0) * most;
         }
-        self.scroll = self.scroll.clamp(0.0, most);
+        // While an edge is dragged, the page doesn't move away from under the mouse.
+        if self.desks[1].hand.held.is_none() {
+            self.scroll = self.scroll.clamp(0.0, most);
+        }
     }
 
     fn files(&mut self, ctx: &egui::Context, time: f64) {
@@ -419,6 +442,8 @@ impl App {
         for (n, share) in [0.22, 0.39, 0.39].into_iter().enumerate() {
             let column = egui::Rect::from_min_size(pos2(x, win.min.y + 12.0), vec2(wide * share - 10.0, win.height() - 84.0));
             x += wide * share;
+            let pin = self.desks[n].pin.filter(|_| n != 1);
+            let held = matches!(self.desks[n].hand.held, Some(Held::Border { .. }));
             let s = &mut self.desks[n].s;
             let area = egui::Rect::from_min_max(column.min + vec2(0.0, 60.0), column.max);
             let v = if n == 1 {
@@ -435,6 +460,9 @@ impl App {
                     s.set_size(size.x, size.y);
                 }
                 View { at: area.min.round(), k: 1.0 }
+            } else if let Some((at, k)) = pin.filter(|(at, k)| held || area.expand(1.0).contains_rect(egui::Rect::from_min_size(area.min + *at, vec2(s.w, s.h) * *k))) {
+                // Where it was put by dragging a border, as long as it fits there.
+                View { at: (area.min + at).round(), k }
             } else {
                 let k = ((area.width() - 60.0) / s.w).min((area.height() - 60.0) / s.h).min(1.0);
                 View { at: pos2(area.center().x - s.w * k / 2.0, area.min.y + 30.0).round(), k }
@@ -447,8 +475,16 @@ impl App {
 
 fn cursor(d: &Desk) -> egui::CursorIcon {
     let along = |axis: Axis| if axis == Axis::Vertical { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::ResizeVertical };
+    let around = |x: Option<Edge>, y: Option<Edge>| match (x, y) {
+        (Some(x), Some(y)) if x.comes_first() == y.comes_first() => egui::CursorIcon::ResizeNwSe,
+        (Some(_), Some(_)) => egui::CursorIcon::ResizeNeSw,
+        (Some(_), None) => egui::CursorIcon::ResizeHorizontal,
+        _ => egui::CursorIcon::ResizeVertical,
+    };
     match (&d.hand.held, &d.hand.menu, d.over.as_ref().map(|h| &h.grip)) {
         (Some(Held::Line { line, .. }), ..) => along(line.axis),
+        (Some(Held::Border { sides: (x, y), .. }), ..) => around(*x, *y),
+        (None, None, Some(Grip::Border { x, y })) => around(*x, *y),
         (Some(Held::Bullet { side, moved: true, .. }), ..) => along(side.split_axis()),
         (Some(Held::Bullet { .. }), ..) | (None, None, Some(Grip::Bullet { .. })) => egui::CursorIcon::PointingHand,
         (None, None, Some(Grip::Line(l))) => along(l.axis),
@@ -549,10 +585,10 @@ impl Script {
             Grip::Bullet { of, .. } => [Target::Slot(slot), Target::Pane(on.pane), Target::Group(on.group)].contains(of),
             Grip::Offer { slot: x, .. } | Grip::More { slot: x } => *x == slot,
             Grip::Level { group, .. } => *group == on.group,
-            Grip::Line(_) => false,
+            Grip::Line(_) | Grip::Border { .. } => false,
         };
         let placed = s.place();
-        let mut all = grips::bullets(s, &placed, &on, self.d.hand.scope, 1.0);
+        let mut all = grips::bullets(s, &placed, &on, self.d.hand.scope, self.ctrl, 1.0);
         all.extend(grips::handles(s, &placed, None));
         let h = all.into_iter().find(|h| its(&h.grip) && f(&h.grip)).expect("that handle");
         let (x, y) = placed.slot(slot).center();
@@ -716,39 +752,52 @@ fn shots(dir: &str) {
 
     // What the bullets do.
     let mut near: Vec<(String, Desk, egui::Vec2)> = vec![];
-    let picture = |s: &Surface| first(s, "picture");
-    let trip = vec2(26.0, 62.0) - vec2(0.0, 62.0);
+    let trip = vec2(26.0, 0.0);
+    let last = |s: &Surface| *s.groups.leaves().last().unwrap();
+    let low = |s: &Surface| vec2(26.0, 62.0) - vec2(0.0, s.place().group(last(s)).y - 20.0);
+    let slot = first(&page.d.s, "picture");
+    let of = pane(&page.d.s, slot);
     let mut q = Script::new(a_page());
-    let r = q.d.s.place().slot(picture(&q.d.s));
-    q.hover(r.x + 1.0, r.y + r.h * 0.4);
-    near.push(("Without Shift: only the borders light up".into(), q.d.clone(), trip));
-    let slot = picture(&q.d.s);
-    let of = pane(&q.d.s, slot);
-    q.find(slot, |g| *g == Grip::Bullet { of, side: Edge::Bottom });
-    near.push(("Mint: a pane along the whole edge".into(), q.d.clone(), trip));
+    q.show(slot, (0.6, 0.6));
+    near.push(("Circles stay in the row, bullets make panes".into(), q.d.clone(), trip));
+    q.pull(Target::Slot(slot), Edge::Bottom, (0.5, 0.6));
+    near.push(("Purple, dragged across the row: a mint line".into(), q.d.clone(), trip));
+    q.drop();
+    q.hover(-90.0, 0.0);
+    near.push(("... and the pane has become three".into(), q.d.clone(), trip));
+    let mut q = Script::new(a_page());
     q.pull(of, Edge::Left, (0.35, 0.5));
     near.push(("Mint, dragged: splits the pane".into(), q.d.clone(), trip));
     let mut q = Script::new(a_page());
-    q.pull(Target::Slot(slot), Edge::Left, (0.6, 0.6));
-    near.push(("Purple, dragged: splits the slot".into(), q.d.clone(), trip));
-    let last = |s: &Surface| *s.groups.leaves().last().unwrap();
-    let at = |s: &Surface| vec2(26.0, 62.0) - vec2(0.0, s.place().group(last(s)).y - 20.0);
+    let area = first(&q.d.s, "inner area");
+    let of = pane(&q.d.s, area);
+    q.ctrl = true;
+    q.find(area, |g| *g == Grip::Bullet { of, side: Edge::Right });
+    near.push(("Ctrl held: a circle between two panes".into(), q.d.clone(), low(&q.d.s)));
+    q.add(of, Edge::Right);
+    q.hover(-90.0, 0.0);
+    near.push(("... and both sides have made room".into(), q.d.clone(), low(&q.d.s)));
+    // The menu of the edge between the area at the left and the picture beside its upper part.
     let mut q = Script::new(a_page());
-    let of = Target::Group(last(&q.d.s));
-    q.find(q.slot_in(of), |g| *g == Grip::Bullet { of, side: Edge::Right });
-    near.push(("Blue: a box beside this one".into(), q.d.clone(), at(&q.d.s)));
-    q.pull(of, Edge::Right, (0.55, 0.5));
-    near.push(("Blue, dragged: splits the box".into(), q.d.clone(), at(&q.d.s)));
-    let mut q = Script::new(a_window(Kind::FullWindow));
-    q.show(first(&q.d.s, "Canvas"), (0.5, 0.6));
-    near.push(("Maximized: mint inside, purple gives way".into(), q.d.clone(), vec2(0.0, 46.0)));
-    let app = Target::Group(newest(&q.d.s));
-    q.pull(app, Edge::Left, (0.4, 0.4));
-    near.push(("Between app areas, a drag follows the mouse".into(), q.d.clone(), vec2(0.0, 46.0)));
-    let mut q = Script::new(a_page());
-    q.d.hand.scope = Scope::Box;
-    q.show(first(&q.d.s, "table"), (0.4, 0.5));
-    near.push(("With B: every pane of the box".into(), q.d.clone(), trip));
+    let placed = q.d.s.place();
+    let line = placed.lines.iter().find(|l| l.at == tmec::At::Group(last(&q.d.s)) && l.axis == Axis::Vertical).expect("an edge").rect;
+    let (x, y) = (line.center().0, placed.slot(area).y + 50.0);
+    q.hover(x, y);
+    q.go(x, y, false, true);
+    q.go(x, y, false, false);
+    let list = q.d.hand.menu.clone().expect("the menu of the edge");
+    let r = list.rect(list.entries.iter().position(|e| e.name == "Join Left").expect("that entry"));
+    q.hover(r.x + 110.0, r.y + 14.0);
+    near.push(("Join takes the piece that is red".into(), q.d.clone(), low(&q.d.s)));
+    q.click(r.x + 110.0, r.y + 14.0);
+    q.hover(-90.0, 0.0);
+    near.push(("... and the other one keeps the rest".into(), q.d.clone(), low(&q.d.s)));
+    let mut q = Script::new(a_window(Kind::Window));
+    let (x, y) = (q.d.s.w - 1.0, q.d.s.h - 1.0);
+    q.hover(x, y);
+    q.go(x, y, true, false);
+    q.go(x - 90.0, y - 70.0, true, false);
+    near.push(("A border or corner sizes all of it".into(), q.d.clone(), vec2(24.0, 60.0)));
     panels(&mut Sheet::new([1886, 1590]), &dir.join("bullets.png"), 3, vec2(618.0, 516.0), &near);
 
     // A page, step by step.
