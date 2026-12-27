@@ -300,7 +300,7 @@ fn whatever_happens() {
     }
 }
 
-/// What a test did, told if it fails.
+/// What a test did, told if it fails, or if `SHOW` is set.
 struct Did(std::cell::RefCell<Vec<(std::time::Instant, String)>>);
 
 impl Did {
@@ -311,7 +311,7 @@ impl Did {
 
 impl Drop for Did {
     fn drop(&mut self) {
-        if std::thread::panicking() {
+        if std::thread::panicking() || std::env::var_os("SHOW").is_some() {
             let l = self.0.borrow();
             let one = |x: &(std::time::Instant, String)| format!("{:>6} {}\n", (x.0 - l[0].0).as_millis(), x.1);
             eprintln!("{}", l.iter().map(one).collect::<String>());
@@ -447,7 +447,13 @@ fn random(seed: u64) {
                     did.add(format!("move {from} {to}"));
                     rename(d.path(&from), d.path(&to)).unwrap();
                     folders = folders.iter().map(new).collect();
-                    left = left.iter().map(new).chain(files.iter().filter(|(p, r)| r.is_some() && p.starts_with(&from)).map(|x| x.0.clone())).collect();
+                    // Items are still written down where they were before Umodex was closed: so the old places count, too.
+                    left = left
+                        .iter()
+                        .map(new)
+                        .chain(left.iter().cloned())
+                        .chain(files.iter().filter(|(p, r)| r.is_some() && p.starts_with(&from)).map(|x| x.0.clone()))
+                        .collect();
                     files = files.iter().map(|(p, r)| (new(p), *r)).collect();
                     away = away.iter().map(new).chain(files.keys().filter(|p| u.is_none() && p.starts_with(&to)).cloned()).collect();
                 }
@@ -459,6 +465,8 @@ fn random(seed: u64) {
                 let stays = rng.bool();
                 did.add(format!("save {p} with a copy that stays: {stays}"));
                 rename(d.path(&p), d.path(&old)).unwrap();
+                // The one that had this name before is replaced as well.
+                saved.extend((u.is_none() && files.contains_key(&old)).then(|| old.clone()));
                 pause(&mut rng);
                 put(&d, &p, &content(&mut rng, p.rsplit_once('.').unwrap().1));
                 pause(&mut rng);

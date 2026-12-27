@@ -456,6 +456,28 @@ fn moved_and_said() {
     }
 }
 
+/// A copy has the same in it as the file that was moved, but nobody has said anything about it.
+#[test]
+fn copied_and_moved() {
+    let d = Dir::new("copied-moved");
+    let u = d.open("pc");
+    for i in 0..20 {
+        let (a, b, c) = (d.write(&format!("{i}.txt"), &"x".repeat(i + 1)), d.path(&format!("{i} copy.txt")), d.path(&format!("{i} moved.txt")));
+        say(&u, &a, json!({"set": {"rating": 1}}));
+        let id = u.about(&a).unwrap().item;
+        std::thread::sleep(Duration::from_millis(5));
+        fs::copy(&a, &b).unwrap();
+        // Windows gives a copy the time of the original.
+        fs::File::options().write(true).open(&b).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+        rename(&a, &c).unwrap();
+        if i % 2 == 0 {
+            until("the index has the copy", || u.row_of(&b).is_some());
+        }
+        assert_ne!(u.about(&b).unwrap().item, id, "{b} is a copy");
+        assert_eq!(u.about(&c).unwrap().item, id, "{c} is the one that was moved");
+    }
+}
+
 /// Two change places, their folder gets another name, and one of them is saved right after that, as Word does it: what is said
 /// about it is about the file that is there now, not about the one that was there first.
 #[test]

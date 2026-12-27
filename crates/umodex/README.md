@@ -65,10 +65,16 @@ python tools/many-seeds.py umodex inside whatever_happens --seeds 320 --at-once 
 
 A file is known again by its number on the disk, also when several files have changed places while Umodex wasn't running, or
 when its index was lost. If a program has saved in the meantime, the number of the item's file is gone, and what is at its
-place is taken for it.
+place is taken for it. In the shared storage of Android, files can be without a number: there, one that was moved a moment ago is
+known by its size, its content and the exact time when it was changed.
 
 Files that are saved and moved within the same twentieth of a second are taken for new ones, if the program saves through
 another file. So are those to which both happened while Umodex wasn't running.
+
+If a file was moved while Umodex wasn't running, and one that nobody knows is at its old place now, that looks like a program that
+has saved and kept the old file under another name. So what was said stays with the place. That is wrong if somebody has renamed
+`site` to `site-old` and `site-new` to `site`: then the infos of `site/index.html` are at the new one. While Umodex runs, it sees both
+moves, and the infos go along.
 
 `python crates/umodex/tools/speed.py <umodex> <an empty folder> C:` measures it with a whole disk, and ends the program hard while it writes.
 On 2026-12-26, with 1.4 million files (SSD, 6 cores) and something said about 95,000 of them:

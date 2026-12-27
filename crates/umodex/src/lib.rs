@@ -431,8 +431,9 @@ impl Core {
     /// The item whose file was moved to this path just now, by its content: for files that have no number. The index can have
     /// heard that something came here, and not yet from where.
     fn moved_here(&self, seeker: &Seeker, path: &str) -> Option<Id> {
-        let seekore::sys::Look::There(m) = seekore::sys::look(path.as_bytes()) else { return None };
-        let mut l = seeker.with(|disks| bind::disk_of(disks, path).map_or(vec![], |d| self.read().alike(d, m.size, m.time)));
+        let m = std::fs::metadata(path).ok()?;
+        let changed = anchor::changed(&m)?;
+        let mut l = seeker.with(|disks| bind::disk_of(disks, path).map_or(vec![], |d| self.read().alike(d, m.len(), changed)));
         l.retain(|(_, was, _)| was != path && anchor::is_gone(was));
         if l.is_empty() {
             return None;
