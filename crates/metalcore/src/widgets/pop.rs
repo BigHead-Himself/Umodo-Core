@@ -9,11 +9,12 @@ use egui::{Align2, Area, Context, CornerRadius, Frame, Id, Key, Margin, Order, P
 
 /// The surface of what pops up.
 pub fn frame(t: &Theme) -> Frame {
-    let shade = egui::Color32::from_black_alpha((t.shape.shadow.clamp(0.0, 1.0) * 220.0) as u8);
+    let dark = t.said("menu", "shadow").and_then(serde_json::Value::as_f64).map_or(t.shape.shadow, |v| v as f32);
+    let shade = egui::Color32::from_black_alpha((dark.clamp(0.0, 1.0) * 220.0) as u8);
     Frame::new()
-        .fill(t.c.raised)
-        .stroke(Stroke::new(t.shape.border, t.c.border_strong))
-        .corner_radius(CornerRadius::same((t.shape.round * 1.2).round() as u8))
+        .fill(t.said_color("menu", "fill").unwrap_or(t.c.raised))
+        .stroke(Stroke::new(t.shape.border, t.said_color("menu", "border").unwrap_or(t.c.border_strong)))
+        .corner_radius(CornerRadius::same((t.round_of("menu").nw as f32 * 1.2).round() as u8))
         .inner_margin(Margin::same(5))
         .shadow(Shadow { offset: [0, 5], blur: 16, spread: 0, color: shade })
 }

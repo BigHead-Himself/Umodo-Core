@@ -1,0 +1,17 @@
+{
+  "umodo": "package/1",
+  "title": "Window places",
+  "about": "Puts the window in front into a half or a quarter of its screen.",
+  "icon": "layout-panel-left",
+  "share": {
+    "by": "Umodo",
+    "license": "MIT"
+  },
+  "package": "window-places",
+  "type": "plugin",
+  "version": "1.0.0",
+  "core": ">=0.1",
+  "asks": [
+    "windows"
+  ]
+}

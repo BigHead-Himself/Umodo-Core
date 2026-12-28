@@ -1,0 +1,23 @@
+{
+  "umodo": "look/1",
+  "title": "Glass",
+  "about": "What is behind the menu shines through, blurred.",
+  "icon": "palette",
+  "infos": {
+    "for": "menus"
+  },
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "shape": {
+    "solid": 0.72,
+    "round": 10,
+    "glow": 0.3
+  },
+  "background": {
+    "picture": "screen",
+    "blur": 18,
+    "dark": 0.35
+  }
+}

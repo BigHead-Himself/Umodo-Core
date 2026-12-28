@@ -62,11 +62,11 @@ impl<'a> TimeBox<'a> {
         let gap = digit * 0.7;
         let wide = 14.0 + parts.iter().map(|p| p.2 as f32 * digit).sum::<f32>() + gap * (parts.len() - 1) as f32;
         let (r, mut resp) = ui.allocate_exact_size(vec2(wide, t.row()), Sense::click());
-        let mut l = look(&t, &resp, false);
+        let mut l = look(&t, "number", &resp, false);
         if !resp.hovered() {
-            l.fill = t.c.inset;
+            l.fill = t.said_color("number", "fill").unwrap_or(t.c.inset);
         }
-        encase(ui.painter(), &t, r, t.round(), &l);
+        encase(ui.painter(), &t, r, t.round_of("number"), &l);
         let key = resp.id.with("part");
         let mut at: usize = ui.data(|d| d.get_temp(key)).unwrap_or(0);
         let typed_key = resp.id.with("typed");

@@ -54,6 +54,7 @@ pub fn make(folder: &Path) -> Result<(), String> {
     core.settings.set("umodo", "stands-at", Some(json!(NOW)))?;
     core.settings.set("umodo", "hotkeys-on", Some(json!(false)))?;
     core.settings.set("umodo", "clipboard-history", Some(json!(false)))?;
+    core.settings.set("umodo", "updates", Some(json!(false)))?;
     Ok(())
 }
 

@@ -16,13 +16,14 @@ pub trait Tips: Sized {
 /// The frame of a tooltip: the outer line is the theme's, the inner one the app's.
 pub fn framed(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
     let t = th(ui);
-    let r = Frame::new().fill(t.c.tooltip).corner_radius(t.round()).inner_margin(Margin::symmetric(9, 7)).show(ui, |ui| {
+    let round = t.round_of("tooltip");
+    let r = Frame::new().fill(t.said_color("tooltip", "fill").unwrap_or(t.c.tooltip)).corner_radius(round).inner_margin(Margin::symmetric(9, 7)).show(ui, |ui| {
         ui.style_mut().interaction.selectable_labels = false;
         f(ui);
     });
     let r = r.response.rect;
     let p = ui.painter();
-    p.rect_stroke(r, t.round(), Stroke::new(1.0, t.c.tooltip_border), StrokeKind::Inside);
+    p.rect_stroke(r, round, Stroke::new(1.0, t.said_color("tooltip", "border").unwrap_or(t.c.tooltip_border)), StrokeKind::Inside);
     let inner = t.c.accent_2.gamma_multiply(0.75);
     p.rect_stroke(r.shrink(2.0), t.round_small(), Stroke::new(1.0, inner), StrokeKind::Inside);
 }

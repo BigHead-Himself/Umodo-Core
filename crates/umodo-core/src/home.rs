@@ -1,6 +1,7 @@
 //! The main folder: everything that Umodo has is in it, and it can be moved as it is.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 use umodo_formats::doc::File;
 use umodo_formats::types::common::{Head, Things};
 use umodo_formats::types::own::{Main, Setup};
@@ -15,6 +16,8 @@ pub const KINDS: &[&str] = &["automenus", "doos", "mindoos", "hotkeys", "menus",
 #[derive(Clone, Debug)]
 pub struct Home {
     pub root: PathBuf,
+    /// Folders of packages that are switched off: what they bring isn't there.
+    pub off: Arc<RwLock<Vec<PathBuf>>>,
 }
 
 /// The names of the files that are in the program, below a folder: "doos", "hotkeys".
@@ -33,7 +36,7 @@ impl Home {
 
     /// Makes what isn't there yet. What came with an older version is replaced; what is somebody's own is never touched.
     pub fn open(root: impl Into<PathBuf>) -> Result<Home, String> {
-        let h = Home { root: root.into() };
+        let h = Home { root: root.into(), off: Default::default() };
         let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
         let mut dirs: Vec<PathBuf> = KINDS.iter().map(|k| h.assets(k)).collect();
         dirs.extend([h.settings_folder(), h.stuff().join("setup/theme"), h.spaces(), h.base().join("Drafts"), h.drawdoos(), h.packages(), h.local("cache"), h.local("index"), h.local("logs"), h.local("settings"), h.local("tools")]);
@@ -46,7 +49,8 @@ impl Home {
         // The same version can bring other files while it is being worked on.
         let say = format!("{VERSION} {}", SHIPPED.iter().fold(0u64, |a, f| f.1.iter().fold(a ^ f.0.len() as u64, |a, b| (a ^ *b as u64).wrapping_mul(0x100000001b3))));
         if std::fs::read_to_string(&mark).ok().as_deref() != Some(&say) {
-            for (name, data) in SHIPPED {
+            // What the catalogue has isn't installed yet.
+            for (name, data) in SHIPPED.iter().filter(|f| !f.0.starts_with("offers/") && !f.0.starts_with("catalog/")) {
                 let to = shipped.join(name);
                 std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| err(&to, e))?;
                 std::fs::write(&to, data).map_err(|e| err(&to, e))?;
@@ -102,7 +106,8 @@ impl Home {
     /// The folders that hold a kind of asset: what is somebody's own, what packages bring, and what came with the program.
     pub fn all(&self, kind: &str) -> Vec<(PathBuf, String)> {
         let mut l = vec![(self.assets(kind), String::new())];
-        for p in self.each_package() {
+        let off = self.off.read().unwrap().clone();
+        for p in self.each_package().into_iter().filter(|p| !off.contains(p)) {
             let d = p.join("assets").join(kind);
             if d.is_dir() {
                 l.push((d, p.parent().and_then(|p| p.file_name()).map_or("package".into(), |n| n.to_string_lossy().into_owned())));
@@ -123,6 +128,7 @@ impl Home {
         for k in kinds {
             for p in list(&k) {
                 let mut v = list(&p);
+                v.retain(|v| !v.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')));
                 v.sort_by(|a, b| umodo_formats::query::natural(&a.to_string_lossy(), &b.to_string_lossy()));
                 out.extend(v.pop());
             }

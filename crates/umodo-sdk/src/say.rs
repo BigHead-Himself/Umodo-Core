@@ -5,6 +5,7 @@ use egui::{CursorIcon, Event, Key, Modifiers, OutputCommand, Rect, Vec2};
 use epaint::{ImageDelta, Mesh, TextureId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// A window of the shell.
 pub type Win = u64;
@@ -52,6 +53,15 @@ pub struct Hello {
 pub struct Look {
     pub files: Vec<String>,
     pub light: bool,
+    /// The files of single apps that have a look of their own.
+    pub own: BTreeMap<String, Vec<String>>,
+}
+
+impl Look {
+    /// What one app is drawn with.
+    pub fn of(&self, app: &str) -> Look {
+        Look { files: self.own.get(app).unwrap_or(&self.files).clone(), light: self.light, own: BTreeMap::new() }
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

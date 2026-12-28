@@ -107,6 +107,10 @@ pub trait Sys: Send + Sync {
         c.is_ascii_alphanumeric().then(|| Code(c.to_ascii_uppercase() as u16))
     }
     fn notify(&self, _title: &str, _text: &str) {}
+    /// Whether the system wants its programs light. None: it doesn't say.
+    fn light(&self) -> Option<bool> {
+        None
+    }
 }
 
 pub struct Nothing;

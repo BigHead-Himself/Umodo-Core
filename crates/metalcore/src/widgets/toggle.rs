@@ -16,7 +16,7 @@ fn labeled(ui: &mut Ui, wide: f32, text: &str, on: bool, kind: Role, draw: impl 
     if ui.is_rect_visible(r) {
         draw(ui, Rect::from_min_size(r.min, vec2(wide, r.height())), &resp);
         if let Some(g) = g {
-            let c = look(&t, &resp, false).text;
+            let c = look(&t, "check", &resp, false).text;
             put(ui.painter(), Rect::from_min_max(pos2(r.min.x + wide + 7.0, r.min.y), r.max), super::draw::line(ui, text, t.font(), c, g.size().x + 1.0), c);
         }
     }
@@ -30,12 +30,12 @@ pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
     let mut r = labeled(ui, 16.0, text, is, Role::CheckBox, |ui, r, resp| {
         let t = th(ui);
         let b = Rect::from_center_size(r.center(), vec2(16.0, 16.0));
-        let mut l = look(&t, resp, is);
+        let mut l = look(&t, "check", resp, is);
         if is && resp.enabled() {
-            l.fill = t.c.accent;
+            l.fill = t.said_color("check", "fill-on").unwrap_or(t.c.accent);
         } else if !resp.hovered() {
-            l.fill = t.c.inset;
-            l.line = t.c.border_strong;
+            l.fill = t.said_color("check", "fill").unwrap_or(t.c.inset);
+            l.line = t.said_color("check", "border").unwrap_or(t.c.border_strong);
         }
         ui.painter().rect(b, t.round_small(), l.fill, Stroke::new(1.0, l.line), StrokeKind::Inside);
         if is {
@@ -77,7 +77,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
 pub fn radio(ui: &mut Ui, on: bool, text: &str) -> Response {
     labeled(ui, 16.0, text, on, Role::RadioButton, |ui, r, resp| {
         let t = th(ui);
-        let l = look(&t, resp, on);
+        let l = look(&t, "check", resp, on);
         ui.painter().circle(r.center(), 7.5, if on || resp.hovered() { l.fill } else { t.c.inset }, Stroke::new(1.0, if on { t.c.accent } else { t.c.border_strong }));
         if on {
             ui.painter().circle_filled(r.center(), 4.0, t.c.accent);
@@ -150,10 +150,11 @@ pub fn segments<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, all: &[(T, &st
     let t = th(ui);
     let mut changed = false;
     let last = all.len().saturating_sub(1);
-    ui.scope(|ui| {
+    let row = |ui: &mut Ui, f: &mut dyn FnMut(&mut Ui)| if ui.layout().is_horizontal() { ui.scope(|ui| f(ui)).response } else { ui.horizontal(|ui| f(ui)).response };
+    row(ui, &mut |ui| {
         ui.spacing_mut().item_spacing.x = -1.0;
         for (i, (v, icon, text, tip)) in all.iter().enumerate() {
-            let k = t.round().nw;
+            let k = t.round_of("segment").nw;
             let c = CornerRadius { nw: if i == 0 { k } else { 0 }, sw: if i == 0 { k } else { 0 }, ne: if i == last { k } else { 0 }, se: if i == last { k } else { 0 } };
             if ui.add(Btn::new(*text).icon(*icon).tip(*tip).on(value == v).corners(c)).clicked() && value != v {
                 *value = v.clone();

@@ -11,7 +11,8 @@ pub fn settings() -> Vec<Setting> {
     let c = |l: &[&str]| SetBy::Choice(l.iter().map(|s| s.to_string()).collect());
     let n = |min, max, step, unit: &str| SetBy::Number { min, max, step, unit: unit.into() };
     vec![
-        Setting::new("Look", "mode", "Light or dark", "The look of all windows and menus.", c(&["dark", "light", "system"]), "dark"),
+        Setting::new("Look", "mode", "Light or dark", "The look of all windows and menus.", c(&["dark", "light", "system", "time"]), "dark"),
+        Setting::new("Look", "light-hours", "Light between", "For the choice \"time\": the hours of the day that are light.", SetBy::Text, "7-19"),
         Setting::new("Look", "theme", "Theme", "The theme that everything follows. The app Themes has more of them.", SetBy::Text, "Umodo"),
         Setting::new("Look", "zoom", "Size of everything", "Text, buttons and the space between them.", n(60.0, 200.0, 5.0, "%"), 100),
         Setting::new("Look", "tips", "Tips", "What a tooltip shows: only the name, or also what it is for and its hotkey.", c(&["full", "short", "off"]), "full"),
@@ -21,6 +22,8 @@ pub fn settings() -> Vec<Setting> {
         Setting::new("Windows", "tips-bar", "Tips bar", "The line at the bottom that says what the mouse and the keys do here.", SetBy::Switch, true),
         Setting::new("Hotkeys", "hotkeys-on", "Hotkeys in all programs", "Without them, only those in Umodo's own windows work.", SetBy::Switch, true),
         Setting::new("Hotkeys", "hold-time", "Longest press", "A key that is held longer than this isn't tapped.", n(150.0, 800.0, 10.0, "ms"), 250),
+        Setting::new("Menus", "menu-theme", "Theme of menus", "For menus that have none of their own. Empty: as everything else.", SetBy::Text, ""),
+        Setting::new("Menus", "menu-background", "Behind menus", "A picture for menus that have none of their own. Empty: what is on the screen.", SetBy::Text, ""),
         Setting::new("Menus", "menu-screenshot", "See through menus", "What is behind a menu shines through, blurred and darkened.", SetBy::Switch, true),
         Setting::new("Menus", "menu-moves-mouse", "Move the mouse to the menu", "When there is no room at the mouse, the mouse goes where the menu fits.", SetBy::Switch, true),
         Setting::new("Clipboard", "clipboard-history", "Keep what was copied", "The last things that were copied, for menus. Passwords that programs mark as such are left out.", SetBy::Switch, true),
@@ -30,21 +33,51 @@ pub fn settings() -> Vec<Setting> {
         Setting::new("Time", "stands-at", "Stand still at", "For demonstrations and tests: everything goes by this moment, as 2026-11-18T14:30, instead of the clock.", SetBy::Text, ""),
         Setting::new("Privacy", "ask-permissions", "Ask before a package may do more", "Packages say what they need; new needs are asked for once.", SetBy::Switch, true),
         Setting::new("Privacy", "catalog", "Look for updates", "Once a day, the catalogue is asked for newer versions.", SetBy::Switch, true),
+        Setting::new("Privacy", "updates", "Install updates by themselves", "Those that ask for something new wait until somebody has allowed it.", SetBy::Switch, true),
     ]
 }
 
-/// The theme that is chosen, as the files that it is made of.
+/// Whether everything is light now: as it is set, as the system wants it, or by the time of the day.
+pub fn is_light(core: &Core) -> bool {
+    match core.settings.text("umodo", "mode").as_str() {
+        "light" => true,
+        "system" => core.sys.light().unwrap_or(false),
+        "time" => {
+            let s = core.settings.text("umodo", "light-hours");
+            let (a, b) = s.split_once('-').and_then(|(a, b)| Some((a.trim().parse::<i8>().ok()?, b.trim().parse::<i8>().ok()?))).unwrap_or((7, 19));
+            (a..b).contains(&core.now().local().hour())
+        }
+        _ => false,
+    }
+}
+
+/// The theme that is chosen, as the files that it is made of, and those of apps that have one of their own.
 pub fn look(core: &Core) -> Look {
-    look_of(core, &core.settings.text("umodo", "theme"))
+    let name = core.trying.read().unwrap().clone().unwrap_or_else(|| core.settings.text("umodo", "theme"));
+    let mut l = look_of(core, &name);
+    if let Value::Object(m) = core.settings.get("umodo", "themes-for") {
+        l.own = m.iter().filter_map(|(a, n)| Some((a.clone(), look_of(core, n.as_str()?).files))).collect();
+    }
+    l
 }
 
 /// A theme by its name, as the files that it is made of.
 pub fn look_of(core: &Core, name: &str) -> Look {
-    let mut l = Look { files: vec![], light: core.settings.text("umodo", "mode") == "light" };
+    look_in(core, name, is_light(core))
+}
+
+/// The same, for a light or a dark room.
+pub fn look_in(core: &Core, name: &str, light: bool) -> Look {
+    let mut l = Look { light, ..Default::default() };
     if name.is_empty() || name == "Umodo" {
         return l;
     }
-    if let Some(t) = themes(core).into_iter().find(|t| t.0 == name) {
+    let all = themes(core);
+    // A theme that is only dark can name the one that goes with it for light rooms, and the other way round.
+    let said = |t: &(String, String, PathBuf), k: &str| serde_json::from_str::<Value>(&t.1).ok().and_then(|v| v[k].as_str().or(v["infos"][k].as_str()).map(str::to_string));
+    let t = all.iter().find(|t| t.0 == name);
+    let other = t.filter(|t| said(t, "scheme").is_some_and(|s| (s == "light") != l.light)).and_then(|t| said(t, "goes-with")).and_then(|n| all.iter().find(|t| t.0 == n));
+    if let Some(t) = other.or(t).cloned() {
         // What it is based on comes first.
         let mut chain = vec![t.1.clone()];
         let mut at = t.1;
@@ -59,10 +92,15 @@ pub fn look_of(core: &Core, name: &str) -> Look {
     l
 }
 
+/// Where somebody's own themes are.
+pub fn own_themes(core: &Core) -> PathBuf {
+    core.home.stuff().join("setup/theme")
+}
+
 /// Names, texts and paths of the themes that are there.
 pub fn themes(core: &Core) -> Vec<(String, String, PathBuf)> {
-    let mut roots = vec![core.home.stuff().join("setup/theme"), core.home.shipped_folder().join("themes")];
-    roots.extend(core.home.each_package().into_iter().map(|p| p.join("assets/themes")));
+    let mut roots = vec![own_themes(core)];
+    roots.extend(core.home.all("themes").into_iter().map(|t| t.0));
     let mut out: Vec<(String, String, PathBuf)> = vec![];
     for r in roots {
         for p in crate::home::files(&r, &["ulook"], &[]) {
@@ -87,6 +125,7 @@ impl Services for For {
 pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Value, String> {
     let t = |k: &str| with[k].as_str().unwrap_or("").to_string();
     let app = || if with["app"].is_string() { t("app") } else { who.to_string() };
+    core.may(who, what)?;
     let path = || -> PathBuf { let p = t("path"); if Path::new(&p).is_absolute() { p.into() } else { core.home.stuff().join(p) } };
     Ok(match what {
         // Umodo was started once more: its window comes to the front, or there is a new one.

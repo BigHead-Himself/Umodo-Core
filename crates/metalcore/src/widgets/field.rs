@@ -192,18 +192,18 @@ impl<'a> Field<'a> {
         if around.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
         }
-        let mut l = look(&t, &around, false);
-        l.fill = t.c.inset;
+        let mut l = look(&t, "field", &around, false);
+        l.fill = t.said_color("field", "fill").unwrap_or(t.c.inset);
         if resp.has_focus() {
             l.line = t.c.accent;
         } else if !around.hovered() {
-            l.line = t.c.border;
+            l.line = t.said_color("field", "border").unwrap_or(t.c.border);
         }
         if self.wrong {
             l.line = t.c.danger;
         }
         if !self.bare || resp.has_focus() || around.hovered() {
-            let frame = egui::epaint::RectShape::new(all, t.round(), l.fill, egui::Stroke::new(t.shape.border, l.line), egui::StrokeKind::Inside);
+            let frame = egui::epaint::RectShape::new(all, t.round_of("field"), l.fill, egui::Stroke::new(t.shape.border, l.line), egui::StrokeKind::Inside);
             ui.painter().set(shape, frame);
         }
         if !self.icon.is_empty() {

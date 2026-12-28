@@ -1,0 +1,18 @@
+{
+ "umodo": "package/1",
+ "title": "Reading list",
+ "about": "Books, articles and what you thought of them.",
+ "icon": "book-open",
+ "share": {
+  "by": "Ana Ferreira"
+ },
+ "package": "reading-list",
+ "type": "app",
+ "version": "1.4.0",
+ "opens": [
+  "reading"
+ ],
+ "asks": [
+  "files:read"
+ ]
+}

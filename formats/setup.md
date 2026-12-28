@@ -39,3 +39,5 @@ A package that is used.
 | `version` | text | The version that is needed, like ">=1.2". |
 | `web` | text | Where it comes from, if not from Umodo's own catalog. |
 | `off` | yes or no |  |
+| `denies` | list of text | What it asked for and isn't allowed to do. |
+| `keeps` | yes or no | It stays at the version that it has, and isn't updated by itself. |

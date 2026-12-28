@@ -113,12 +113,12 @@ impl<'a> Drop<'a> {
         }
         let open = pop::is_open(&resp);
         if ui.is_rect_visible(r) {
-            let mut l = look(&t, &resp, false);
+            let mut l = look(&t, "dropdown", &resp, false);
             if open {
                 l.line = t.c.accent;
             }
             if !self.bare || resp.hovered() || open {
-                encase(ui.painter(), &t, r, t.round(), &l);
+                encase(ui.painter(), &t, r, t.round_of("dropdown"), &l);
             }
             let mut x = r.min.x + 8.0;
             if !icon.is_empty() {

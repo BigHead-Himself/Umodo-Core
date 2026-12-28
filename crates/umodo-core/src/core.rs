@@ -68,6 +68,12 @@ pub struct Core {
     pub quiet_until: AtomicI64,
     /// Whoever runs the program starts it once more after it has ended.
     pub again: AtomicBool,
+    /// How everything was drawn last.
+    light: AtomicBool,
+    /// A theme that is tried on everything while it is being built.
+    pub trying: RwLock<Option<String>>,
+    /// What apps that somebody is making wrote: when, which one, whether it went wrong, text.
+    pub apps_said: RwLock<Vec<(i64, String, bool, String)>>,
 }
 
 static CORE: OnceLock<Arc<Core>> = OnceLock::new();
@@ -101,10 +107,11 @@ pub const BUILT: &[Built] = &[
     Built { name: "show-in-folder", title: "Show in its folder", icon: "folder-search", about: "Shows a file where it is on disk.", inputs: &[("path", "File", "file", "")] },
     Built { name: "focus-window", title: "Go to a window", icon: "picture-in-picture-2", about: "Brings a window to the front.", inputs: &[("window", "Window", "text", "")] },
     Built { name: "close-window", title: "Close a window", icon: "x", about: "Closes a window, the one in front if none is named.", inputs: &[("window", "Window", "text", "")] },
-    Built { name: "arrange-window", title: "Arrange a window", icon: "maximize", about: "Minimizes, maximizes or restores a window, or keeps it on top.", inputs: &[("window", "Window", "text", ""), ("how", "How", "choice:minimize,maximize,restore,top", "maximize")] },
+    Built { name: "arrange-window", title: "Arrange a window", icon: "maximize", about: "Minimizes, maximizes or restores a window, or keeps it on top.", inputs: &[("window", "Window", "text", ""), ("how", "How", "choice:minimize,maximize,restore,top,left,right,up,down,up-left,up-right,down-left,down-right", "maximize")] },
     Built { name: "send", title: "Press keys", icon: "keyboard", about: "Presses keys, as if by hand: Ctrl+A Ctrl+C.", inputs: &[("keys", "Keys", "text", "")] },
     Built { name: "type", title: "Type a text", icon: "type", about: "Types a text where the caret is.", inputs: &[("text", "Text", "text", "")] },
     Built { name: "copy", title: "Copy a text", icon: "copy", about: "Puts a text on the clipboard.", inputs: &[("text", "Text", "text", "")] },
+    Built { name: "change-text", title: "Change a text", icon: "case-sensitive", about: "Rewrites a text, or what is selected: capitals, order of lines, spaces.", inputs: &[("how", "How", "choice:upper,lower,title,sentence,trim,sort,reverse,unique,join,number", "title"), ("text", "Text", "text", "")] },
     Built { name: "paste-clip", title: "Paste from the history", icon: "clipboard-paste", about: "Pastes something that was copied before.", inputs: &[("clip", "Which", "text", "")] },
     Built { name: "menu", title: "Show a menu", icon: "square-menu", about: "Shows a menu at the mouse.", inputs: &[("menu", "Menu", "text", "")] },
     Built { name: "if", title: "If", icon: "split", about: "Runs one thing if a formula holds, and another if it doesn't.", inputs: &[("is", "Formula", "text", ""), ("then", "Then", "text", ""), ("else", "Else", "text", "")] },
@@ -165,6 +172,9 @@ impl Core {
             quiet: AtomicBool::new(false),
             quiet_until: AtomicI64::new(0),
             again: AtomicBool::new(false),
+            light: AtomicBool::new(false),
+            apps_said: Default::default(),
+            trying: Default::default(),
             home,
         };
         c.settings.define("umodo", "Umodo", crate::services::settings());
@@ -179,6 +189,7 @@ impl Core {
             c.world.write().unwrap().variables = m.into_iter().collect();
         }
         c.packages.fetch(&c);
+        c.look_at_packages();
         c.bridges.load(&c);
         c.reload();
         Arc::new(c)
@@ -244,6 +255,11 @@ impl Core {
     pub fn toast(&self, icon: &str, text: impl Into<String>) {
         let (i, t) = (icon.to_string(), text.into());
         self.window(move |s| s.toast(&i, t, None));
+    }
+
+    /// Something that apps show has changed without them: they look again.
+    pub fn wake_apps(&self) {
+        self.window(|s| s.apps.nudge());
     }
 
     pub fn open_apps(&self) -> Vec<String> {
@@ -584,6 +600,25 @@ impl Core {
             "send" => self.sys.keys(&strokes(&*self.sys, &text("keys"))?),
             "type" => self.sys.types(&text("text")),
             "copy" => self.sys.copy(&Clip::text(text("text")))?,
+            "change-text" => {
+                let (own, how) = (text("text"), text("how"));
+                let t = if own.is_empty() { self.selection() } else { own.clone() };
+                let new = changed_text(&t, if how.is_empty() { "title" } else { &how });
+                if own.is_empty() && !t.is_empty() {
+                    // It goes where the selection is, and what was on the clipboard comes back.
+                    let before = self.sys.clip();
+                    self.clips.rest();
+                    self.sys.copy(&Clip::text(new.clone()))?;
+                    std::thread::sleep(Duration::from_millis(40));
+                    self.sys.keys(&strokes(&*self.sys, "Ctrl+V")?);
+                    if let Some(b) = before {
+                        std::thread::sleep(Duration::from_millis(250));
+                        self.clips.rest();
+                        let _ = self.sys.copy(&b);
+                    }
+                }
+                return Ok([("text".to_string(), json!(new))].into_iter().collect());
+            }
             "paste-clip" => {
                 let c = self.clips.get(&text("clip")).ok_or("It isn't in the history any more")?;
                 self.clips.rest();
@@ -662,7 +697,16 @@ impl Core {
     /// The look may have changed: theme, light or dark, size.
     pub fn look_again(&self) {
         let l = crate::services::look(self);
+        self.say("themes", if l.light { vec![] } else { vec!["themes:dark".into()] });
+        self.light.store(l.light, Ordering::Relaxed);
         self.window(move |s| s.look(l));
+    }
+
+    /// It may have become evening, or the system changed its mind.
+    pub fn mind_the_look(&self) {
+        if ["system", "time"].contains(&self.settings.text("umodo", "mode").as_str()) && crate::services::is_light(self) != self.light.load(Ordering::Relaxed) {
+            self.look_again();
+        }
     }
 
     // ----- how things are called for people --------------------------------------------------------------------------
@@ -715,5 +759,60 @@ impl Core {
             return self.bridges.inputs(who, what);
         }
         self.doos.get(n).map(|d| d.inputs).unwrap_or_default()
+    }
+}
+
+/// A text with other capitals, or its lines in another order.
+pub fn changed_text(t: &str, how: &str) -> String {
+    let first = |w: &str| { let mut c = w.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str()) };
+    let lines = || t.lines().map(str::to_string).collect::<Vec<_>>();
+    let end = if t.ends_with('\n') { "\n" } else { "" };
+    let join = |l: Vec<String>| l.join("\n") + end;
+    match how {
+        "upper" => t.to_uppercase(),
+        "lower" => t.to_lowercase(),
+        "title" => {
+            // Short words stay small, except the first one.
+            const SMALL: &[&str] = &["a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "at", "by", "for", "with", "from", "as", "is"];
+            let mut n = 0;
+            t.split_inclusive(char::is_whitespace).map(|w| {
+                let bare = w.trim();
+                if !bare.is_empty() { n += 1; }
+                let low = w.to_lowercase();
+                if n > 1 && SMALL.contains(&low.trim()) { low } else if bare.chars().skip(1).any(char::is_uppercase) && bare.chars().any(char::is_lowercase) { w.into() } else { first(&low) }
+            }).collect()
+        }
+        "sentence" => {
+            let mut begins = true;
+            t.to_lowercase().chars().map(|c| {
+                if begins && c.is_alphabetic() {
+                    begins = false;
+                    return c.to_uppercase().collect::<String>();
+                }
+                if ".!?\n".contains(c) { begins = true; }
+                c.to_string()
+            }).collect()
+        }
+        "trim" => join(lines().iter().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect()),
+        "sort" => { let mut l = lines(); l.sort_by(|a, b| umodo_formats::query::natural(a, b)); join(l) }
+        "reverse" => join(lines().into_iter().rev().collect()),
+        "unique" => { let mut seen = std::collections::BTreeSet::new(); join(lines().into_iter().filter(|l| seen.insert(l.clone())).collect()) }
+        "join" => lines().iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" "),
+        "number" => join(lines().iter().enumerate().map(|(i, l)| format!("{}. {l}", i + 1)).collect()),
+        _ => t.into(),
+    }
+}
+
+#[cfg(test)]
+mod text {
+    #[test]
+    fn changes() {
+        let c = super::changed_text;
+        assert_eq!(c("a field GUIDE to the quiet places", "title"), "A Field Guide to the Quiet Places");
+        assert_eq!(c("one. two? THREE", "sentence"), "One. Two? Three");
+        assert_eq!(c("b10\nb9\na\n", "sort"), "a\nb9\nb10\n");
+        assert_eq!(c("a\nb\na", "unique"), "a\nb");
+        assert_eq!(c("x\ny", "number"), "1. x\n2. y");
+        assert_eq!(c("  x \n\n y", "join"), "x y");
     }
 }

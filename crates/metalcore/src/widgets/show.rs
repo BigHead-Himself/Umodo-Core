@@ -55,6 +55,7 @@ pub fn progress(ui: &mut Ui, part: f32, wide: f32, text: &str, mark: Option<f32>
             p.with_clip_rect(b.intersect(p.clip_rect())).rect_filled(r.shrink(1.0), round, c);
         }
     };
+    super::draw::note(ui.ctx(), "progress", r);
     let own = |k: &str, c: Color32| t.said_color("progress", k).unwrap_or(c);
     let done = own("done", t.c.done);
     if part < 1.0 {
@@ -202,9 +203,10 @@ pub fn chip(ui: &mut Ui, icon: &str, text: &str, hue: Option<f32>) -> Response {
     let ic = if icon.is_empty() { 0.0 } else { k * 1.35 };
     let g = line(ui, text, t.small(), t.c.chip_ink, 220.0);
     let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + ic + 10.0, (k * 1.55).round()), Sense::click());
-    let fill = hue.map_or(t.c.raised_2, |h| mix(t.c.raised_2, t.hue(h), 0.45));
+    super::draw::note(ui.ctx(), "tag", r);
+    let fill = hue.map_or(t.said_color("tag", "fill").unwrap_or(t.c.raised_2), |h| mix(t.c.raised_2, t.hue(h), 0.45));
     let fill = if resp.hovered() { mix(fill, t.c.text, 0.12) } else { fill };
-    ui.painter().rect_filled(r, t.round_small(), fill);
+    ui.painter().rect_filled(r, if t.said("tag", "round").is_some() { t.round_of("tag") } else { t.round_small() }, fill);
     icons::paint(ui.painter(), pos2(r.min.x + 5.0 + k * 0.55, r.center().y), icon, k * 1.1, t.c.chip_ink);
     put(ui.painter(), Rect::from_min_max(pos2(r.min.x + 5.0 + ic, r.min.y), r.max), g, t.c.chip_ink);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));

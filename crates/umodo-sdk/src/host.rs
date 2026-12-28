@@ -24,8 +24,14 @@ pub struct Host {
 /// The theme that the files of a look make, each on top of the one before.
 pub fn theme(l: &Look) -> Theme {
     let mut t = if l.light { Theme::light() } else { Theme::dark() };
-    for f in &l.files {
+    for (n, f) in l.files.iter().enumerate() {
         if let Ok(f) = File::<look::Theme>::read(f) {
+            // What it doesn't say comes from Umodo's own look that it is closer to.
+            match f.data.scheme.filter(|_| n == 0) {
+                Some(look::Scheme::Light) => t = Theme::light(),
+                Some(look::Scheme::Dark) => t = Theme::dark(),
+                None => (),
+            }
             let below = t.clone();
             let mut data = f.data.clone();
             data.base = Some("below".into());

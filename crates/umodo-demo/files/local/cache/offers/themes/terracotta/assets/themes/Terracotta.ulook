@@ -1,0 +1,22 @@
+{
+ "umodo": "look/1",
+ "title": "Terracotta",
+ "about": "Clay and white, for a bright workshop.",
+ "icon": "palette",
+ "scheme": "light",
+ "colors": {
+  "bg": "#eadfd7",
+  "panel": "#f7f1ec",
+  "raised": "#ffffff",
+  "raised-2": "#f1e6de",
+  "text": "#33241c",
+  "accent": "#b5532d",
+  "accent-2": "#4f7d78",
+  "on-accent": "#ffffff"
+ },
+ "shape": {
+  "round": 10,
+  "glow": 0,
+  "bevel": 0.1
+ }
+}

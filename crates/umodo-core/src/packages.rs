@@ -4,6 +4,7 @@
 use crate::core::Core;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -43,6 +44,52 @@ pub struct Offer {
     pub asks: Vec<String>,
     /// What is new in this version.
     pub news: String,
+    /// Pictures of it at work: files beside the catalogue.
+    pub pictures: Vec<String>,
+    /// For plugins: the apps that they are for.
+    pub fits: Vec<String>,
+    /// "windows", "linux", "macos", "android", "ios". Empty: all of them.
+    pub systems: Vec<String>,
+    /// Its source can be read.
+    pub open: bool,
+    pub versions: Vec<Version>,
+    pub comments: Vec<Comment>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Version {
+    pub version: String,
+    pub at: String,
+    pub says: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Comment {
+    pub by: String,
+    pub stars: u32,
+    pub text: String,
+}
+
+/// What a package can ask for: its word, what people read, its icon, and what of the core needs it.
+pub const ASKS: &[(&str, &str, &str, &[&str])] = &[
+    ("files:read", "Read your files", "file-search", &["read"]),
+    ("files:write", "Change your files", "file-pen", &["write", "trash"]),
+    ("run", "Run doos and open programs", "play", &["run", "open"]),
+    ("clipboard", "Read and set the clipboard", "clipboard", &["clip", "copy"]),
+    ("windows", "See which windows are open", "app-window", &["windows"]),
+    ("web", "Use the internet", "globe", &[]),
+    ("keys", "Press keys for you", "keyboard", &["send"]),
+    ("settings", "Change settings of Umodo", "settings", &["set"]),
+];
+
+/// How far a package has been got.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Getting {
+    /// This much of it, from 0 to 1.
+    At(f32),
+    Failed(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -53,12 +100,19 @@ pub struct Installed {
     pub folder: PathBuf,
     pub off: bool,
     pub manifest: Package,
+    pub denies: Vec<String>,
+    pub keeps: bool,
 }
 
 #[derive(Default)]
 pub struct Packages {
     pub offers: RwLock<Vec<Offer>>,
     pub mark: AtomicU64,
+    /// What is being got now, by its name.
+    pub getting: RwLock<BTreeMap<String, Getting>>,
+    /// Names whose download is to stop.
+    stop: RwLock<Vec<String>>,
+    denies: RwLock<BTreeMap<String, Vec<String>>>,
 }
 
 /// The folder for a type of package.
@@ -109,7 +163,8 @@ impl Core {
         self.home.each_package().into_iter().filter_map(|d| {
             let m = File::<Package>::load(&d.join("manifest.json")).ok()?.data;
             let kind = serde_json::to_value(m.r#type).ok()?.as_str()?.to_string();
-            Some(Installed { off: uses.iter().any(|u| u.package == m.package && u.off), name: m.package.clone(), kind, version: m.version.clone(), folder: d, manifest: m })
+            let u = uses.iter().find(|u| u.package == m.package).cloned().unwrap_or_default();
+            Some(Installed { off: u.off, denies: u.denies, keeps: u.keeps, name: m.package.clone(), kind, version: m.version.clone(), folder: d, manifest: m })
         }).collect()
     }
 
@@ -122,14 +177,109 @@ impl Core {
         Ok(())
     }
 
-    pub fn switch_package(&self, name: &str, on: bool) -> Result<(), String> {
+    /// Changes what is written down about a package.
+    pub fn alter_package(&self, name: &str, f: impl Fn(&mut Uses)) -> Result<(), String> {
         self.set_uses(|s| {
             if !s.uses.good().any(|u| u.package == name) {
                 s.uses.push(Uses { package: name.into(), ..Default::default() });
             }
-            s.uses.good_mut().filter(|u| u.package == name).for_each(|u| u.off = !on);
+            s.uses.good_mut().filter(|u| u.package == name).for_each(&f);
         })?;
+        self.look_at_packages();
+        Ok(())
+    }
+
+    pub fn switch_package(&self, name: &str, on: bool) -> Result<(), String> {
+        if !on {
+            self.bridges.close(name);
+        }
+        self.alter_package(name, |u| u.off = !on)?;
         self.bridges.load(self);
+        self.reload();
+        Ok(())
+    }
+
+    /// The plugins that are left while all others are off because of "Without plugins". None: they are as they are.
+    pub fn only_plugins(&self) -> Option<Vec<String>> {
+        serde_json::from_value(self.settings.get("plugins", "only")).ok()
+    }
+
+    /// Turns all plugins off for now, but these.
+    pub fn without_plugins(&self, but: Option<Vec<String>>) {
+        let _ = self.settings.set("plugins", "only", but.map(|b| json!(b)));
+        self.look_at_packages();
+        self.reload();
+    }
+
+    /// Which packages are off, and what the others may not do.
+    pub fn look_at_packages(&self) {
+        let l = self.installed();
+        let only = self.only_plugins();
+        let off = |i: &Installed| i.off || i.kind == "plugin" && only.as_ref().is_some_and(|o| !o.contains(&i.name));
+        *self.home.off.write().unwrap() = l.iter().filter(|i| off(i)).map(|i| i.folder.clone()).collect();
+        let news = self.updates().len();
+        let mut said: Vec<String> = l.iter().filter(|i| !off(i)).map(|i| format!("{}/{}", match i.kind.as_str() { "plugin" => "plugins:on", _ => "moapps:installed" }, i.name)).collect();
+        if news > 0 {
+            said.push("moapps:updates".into());
+        }
+        if only.is_some() {
+            said.push("plugins:none".into());
+        }
+        self.world.write().unwrap().variables.insert("moapps.updates".into(), json!(news));
+        self.say("packages", said);
+        *self.packages.denies.write().unwrap() = l.into_iter().filter(|i| !i.denies.is_empty()).map(|i| (i.name, i.denies)).collect();
+    }
+
+    /// Whether a package may ask the core for something.
+    pub fn may(&self, who: &str, what: &str) -> Result<(), String> {
+        let d = self.packages.denies.read().unwrap();
+        let Some(d) = d.get(who) else { return Ok(()) };
+        match ASKS.iter().find(|a| a.3.contains(&what) && d.iter().any(|x| x == a.0)) {
+            Some(a) => Err(format!("{who} isn't allowed to: {}", a.1)),
+            None => Ok(()),
+        }
+    }
+
+    /// Gets a package in a thread of its own, and says so when it is there.
+    pub fn get_soon(self: &Arc<Core>, kind: &str, name: &str) {
+        let (c, kind, name) = (self.clone(), kind.to_string(), name.to_string());
+        c.packages.stop.write().unwrap().retain(|n| *n != name);
+        c.packages.getting.write().unwrap().insert(name.clone(), Getting::At(0.0));
+        c.packages.mark.fetch_add(1, Ordering::Relaxed);
+        std::thread::spawn(move || {
+            let title = c.packages.offer(&kind, &name).map_or(name.clone(), |o| o.title);
+            let r = c.get_package(&kind, &name);
+            let stopped = c.packages.stop.read().unwrap().contains(&name);
+            match r {
+                Ok(()) => {
+                    c.packages.getting.write().unwrap().remove(&name);
+                    c.toast("package-check", format!("{title} is installed"));
+                }
+                Err(_) if stopped => { c.packages.getting.write().unwrap().remove(&name); }
+                Err(e) => { c.packages.getting.write().unwrap().insert(name.clone(), Getting::Failed(e)); }
+            }
+            c.packages.mark.fetch_add(1, Ordering::Relaxed);
+            c.wake_apps();
+        });
+    }
+
+    pub fn stop_getting(&self, name: &str) {
+        self.packages.stop.write().unwrap().push(name.into());
+        if matches!(self.packages.getting.read().unwrap().get(name), Some(Getting::Failed(_))) {
+            self.packages.getting.write().unwrap().remove(name);
+        }
+        self.packages.mark.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn got(&self, name: &str, part: f32) -> Result<(), String> {
+        if self.packages.stop.read().unwrap().iter().any(|n| n == name) {
+            return Err("Stopped".into());
+        }
+        if let Some(g) = self.packages.getting.write().unwrap().get_mut(name) {
+            *g = Getting::At(part);
+        }
+        self.packages.mark.fetch_add(1, Ordering::Relaxed);
+        self.wake_apps();
         Ok(())
     }
 
@@ -137,18 +287,33 @@ impl Core {
     /// checked; now a package is what came with the program, or only its manifest.
     pub fn get_package(&self, kind: &str, name: &str) -> Result<(), String> {
         let o = self.packages.offer(kind, name).ok_or("It isn't in the catalogue any more")?;
-        let to = self.home.packages().join(folder(kind)).join(name).join(if o.version.is_empty() { "1.0.0" } else { &o.version });
-        std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
-        let from = format!("{}s/{name}", if kind == "app" { "user-app" } else { kind });
-        let mut any = false;
-        for (p, data) in crate::home::shipped(&from) {
-            let f = to.join(p.strip_prefix(&from).unwrap().trim_start_matches('/'));
+        let up = self.home.packages().join(folder(kind)).join(name);
+        let to = up.join(if o.version.is_empty() { "1.0.0" } else { &o.version });
+        // First beside it, so that nothing is there by half.
+        let half = up.join(".getting");
+        let _ = std::fs::remove_dir_all(&half);
+        std::fs::create_dir_all(&half).map_err(|e| e.to_string())?;
+        let from = [format!("{kind}s/{name}"), format!("offers/{kind}s/{name}")].into_iter().find(|f| crate::home::shipped(f).next().is_some()).unwrap_or(format!("{kind}s/{name}"));
+        let mut l: Vec<(PathBuf, Vec<u8>)> = crate::home::shipped(&from).map(|(p, data)| (PathBuf::from(p.strip_prefix(&from).unwrap().trim_start_matches('/')), data.to_vec())).collect();
+        // Files that were downloaded before, or that a made-up catalogue has.
+        let cache = self.home.local("cache").join("offers").join(&from);
+        for p in crate::home::files(&cache, &[], &[]) {
+            l.push((p.strip_prefix(&cache).unwrap().to_path_buf(), std::fs::read(&p).map_err(|e| e.to_string())?));
+        }
+        let n = l.len().max(1);
+        for (i, (p, data)) in l.iter().enumerate() {
+            let f = half.join(p);
             std::fs::create_dir_all(f.parent().unwrap()).map_err(|e| e.to_string())?;
             std::fs::write(&f, data).map_err(|e| e.to_string())?;
-            any = true;
+            if let Err(e) = self.got(name, (i + 1) as f32 / n as f32) {
+                let _ = std::fs::remove_dir_all(&half);
+                return Err(e);
+            }
         }
-        if !any || !to.join("manifest.json").exists() {
-            let m = json!({"umodo": "package/1", "title": o.title, "about": o.about, "icon": o.icon, "package": o.name, "type": if kind == "theme" || kind == "doo" { "assets" } else { kind }, "version": if o.version.is_empty() { "1.0.0" } else { &o.version }, "share": {"by": o.by}, "asks": o.asks});
+        let _ = std::fs::remove_dir_all(&to);
+        std::fs::rename(&half, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        if !to.join("manifest.json").exists() {
+            let m = json!({"umodo": "package/1", "title": o.title, "about": o.about, "icon": o.icon, "package": o.name, "type": if ["theme", "doo", "background"].contains(&kind) { "assets" } else { kind }, "version": if o.version.is_empty() { "1.0.0" } else { &o.version }, "share": {"by": o.by}, "asks": o.asks});
             std::fs::write(to.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap()).map_err(|e| e.to_string())?;
         }
         // Older versions go once the new one is there.
@@ -158,9 +323,45 @@ impl Core {
         self.set_uses(|s| if !s.uses.good().any(|u| u.package == name) {
             s.uses.push(Uses { package: name.into(), ..Default::default() })
         })?;
+        self.look_at_packages();
         self.bridges.load(self);
         self.reload();
         Ok(())
+    }
+
+    /// Goes back to an older version, or on to a certain one, and stays there. Placeholder: with a server, that version
+    /// is downloaded; now only what is written about it changes.
+    pub fn get_version(&self, name: &str, version: &str) -> Result<(), String> {
+        let i = self.installed().into_iter().find(|i| i.name == name).ok_or("It isn't installed")?;
+        if i.version == version {
+            return Ok(());
+        }
+        let to = i.folder.parent().unwrap().join(version);
+        std::fs::rename(&i.folder, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        let p = to.join("manifest.json");
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        v["version"] = json!(version);
+        std::fs::write(&p, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
+        self.alter_package(name, |u| u.keeps = true)?;
+        self.bridges.load(self);
+        self.reload();
+        Ok(())
+    }
+
+    /// Updates that don't ask for anything new are installed by themselves.
+    pub fn update_by_itself(self: &Arc<Core>) {
+        if !self.settings.is_on("umodo", "updates") {
+            return;
+        }
+        for o in self.updates().into_iter().filter(|o| self.new_asks(o).is_empty()) {
+            self.get_soon(&o.kind, &o.name);
+        }
+    }
+
+    /// What a newer version wants to be allowed that the one that is here didn't ask for.
+    pub fn new_asks(&self, o: &Offer) -> Vec<String> {
+        let had = self.installed().into_iter().find(|i| i.name == o.name).map(|i| i.manifest.asks).unwrap_or_default();
+        o.asks.iter().filter(|a| !had.contains(a)).cloned().collect()
     }
 
     /// Takes a package away; its settings stay unless `all`.
@@ -176,6 +377,7 @@ impl Core {
             let rest: Vec<Uses> = s.uses.good().filter(|u| u.package != name).cloned().collect();
             s.uses = rest.into();
         })?;
+        self.look_at_packages();
         self.bridges.load(self);
         self.reload();
         Ok(())
@@ -211,7 +413,7 @@ impl Core {
     /// What there is newer than what is installed.
     pub fn updates(&self) -> Vec<Offer> {
         let l = self.packages.offers.read().unwrap();
-        self.installed().iter().filter_map(|i| l.iter().find(|o| o.name == i.name && !o.version.is_empty() && umodo_formats::query::natural(&o.version, &i.version).is_gt()).cloned()).collect()
+        self.installed().iter().filter(|i| !i.keeps).filter_map(|i| l.iter().find(|o| o.name == i.name && !o.version.is_empty() && umodo_formats::query::natural(&o.version, &i.version).is_gt()).cloned()).collect()
     }
 
     /// Placeholder for `POST {SERVER}/offers`: what would be sent is only put together.

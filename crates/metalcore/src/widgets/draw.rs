@@ -15,10 +15,113 @@ pub struct Look {
     pub lit: bool,
 }
 
+/// The kinds of controls that a theme can change one by one: name, title, icon.
+pub const PARTS: &[(&str, &str, &str)] = &[
+    ("button", "Buttons", "square-mouse-pointer"),
+    ("main-button", "Main buttons", "square-check-big"),
+    ("flat-button", "Buttons without a border", "square-dashed"),
+    ("danger-button", "Buttons that delete", "trash-2"),
+    ("round-button", "Round buttons", "circle-plus"),
+    ("segment", "Choices side by side", "columns-3"),
+    ("check", "Checkboxes, radio buttons and switches", "toggle-right"),
+    ("field", "Fields for text", "text-cursor-input"),
+    ("number", "Boxes for numbers and times", "hash"),
+    ("slider", "Sliders and dials", "sliders-horizontal"),
+    ("dropdown", "Dropdowns", "square-chevron-down"),
+    ("tab", "Tabs in areas", "panel-top"),
+    ("nest", "Nests", "list-collapse"),
+    ("card", "Cards and tiles", "gallery-vertical-end"),
+    ("menu", "Menus and pop-ups", "square-menu"),
+    ("tooltip", "Tooltips", "message-square"),
+    ("tag", "Tags", "tag"),
+    ("progress", "Progress bars", "loader"),
+];
+
+/// The states of a part that a theme can change, by what comes after "fill", "border", "text" and "icon".
+pub const STATES: &[(&str, &str)] = &[("", "At rest"), ("over", "Cursor on it"), ("pressed", "Pressed"), ("on", "On"), ("dimmed", "Dimmed")];
+
+/// What a theme says about a part in a state, on top of the usual look. What it only says of the state at rest follows in
+/// the others.
+pub fn own(t: &Theme, part: &str, state: &str, l: &mut Look) {
+    let Some(m) = t.parts.get(part) else { return };
+    let c = |k: &str| m.get(k).and_then(serde_json::Value::as_str).and_then(|s| t.color(s));
+    for (key, to) in [("fill", &mut l.fill), ("border", &mut l.line), ("text", &mut l.text), ("icon", &mut l.icon)] {
+        let new = match (state, c(key)) {
+            ("", x) => x,
+            (s, x) => c(&format!("{key}-{s}")).or(x.and_then(|x| match (key, s) {
+                ("fill", "over") => Some(mix(x, t.c.text, 0.12)),
+                ("fill", "pressed") => Some(mix(x, t.c.accent, 0.2)),
+                ("fill" | "border", "dimmed") => Some(mix(x, t.c.panel, 0.5)),
+                (_, "on" | "dimmed") => None,
+                _ => Some(x),
+            })),
+        };
+        if let Some(n) = new {
+            *to = n;
+        }
+    }
+}
+
+/// For building themes: which part is where, while somebody has asked for it with [`watch`].
+pub fn note(ctx: &egui::Context, part: &str, r: Rect) {
+    let id = egui::Id::unique("which part is where");
+    ctx.data_mut(|d| {
+        if let Some(l) = d.get_temp_mut_or_default::<Option<Vec<(String, Rect)>>>(id) {
+            l.push((part.into(), r));
+        }
+    });
+}
+
+/// Begins to note which part is where, or gives what was noted and ends.
+pub fn watch(ctx: &egui::Context, begin: bool) -> Vec<(String, Rect)> {
+    let id = egui::Id::unique("which part is where");
+    ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<Option<Vec<(String, Rect)>>>(id), begin.then(Vec::new))).unwrap_or_default()
+}
+
+/// The state of a control, as themes call it.
+pub fn state(r: &Response, on: bool) -> &'static str {
+    if !r.enabled() { "dimmed" } else if r.is_pointer_button_down_on() { "pressed" } else if on { "on" } else if r.hovered() || r.has_focus() || r.highlighted() { "over" } else { "" }
+}
+
 /// The look of a control that can be pressed, and may be on.
-pub fn look(t: &Theme, r: &Response, on: bool) -> Look {
+pub fn look(t: &Theme, part: &str, r: &Response, on: bool) -> Look {
+    note(&r.ctx, part, r.rect);
+    let mut l = usual(t, r, on);
+    if t.parts.contains_key(part) {
+        own(t, part, state(r, on), &mut l);
+    }
+    l
+}
+
+/// How a part looks in a state, for those who build themes.
+pub fn at(t: &Theme, part: &str, state: &str) -> Look {
     let c = &t.c;
-    let (over, down) = (r.hovered() || r.has_focus() || r.highlighted(), r.is_pointer_button_down_on());
+    let mut l = plain(t, state == "over", state == "pressed", false, state == "on", state != "dimmed");
+    match (part, state) {
+        (_, "dimmed") => (),
+        ("main-button", s) => (l.fill, l.line, l.text, l.icon) = (if s == "over" { mix(c.accent, c.text_strong, 0.2) } else { c.accent }, c.accent, c.on_accent, c.on_accent),
+        ("danger-button", s) => (l.text, l.icon) = if s == "over" { (c.text_strong, c.text_strong) } else { (c.danger_text, c.danger_text) },
+        ("flat-button", "") => (l.fill, l.line) = (Color32::TRANSPARENT, Color32::TRANSPARENT),
+        ("field" | "number", "") => l.fill = c.inset,
+        ("check", "") => (l.fill, l.line) = (c.inset, c.border_strong),
+        ("check", "on") => l.fill = c.accent,
+        ("nest" | "card", "") => l.fill = c.raised,
+        ("menu", _) => (l.fill, l.line) = (c.raised, c.border_strong),
+        ("tooltip", _) => (l.fill, l.line) = (c.tooltip, c.tooltip_border),
+        ("tag", _) => l.text = c.chip_ink,
+        ("progress", _) => l.fill = c.progress,
+        _ => (),
+    }
+    own(t, part, state, &mut l);
+    l
+}
+
+fn usual(t: &Theme, r: &Response, on: bool) -> Look {
+    plain(t, r.hovered() || r.has_focus() || r.highlighted(), r.is_pointer_button_down_on(), r.has_focus(), on, r.enabled())
+}
+
+fn plain(t: &Theme, over: bool, down: bool, focus: bool, on: bool, enabled: bool) -> Look {
+    let c = &t.c;
     let mut l = if on {
         let base = mix(c.raised_2, c.accent, if t.dark { 0.24 } else { 0.22 });
         Look { fill: if over { mix(base, c.accent, 0.12) } else { base }, line: mix(c.border, c.accent, 0.6), text: c.text_strong, icon: c.accent_light, lit: true }
@@ -29,10 +132,10 @@ pub fn look(t: &Theme, r: &Response, on: bool) -> Look {
         l.fill = mix(l.fill, c.accent, 0.18);
         l.line = c.accent;
     }
-    if r.has_focus() {
+    if focus {
         l.line = c.accent;
     }
-    if !r.enabled() {
+    if !enabled {
         l.fill = mix(l.fill, c.panel, 0.5);
         l.line = mix(l.line, c.panel, 0.5);
         l.text = c.faint;
@@ -43,11 +146,15 @@ pub fn look(t: &Theme, r: &Response, on: bool) -> Look {
 }
 
 /// The same for what has no encasing of its own until the mouse is over it.
-pub fn flat(t: &Theme, r: &Response, on: bool) -> Look {
-    let mut l = look(t, r, on);
+pub fn flat(t: &Theme, part: &str, r: &Response, on: bool) -> Look {
+    note(&r.ctx, part, r.rect);
+    let mut l = usual(t, r, on);
     if !on && !r.hovered() && !r.is_pointer_button_down_on() && !r.has_focus() {
         l.fill = Color32::TRANSPARENT;
         l.line = Color32::TRANSPARENT;
+    }
+    if t.parts.contains_key(part) {
+        own(t, part, state(r, on), &mut l);
     }
     l
 }

@@ -154,6 +154,10 @@ form! {
         /// Where it comes from, if not from Umodo's own catalog.
         web: Option<String>,
         off: bool,
+        /// What it asked for and isn't allowed to do.
+        denies: Vec<String>,
+        /// It stays at the version that it has, and isn't updated by itself.
+        keeps: bool,
     }
 
     /// Settings: only those that are different from how they come.

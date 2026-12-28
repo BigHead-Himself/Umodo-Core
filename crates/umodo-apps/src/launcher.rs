@@ -165,7 +165,7 @@ impl Launcher {
                                 cx.undo_toast("eye-off", format!("{} is still found by searching", m.title), "show", json!({"app": m.name}));
                             }
                             if pop::menu_item(ui, "store", "Show in Moapps", "").clicked() {
-                                cx.open_in("moapps", "apps", How::Here, Some(v.area), json!({"page": m.name}));
+                                cx.open_in("moapps", "explore", How::Here, Some(v.area), json!({"page": m.name}));
                             }
                             if pop::menu_item(ui, "settings", "Settings", "").clicked() {
                                 cx.open_in("settings", "main", How::Here, Some(v.area), json!({"app": m.name}));

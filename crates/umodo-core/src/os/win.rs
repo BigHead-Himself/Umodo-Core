@@ -267,6 +267,38 @@ fn read_dib(v: &[u8]) -> Option<ColorImage> {
     Some(ColorImage::new([w, high], px))
 }
 
+impl Win {
+    /// Puts a window into a half or a quarter of its screen: "left", "up-right".
+    fn place(&self, h: F::HWND, how: &str) -> Result<(), String> {
+        let (mut x, mut y, mut w, mut t) = (0.0f32, 0.0f32, 1.0f32, 1.0f32);
+        for p in how.split('-') {
+            match p {
+                "left" => w = 0.5,
+                "right" => (x, w) = (0.5, 0.5),
+                "up" => t = 0.5,
+                "down" => (y, t) = (0.5, 0.5),
+                _ => return Err(format!("A window can't be \"{how}\"")),
+            }
+        }
+        unsafe {
+            if W::IsZoomed(h) != 0 || W::IsIconic(h) != 0 {
+                W::ShowWindow(h, W::SW_RESTORE);
+            }
+            let mut out: F::RECT = std::mem::zeroed();
+            W::GetWindowRect(h, &mut out);
+            let s = self.screen(((out.left + out.right) / 2, (out.top + out.bottom) / 2)).work;
+            // Windows draws a border around them that nobody sees.
+            let mut seen = out;
+            Dwm::DwmGetWindowAttribute(h, Dwm::DWMWA_EXTENDED_FRAME_BOUNDS as u32, &mut seen as *mut _ as *mut _, size_of::<F::RECT>() as u32);
+            let (sw, sh) = ((s[2] - s[0]) as f32, (s[3] - s[1]) as f32);
+            let (l, u) = (s[0] + (x * sw) as i32 - (seen.left - out.left), s[1] + (y * sh) as i32 - (seen.top - out.top));
+            let (r, d) = (s[0] + ((x + w) * sw) as i32 + (out.right - seen.right), s[1] + ((y + t) * sh) as i32 + (out.bottom - seen.bottom));
+            W::SetWindowPos(h, null_mut(), l, u, r - l, d - u, W::SWP_NOZORDER | W::SWP_NOACTIVATE);
+        }
+        Ok(())
+    }
+}
+
 impl Sys for Win {
     fn windows(&self) -> Vec<Window> {
         unsafe extern "system" fn each(h: F::HWND, l: F::LPARAM) -> i32 {
@@ -325,7 +357,7 @@ impl Sys for Win {
                     let on = W::GetWindowLongPtrW(h, W::GWL_EXSTYLE) as u32 & W::WS_EX_TOPMOST != 0;
                     W::SetWindowPos(h, if on { W::HWND_NOTOPMOST } else { W::HWND_TOPMOST }, 0, 0, 0, 0, W::SWP_NOMOVE | W::SWP_NOSIZE | W::SWP_NOACTIVATE)
                 }
-                o => return Err(format!("A window can't be \"{o}\"")),
+                o => return self.place(h, o),
             };
         }
         Ok(())
@@ -483,6 +515,12 @@ impl Sys for Win {
         }
     }
 
+    fn light(&self) -> Option<bool> {
+        use windows_sys::Win32::System::Registry as R;
+        let (mut v, mut n) = (0u32, 4u32);
+        let ok = unsafe { R::RegGetValueW(R::HKEY_CURRENT_USER, wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").as_ptr(), wide("AppsUseLightTheme").as_ptr(), R::RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut v as *mut u32 as *mut _, &mut n) };
+        (ok == 0).then_some(v == 1)
+    }
     fn layout(&self, c: char) -> Option<Code> {
         let v = unsafe { K::VkKeyScanW(c.to_ascii_lowercase() as u16) };
         (v != -1).then(|| Code(v as u16 & 0xFF))

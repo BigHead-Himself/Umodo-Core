@@ -111,6 +111,10 @@ impl<'a> Btn<'a> {
         self.small = true;
         self
     }
+    pub fn small_if(mut self, small: bool) -> Self {
+        self.small = small;
+        self
+    }
     /// Its content at the left instead of in the middle.
     pub fn left(mut self) -> Self {
         self.left = true;
@@ -170,7 +174,7 @@ impl<'a> Btn<'a> {
         let id = ui.next_auto_id();
         ui.skip_ahead_auto_ids(1);
         let r = ui.interact(all, id, self.sense);
-        let l = look(&t, &r, self.on.unwrap_or(false));
+        let l = look(&t, "round-button", &r, self.on.unwrap_or(false));
         let p = ui.painter();
         if let Some(g) = text {
             let b = Rect::from_min_max(pos2(circle.center().x, slot.min.y), pos2(all.max.x, slot.max.y));
@@ -235,7 +239,8 @@ impl Btn<'_> {
             return r;
         }
         let on = self.on.unwrap_or(false);
-        let mut l = if self.kind == Kind::Flat { flat(&t, &r, on) } else { look(&t, &r, on) };
+        let part = match self.kind { Kind::Flat => "flat-button", Kind::Main => "main-button", Kind::Danger => "danger-button", _ if self.corners.is_some() => "segment", _ => "button" };
+        let mut l = if self.kind == Kind::Flat { flat(&t, part, &r, on) } else { look(&t, part, &r, on) };
         if r.enabled() {
             match self.kind {
                 Kind::Main => {
@@ -254,6 +259,9 @@ impl Btn<'_> {
                 }
                 _ => {}
             }
+            if matches!(self.kind, Kind::Main | Kind::Danger) {
+                super::draw::own(&t, part, super::draw::state(&r, on), &mut l);
+            }
             if let Some(c) = self.tint {
                 if l.fill != Color32::TRANSPARENT || self.kind != Kind::Flat {
                     l.fill = mix(l.fill, c, 0.5);
@@ -264,7 +272,7 @@ impl Btn<'_> {
             }
         }
         let p = ui.painter();
-        encase(p, &t, rect, self.corners.unwrap_or(t.round()), &l);
+        encase(p, &t, rect, self.corners.unwrap_or(t.round_of(part)), &l);
         let mut x = if self.left || self.fill && hot.is_some() { rect.min.x + pad } else { rect.min.x + pad + ((wide - content) / 2.0).max(0.0) };
         if !self.icon.is_empty() {
             icons::paint(p, pos2(x + icon / 2.0, rect.center().y), &self.icon, icon, l.icon);

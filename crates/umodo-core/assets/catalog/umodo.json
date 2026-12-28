@@ -1,0 +1,528 @@
+[
+  {
+    "name": "mindoo",
+    "kind": "app",
+    "title": "Mindoo",
+    "icon": "mic",
+    "hue": 150,
+    "about": "Records what you say and do, and turns it into text, tasks and videos.",
+    "text": "Speak instead of typing: Mindoo writes down what you say in any program.\n\n- **tidydoo** tidies up what was said and puts it on the clipboard\n- **markodoo** makes a note with pictures of it\n- **recodoo** records the voice, the screen and what is done, as a task for an AI",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Media",
+    "size": 48000000,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "files:read",
+      "files:write",
+      "clipboard",
+      "windows"
+    ],
+    "brings": [
+      "area:Recordings",
+      "area:Recorder",
+      "doo:Record",
+      "context:Mindoo is recording"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "The first version inside of Umodo."
+      }
+    ]
+  },
+  {
+    "name": "drawdoo",
+    "kind": "app",
+    "title": "Drawdoo",
+    "icon": "pencil",
+    "hue": 280,
+    "about": "Draws on the screen, on snips and on canvases.",
+    "text": "Draw over any program, take a part of the screen and mark it, or start with an empty canvas.\n\nPens, shapes, arrows, text and eraser; layers; snips with their own frame; everything stays editable.",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Media",
+    "size": 22000000,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "files:read",
+      "files:write",
+      "clipboard"
+    ],
+    "brings": [
+      "area:Canvas",
+      "area:Drawdoos",
+      "doo:Snip",
+      "doo:Draw on the screen"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "The first version inside of Umodo."
+      }
+    ]
+  },
+  {
+    "name": "tracker",
+    "kind": "app",
+    "title": "Tracker",
+    "icon": "activity",
+    "hue": 200,
+    "about": "Where the time goes: programs, windows, habits and anything that can be counted.",
+    "text": "Tracks what is in front, how long, and when you were away. Tracks of your own count whatever you want: glasses of water, pages, moods.\n\nEverything stays on this device.",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Life",
+    "size": 14000000,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "windows"
+    ],
+    "brings": [
+      "area:Day",
+      "area:Statistics",
+      "area:Tracks",
+      "context:A track has a value"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "calendar",
+    "kind": "app",
+    "title": "Calendar",
+    "icon": "calendar",
+    "hue": 10,
+    "about": "Events, tasks and what was tracked, by day, week, month and year.",
+    "text": "Day, week, month and year, and a list of what comes next. Drag to make an event, drag its edge to make it longer.\n\nReads and writes `.ics` files.",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Life",
+    "size": 12000000,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "files:read",
+      "files:write"
+    ],
+    "brings": [
+      "area:Calendar",
+      "area:Upcoming",
+      "doo:New event",
+      "item:Event"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "training",
+    "kind": "app",
+    "title": "Training",
+    "icon": "dumbbell",
+    "hue": 45,
+    "about": "Plans, logs and progress for strength and endurance.",
+    "text": "Plan your training, log sets with a few clicks, and see how you get stronger.",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Life",
+    "size": 13000000,
+    "updated": "2026-12-28",
+    "open": true,
+    "brings": [
+      "area:Today",
+      "area:Plans",
+      "area:Progress",
+      "item:Exercise"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "mofoods",
+    "kind": "app",
+    "title": "Mofoods",
+    "icon": "apple",
+    "hue": 110,
+    "about": "What you eat, and what is in it.",
+    "text": "A diary for meals with calories, protein and every other nutrient, recipes of your own, and goals.",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Life",
+    "size": 60000000,
+    "updated": "2026-12-28",
+    "open": true,
+    "brings": [
+      "area:Diary",
+      "area:Foods",
+      "area:Recipes",
+      "item:Food"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "excel",
+    "kind": "bridge",
+    "title": "Excel",
+    "icon": "sheet",
+    "hue": 145,
+    "about": "Sheets, cells and macros of the workbooks that are open.",
+    "text": "Knows which workbook and sheet is in front, and whether a cell is being edited. Runs macros, goes to sheets, reads and writes cells.",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Bridges",
+    "size": 0,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "run"
+    ],
+    "brings": [
+      "context:A cell is being edited",
+      "doo:Go to a sheet",
+      "doo:Run a macro"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "blender",
+    "kind": "bridge",
+    "title": "Blender",
+    "icon": "box",
+    "hue": 28,
+    "about": "Modes, editors and objects of the open file.",
+    "text": "Knows which editor the mouse is over and which mode is on, so that keys can mean different things in each. Runs operators and Python.",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Bridges",
+    "size": 0,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "run"
+    ],
+    "brings": [
+      "context:The mouse is over an editor",
+      "doo:Run Python",
+      "doo:Render a picture"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "photoshop",
+    "kind": "bridge",
+    "title": "Photoshop",
+    "icon": "image",
+    "hue": 210,
+    "about": "Layers, documents and actions.",
+    "text": "Knows whether a document is open. Runs scripts and actions, makes layers.",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Bridges",
+    "size": 0,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "run"
+    ],
+    "brings": [
+      "context:A document is open",
+      "doo:Run a script"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "premiere",
+    "kind": "bridge",
+    "title": "Premiere Pro",
+    "icon": "clapperboard",
+    "hue": 285,
+    "about": "Sequences, clips and markers.",
+    "text": "Knows which panel is in use. Places clips, sets markers and exports pictures.",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Bridges",
+    "size": 0,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "run"
+    ],
+    "brings": [
+      "context:A sequence is open",
+      "doo:Set a marker"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "after-effects",
+    "kind": "bridge",
+    "title": "After Effects",
+    "icon": "sparkles",
+    "hue": 265,
+    "about": "Compositions, layers and expressions.",
+    "text": "Knows which composition is open. Runs scripts and expressions.",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Bridges",
+    "size": 0,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "run"
+    ],
+    "brings": [
+      "context:A composition is open",
+      "doo:Run a script"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "obsidian",
+    "kind": "bridge",
+    "title": "Obsidian",
+    "icon": "gem",
+    "hue": 262,
+    "about": "Notes, vaults and commands.",
+    "text": "Knows which note and vault is in front. Opens notes and runs any command of Obsidian.",
+    "by": "Umodo",
+    "version": "0.1.0",
+    "category": "Bridges",
+    "size": 0,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "run"
+    ],
+    "brings": [
+      "context:A note is being edited",
+      "doo:Open a note",
+      "doo:Run a command"
+    ],
+    "versions": [
+      {
+        "version": "0.1.0",
+        "at": "2026-12-28",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "text-tools",
+    "kind": "plugin",
+    "title": "Text tools",
+    "icon": "case-sensitive",
+    "hue": 200,
+    "about": "Changes the text that is selected in any program: capitals, order of lines, spaces.",
+    "text": "A menu called **Text tools** that works in every program. Give it a hotkey in the app Hotkeys, or put it into another menu.",
+    "by": "Umodo",
+    "version": "1.1.0",
+    "category": "Menus",
+    "size": 4000,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "clipboard",
+      "keys"
+    ],
+    "brings": [
+      "menu:Text tools"
+    ],
+    "fits": [
+      "menus",
+      "doos"
+    ],
+    "versions": [
+      {
+        "version": "1.1.0",
+        "at": "2026-12-20",
+        "says": "Lines can be numbered and joined."
+      },
+      {
+        "version": "1.0.0",
+        "at": "2026-12-02",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "quick-timers",
+    "kind": "plugin",
+    "title": "Quick timers",
+    "icon": "timer",
+    "hue": 45,
+    "about": "A menu that says something after 1 to 45 minutes.",
+    "text": "One click starts a timer. **Stop all** ends those that run.",
+    "by": "Umodo",
+    "version": "1.0.0",
+    "category": "Menus",
+    "size": 2500,
+    "updated": "2026-12-28",
+    "open": true,
+    "brings": [
+      "menu:Timers"
+    ],
+    "fits": [
+      "menus"
+    ],
+    "versions": [
+      {
+        "version": "1.0.0",
+        "at": "2026-12-10",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "window-places",
+    "kind": "plugin",
+    "title": "Window places",
+    "icon": "layout-panel-left",
+    "hue": 150,
+    "about": "Puts the window in front into a half or a quarter of its screen.",
+    "text": "A round menu with eight places. The button in the middle makes the window as large as the screen.",
+    "by": "Umodo",
+    "version": "1.0.0",
+    "category": "Menus",
+    "size": 2000,
+    "updated": "2026-12-28",
+    "open": true,
+    "asks": [
+      "windows"
+    ],
+    "brings": [
+      "menu:Window places"
+    ],
+    "fits": [
+      "menus"
+    ],
+    "versions": [
+      {
+        "version": "1.0.0",
+        "at": "2026-12-12",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "moss",
+    "kind": "theme",
+    "title": "Moss",
+    "icon": "palette",
+    "hue": 90,
+    "about": "Green and grey, like a wall in the shade.",
+    "text": "Green and grey, like a wall in the shade.",
+    "by": "Umodo",
+    "version": "1.0.0",
+    "category": "Umodo Themes",
+    "size": 1500,
+    "updated": "2026-12-28",
+    "open": true,
+    "versions": [
+      {
+        "version": "1.0.0",
+        "at": "2026-12-15",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "sunset",
+    "kind": "theme",
+    "title": "Sunset",
+    "icon": "palette",
+    "hue": 20,
+    "about": "Violet with orange lights.",
+    "text": "Violet with orange lights.",
+    "by": "Umodo",
+    "version": "1.0.0",
+    "category": "Umodo Themes",
+    "size": 1500,
+    "updated": "2026-12-28",
+    "open": true,
+    "versions": [
+      {
+        "version": "1.0.0",
+        "at": "2026-12-15",
+        "says": "First version."
+      }
+    ]
+  },
+  {
+    "name": "terminal",
+    "kind": "theme",
+    "title": "Terminal",
+    "icon": "palette",
+    "hue": 130,
+    "about": "Green letters on black, in one font.",
+    "text": "Green letters on black, in one font.",
+    "by": "Umodo",
+    "version": "1.0.0",
+    "category": "Umodo Themes",
+    "size": 1500,
+    "updated": "2026-12-28",
+    "open": true,
+    "versions": [
+      {
+        "version": "1.0.0",
+        "at": "2026-12-15",
+        "says": "First version."
+      }
+    ]
+  }
+]

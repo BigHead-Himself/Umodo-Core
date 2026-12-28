@@ -1026,7 +1026,7 @@ fn areas(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &InnerGeo) {
     for (n, (app, a)) in all.iter().enumerate() {
         let c = Rect::from_min_size(from + vec2((n % across) as f32 * (w + 10.0), (n / across) as f32 * (h + 10.0)), vec2(w, h));
         let resp = ui.interact(c.intersect(g.main), id(("pick", win, slot, n)), Sense::click());
-        let l = draw::look(t, &resp, false);
+        let l = draw::look(t, "card", &resp, false);
         draw::encase(&p, t, c, t.round(), &l);
         let hue = a.hue.unwrap_or_else(|| s.apps.known.get(app).map_or(0.0, |k| k.manifest.hue));
         icons::paint(&p, pos2(c.center().x, c.min.y + 28.0), &a.icon, 24.0, t.hue(hue));

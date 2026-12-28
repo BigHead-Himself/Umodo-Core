@@ -1,0 +1,22 @@
+{
+ "umodo": "look/1",
+ "title": "Harbor",
+ "about": "Steel blue, rust and fog.",
+ "icon": "palette",
+ "scheme": "dark",
+ "colors": {
+  "bg": "#0c1218",
+  "panel": "#141d26",
+  "raised": "#1e2a36",
+  "raised-2": "#2c3c4c",
+  "text": "#dbe6ee",
+  "accent": "#e58a5a",
+  "accent-2": "#7fb7d6",
+  "on-accent": "#2a1206"
+ },
+ "shape": {
+  "round": 6,
+  "glow": 0.2,
+  "bevel": 0.2
+ }
+}

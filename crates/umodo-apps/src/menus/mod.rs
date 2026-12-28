@@ -99,7 +99,7 @@ enum Clip {
 
 /// Pictures of menus, drawn on a thread of their own.
 #[derive(Default)]
-struct Pics {
+pub(crate) struct Pics {
     /// For which content, and where.
     all: BTreeMap<String, (u64, PathBuf)>,
     new: Arc<Mutex<Vec<(String, u64, PathBuf)>>>,
@@ -109,7 +109,11 @@ struct Pics {
 }
 
 impl Pics {
-    fn take(&mut self) {
+    pub(crate) fn start(&mut self, w: Waker) {
+        self.wake = Some(w);
+    }
+
+    pub(crate) fn take(&mut self) {
         for (n, h, p) in self.new.lock().unwrap().drain(..) {
             if let Some((_, old)) = self.all.insert(n, (h, p.clone())) && old != p {
                 let _ = std::fs::remove_file(old);
@@ -118,7 +122,7 @@ impl Pics {
     }
 
     /// The picture of a menu. An older one, or none, until it is there.
-    fn get(&mut self, f: &MenuFile) -> Option<PathBuf> {
+    pub(crate) fn get(&mut self, f: &MenuFile) -> Option<PathBuf> {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         serde_json::to_string(&*f.doc).unwrap_or_default().hash(&mut h);

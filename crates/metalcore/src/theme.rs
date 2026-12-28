@@ -53,9 +53,9 @@ palette! {
     text_strong "text-strong" 0xf6f8fc 0x0b101a;
     muted "muted" 0x8e95a4 0x6c768a;
     faint "faint" 0x697081 0x929bad;
-    accent "accent" 0x00f2aa 0x00a877;
+    accent "accent" 0x00f2aa 0x00805c;
     accent_2 "accent-2" 0xb692ff 0x7a4ee0;
-    accent_light "accent-light" 0x7df8d1 0x007a57;
+    accent_light "accent-light" 0x7df8d1 0x006b4c;
     accent_2_light "accent-2-light" 0xd3beff 0x5b32bd;
     accent_ink "accent-ink" 0x04261b 0xffffff;
     on_accent "on-accent" 0x04261b 0xffffff;
@@ -217,6 +217,8 @@ pub struct Theme {
     pub fonts: Fonts,
     pub parts: BTreeMap<String, Map<String, Value>>,
     pub places: BTreeMap<String, Map<String, Value>>,
+    /// Colors that the theme has on top, for its own parts: "my:warm".
+    pub more: BTreeMap<String, Color32>,
 }
 
 impl Default for Theme {
@@ -227,7 +229,7 @@ impl Default for Theme {
 
 impl Theme {
     pub fn dark() -> Theme {
-        Theme { name: "Umodo dark".into(), dark: true, c: Palette::dark(), shape: Shape::default(), size: Sizes::default(), fonts: Fonts::default(), parts: BTreeMap::new(), places: BTreeMap::new() }
+        Theme { name: "Umodo dark".into(), dark: true, c: Palette::dark(), shape: Shape::default(), size: Sizes::default(), fonts: Fonts::default(), parts: BTreeMap::new(), places: BTreeMap::new(), more: BTreeMap::new() }
     }
 
     pub fn light() -> Theme {
@@ -268,6 +270,8 @@ impl Theme {
                 if let Some(c) = c {
                     if self.c.set(k, c) {
                         set.push(k);
+                    } else if k.contains(':') {
+                        self.more.insert(k.clone(), c);
                     }
                 }
             }
@@ -333,7 +337,7 @@ impl Theme {
             ("text-2", "text", "panel", 0.25),
             ("text-strong", "text", "far", 0.6),
             ("muted", "text", "panel", 0.42),
-            ("faint", "text", "panel", 0.6),
+            ("faint", "text", "panel", 0.56),
             ("accent-light", "accent", "far", if self.dark { 0.5 } else { 0.3 }),
             ("accent-2-light", "accent-2", "far", if self.dark { 0.4 } else { 0.3 }),
             ("done", "accent", "accent", 0.0),
@@ -369,11 +373,19 @@ impl Theme {
                 self.c.set(what, new);
             }
         }
+        // What stands on the main color can always be read.
+        if !set.contains(&"on-accent") && contrast(self.c.on_accent, self.c.accent) < 4.5 {
+            let (light, dark) = (Color32::WHITE, mix(self.c.accent, Color32::BLACK, 0.88));
+            self.c.on_accent = if contrast(light, self.c.accent) >= contrast(dark, self.c.accent) { light } else { dark };
+            if !set.contains(&"accent-ink") {
+                self.c.accent_ink = self.c.on_accent;
+            }
+        }
     }
 
     /// A color that a file says: "#rrggbb", or the name of one of the theme's.
     pub fn color(&self, s: &str) -> Option<Color32> {
-        parse(s).or_else(|| self.c.get(s))
+        parse(s).or_else(|| self.c.get(s)).or_else(|| self.more.get(s).copied())
     }
 
     /// What this theme says about a part ("progress") or a place ("explorer/contents").
@@ -396,6 +408,14 @@ impl Theme {
 
     pub fn round(&self) -> CornerRadius {
         CornerRadius::same(self.shape.round.clamp(0.0, 40.0) as u8)
+    }
+
+    /// The corners of a kind of control, which can have its own.
+    pub fn round_of(&self, part: &str) -> CornerRadius {
+        match self.said(part, "round").and_then(Value::as_f64) {
+            Some(r) => CornerRadius::same(r.clamp(0.0, 40.0) as u8),
+            None => self.round(),
+        }
     }
 
     pub fn round_small(&self) -> CornerRadius {
@@ -435,6 +455,23 @@ impl Theme {
     /// The one that this context draws with.
     pub fn of(ctx: &Context) -> Arc<Theme> {
         ctx.data(|d| d.get_temp::<Arc<Theme>>(Id::NULL)).unwrap_or_else(|| Arc::new(Theme::dark()))
+    }
+
+    /// Draws something with this theme, whatever the rest is drawn with. Only the fonts stay as they are.
+    pub fn within<R>(self: &Arc<Theme>, ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
+        let ctx = ui.ctx().clone();
+        let old = Theme::of(&ctx);
+        ctx.data_mut(|d| d.insert_temp(Id::NULL, self.clone()));
+        let r = ui
+            .scope(|ui| {
+                let mut s = (**ui.style()).clone();
+                self.style(&mut s);
+                ui.set_style(s);
+                f(ui)
+            })
+            .inner;
+        ctx.data_mut(|d| d.insert_temp(Id::NULL, old));
+        r
     }
 
     /// Takes it for everything that this context draws from now on. Fonts are loaded again only if others are wanted.

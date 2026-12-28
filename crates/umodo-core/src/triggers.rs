@@ -302,8 +302,17 @@ impl Core {
                 if n % 4 == 0 {
                     c.triggers.tick(&c);
                 }
+                if n % 20 == 0 {
+                    c.mind_the_look();
+                }
                 if n % 240 == 0 {
                     c.counts.keep();
+                }
+                // Once soon after the start, and then once a day.
+                if n % (4 * 86_400) == 40 && c.settings.is_on("umodo", "catalog") {
+                    c.packages.fetch(&c);
+                    c.look_at_packages();
+                    c.update_by_itself();
                 }
             }
         });

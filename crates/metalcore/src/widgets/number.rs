@@ -223,12 +223,12 @@ impl Widget for Num<'_> {
                 ui.ctx().request_repaint();
             }
             if ui.is_rect_visible(r) {
-                let mut l = look(&t, &resp, false);
+                let mut l = look(&t, "number", &resp, false);
                 if !resp.hovered() && !resp.dragged() {
-                    l.fill = t.c.inset;
+                    l.fill = t.said_color("number", "fill").unwrap_or(t.c.inset);
                 }
                 if !self.bare || resp.hovered() || resp.dragged() {
-                    encase(ui.painter(), &t, r, t.round(), &l);
+                    encase(ui.painter(), &t, r, t.round_of("number"), &l);
                 }
                 let s = if self.mixed {
                     "–".to_string()
@@ -455,7 +455,7 @@ impl Widget for Slide<'_> {
                 if self.upright { Rect::from_min_max(pos2(mid - thick / 2.0, x), pos2(mid + thick / 2.0, y)) } else { Rect::from_min_max(pos2(x, mid - thick / 2.0), pos2(y, mid + thick / 2.0)) }
             };
             let p = ui.painter();
-            let l = look(&t, &resp, false);
+            let l = look(&t, "slider", &resp, false);
             let ends = if self.upright { (r.max.y, r.min.y) } else { (r.min.x, r.max.x) };
             let on = if resp.enabled() { t.c.accent } else { t.c.faint };
             if let Some(c) = &self.colors {
@@ -520,7 +520,7 @@ pub fn dial<T: Numeric>(ui: &mut Ui, v: &mut T, from: f64, to: f64, step: f64, s
     let (a0, a1) = (std::f32::consts::PI * 0.75, std::f32::consts::PI * 2.25);
     let c = r.center();
     let arc = |from: f32, to: f32, rad: f32| (0..=32).map(|i| { let a = egui::lerp(from..=to, i as f32 / 32.0); c + vec2(a.cos(), a.sin()) * rad }).collect::<Vec<_>>();
-    let l = look(&t, &resp, false);
+    let l = look(&t, "slider", &resp, false);
     let rad = size / 2.0 - 2.0;
     let p = ui.painter();
     p.add(egui::Shape::line(arc(a0, a1, rad), Stroke::new(3.0, t.c.inset)));

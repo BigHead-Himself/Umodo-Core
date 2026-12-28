@@ -117,6 +117,21 @@ fn system(_: &str, _: f32) -> Option<(Vec<u8>, u32)> {
     None
 }
 
+/// The names of all fonts there are, those that are built in first.
+pub fn families() -> Vec<String> {
+    let mut l: Vec<String> = vec![];
+    #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
+    {
+        let mut all = fontique::Collection::new(fontique::CollectionOptions { shared: false, system_fonts: true });
+        l = all.family_names().map(str::to_string).filter(|n| !n.starts_with(['.', '@'])).collect();
+        l.sort_by_key(|n| n.to_lowercase());
+        l.dedup();
+    }
+    l.retain(|n| built_in(n).is_none());
+    l.splice(0..0, ["Inter".to_string(), "JetBrains Mono".to_string()]);
+    l
+}
+
 pub fn definitions(f: &Fonts) -> FontDefinitions {
     let mut d = FontDefinitions::empty();
     let title_wanted = f.title.clone().or_else(|| f.text.clone());

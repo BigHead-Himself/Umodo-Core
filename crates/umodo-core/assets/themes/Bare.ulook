@@ -1,0 +1,25 @@
+{
+  "umodo": "look/1",
+  "title": "Bare",
+  "about": "Only icons and words.",
+  "icon": "palette",
+  "infos": {
+    "for": "menus"
+  },
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "shape": {
+    "solid": 0,
+    "border": 0,
+    "bevel": 0,
+    "glow": 0,
+    "shadow": 0
+  },
+  "background": {
+    "picture": "screen",
+    "blur": 26,
+    "dark": 0.6
+  }
+}

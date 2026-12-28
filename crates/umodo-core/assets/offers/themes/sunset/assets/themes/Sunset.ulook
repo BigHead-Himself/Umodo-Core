@@ -1,0 +1,25 @@
+{
+  "umodo": "look/1",
+  "title": "Sunset",
+  "about": "Violet with orange lights.",
+  "icon": "palette",
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "scheme": "dark",
+  "colors": {
+    "bg": "#140a18",
+    "panel": "#1f1026",
+    "raised": "#2d1937",
+    "raised-2": "#42264f",
+    "text": "#f7e6f2",
+    "accent": "#ff9b54",
+    "accent-2": "#ff5f8f",
+    "on-accent": "#2b0f00"
+  },
+  "shape": {
+    "round": 9,
+    "glow": 0.55
+  }
+}

@@ -456,7 +456,7 @@ impl Shell {
         });
         if how == How::Best {
             // The one that is there already. A question about something else is another one.
-            let same = |t: &InnerTab| t.app == app && t.kind == kind && (state.is_null() || t.state == state || m.single);
+            let same = |t: &InnerTab| t.app == app && t.kind == kind && (m.single || has_all(&t.state, &state));
             let there = self.windows.iter().flat_map(|w| &w.works).flat_map(|k| k.tabs()).find(|t| same(t)).map(|t| t.area);
             if let Some(a) = there {
                 if m.single && !state.is_null() {
@@ -1657,4 +1657,13 @@ pub(crate) fn fill(k: &mut Work, group: Id, tab: AppTab, inner: Inner) {
     k.apps.insert(group, AppArea { tabs: vec![AppTab { last: Some(slot), stash: None, ..tab }], ..Default::default() });
     k.inner.insert(slot, inner);
     k.focus = Some(slot);
+}
+
+/// Whether a state has all that is asked for: the part that shows "a.md" at line 9 is the one for "a.md".
+fn has_all(has: &Value, ask: &Value) -> bool {
+    match ask {
+        Value::Null => true,
+        Value::Object(o) => o.iter().all(|(k, v)| has.get(k) == Some(v)),
+        v => has == v,
+    }
 }

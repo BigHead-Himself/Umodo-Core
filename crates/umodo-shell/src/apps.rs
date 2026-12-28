@@ -81,6 +81,7 @@ impl Apps {
             match (k.start)(self.bell.clone()) {
                 Ok(link) => {
                     let mut h = self.hello.clone();
+                    h.look = h.look.of(app);
                     if !h.own.is_empty() {
                         h.own = format!("{}/{app}", h.own);
                     }
@@ -112,8 +113,11 @@ impl Apps {
     }
 
     pub fn look(&mut self, l: Look) {
-        self.hello.look = l.clone();
-        self.say_all(&ToApp::Look(l));
+        for (name, r) in &mut self.running {
+            r.link.say(ToApp::Look(l.of(name)));
+            r.woken = true;
+        }
+        self.hello.look = l;
     }
 
     /// What the apps have said since the last time.
@@ -264,9 +268,22 @@ impl Apps {
         });
     }
 
+    /// Ends an app. It starts again once something of it is shown.
+    pub fn stop(&mut self, app: &str) {
+        if let Some(r) = self.running.remove(app) {
+            self.free.extend(r.textures.into_values());
+        }
+        self.gone.insert(app.into(), "It was stopped.".into());
+    }
+
     /// Lets an app that stopped start again.
     pub fn again(&mut self, app: &str) {
         self.gone.remove(app);
+    }
+
+    /// All apps draw themselves again.
+    pub fn nudge(&mut self) {
+        self.running.values_mut().for_each(|r| r.woken = true);
     }
 
     pub fn woken(&self) -> bool {

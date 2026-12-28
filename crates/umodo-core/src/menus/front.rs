@@ -263,15 +263,32 @@ pub fn theme_for(core: &Core, m: &Menu) -> metalcore::Theme {
     match &m.look {
         Some(Look::File(n)) => umodo_sdk::host::theme(&crate::services::look_of(core, n.trim_end_matches(".ulook"))),
         Some(Look::Own(l)) => umodo_sdk::host::theme(&crate::services::look(core)).with(l),
-        None => umodo_sdk::host::theme(&crate::services::look(core)),
+        None => match core.settings.text("umodo", "menu-theme").as_str() {
+            "" => umodo_sdk::host::theme(&crate::services::look(core)),
+            n => {
+                // On top of what everything has, as most of them only say a few things.
+                let mut l = crate::services::look(core);
+                l.files.extend(crate::services::look_of(core, n).files);
+                umodo_sdk::host::theme(&l)
+            }
+        },
     }
 }
 
-/// What a menu says of its background itself.
-pub fn background(m: &Menu) -> Option<umodo_formats::types::look::Background> {
+/// What a menu, its theme or the settings say of its background.
+pub fn background(core: &Core, m: &Menu) -> Option<umodo_formats::types::look::Background> {
+    use umodo_formats::types::{look, menu::Look};
+    let of = |n: &str| crate::services::look_of(core, n).files.iter().rev().find_map(|f| umodo_formats::doc::File::<look::Theme>::read(f).ok()?.data.look.background);
     match &m.look {
-        Some(umodo_formats::types::menu::Look::Own(l)) => l.background.clone(),
-        _ => None,
+        Some(Look::Own(l)) => l.background.clone(),
+        Some(Look::File(n)) => of(n.trim_end_matches(".ulook")),
+        None => {
+            let b = core.settings.text("umodo", "menu-background");
+            if !b.is_empty() {
+                return Some(look::Background { picture: Some(b), blur: Some(0.0), dark: Some(0.45), ..Default::default() });
+            }
+            Some(core.settings.text("umodo", "menu-theme")).filter(|n| !n.is_empty()).and_then(|n| of(&n))
+        }
     }
 }
 
@@ -408,7 +425,7 @@ impl Front {
             self.core.sys.move_mouse(to.0, to.1);
         }
         // What is behind it: what the screen shows there, or a picture of its own.
-        let own = background(&o.file.doc);
+        let own = background(&self.core, &o.file.doc);
         let from = own.as_ref().and_then(|b| b.picture.clone()).unwrap_or(if self.core.settings.is_on("umodo", "menu-screenshot") && own.is_none() { "screen".into() } else { String::new() });
         let blur = own.as_ref().and_then(|b| b.blur).map_or(12, |b| (b as f32 * o.scale) as usize);
         if from == "screen" {
@@ -471,7 +488,7 @@ impl Front {
             size = whole.max.to_vec2() + Vec2::splat(PAD);
             center = Vec2::ZERO;
             let round = t.round();
-            let own = background(&doc);
+            let own = background(&self.core, &doc);
             let panel = own.as_ref().and_then(|b| b.color.as_ref()).and_then(|c| metalcore::theme::parse(&c.0)).unwrap_or(t.c.panel);
             let dark = own.as_ref().and_then(|b| b.dark).unwrap_or(0.78) as f32;
             let mut l = vec![egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: t.c.shade }.as_shape(whole, round).into()];

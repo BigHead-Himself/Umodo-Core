@@ -1,0 +1,14 @@
+{
+  "umodo": "package/1",
+  "title": "Quick timers",
+  "about": "A menu that says something after 1 to 45 minutes.",
+  "icon": "timer",
+  "share": {
+    "by": "Umodo",
+    "license": "MIT"
+  },
+  "package": "quick-timers",
+  "type": "plugin",
+  "version": "1.0.0",
+  "core": ">=0.1"
+}

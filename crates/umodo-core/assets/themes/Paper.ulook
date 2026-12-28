@@ -1,0 +1,31 @@
+{
+  "umodo": "look/1",
+  "title": "Paper",
+  "about": "Warm and quiet, as a page that is read by the window.",
+  "icon": "palette",
+  "infos": {
+    "goes-with": "Ink"
+  },
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "scheme": "light",
+  "colors": {
+    "bg": "#e4dccb",
+    "panel": "#f3ecdd",
+    "raised": "#fdf8ec",
+    "raised-2": "#ebe2cf",
+    "text": "#3a2f22",
+    "accent": "#a84c17",
+    "accent-2": "#3f6b57",
+    "on-accent": "#fff8ec",
+    "folder": "#b98a3a"
+  },
+  "shape": {
+    "round": 3,
+    "bevel": 0,
+    "glow": 0,
+    "shadow": 0.15
+  }
+}

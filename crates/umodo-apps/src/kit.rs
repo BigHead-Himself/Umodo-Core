@@ -736,6 +736,16 @@ pub fn tree(ui: &mut Ui, id: &str, find: &str, all: &[Leaf], bare: &[(String, St
 }
 
 /// A picture that fits into `r`, in its middle.
+/// The same, so that it covers all of the place, and is cut where it is too big.
+pub fn picture_over(ui: &Ui, r: Rect, path: &str) -> bool {
+    let Some(tx) = texture(ui, path, r.width().max(r.height())) else { return false };
+    let s = tx.size_vec2();
+    let k = (r.width() / s.x).max(r.height() / s.y);
+    let part = egui::vec2(r.width() / (s.x * k), r.height() / (s.y * k)) / 2.0;
+    ui.painter().image(tx.id(), r, Rect::from_min_max(pos2(0.5 - part.x, 0.5 - part.y), pos2(0.5 + part.x, 0.5 + part.y)), Color32::WHITE);
+    true
+}
+
 pub fn picture_in(ui: &Ui, r: Rect, path: &str) -> bool {
     let Some(tx) = texture(ui, path, r.width().max(r.height())) else { return false };
     let s = tx.size_vec2();

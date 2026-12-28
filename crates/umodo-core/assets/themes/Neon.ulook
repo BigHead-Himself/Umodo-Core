@@ -1,0 +1,31 @@
+{
+  "umodo": "look/1",
+  "title": "Neon",
+  "about": "Bright lines on black.",
+  "icon": "palette",
+  "infos": {
+    "for": "menus"
+  },
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "scheme": "dark",
+  "colors": {
+    "bg": "#05030a",
+    "panel": "#0a0614",
+    "raised": "#120a22",
+    "raised-2": "#1c1033",
+    "border": "#5b2a9c",
+    "border-strong": "#c04dff",
+    "text": "#f4e9ff",
+    "accent": "#ff3df2",
+    "accent-2": "#36f0ff",
+    "on-accent": "#1b0019"
+  },
+  "shape": {
+    "round": 12,
+    "glow": 1,
+    "bevel": 0
+  }
+}

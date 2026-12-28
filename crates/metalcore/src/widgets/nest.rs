@@ -95,9 +95,10 @@ impl<'a> Nest<'a> {
         let id = ui.make_persistent_id(self.id.unwrap_or_else(|| Id::unique(("nester", self.title))));
         let mut open = self.fixed || ui.data_mut(|d| *d.get_persisted_mut_or(id, self.open));
         let level = depth(ui).min(2);
-        let k = t.round().nw;
+        let k = t.round_of("nest").nw;
+        let said = |k: &str, c: Color32| t.said_color("nest", k).unwrap_or(c);
         let (fill, head, border) = match level {
-            0 => (t.c.raised, mix(t.c.raised, t.c.text, 0.05), t.c.border),
+            0 => (said("fill", t.c.raised), said("header", mix(said("fill", t.c.raised), t.c.text, 0.05)), said("border", t.c.border)),
             1 => (mix(t.c.raised, t.c.panel, 0.55), mix(t.c.raised, t.c.text, 0.025), mix(t.c.border, t.c.panel, 0.25)),
             _ => (Color32::TRANSPARENT, Color32::TRANSPARENT, mix(t.c.border, t.c.panel, 0.45)),
         };
@@ -164,6 +165,7 @@ impl<'a> Nest<'a> {
             put(&p, at, g, ink);
         }
         whole.allocate_rect(hr, Sense::hover());
+        super::draw::note(whole.ctx(), "nest", hr);
         let mut out = None;
         if open {
             let margin = if self.mini { Margin { left: 2, right: 2, top: 2, bottom: 2 } } else if level == 2 { Margin { left: 12, right: 2, top: 3, bottom: 3 } } else { Margin { left: 7, right: 7, top: 6, bottom: 7 } };
@@ -332,12 +334,12 @@ impl<'a> Tabs<'a> {
                 let content = g.size().x + if icon.is_empty() { 0.0 } else if title.is_empty() { 16.0 } else { 21.0 } + c.as_ref().map_or(0.0, |c| c.size().x + 6.0);
                 let w = if self.fill { each } else { content + 20.0 };
                 let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
-                let l = flat(&t, &resp, false);
-                let k = t.round().nw;
+                let l = flat(&t, "tab", &resp, false);
+                let k = t.round_of("tab").nw;
                 let round = CornerRadius { nw: k, ne: k, sw: 0, se: 0 };
                 let ink = if on { t.c.text_strong } else if resp.hovered() { t.c.text } else { t.c.text_2 };
                 if on {
-                    ui.painter().rect_filled(r, round, t.c.raised_2);
+                    ui.painter().rect_filled(r, round, t.said_color("tab", "fill-on").unwrap_or(t.c.raised_2));
                     ui.painter().rect_filled(Rect::from_min_max(pos2(r.min.x, r.max.y - 2.0), r.max), 0.0, t.c.accent);
                 } else if resp.hovered() {
                     ui.painter().rect_filled(r, round, l.fill);
@@ -399,7 +401,7 @@ pub fn region<R>(ui: &mut Ui, id: impl egui::AsIdSalt, on: bool, f: impl FnOnce(
         f(ui)
     });
     let resp = ui.interact(r.response.rect, id, Sense::click());
-    let l = look(&t, &resp, on);
+    let l = look(&t, "card", &resp, on);
     ui.painter().set(shape, egui::epaint::RectShape::new(r.response.rect, t.round(), l.fill, Stroke::new(t.shape.border, l.line), StrokeKind::Inside));
     (r.inner, resp)
 }

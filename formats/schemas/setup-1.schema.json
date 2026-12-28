@@ -73,7 +73,16 @@
         "package": {"type": "string", "description": "Its name."},
         "version": {"type": "string", "description": "The version that is needed, like \">=1.2\"."},
         "web": {"type": "string", "description": "Where it comes from, if not from Umodo's own catalog."},
-        "off": {"type": "boolean"}
+        "off": {"type": "boolean"},
+        "denies": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "What it asked for and isn't allowed to do."
+        },
+        "keeps": {
+          "type": "boolean",
+          "description": "It stays at the version that it has, and isn't updated by itself."
+        }
       },
       "required": ["package"],
       "description": "A package that is used."

@@ -1,0 +1,52 @@
+{
+  "umodo": "menu/1",
+  "title": "Window places",
+  "about": "Where the window in front goes.",
+  "icon": "layout-panel-left",
+  "type": "rings",
+  "center": {"button": "", "icon": "maximize", "does": {"doo": "umodo:arrange-window", "with": {"how": "maximize"}}},
+  "center-size": 52,
+  "turn": -22.5,
+  "rings": [
+    {
+      "curves": [
+        {"button": "Upper half", "icon": "panel-top", "does": {"doo": "umodo:arrange-window", "with": {"how": "up"}}},
+        {
+          "button": "Up right",
+          "icon": "square-arrow-up-right",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "up-right"}}
+        },
+        {
+          "button": "Right half",
+          "icon": "panel-right",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "right"}}
+        },
+        {
+          "button": "Down right",
+          "icon": "square-arrow-down-right",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "down-right"}}
+        },
+        {
+          "button": "Lower half",
+          "icon": "panel-bottom",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "down"}}
+        },
+        {
+          "button": "Down left",
+          "icon": "square-arrow-down-left",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "down-left"}}
+        },
+        {
+          "button": "Left half",
+          "icon": "panel-left",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "left"}}
+        },
+        {
+          "button": "Up left",
+          "icon": "square-arrow-up-left",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "up-left"}}
+        }
+      ]
+    }
+  ]
+}

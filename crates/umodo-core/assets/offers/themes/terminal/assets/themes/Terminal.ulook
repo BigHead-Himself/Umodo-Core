@@ -1,0 +1,32 @@
+{
+  "umodo": "look/1",
+  "title": "Terminal",
+  "about": "Green letters on black, in one font.",
+  "icon": "palette",
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "scheme": "dark",
+  "colors": {
+    "bg": "#000000",
+    "panel": "#020602",
+    "raised": "#061006",
+    "raised-2": "#0d200d",
+    "text": "#7dff9b",
+    "accent": "#39ff6a",
+    "accent-2": "#ffd23f",
+    "on-accent": "#001a06",
+    "border": "#145c26"
+  },
+  "shape": {
+    "round": 0,
+    "glow": 0.4,
+    "bevel": 0
+  },
+  "fonts": {
+    "text": "Cascadia Mono, Consolas, DejaVu Sans Mono 9.5",
+    "small": "Cascadia Mono, Consolas, DejaVu Sans Mono 8.5",
+    "title": "Cascadia Mono, Consolas, DejaVu Sans Mono 12"
+  }
+}
