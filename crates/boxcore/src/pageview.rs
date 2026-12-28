@@ -126,7 +126,7 @@ impl PageView {
                 self.below(ui, p);
             }
         });
-        self.scroll = o.state.offset.y;
+        self.scroll = o.state.clamped_offset().y;
         if self.edit.focus && let Some(b) = p.box_of(self.edit.sel.to.block) && self.active != Some(b) {
             self.active = Some(b);
             did.push(BoxDid::Active(b));
@@ -250,7 +250,7 @@ impl PageView {
         let number = if self.numbers { b.number.iter().map(usize::to_string).collect::<Vec<_>>().join(".") } else { String::new() };
         let mut from = left;
         if named && !number.is_empty() {
-            let r = draw::line(ui, &number, t.small(), t.c.faint, 80.0);
+            let r = metalcore::draw::line(ui, &number, t.small(), t.c.faint, 80.0);
             let w = r.size().x + 8.0;
             ui.painter().galley(pos2(left, y + 6.0), r, t.c.faint);
             from += w;
@@ -272,7 +272,7 @@ impl PageView {
             y += self.edit.body(ui, p, b, pos2(left, y), inner, 1.0, cx.lend, cx.taken, cx.out);
         } else if folded {
             let n = p.blocks[b.own.start + 1..b.end].iter().map(|b| b.text.text().split_whitespace().count()).sum::<usize>();
-            let g = draw::line(ui, &format!("{n} words folded away"), t.small(), t.c.faint, inner);
+            let g = metalcore::draw::line(ui, &format!("{n} words folded away"), t.small(), t.c.faint, inner);
             y += g.size().y;
             ui.painter().galley(pos2(left, y - g.size().y), g, t.c.faint);
         }

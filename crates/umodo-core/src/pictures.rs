@@ -31,6 +31,11 @@ pub fn write_rgba(p: &Path, [w, h]: [usize; 2], l: &[u8]) -> Result<(), String> 
     image::save_buffer(p, l, w as u32, h as u32, image::ColorType::Rgba8).map_err(|e| e.to_string())
 }
 
+/// How large a picture is, without reading all of it.
+pub fn size(p: &Path) -> Option<[f32; 2]> {
+    image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.into_dimensions().ok().map(|(w, h)| [w as f32, h as f32])
+}
+
 pub fn is_picture(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"].contains(&e.to_ascii_lowercase().as_str()))
 }

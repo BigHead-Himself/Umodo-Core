@@ -406,7 +406,7 @@ impl Editor {
             ui.scroll_to_rect(r.expand2(vec2(0.0, 40.0)), None);
         }
         if self.focus {
-            ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect: r, cursor_rect: r, ..Default::default() }));
+            ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { purpose: egui::IMEPurpose::Normal, rect: r, cursor_rect: r, should_interrupt_composition: false }));
         }
     }
 
