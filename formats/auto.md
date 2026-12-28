@@ -175,7 +175,9 @@ A menu. Its `type` says which of `layout` (standard), `left` and `right` (wings)
 | `infos` | [Infos](#infos) | Infos of the file, written as in a jinfo. |
 | `share` | [Share](#share) | Who made it and what others may do with it, for files that are passed on. |
 | `type` | [MenuType](#menutype) |  |
-| `layout` | [TilesOfPart](#tilesofpart) | Standard menus: how the slots lie. {"beside": […]} at the top makes towers next to each other, each of which can have a `width`. |
+| `layout` | [TilesOfPart](#tilesofpart) | Standard menus: how its panes and slots lie. It is as high as what is in it. |
+| `width` | number | Standard menus: how wide it is, in points. Without it, as wide as what is in it. |
+| `max-width` | number | Standard menus without a `width`: how wide it can get, in points. |
 | `center` | [Part](#part) | The round slot in the middle of a radial menu. |
 | `center-size` | number | How wide that slot is, in points. |
 | `left` | list of [Face](#face) | Wings: the faces of the left side, from top to bottom. |
@@ -185,10 +187,10 @@ A menu. Its `type` says which of `layout` (standard), `left` and `right` (wings)
 | `slices` | list of [Slice](#slice) | Rings: parts of the circle that stay one block from some ring outwards. |
 | `turn` | number | How far a radial menu is turned, in degrees clockwise. |
 | `upright` | yes or no | Letters stay upright in a menu that is turned, for scripts that can be written downwards. |
-| `autos` | list of [Auto](#auto) | The automenus that fill parts of it. A slot {"auto": "recent"} is where the one called "recent" grows. |
-| `joined` | list of [Joined](#joined) | Menus that are attached to it and move with it. |
+| `autos` | list of [Auto](#auto) | The automenus that fill parts of it. A slot {"auto": "recent"} is where the one called "recent" grows. It has its pane or its band to itself. |
+| `joined` | list of [Joined](#joined) | Menus that are attached to one of its slots or edges, and move with it. A standard menu that is to stand beside another one is a menu of its own, too, and is attached to its edge. |
 | `place` | [Place](#place) | Where it appears. |
-| `look` | [Look2](#look2) | How it looks: a .ulook file, or the changes for this menu alone. |
+| `look` | [Look](#look) | How it looks: a .ulook file, or the changes for this menu alone. |
 | `stays` | yes or no | It stays open after something was clicked. |
 
 ### MenuType
@@ -200,16 +202,27 @@ A menu. Its `type` says which of `layout` (standard), `left` and `right` (wings)
 
 ### TilesOfPart
 
-How things lie: {"row": […]} and {"column": […]} for the slots of one pane, {"beside": […]} and {"stacked": […]} for panes. Anything else is a slot.
+How panes and slots lie. {"row": […]} and {"column": […]} are panes, and only have slots in them. {"beside": […]} and {"stacked": […]} hold panes. Anything else is a slot, which has a pane to itself here.
 
-One of: [Row](#row), [Column](#column), [Beside](#beside), [Stacked](#stacked), [Part](#part).
+One of: [RowOfPart](#rowofpart), [ColumnOfPart](#columnofpart), [BesideOfPart](#besideofpart), [StackedOfPart](#stackedofpart), [Part](#part).
+
+### RowOfPart
+
+A pane whose slots are next to each other. They are as wide as each other, unless something else is said.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `row` | any |  |
-| `column` | any |  |
-| `beside` | any |  |
-| `stacked` | any |  |
+| `row` (needed) | list of [Part](#part) | Its slots, from left to right. |
+| `widths` | list of number | The share of the width that each gets, like [0.6, 0.4]. Only if the user set them. |
+| `sizes` | [Sizes](#sizes) | "fit": each slot is as wide as what is in it. |
+| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
+| `id` | text | A name, so that other parts of the file can speak of it. |
+| `title` | text | A header above it. |
+| `icon` | text | The icon in the header. |
+| `fold` | [Fold](#fold) | Whether it can be folded away, and how it is at first. Without it, it can't. |
+| `look` | list of [PaneLook](#panelook) | What is drawn below or around its slots, from the outside in. |
+| `each` | yes or no | The look goes around each slot rather than around all of them. |
+| `tint` | number | A hue from 0 to 360 that tints it. The theme decides how strongly. |
 
 ### Part
 
@@ -282,6 +295,7 @@ What a slot holds: one control, a text, a picture. The first key says which, and
 | `grows` | [Side](#side) | For an automenu: where the next slots go, "right", "left", "up" or "down". Without it, where there is room. |
 | `category-first` | yes or no | For an automenu: its first slot holds the name of its category. |
 | `frozen` | yes or no | Its name on the screen can be frozen while the rest scrolls. |
+| `height` | number | How high its slot is, in points, if the user made it higher than what is in it. |
 
 ### Choice
 
@@ -314,36 +328,22 @@ One of: text, [TilesOfPart](#tilesofpart).
 
 One of: `right`, `left`, `up`, `down`.
 
-### Row
-
-Slots of one pane, next to each other. They are as wide as each other, unless something else is said.
-
-| Key | Value | Meaning |
-| --- | --- | --- |
-| `row` (needed) | list of [TilesOfPart](#tilesofpart) | From left to right. |
-| `widths` | list of number | The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them. |
-| `sizes` | [Sizes](#sizes) | "fit": each slot as large as what is in it. "even": all as large as each other. |
-| `id` | text | A name, so that other parts of the file can speak of it. |
-| `title` | text | A header above it. |
-| `icon` | text | The icon in the header. |
-| `fold` | [Fold](#fold) | Whether it can be folded away, and how it is at first. Without it, it can't. |
-| `look` | list of [Look](#look) | What is drawn below or around its slots, from the outside in. |
-| `each` | yes or no | The look goes around each slot rather than around all of them. |
-| `tint` | number | A hue from 0 to 360 that tints it. The theme decides how strongly. |
-| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
-| `width` | number | How wide it is, in points. For the towers of a menu and the panes of a box. |
-| `app` | text | For the areas of a window: the app that all of them belong to. |
-
 ### Sizes
 
 - `fit`: As large as what is in it.
 - `even`: All as large as each other.
 
+### Narrow
+
+- `scroll`
+- `wrap`: Slots that don't fit go to the next line.
+- `steps`: Scrolls slot by slot, with an arrow at the edge.
+
 ### Fold
 
 One of: `open`, `closed`.
 
-### Look
+### PaneLook
 
 - `none`
 - `raised`: A box lighter than what it lies on.
@@ -352,71 +352,53 @@ One of: `open`, `closed`.
 - `moat`: A thicker border around the slots.
 - `lines`: Thin lines between the slots, as in a table.
 
-### Narrow
+### ColumnOfPart
 
-- `scroll`
-- `wrap`: Slots that don't fit go to the next line.
-- `steps`: Scrolls slot by slot, with an arrow at the edge.
-
-### Column
-
-Slots of one pane, on top of each other. Each is as high as what is in it, unless something else is said.
+A pane whose slots are on top of each other. Each is as high as what is in it, unless something else is said.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `column` (needed) | list of [TilesOfPart](#tilesofpart) | From top to bottom. |
-| `heights` | list of number | The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them. |
-| `sizes` | [Sizes](#sizes) | "fit": each slot as large as what is in it. "even": all as large as each other. |
+| `column` (needed) | list of [Part](#part) | Its slots, from top to bottom. |
+| `sizes` | [Sizes](#sizes) | "even": all slots are as high as each other. |
+| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
 | `id` | text | A name, so that other parts of the file can speak of it. |
 | `title` | text | A header above it. |
 | `icon` | text | The icon in the header. |
 | `fold` | [Fold](#fold) | Whether it can be folded away, and how it is at first. Without it, it can't. |
-| `look` | list of [Look](#look) | What is drawn below or around its slots, from the outside in. |
+| `look` | list of [PaneLook](#panelook) | What is drawn below or around its slots, from the outside in. |
 | `each` | yes or no | The look goes around each slot rather than around all of them. |
 | `tint` | number | A hue from 0 to 360 that tints it. The theme decides how strongly. |
-| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
-| `width` | number | How wide it is, in points. For the towers of a menu and the panes of a box. |
-| `app` | text | For the areas of a window: the app that all of them belong to. |
 
-### Beside
+### BesideOfPart
 
 Panes next to each other.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `beside` (needed) | list of [TilesOfPart](#tilesofpart) | From left to right. |
-| `widths` | list of number | The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them. |
-| `sizes` | [Sizes](#sizes) | "fit": each slot as large as what is in it. "even": all as large as each other. |
+| `widths` | list of number | The share of the width that each gets, like [0.6, 0.4]. Only if the user set them. |
 | `id` | text | A name, so that other parts of the file can speak of it. |
 | `title` | text | A header above it. |
 | `icon` | text | The icon in the header. |
 | `fold` | [Fold](#fold) | Whether it can be folded away, and how it is at first. Without it, it can't. |
-| `look` | list of [Look](#look) | What is drawn below or around its slots, from the outside in. |
+| `look` | list of [PaneLook](#panelook) | What is drawn below or around its slots, from the outside in. |
 | `each` | yes or no | The look goes around each slot rather than around all of them. |
 | `tint` | number | A hue from 0 to 360 that tints it. The theme decides how strongly. |
-| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
-| `width` | number | How wide it is, in points. For the towers of a menu and the panes of a box. |
-| `app` | text | For the areas of a window: the app that all of them belong to. |
 
-### Stacked
+### StackedOfPart
 
-Panes on top of each other.
+Panes on top of each other. Each is as high as what is in it.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `stacked` (needed) | list of [TilesOfPart](#tilesofpart) | From top to bottom. |
-| `heights` | list of number | The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them. |
-| `sizes` | [Sizes](#sizes) | "fit": each slot as large as what is in it. "even": all as large as each other. |
 | `id` | text | A name, so that other parts of the file can speak of it. |
 | `title` | text | A header above it. |
 | `icon` | text | The icon in the header. |
 | `fold` | [Fold](#fold) | Whether it can be folded away, and how it is at first. Without it, it can't. |
-| `look` | list of [Look](#look) | What is drawn below or around its slots, from the outside in. |
+| `look` | list of [PaneLook](#panelook) | What is drawn below or around its slots, from the outside in. |
 | `each` | yes or no | The look goes around each slot rather than around all of them. |
 | `tint` | number | A hue from 0 to 360 that tints it. The theme decides how strongly. |
-| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
-| `width` | number | How wide it is, in points. For the towers of a menu and the panes of a box. |
-| `app` | text | For the areas of a window: the app that all of them belong to. |
 
 ### Face
 
@@ -424,10 +406,26 @@ Wings: a face, which is a part of one side.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `steps` (needed) | list of list of [Part](#part) | Its steps, from top to bottom. Each holds its slots from the middle outwards. |
+| `steps` (needed) | list of [Band](#band) | Its steps, from top to bottom. Each holds its slots from the middle outwards: {"row": […]}, or a single slot. |
 | `share` | number | Its share of the side. Without it, all are as large as each other. |
 | `align` | [Align](#align) | Whether the steps are at its top, its bottom or its center. |
 | `most` | whole number | The most steps, for a face that an automenu fills. More are scrolled. |
+
+### Band
+
+{"row": […]} for several slots. Anything else is a single slot.
+
+One of: [Slots](#slots), [Part](#part).
+
+### Slots
+
+Wings and shine: a step, a ray or a head with several slots.
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `row` (needed) | list of [Part](#part) | Its slots. |
+| `widths` | list of number | The share of the length that each gets, like [0.6, 0.4]. Only if the user set them. |
+| `sizes` | [Sizes](#sizes) | "fit": each slot is as long as what is in it. Without it, all are as long as each other. |
 
 ### Align
 
@@ -439,8 +437,8 @@ Shine: a pie. The heads are near the middle, the rays outside of them.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `rays` | list of list of [Part](#part) | Its rays, next to each other, clockwise. Each holds its slots from the inside out. |
-| `heads` | list of list of [Part](#part) | Its heads, from the inside out. Each holds its slots clockwise. |
+| `rays` | list of [Band](#band) | Its rays, next to each other, clockwise. Each holds its slots from the inside out: {"row": […]}, or a single slot. |
+| `heads` | list of [Band](#band) | Its heads, from the inside out. Each holds its slots clockwise: {"row": […]}, or a single slot. |
 | `most` | whole number | The most slots of a ray or a head, before an automenu begins another one. |
 
 ### Ring
@@ -449,18 +447,26 @@ Rings: a ring.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `curves` (needed) | list of [Curve](#curve) | Its curves, clockwise. Neighbors with the same `path` share out the room between them. |
-| `height` | number | How thick the ring is, in points. |
+| `curves` (needed) | list of [CurveOrSlot](#curveorslot) | Its curves, clockwise. Each holds its slots clockwise: {"row": […]}, or a single slot. |
+| `height` | number | How thick its curves are, in points. Without it, as thick as what is in them. |
+
+### CurveOrSlot
+
+{"row": […]} for several slots. Anything else is a single slot.
+
+One of: [Curve](#curve), [Part](#part).
 
 ### Curve
 
-Rings: a curve.
+Rings: a curve. Those that touch each other, with no edge of a slice between them, are one path, and as thick as the thickest of them.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `curve` (needed) | list of [Part](#part) | Its slots, clockwise. |
+| `row` (needed) | list of [Part](#part) | Its slots, clockwise. |
 | `arc` | 2 × number | Where it begins and ends on the circle: 0 is at the top, 0.25 at the right. Without it, the curves share the ring evenly. |
-| `sizes` | [Sizes](#sizes) |  |
+| `height` | number | How thick it is, in points, if not as thick as its ring says. |
+| `widths` | list of number | The share of the length that each slot gets, like [0.6, 0.4]. Only if the user set them. |
+| `sizes` | [Sizes](#sizes) | "fit": each slot is as long as what is in it. Without it, all are as long as each other. |
 
 ### Slice
 
@@ -480,7 +486,7 @@ An automenu that is used in a menu: what finds the things, and what is done with
 | --- | --- | --- |
 | `auto` (needed) | text | The name by which the slots speak of it. |
 | `runs` (needed) | [Does](#does) | The program or doo that finds the things, and sends them. |
-| `slot` | [TilesOfPart](#tilesofpart) | What each slot looks like that it makes. "{title}", "{icon}", "{file}" and the names of infos stand for what was found: {"button": "{title}", "icon": "{icon}"}. |
+| `slot` | [Part](#part) | What each slot looks like that it makes. "{title}", "{icon}", "{file}" and the names of infos stand for what was found: {"button": "{title}", "icon": "{icon}"}. |
 | `does` | [Does](#does) | What happens with a thing when it is clicked, if the automenu doesn't say so itself. |
 | `keys` | list of [Hotkey](#hotkey) | More hotkeys over each of its slots. |
 | `sort` | list of text | The order, by infos: ["rating desc", "title"]. |
@@ -527,7 +533,7 @@ Where a menu appears.
 - `opposite`: On the other side of that menu's center.
 - `item`: Beside the item that opened it.
 
-### Look2
+### Look
 
 How a menu looks.
 

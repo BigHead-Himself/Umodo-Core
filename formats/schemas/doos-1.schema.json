@@ -289,17 +289,95 @@
       ]
     },
     "TilesOfPart": {
-      "description": "How things lie: {\"row\": […]} and {\"column\": […]} for the slots of one pane, {\"beside\": […]} and {\"stacked\": […]} for panes. Anything else is a slot.",
+      "description": "How panes and slots lie. {\"row\": […]} and {\"column\": […]} are panes, and only have slots in them. {\"beside\": […]} and {\"stacked\": […]} hold panes. Anything else is a slot, which has a pane to itself here.",
       "anyOf": [
-        {"$ref": "#/$defs/Row"},
-        {"$ref": "#/$defs/Column"},
-        {"$ref": "#/$defs/Beside"},
-        {"$ref": "#/$defs/Stacked"},
+        {"$ref": "#/$defs/RowOfPart"},
+        {"$ref": "#/$defs/ColumnOfPart"},
+        {"$ref": "#/$defs/BesideOfPart"},
+        {"$ref": "#/$defs/StackedOfPart"},
         {
-          "properties": {"row": false, "column": false, "beside": false, "stacked": false},
+          "properties": {
+            "row": {
+              "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "column": {
+              "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "beside": {
+              "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "stacked": {
+              "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+              "not": {}
+            }
+          },
           "$ref": "#/$defs/Part"
         }
       ]
+    },
+    "RowOfPart": {
+      "type": "object",
+      "properties": {
+        "row": {
+          "type": "array",
+          "items": {
+            "properties": {
+              "row": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "column": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "beside": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "stacked": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              }
+            },
+            "$ref": "#/$defs/Part"
+          },
+          "description": "Its slots, from left to right."
+        },
+        "widths": {
+          "type": "array",
+          "items": {"type": "number"},
+          "description": "The share of the width that each gets, like [0.6, 0.4]. Only if the user set them."
+        },
+        "sizes": {"description": "\"fit\": each slot is as wide as what is in it.", "$ref": "#/$defs/Sizes"},
+        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
+        "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
+        "title": {"type": "string", "description": "A header above it."},
+        "icon": {"type": "string", "description": "The icon in the header."},
+        "fold": {
+          "description": "Whether it can be folded away, and how it is at first. Without it, it can't.",
+          "$ref": "#/$defs/Fold"
+        },
+        "look": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/PaneLook"},
+          "description": "What is drawn below or around its slots, from the outside in."
+        },
+        "each": {
+          "type": "boolean",
+          "description": "The look goes around each slot rather than around all of them."
+        },
+        "tint": {
+          "type": "number",
+          "maximum": 360,
+          "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
+          "minimum": 0
+        }
+      },
+      "required": ["row"],
+      "description": "A pane whose slots are next to each other. They are as wide as each other, unless something else is said."
     },
     "Part": {
       "type": "object",
@@ -460,6 +538,10 @@
         "frozen": {
           "type": "boolean",
           "description": "Its name on the screen can be frozen while the rest scrolls."
+        },
+        "height": {
+          "type": "number",
+          "description": "How high its slot is, in points, if the user made it higher than what is in it."
         }
       },
       "description": "What a slot holds: one control, a text, a picture. The first key says which, and its value is what it shows or is set to: {\"slider\": 0.5, \"name\": \"zoom\", \"min\": 0, \"max\": 1}. {} is an empty slot."
@@ -606,73 +688,10 @@
       "description": "A menu that opens from a button: a .umenu file, or its layout."
     },
     "Side": {"type": "string", "enum": ["right", "left", "up", "down"]},
-    "Row": {
-      "type": "object",
-      "properties": {
-        "row": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/TilesOfPart"},
-          "description": "From left to right."
-        },
-        "widths": {
-          "type": "array",
-          "items": {"type": "number"},
-          "description": "The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them."
-        },
-        "sizes": {
-          "description": "\"fit\": each slot as large as what is in it. \"even\": all as large as each other.",
-          "$ref": "#/$defs/Sizes"
-        },
-        "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
-        "title": {"type": "string", "description": "A header above it."},
-        "icon": {"type": "string", "description": "The icon in the header."},
-        "fold": {
-          "description": "Whether it can be folded away, and how it is at first. Without it, it can't.",
-          "$ref": "#/$defs/Fold"
-        },
-        "look": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/Look"},
-          "description": "What is drawn below or around its slots, from the outside in."
-        },
-        "each": {
-          "type": "boolean",
-          "description": "The look goes around each slot rather than around all of them."
-        },
-        "tint": {
-          "type": "number",
-          "maximum": 360,
-          "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
-          "minimum": 0
-        },
-        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
-        "width": {
-          "type": "number",
-          "description": "How wide it is, in points. For the towers of a menu and the panes of a box."
-        },
-        "app": {
-          "type": "string",
-          "description": "For the areas of a window: the app that all of them belong to."
-        }
-      },
-      "required": ["row"],
-      "description": "Slots of one pane, next to each other. They are as wide as each other, unless something else is said."
-    },
     "Sizes": {
       "oneOf": [
         {"type": "string", "const": "fit", "description": "As large as what is in it."},
         {"type": "string", "const": "even", "description": "All as large as each other."}
-      ]
-    },
-    "Fold": {"type": "string", "enum": ["open", "closed"]},
-    "Look": {
-      "oneOf": [
-        {"type": "string", "enum": ["none"]},
-        {"type": "string", "const": "raised", "description": "A box lighter than what it lies on."},
-        {"type": "string", "const": "sunken", "description": "A box darker than what it lies on."},
-        {"type": "string", "const": "hole", "description": "An edge with a shadow inwards."},
-        {"type": "string", "const": "moat", "description": "A thicker border around the slots."},
-        {"type": "string", "const": "lines", "description": "Thin lines between the slots, as in a table."}
       ]
     },
     "Narrow": {
@@ -686,23 +705,47 @@
         }
       ]
     },
-    "Column": {
+    "Fold": {"type": "string", "enum": ["open", "closed"]},
+    "PaneLook": {
+      "oneOf": [
+        {"type": "string", "enum": ["none"]},
+        {"type": "string", "const": "raised", "description": "A box lighter than what it lies on."},
+        {"type": "string", "const": "sunken", "description": "A box darker than what it lies on."},
+        {"type": "string", "const": "hole", "description": "An edge with a shadow inwards."},
+        {"type": "string", "const": "moat", "description": "A thicker border around the slots."},
+        {"type": "string", "const": "lines", "description": "Thin lines between the slots, as in a table."}
+      ]
+    },
+    "ColumnOfPart": {
       "type": "object",
       "properties": {
         "column": {
           "type": "array",
-          "items": {"$ref": "#/$defs/TilesOfPart"},
-          "description": "From top to bottom."
+          "items": {
+            "properties": {
+              "row": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "column": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "beside": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "stacked": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              }
+            },
+            "$ref": "#/$defs/Part"
+          },
+          "description": "Its slots, from top to bottom."
         },
-        "heights": {
-          "type": "array",
-          "items": {"type": "number"},
-          "description": "The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them."
-        },
-        "sizes": {
-          "description": "\"fit\": each slot as large as what is in it. \"even\": all as large as each other.",
-          "$ref": "#/$defs/Sizes"
-        },
+        "sizes": {"description": "\"even\": all slots are as high as each other.", "$ref": "#/$defs/Sizes"},
+        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
         "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
         "title": {"type": "string", "description": "A header above it."},
         "icon": {"type": "string", "description": "The icon in the header."},
@@ -712,7 +755,7 @@
         },
         "look": {
           "type": "array",
-          "items": {"$ref": "#/$defs/Look"},
+          "items": {"$ref": "#/$defs/PaneLook"},
           "description": "What is drawn below or around its slots, from the outside in."
         },
         "each": {
@@ -724,21 +767,12 @@
           "maximum": 360,
           "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
           "minimum": 0
-        },
-        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
-        "width": {
-          "type": "number",
-          "description": "How wide it is, in points. For the towers of a menu and the panes of a box."
-        },
-        "app": {
-          "type": "string",
-          "description": "For the areas of a window: the app that all of them belong to."
         }
       },
       "required": ["column"],
-      "description": "Slots of one pane, on top of each other. Each is as high as what is in it, unless something else is said."
+      "description": "A pane whose slots are on top of each other. Each is as high as what is in it, unless something else is said."
     },
-    "Beside": {
+    "BesideOfPart": {
       "type": "object",
       "properties": {
         "beside": {
@@ -749,11 +783,7 @@
         "widths": {
           "type": "array",
           "items": {"type": "number"},
-          "description": "The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them."
-        },
-        "sizes": {
-          "description": "\"fit\": each slot as large as what is in it. \"even\": all as large as each other.",
-          "$ref": "#/$defs/Sizes"
+          "description": "The share of the width that each gets, like [0.6, 0.4]. Only if the user set them."
         },
         "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
         "title": {"type": "string", "description": "A header above it."},
@@ -764,7 +794,7 @@
         },
         "look": {
           "type": "array",
-          "items": {"$ref": "#/$defs/Look"},
+          "items": {"$ref": "#/$defs/PaneLook"},
           "description": "What is drawn below or around its slots, from the outside in."
         },
         "each": {
@@ -776,21 +806,12 @@
           "maximum": 360,
           "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
           "minimum": 0
-        },
-        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
-        "width": {
-          "type": "number",
-          "description": "How wide it is, in points. For the towers of a menu and the panes of a box."
-        },
-        "app": {
-          "type": "string",
-          "description": "For the areas of a window: the app that all of them belong to."
         }
       },
       "required": ["beside"],
       "description": "Panes next to each other."
     },
-    "Stacked": {
+    "StackedOfPart": {
       "type": "object",
       "properties": {
         "stacked": {
@@ -798,15 +819,6 @@
           "items": {"$ref": "#/$defs/TilesOfPart"},
           "description": "From top to bottom."
         },
-        "heights": {
-          "type": "array",
-          "items": {"type": "number"},
-          "description": "The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them."
-        },
-        "sizes": {
-          "description": "\"fit\": each slot as large as what is in it. \"even\": all as large as each other.",
-          "$ref": "#/$defs/Sizes"
-        },
         "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
         "title": {"type": "string", "description": "A header above it."},
         "icon": {"type": "string", "description": "The icon in the header."},
@@ -816,7 +828,7 @@
         },
         "look": {
           "type": "array",
-          "items": {"$ref": "#/$defs/Look"},
+          "items": {"$ref": "#/$defs/PaneLook"},
           "description": "What is drawn below or around its slots, from the outside in."
         },
         "each": {
@@ -828,19 +840,10 @@
           "maximum": 360,
           "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
           "minimum": 0
-        },
-        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
-        "width": {
-          "type": "number",
-          "description": "How wide it is, in points. For the towers of a menu and the panes of a box."
-        },
-        "app": {
-          "type": "string",
-          "description": "For the areas of a window: the app that all of them belong to."
         }
       },
       "required": ["stacked"],
-      "description": "Panes on top of each other."
+      "description": "Panes on top of each other. Each is as high as what is in it."
     }
   }
 }

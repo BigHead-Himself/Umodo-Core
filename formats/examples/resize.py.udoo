@@ -45,7 +45,7 @@
     "needs": ["python>=3.11", "pillow"]
   },
   "metal": {
-    "column": [
+    "stacked": [
       {"holds": "files"},
       {"row": [{"holds": "width"}, {"holds": "format"}], "sizes": "fit"},
       {"button": "Resize", "does": "run"}

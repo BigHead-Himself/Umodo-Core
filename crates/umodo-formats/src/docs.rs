@@ -28,7 +28,7 @@ fn files(t: &Type) -> String {
     match (t.ext, t.file, t.role) {
         (Some(e), _, Role::Item) => format!("`name.{e}`"),
         (Some("ulink"), _, Role::Companion) => "`name.ext.ulink`".into(),
-        (Some("ican"), _, Role::Companion) => "`_idek/idex/_.ican`".into(),
+        (Some("ican"), _, Role::Companion) => "`_space/idex/_.ican`".into(),
         (Some("udoo"), _, Role::Companion) => "`code.py.udoo`".into(),
         (Some(e), _, Role::Companion) => format!("`name.ext.{e}`, `_.{e}`"),
         (Some(e), ..) => format!("`name.{e}`, `name.ext.{e}`, `_.{e}`"),
@@ -145,7 +145,8 @@ fn section(s: &mut String, d: &Value, top: bool) {
 }
 
 fn rows(s: &mut String, p: &Map<String, Value>, need: &[&str], top: bool) {
-    let all: Vec<_> = p.iter().filter(|(k, _)| !(top && SHARED.contains(&k.as_str()))).collect();
+    let head = top && p.contains_key("umodo");
+    let all: Vec<_> = p.iter().filter(|(k, v)| !(head && SHARED.contains(&k.as_str()) || crate::schema::never(v))).collect();
     if all.is_empty() {
         return;
     }

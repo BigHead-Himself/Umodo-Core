@@ -97,7 +97,7 @@ fn what_is_read() {
             NOTE.into(),
             json!({"set": {
                 "time": "2026-12-26T21:37:19", "project": "UMOD", "abstract": "What it is: an index", "people": ["Nina", "Kurt"], "done": false,
-                "heading": ["Umodo Apps", "Umodo Apps; Core Apps badge", "Umodo Apps; User Apps", "Umodo Apps; User Apps; Menu Editor", "Files"],
+                "titles": ["Umodo Apps", "Umodo Apps; Core Apps badge", "Umodo Apps; User Apps", "Umodo Apps; User Apps; Menu Editor", "Files"],
             }, "add": {"tag": ["research/ai/task", "umodex", "tag/below", "deep"]}}),
         ),
         ("empty.md", vec![], json!({})),
@@ -150,8 +150,8 @@ fn found_by_it() {
         ("title:sinnerman", vec!["03.flac"]),
         ("width:>=3000 taken:2026-07 camera:canon", vec!["lake.jpg"]),
         ("@photo =(width = height)", vec!["icon.png"]),
-        ("@note heading:\"Umodo Apps; Core Apps\"", vec!["Planning.md"]),
-        ("@note heading:\"Core Apps; Umodo Apps\"", vec![]),
+        ("@note titles:\"Umodo Apps; Core Apps\"", vec!["Planning.md"]),
+        ("@note titles:\"Core Apps; Umodo Apps\"", vec![]),
         ("#umodex project:umod", vec!["Planning.md"]),
         ("people:nina", vec!["Planning.md"]),
         ("@artist nina", vec!["Nina Simone"]),
@@ -163,8 +163,8 @@ fn found_by_it() {
     let row = rows(&u, "title:sinnerman", "name").remove(0);
     assert_eq!((row.kind.as_str(), &row.infos["artist"], &row.infos["track"]), ("song", &json!("Nina Simone"), &json!(3)));
     // Long lists are only told if somebody asks for them.
-    assert!(!rows(&u, "@note", "name")[0].infos.contains_key("heading"));
-    assert_eq!(u.row_of(&d.path("Notes/Planning.md")).unwrap().infos["heading"].as_array().unwrap().len(), 5);
+    assert!(!rows(&u, "@note", "name")[0].infos.contains_key("titles"));
+    assert_eq!(u.row_of(&d.path("Notes/Planning.md")).unwrap().infos["titles"].as_array().unwrap().len(), 5);
     // Nobody has said anything, so nothing is written down.
     drop(u);
     assert_eq!(logged(&d), "");
@@ -204,7 +204,7 @@ fn what_counts() {
     // Written later than it was said.
     std::thread::sleep(Duration::from_millis(1100));
     fs::write(&n, "---\nrating: 4\ntags: [a, d]\n---\n# Two\n").unwrap();
-    until_is("what the note says now", vec!["n.md".to_string()], || found(&u, "n.md rating:4 #a #c #d !#b heading:two !status:*"));
+    until_is("what the note says now", vec!["n.md".to_string()], || found(&u, "n.md rating:4 #a #c #d !#b titles:two !status:*"));
     // Whoever takes back that it is an item leaves it as a file that says something.
     let id = u.about(&p).unwrap().item;
     u.say(vec![common::act(json!({"item": id, "gone": true}))]).unwrap();
@@ -263,12 +263,12 @@ fn follows_files() {
     until("a copy", || found(&u, "title:\"song 10\"") == ["10.flac", "10b.flac"]);
     until_is("all", (10, 9), || (found(&u, "artist:even").len(), found(&u, "artist:even in:Music !in:Copy").len()));
     let n = d.write("n.md", "# One\n");
-    until("a new note", || found(&u, "heading:one") == ["n.md"]);
+    until("a new note", || found(&u, "titles:one") == ["n.md"]);
     // Twice within one second.
     fs::write(&n, "# Two\n").unwrap();
-    until("heading two", || found(&u, "heading:two") == ["n.md"] && found(&u, "heading:one").is_empty());
+    until("heading two", || found(&u, "titles:two") == ["n.md"] && found(&u, "titles:one").is_empty());
     fs::write(&n, "# Six\n").unwrap();
-    until("heading six", || found(&u, "heading:six") == ["n.md"] && found(&u, "heading:two").is_empty());
+    until("heading six", || found(&u, "titles:six") == ["n.md"] && found(&u, "titles:two").is_empty());
     let all = |u: &Umodex| rows(u, "@file", "path").into_iter().map(|r| (r.file.unwrap().path, r.title, Value::Object(r.infos))).collect::<Vec<_>>();
     until("nothing left to read", || u.to_read() == 0);
     let was = all(&u);

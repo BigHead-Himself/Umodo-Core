@@ -27,6 +27,7 @@ Everything that Umodo wrote outside of its main folder, so that it can be taken 
 | `entry` (needed) | text | What it is: "registry", "file", "shortcut", "service", "file-type". |
 | `at` (needed) | text | Where it is. |
 | `time` | [Moment](#moment) |  |
+| `about` | text | What it is for. |
 | `was` | any | What was there before. |
 | `package` | text | The package that it belongs to. |
 | `gone` | yes or no | It has been taken away. |

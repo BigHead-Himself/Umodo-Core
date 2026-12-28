@@ -1,10 +1,11 @@
-{"umodo":"stak/1","title":"Trip report","about":"One block per line, in reading order. Lines after a box belong to it.","theme":"headings","fonts":{"text":"Segoe UI 11","title":"Segoe UI Semibold 16"}}
+{"umodo":"stak/1","title":"Trip report","about":"One block per line, in reading order. Lines after a box belong to it.","theme":"titles","fonts":{"text":"Segoe UI 11","title":"Segoe UI Semibold 16"}}
 {"text":"Lisbon and Porto, in three weeks."}
 {"box":"Costs","id":"c7k2","level":1,"infos":{"total":{"amount":1250,"unit":"EUR"},"rating":4},"tags":["travel/2026"]}
 {"text":["It cost ",{"bold":"a third more"}," than planned, mostly for ",{"link":"travel","part":"box=t5m8"},":"]}
 {"panes":{"row":["a","b"],"widths":[0.6,0.4]}}
 {"embed":"Costs by month","slot":"a","file":"budget.xlsx","part":"sheet=Costs","height":320}
 {"embed":"Chart","slot":"b","file":"costs-chart.png"}
+{"title":"What was left","level":1}
 {"text":"The rest was hotels."}
 {"bullet":"Flights went up most","level":1}
 {"bullet":["Hotels, ",{"italic":"if booked early"},", did not"],"level":1}

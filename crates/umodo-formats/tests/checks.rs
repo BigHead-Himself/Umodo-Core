@@ -24,7 +24,7 @@ fn menu(slots: Value) -> Value {
 fn menus() {
     case(
         "a.umenu",
-        json!({"umodo": "menu/1", "center": {"button": "A"}, "left": [{"steps": [[{"button": "B"}]]}]}),
+        json!({"umodo": "menu/1", "center": {"button": "A"}, "left": [{"steps": [{"button": "B"}]}]}),
         &[("/left", "belongs to the type \"wings\", but this menu is \"standard\"")],
     );
     case("a.umenu", json!({"umodo": "menu/1"}), &[("the top", "the menu has no slots")].map(|x| ("", x.1)));
@@ -44,6 +44,99 @@ fn menus() {
         json!({"umodo": "menu/1", "layout": {"column": [{"button": "A"}]}, "look": {"colors": {"acent": "#ff0000", "mine:own": "#ff0000"}}}),
         &[("/look/colors/acent", "did you mean \"accent\"?")],
     );
+    case("a.umenu", json!({"umodo": "menu/1", "layout": {"button": "A"}, "width": 300}), &[]);
+    case("a.umenu", json!({"umodo": "menu/1", "type": "wings", "center": {"button": "A"}, "width": 300}), &[("/width", "only counts for standard menus")]);
+    case(
+        "a.umenu",
+        json!({"umodo": "menu/1", "layout": {"button": "A"}, "width": 300, "max-width": 400}),
+        &[("/max-width", "doesn't count, because `width` says how wide it is")],
+    );
+}
+
+/// An automenu grows in its own pane or band, so nothing else is in it.
+#[test]
+fn automenus_have_their_pane_to_themselves() {
+    let auto = |k: &str, v: Value, more: Value| {
+        let mut m = json!({"umodo": "menu/1", k: v, "autos": [{"auto": "recent", "runs": "r.py"}]});
+        more.as_object().unwrap().iter().for_each(|(k, v)| m[k] = v.clone());
+        m
+    };
+    let recent = json!({"auto": "recent", "max": 8});
+    let own = json!({"stacked": [{"category": "Recent"}, recent.clone(), {"column": [{"button": "A"}, {"button": "B"}]}]});
+    case("a.umenu", auto("layout", own, json!({})), &[]);
+    case("a.umenu", auto("layout", json!({"column": [recent.clone()]}), json!({})), &[]);
+    let say = "an automenu has its pane or its band to itself, but there are other slots beside \"recent\"";
+    let row = json!({"stacked": [{"button": "A"}, {"row": [{"button": "B"}, recent.clone()]}]});
+    case("a.umenu", auto("layout", row, json!({})), &[("/layout/stacked/1/row/1", say)]);
+    let rings = |curves: Value| auto("rings", json!([{"curves": curves}]), json!({"type": "rings"}));
+    case("a.umenu", rings(json!([recent.clone(), {"button": "A"}])), &[]);
+    case("a.umenu", rings(json!([{"row": [recent.clone(), {"button": "A"}]}])), &[("/rings/0/curves/0/row/0", say)]);
+    let steps = json!([{"steps": [{"button": "A"}, {"row": [{"button": "B"}, recent]}]}]);
+    case("a.umenu", auto("left", steps, json!({"type": "wings"})), &[("/left/0/steps/1/row/1", say)]);
+    let slot = json!([{"auto": "recent", "runs": "r.py", "slot": {"dial": 0}}]);
+    case("a.umenu", auto("layout", json!({"auto": "recent"}), json!({"autos": slot})), &[("/autos/0/slot", "a dial needs")]);
+}
+
+/// Radial menus: a step, a ray, a head or a curve is one row, or a single slot.
+#[test]
+fn bands() {
+    let (a, b) = (json!({"button": "A"}), json!({"button": "B"}));
+    let wings = |steps: Value| json!({"umodo": "menu/1", "type": "wings", "left": [{"steps": steps}]});
+    case("a.umenu", wings(json!([a, {"row": [a, b], "widths": [0.6, 0.4]}])), &[]);
+    case("a.umenu", wings(json!([{"row": [a, b], "widths": [0.6]}])), &[("/left/0/steps/0/widths", "row has 2 slots, but 1 widths")]);
+    case("a.umenu", wings(json!([{"row": [a, {"dial": 0}]}, {"dial": 0}])), &[("/left/0/steps/0/row/1", "a dial"), ("/left/0/steps/1", "a dial")]);
+    let one = "a step, a ray, a head or a curve is a single `row` of slots";
+    case("a.umenu", wings(json!([a, {"column": [a, b]}])), &[("/left/0/steps/1/column", one)]);
+    case("a.umenu", wings(json!([{"row": [a, {"row": [a, b]}]}])), &[("/left/0/steps/0/row/1/row", one)]);
+    let shine = json!({"umodo": "menu/1", "type": "shine", "pies": [{"rays": [{"dial": 0}], "heads": [{"row": [a, {"dial": 0}]}]}], "center": {"dial": 0}});
+    case("a.umenu", shine, &[("/pies/0/rays/0", "a dial"), ("/pies/0/heads/0/row/1", "a dial"), ("/center", "a dial")]);
+    let rings = json!({"umodo": "menu/1", "type": "rings", "rings": [{"curves": [a, {"row": [a, b], "arc": [0.25, 0.5], "height": 40, "sizes": "fit"}]}]});
+    case("a.umenu", rings, &[]);
+}
+
+/// Only slots lie in a row or a column. Panes that somebody wrote into one are read as they were meant.
+#[test]
+fn panes_in_a_row_come_out_of_it() {
+    use umodo_formats::doc::File;
+    use umodo_formats::types::{info::Seek, menu::Menu, text::Line, work::Work};
+    let (a, b, c) = (json!({"button": "A"}), json!({"button": "B"}), json!({"button": "C"}));
+    let layout = |l: Value| json!({"umodo": "menu/1", "layout": l});
+    let read = |l: Value| {
+        let f = File::<Menu>::read(&layout(l).to_string()).unwrap();
+        (serde_json::to_value(&f.data.layout).unwrap(), f.notes.iter().map(|p| p.to_string()).collect::<Vec<_>>())
+    };
+    let (l, said) = read(json!({"title": "T", "row": [a, {"column": [b, c]}, b, c], "widths": [0.4, 0.2, 0.1, 0.3], "sizes": "fit"}));
+    assert_eq!(l, json!({"beside": [a, {"column": [b, c]}, {"row": [b, c], "widths": [0.25, 0.75], "sizes": "fit"}], "widths": [0.4, 0.2, 0.4], "title": "T"}));
+    assert_eq!(said, ["odd at /layout: only slots lie in a row, so what lies in it is `beside` now"]);
+    // Those further inside, too.
+    let (l, said) = read(json!({"column": [{"row": [a, {"column": [b, c]}]}, a, {"button": "D", "menu": {"row": [a, {"row": [b]}]}}]}));
+    assert_eq!(l, json!({"stacked": [{"beside": [a, {"column": [b, c]}]}, {"column": [a, {"button": "D", "menu": {"beside": [a, {"row": [b]}]}}]}]}));
+    assert_eq!(said.len(), 3, "{said:?}");
+    // It is one thing to say, not one for each key.
+    case("a.umenu", layout(json!({"row": [a, {"column": [b, c]}]})), &[("/layout", "only slots lie in a row")]);
+    case("a.umenu", layout(json!({"beside": [a, {"column": [b, c]}]})), &[]);
+    // In an app's own data these words mean what the app wants.
+    let own = json!({"umodo": "work/1", "areas": {"area": "Page", "state": {"row": [{"column": [1]}]}}});
+    case("a.uwork", own.clone(), &[]);
+    assert_eq!(File::<Work>::read(&own.to_string()).unwrap().data.areas, serde_json::from_value(own["areas"].clone()).unwrap());
+
+    // Apps, areas and boxes only lie beside each other or on top of each other.
+    let work =
+        json!({"umodo": "work/1", "apps": {"row": [{"app": "Idex", "areas": {"column": [{"area": "Page"}, {}], "heights": [0.5, 0.5]}}, {"app": "Explorer"}]}});
+    let f = File::<Work>::read(&work.to_string()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&f.data.apps).unwrap(),
+        json!({"beside": [{"app": "Idex", "areas": {"stacked": [{"area": "Page"}, {}], "heights": [0.5, 0.5]}}, {"app": "Explorer"}]})
+    );
+    case("a.uwork", work, &[("/apps", "only slots lie in a row"), ("/apps/beside/0/areas", "only slots lie in a column")]);
+    // On a line of its own, and in a search.
+    let page = json!([{"umodo": "stak/1"}, {"panes": {"row": ["a", {"column": ["b", "c"]}]}}, {"text": "A", "slot": "b"}]);
+    case("a.stak", page, &[("line 2/panes", "only slots lie in a row")]);
+    let line: Line = serde_json::from_value(json!({"panes": {"beside": ["a", {"column": ["b", {}]}]}})).unwrap();
+    assert_eq!(serde_json::to_value(line).unwrap(), json!({"panes": {"beside": ["a", {"column": ["b", {}]}]}}));
+    let seek = json!({"umodo": "seek/1", "view": {"custom": {"column": [{"row": [a, b]}, c]}}});
+    let f = File::<Seek>::read(&seek.to_string()).unwrap();
+    assert_eq!(serde_json::to_value(&f.data.view.unwrap().custom).unwrap(), json!({"stacked": [{"row": [a, b]}, c]}));
 }
 
 #[test]
@@ -70,6 +163,17 @@ fn default_metal() {
     case("a.umenu", shares(json!([0.5, 0.5])), &[]);
     case("a.umenu", shares(json!([0.5])), &[("/layout/widths", "row has 2 slots, but 1 widths")]);
     case("a.umenu", shares(json!([0.5, 0.9])), &[("/layout/widths", "the widths make 1.40 together instead of 1")]);
+    let panes = |s: Value| json!({"umodo": "menu/1", "layout": {"stacked": [{"button": "A"}, {"beside": [{"button": "A"}, {"column": [{"button": "B"}]}], "widths": s}]}});
+    case("a.umenu", panes(json!([0.7, 0.3])), &[]);
+    case("a.umenu", panes(json!([1])), &[("/layout/stacked/1/widths", "beside has 2 panes, but 1 widths")]);
+    // An empty slot, and one that is higher than what is in it.
+    case("a.umenu", menu(json!([{"button": "A", "height": 80}, {}, {"height": 40}])), &[]);
+    // Heights come from what is in them.
+    case(
+        "a.umenu",
+        json!({"umodo": "menu/1", "layout": {"stacked": [{"button": "A"}, {"button": "B"}], "heights": [0.5, 0.5]}}),
+        &[("/layout/heights", "doesn't know the key \"heights\" here")],
+    );
 }
 
 #[test]
@@ -213,15 +317,30 @@ fn pages() {
         page(json!([{"panes": {"row": ["a", "b"]}}, {"box": "B", "id": "a1b2"}, {"text": "A", "slot": "a"}])),
         &[("line 4/slot", "names the slot \"a\"")],
     );
+    // A slot holds text, which can have several lines, or a single embed or control.
+    let slots = |l: Value| {
+        let mut p = vec![json!({"panes": {"beside": ["a", {"column": ["b", "c"]}]}})];
+        p.extend(l.as_array().unwrap().iter().cloned());
+        page(json!(p))
+    };
+    let (embed, dial) = (json!({"embed": "A", "file": "a.png", "id": "e1", "slot": "b"}), json!({"metal": {"button": "A"}, "slot": "c"}));
+    case("a.stak", slots(json!([{"text": "A", "slot": "a"}, {"bullet": "B", "slot": "a"}, {"title": "C", "slot": "a"}, embed, dial])), &[]);
+    let taken = "is taken: it holds text, or a single embed or control";
+    case("a.stak", slots(json!([embed, {"text": "A", "slot": "b"}])), &[("line 4/slot", taken)]);
+    case("a.stak", slots(json!([dial, dial])), &[("line 4/slot", taken)]);
+    case("a.stak", slots(json!([{"metal": {"row": [{"button": "A"}, {"button": "B"}]}, "slot": "a"}])), &[("line 3/metal", "a slot holds a single control")]);
     case("a.stak", page(json!([{"metal": {"row": [{"dial": 0}]}}])), &[("line 2/metal/row/0", "a dial needs")]);
     case("a.stak", page(json!([{"embed": "A"}])), &[("line 2", "an embed needs what it shows")]);
     case("a.stak", page(json!([{"wire": "a.b"}])), &[("line 2", "a wire has an output in `wire` and an input in `to`")]);
     case("a.stak", page(json!([{"table": [["a", "b"], ["c"]]}])), &[("line 2/table", "not all rows have 2 cells")]);
-    case(
-        "a.stak",
-        json!([{"umodo": "stak/1", "boxes": {"row": ["a1b2", "c3d4"]}}, {"box": "A", "id": "a1b2"}]),
-        &[("line 1/boxes/row/1", "no box is called \"c3d4\"")],
-    );
+    let boxes = |b: Value| json!([{"umodo": "stak/1", "boxes": b}, {"box": "A", "id": "a1b2"}, {"box": "B", "id": "c3d4"}, {"box": "C", "id": "e5f6"}]);
+    case("a.stak", boxes(json!({"beside": ["a1b2", {"stacked": ["c3d4", "e5f6"]}], "widths": [0.6, 0.4]})), &[]);
+    case("a.stak", boxes(json!({"beside": ["a1b2", "c3d4"]})), &[]);
+    case("a.stak", boxes(json!({"beside": ["a1b2", "g7h8"]})), &[("line 1/boxes/beside/1", "no box is called \"g7h8\"")]);
+    case("a.stak", boxes(json!({"beside": ["a1b2", "a1b2"]})), &[("line 1/boxes/beside/1", "the box \"a1b2\" is there twice")]);
+    case("a.stak", boxes(json!({"beside": ["a1b2", "c3d4"], "widths": [0.6]})), &[("line 1/boxes/widths", "beside has 2 panes, but 1 widths")]);
+    case("a.stak", boxes(json!({"beside": ["c3d4", "a1b2"]})), &[("line 1/boxes/beside/1", "\"a1b2\" comes after \"c3d4\" here, but before it in the file")]);
+    case("a.stak", boxes(json!({"row": ["a1b2", "c3d4"]})), &[("line 1/boxes", "only slots lie in a row, so what lies in it is `beside` now")]);
     case("a.boxy", json!([{"umodo": "boxy/1"}, {"box": "A", "id": "a1b2"}]), &[("line 2", "a boxy is a single box")]);
 }
 
@@ -340,22 +459,96 @@ fn times_of_an_edit() {
 
 #[test]
 fn workspaces() {
-    case("a.uwork", json!({"umodo": "work/1"}), &[("", "needs one of `windows`, `tiles` or `panel`")]);
+    let of = |k: &str, v: Value| json!({"umodo": "work/1", k: v});
+    case("a.uwork", json!({"umodo": "work/1"}), &[("", "needs one of `windows`, `apps`, `areas` or `panel`")]);
+    case("a.uwork", json!({"umodo": "work/1", "apps": {}, "areas": {}}), &[("", "needs one of `windows`, `apps`, `areas` or `panel`")]);
+    // A window with two apps, one of which has two areas and a panel.
+    let links = json!({"tabs": [{"section": "Links"}, {"section": "Infos", "app": "Explorer"}], "tab": 1, "size": 200});
+    let idex = json!({
+        "app": "Idex",
+        "areas": {"stacked": [{"area": "Page", "opens": "a.stak"}, {"area": "Contents", "app": "Explorer"}], "heights": [0.6, 0.4]},
+        "panels": {"right": [{"size": 300, "sections": [{"section": "Space Overview"}, links], "inactive": ["Comments"]}, {"hover": true, "closed": true}]}
+    });
+    case("a.uwork", of("apps", json!({"beside": [idex, {}], "widths": [0.7, 0.3]})), &[]);
+    case("a.uwork", of("windows", json!([{"apps": idex, "size": [0.5, 1]}, {"app": "zotero.exe", "opens": "a.pdf"}])), &[]);
     case(
         "a.uwork",
-        json!({"umodo": "work/1", "tiles": {"area": "Page", "panels": {"middle": {}}}}),
-        &[("/tiles/panels/middle", "a panel is at the left, right, top or bottom")],
+        of("areas", json!({"area": "Page", "panels": {"middle": []}})),
+        &[("/areas/panels/middle", "a panel is at the left, right, top or bottom")],
     );
     case(
         "a.uwork",
-        json!({"umodo": "work/1", "tiles": {"area": "Page", "tabs": ["a.stak", "b.stak"], "tab": 2}}),
-        &[("/tiles/tab", "there are only 2 tabs, counted from 0")],
+        of("apps", json!({"app": "Idex", "panels": {"left": [{"sections": [{"closed": true}, {"tabs": [{"section": "A"}], "tab": 1}]}]}})),
+        &[("/panels/left/0/sections/0", "a section has a name, `section`, or `tabs`"), ("/panels/left/0/sections/1/tab", "there are only 1 tab")],
     );
     case(
         "a.uwork",
-        json!({"umodo": "work/1", "windows": [{"tabs": [{"tiles": {"area": "Page"}}], "tab": 1}]}),
-        &[("/windows/0/tab", "there are only 1 tab, counted from 0")],
+        of("areas", json!({"area": "Page", "tabs": [{"opens": "a.stak"}, {"opens": "b.stak"}], "tab": 2})),
+        &[("/areas/tab", "there are only 2 tabs, counted from 0")],
     );
-    case("a.uwork", json!({"umodo": "work/1", "tiles": {"area": "Page"}, "hotkey": "Ctrl+Hyper"}), &[("/hotkey", "Hyper")]);
-    case("a.uwork", json!({"umodo": "work/1", "tiles": {"metal": {"row": [{"dial": 0}]}}}), &[("/tiles/metal/row/0", "a dial needs")]);
+    case("a.uwork", of("windows", json!([{"tabs": [{"apps": idex}], "tab": 1}])), &[("/windows/0/tab", "there are only 1 tab, counted from 0")]);
+    case(
+        "a.uwork",
+        of("apps", json!({"app": "Idex", "tabs": [{"app": "Explorer"}]})),
+        &[("/apps", "an app is one of the `tabs` here, so what is said beside them belongs into one")],
+    );
+    case("a.uwork", of("areas", json!({"beside": [{"area": "Page"}, {}], "widths": [0.7]})), &[("/areas/widths", "beside has 2 panes, but 1 widths")]);
+    case("a.uwork", json!({"umodo": "work/1", "areas": {"area": "Page"}, "hotkey": "Ctrl+Hyper"}), &[("/hotkey", "Hyper")]);
+    case("a.uwork", of("areas", json!({"metal": {"row": [{"dial": 0}]}})), &[("/areas/metal/row/0", "a dial needs")]);
+    case(
+        "a.uwork",
+        of("panel", json!({"divisions": [{"sections": [{"tab": 3, "section": "A"}]}], "app": "Idex", "side": "right"})),
+        &[("/panel/divisions/0/sections/0/tab", "there are only 0 tabs")],
+    );
+    // An area can't be where an app is, but what is meant can be told.
+    case("a.uwork", of("apps", json!({"area": "Page"})), &[("/apps/area", "doesn't know the key \"area\" here")]);
+}
+
+/// Parts of apps in boxes, on canvases and in searches: an inner area, or a whole app with its panels.
+#[test]
+fn parts_of_apps() {
+    use umodo_formats::types::work::Ui;
+    let read = |v: Value| serde_json::from_value::<Ui>(v).unwrap();
+    assert!(matches!(read(json!({"area": "Contents", "app": "Explorer", "part": "left"})), Ui::Area(a) if a.part.as_deref() == Some("left")));
+    assert!(matches!(read(json!({"app": "Explorer", "areas": {"area": "Contents"}})), Ui::App(a) if a.areas.is_some()));
+    assert!(matches!(read(json!({"metal": {"button": "A"}})), Ui::Area(a) if a.metal.is_some()));
+    let embed = |ui: Value| json!([{"umodo": "stak/1"}, {"embed": "A", "id": "a1b2", "ui": ui}]);
+    case("a.stak", embed(json!({"area": "Contents", "app": "Explorer", "opens": "a", "height": 300})), &[]);
+    case("a.stak", embed(json!({"app": "Explorer", "areas": {"area": "Contents"}, "panels": {"left": [{"size": 200}]}, "part": "left"})), &[]);
+    case("a.stak", embed(json!({"app": "Explorer", "panels": {"under": []}})), &[("line 2/ui/panels/under", "a panel is at the left")]);
+    let one = "this is one part of an app; several lie in the panes of a box";
+    case("a.stak", embed(json!({"row": [{"area": "Contents"}, {"area": "Page"}]})), &[("line 2/ui/row", one)]);
+    let canvas = |ui: Value| json!({"umodo": "ican/1", "things": [{"ui": ui, "at": [0, 0], "id": "a1b2"}]});
+    case("_.ican", canvas(json!({"row": [{"area": "Contents", "app": "Explorer"}, {"app": "Mindoo"}]})), &[]);
+    case("_.ican", canvas(json!({"row": [{"area": "Contents"}, {}], "widths": [1]})), &[("/things/0/ui/widths", "row has 2 slots, but 1 widths")]);
+    case("a.seek", json!({"umodo": "seek/1", "ui": {"area": "Contents", "tab": 1}}), &[("/ui/tab", "there are only 0 tabs")]);
+}
+
+/// Spaces were called ideks before, in their files too.
+#[test]
+fn files_with_an_older_name() {
+    use umodo_formats::doc::File;
+    use umodo_formats::types::{draw::Drawing, own::Space, work::Work};
+    let text = r#"{"umodo": "idek/1", "id": "0193f2a0", "made": "2026-12-24T10:00:00-03:00", "mine:x": 1}"#;
+    let mut f = File::<Space>::read(text).unwrap();
+    assert!(f.notes.is_empty() && f.data.id == "0193f2a0", "{:?}", f.notes);
+    f.data.copy_of = Some("0193".into());
+    let now: Value = serde_json::from_str(&f.text()).unwrap();
+    assert_eq!((&now["umodo"], &now["mine:x"], &now["copy-of"]), (&json!("space/1"), &json!(1), &json!("0193")));
+    let r = registry::check(text, Some("id.json"));
+    assert!(r.good() && r.problems.is_empty() && r.kind.is_some_and(|k| k.name == "space"), "{:?}", r.problems);
+    assert_eq!(registry::by_name("idek").map(|t| t.name), Some("space"));
+    // Other names are other types still.
+    assert!(File::<Space>::read(r#"{"umodo": "menu/1"}"#).is_err());
+    // The space that a path starts from, in links.
+    let old = r##"{"umodo": "draw/1", "space": {"on": "canvas"}, "objects": [{"object": "picture", "id": "a1b2", "points": [[0, 0], [9, 9]], "media": {"file": {"file": "a.png", "idek": "0193f2a0", "hash": "blake3:1"}}}]}"##;
+    let mut f = File::<Drawing>::read(old).unwrap();
+    let r = registry::check(old, Some("a.draw"));
+    assert!(f.notes.is_empty() && r.problems.is_empty(), "{:?} {:?}", f.notes, r.problems);
+    f.data.head.title = Some("A".into());
+    let now: Value = serde_json::from_str(&f.text()).unwrap();
+    assert_eq!(now["objects"][0]["media"]["file"], json!({"file": "a.png", "space-id": "0193f2a0", "hash": "blake3:1"}));
+    // Anything else of that name isn't ours.
+    let own = json!({"umodo": "work/1", "areas": {"area": "Page", "state": {"idek": "x"}}});
+    assert_eq!(File::<Work>::read(&own.to_string()).unwrap().json(), own);
 }

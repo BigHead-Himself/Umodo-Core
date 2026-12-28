@@ -25,8 +25,8 @@ A state: what Drawdoo shows. A new record comes with every change.
 | --- | --- | --- |
 | `on` | yes or no | It takes the mouse and the keys: somebody is drawing. |
 | `shown` | yes or no | The drawdoo is on the screen. |
-| `folder` | path | Where the ideks with drawdoos lie. |
-| `idek` | text | The idek that is open. |
+| `folder` | path | Where the spaces with drawdoos lie. |
+| `idek` | text | The space that is open. Drawdoo still says it with the word from before. |
 | `drawdoo` | path | The drawdoo that is open. Missing: it is new, and nothing was drawn yet. |
 | `objects` | whole number | How many objects it has. |
 | `only-pins` | yes or no | Only its sticky objects are shown. |

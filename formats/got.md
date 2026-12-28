@@ -39,6 +39,9 @@ What a search found, one line per result. The first line says which search it wa
 | `folder` | text | The path of a folder. |
 | `id` | text | Its ID in Umodex, if it is an item. |
 | `item` | text | What kind of item it is. |
+| `title` | text |  |
 | `part` | text | Which part of the file it is. |
 | `size` | whole number |  |
 | `modified` | text |  |
+| `infos` | [Infos](#infos) |  |
+| `tags` | list of text |  |

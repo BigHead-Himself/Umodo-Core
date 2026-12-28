@@ -171,7 +171,7 @@
         "item": {"type": "string", "description": "Its item in Umodex."},
         "part": {
           "type": "string",
-          "description": "Which part of it is meant: \"page=3\", \"heading=Costs\", \"t=10,20\" (seconds), \"xywh=percent:10,10,50,50\",\n\"sheet=Costs\", \"box=c7k2\"."
+          "description": "Which part of it is meant: \"page=3\", \"title=Costs\" (a title in the text), \"t=10,20\" (seconds),\n\"xywh=percent:10,10,50,50\", \"sheet=Costs\", \"box=c7k2\"."
         },
         "title": {"type": "string", "description": "The name to show."},
         "paths": {
@@ -179,9 +179,9 @@
           "additionalProperties": true,
           "description": "Where it was last found on each device: the device's name and the whole path."
         },
-        "idek": {
+        "space-id": {
           "type": "string",
-          "description": "The idek that the path starts from, by its id, for files that are passed from one idek to another."
+          "description": "The id of the space that the path starts from, for files that are passed from one space to another."
         },
         "ids": {
           "type": "array",

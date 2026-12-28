@@ -1,5 +1,5 @@
 //! What stands in files of other programs: who sings a song and how long it is, how large a picture is and when it was
-//! taken, the headings and the properties of a note.
+//! taken, the titles in a note (what Markdown calls headings) and its properties.
 //!
 //! Only as much of a file is read as that needs, never all of a film. What becomes of it is in [`crate::facts`].
 
@@ -17,7 +17,7 @@ use umodo_formats::types::info::Act;
 use umodo_formats::value::Value;
 
 /// Another number whenever something is read in another way: what was kept from before is read again then.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Files in which something stands that is read here.
 pub struct Sort {
@@ -65,7 +65,7 @@ pub const SORTS: &[Sort] = &[
         infos: &["width", "height", "length", "title", "taken"],
         read: film::read,
     },
-    Sort { name: "notes", ext: &["markdown", "md"], infos: &["heading", "tag", "its properties"], read: note::file },
+    Sort { name: "notes", ext: &["markdown", "md"], infos: &["titles", "tag", "its properties"], read: note::file },
 ];
 
 /// What a file of this name is, if something can stand in it that is read here, and its extension in small letters.

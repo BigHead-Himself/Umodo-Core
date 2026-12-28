@@ -24,7 +24,7 @@ The same text works in the search bar, in saved searches (`.seek`), in filters, 
 | `parent(@album year:1965)` | items whose parent is found by the search in brackets. Also `child`, `sibling`, `relative`, `ancestor`, `descendant`, or `p c s r` |
 | `p.album.year:1965`, `p.album:blues` | an info of the parent that is an album, or that album's title. `p` is a parent, `c` a child, `s` a sibling, `r` anything connected; the names can go on: `p.album.p.artist.country:US` |
 | `=size / length > 5000` | a formula over the infos that comes out true. It ends at the first space that has no sign beside it: `=rating > 4 blue` also looks for blue |
-| `@note heading:"Work; Taxes"` | notes with a heading that has this in it: "Taxes" below "Work". What stands in files can be searched like all other infos, in [those that Umodex looks into](README.md#items) |
+| `@note titles:"Work; Taxes"` | notes with a title in the text (a heading, as Markdown calls it) that has this in it: "Taxes" below "Work". What stands in files can be searched like all other infos, in [those that Umodex looks into](README.md#items) |
 | `content:invoice` | files with this text in them. Slow, so the rest of the search goes first |
 | `case:Blue`, `word:sky`, `start:img`, `end:old`, `whole:readme`, `regex:^\d+$` | how a text is compared |
 | `count:200` | at most 200 |

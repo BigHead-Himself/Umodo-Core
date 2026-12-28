@@ -33,7 +33,7 @@ fn the_examples_of_the_plan() {
         ("@rating parent(progress:*)", "@rating parent(progress:*)"),
         ("creative @comment rating:>4 parent(url:* bookmark:true)", "creative @comment rating:>4 parent(url:* bookmark:true)"),
         ("@song r(@album whatever rating:>=4 #noai)", "@song relative(@album whatever rating:>=4 #noai)"),
-        (r#"@note heading:"Umodo Apps; Core Apps" path:C:\WORKSPACE\N-ALL"#, r#"@note heading:"Umodo Apps; Core Apps" path:"C:\WORKSPACE\N-ALL""#),
+        (r#"@note titles:"Umodo Apps; Core Apps" path:C:\WORKSPACE\N-ALL"#, r#"@note titles:"Umodo Apps; Core Apps" path:"C:\WORKSPACE\N-ALL""#),
         ("@disk size:>100mb depth:3 ext:blend;aep", "@disk size:>100mb depth:3 ext:blend;aep"),
         ("@hotkey application:obsidian use-count:>99 start-key:capslock", "@hotkey application:obsidian use-count:>99 start-key:capslock"),
         ("@app-span app:blender.exe dc:last7days", "@app-span app:blender.exe created:last7days"),

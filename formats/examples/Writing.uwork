@@ -9,23 +9,34 @@
       "tabs": [
         {
           "title": "Report",
-          "tiles": {
+          "apps": {
             "beside": [
               {
-                "stacked": [{"area": "Contents", "opens": "C:/Work/Report"}, {}],
-                "heights": [0.55, 0.45],
-                "app": "Explorer"
+                "app": "Explorer",
+                "areas": {
+                  "stacked": [{"area": "Contents", "opens": "C:/Work/Report"}, {}],
+                  "heights": [0.55, 0.45]
+                }
               },
               {
-                "area": "Page",
-                "app": "Stax",
-                "opens": "C:/Work/Report/Report.stak",
-                "panels": {
-                  "right": {
-                    "tab": "Outline",
-                    "size": 260,
-                    "sections": [{"section": "Outline"}, {"section": "Links", "closed": true}]
+                "app": "Idex",
+                "areas": {
+                  "area": "Page",
+                  "tabs": [
+                    {"opens": "C:/Work/Report/Report.stak"},
+                    {"opens": "C:/Work/Report/Sources.stak"}
+                  ],
+                  "panels": {
+                    "bottom": [{"size": 180, "sections": [{"section": "Comments", "closed": true}]}]
                   }
+                },
+                "panels": {
+                  "right": [
+                    {
+                      "size": 300,
+                      "sections": [{"section": "Space Overview"}, {"section": "Links", "closed": true}]
+                    }
+                  ]
                 }
               }
             ],

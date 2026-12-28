@@ -93,10 +93,10 @@ What a link points to, and every way to find it again. They are tried from the c
 | `file` | text | The path of the file, from the folder of the file that says it. |
 | `folder` | text | The path of the folder, if it is a folder. |
 | `item` | text | Its item in Umodex. |
-| `part` | text | Which part of it is meant: "page=3", "heading=Costs", "t=10,20" (seconds), "xywh=percent:10,10,50,50", "sheet=Costs", "box=c7k2". |
+| `part` | text | Which part of it is meant: "page=3", "title=Costs" (a title in the text), "t=10,20" (seconds), "xywh=percent:10,10,50,50", "sheet=Costs", "box=c7k2". |
 | `title` | text | The name to show. |
 | `paths` | object | Where it was last found on each device: the device's name and the whole path. |
-| `idek` | text | The idek that the path starts from, by its id, for files that are passed from one idek to another. |
+| `space-id` | text | The id of the space that the path starts from, for files that are passed from one space to another. |
 | `ids` | list of text | The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in "ntfs:60ce708e9c336bbd:5000000012ab4". Linux gives the number of a deleted file to the next one: behind a dot follows which file it is that has this number, as in "ext4:0e1b3a77c2d4f689:24409e.6d7c39a0". |
 | `size` | whole number | Bytes. |
 | `changed` | text | When it was last changed. |
@@ -240,16 +240,27 @@ One of: `tabs`, `pages`.
 
 ### TilesOfPart
 
-How things lie: {"row": […]} and {"column": […]} for the slots of one pane, {"beside": […]} and {"stacked": […]} for panes. Anything else is a slot.
+How panes and slots lie. {"row": […]} and {"column": […]} are panes, and only have slots in them. {"beside": […]} and {"stacked": […]} hold panes. Anything else is a slot, which has a pane to itself here.
 
-One of: [Row](#row), [Column](#column), [Beside](#beside), [Stacked](#stacked), [Part](#part).
+One of: [RowOfPart](#rowofpart), [ColumnOfPart](#columnofpart), [BesideOfPart](#besideofpart), [StackedOfPart](#stackedofpart), [Part](#part).
+
+### RowOfPart
+
+A pane whose slots are next to each other. They are as wide as each other, unless something else is said.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `row` | any |  |
-| `column` | any |  |
-| `beside` | any |  |
-| `stacked` | any |  |
+| `row` (needed) | list of [Part](#part) | Its slots, from left to right. |
+| `widths` | list of number | The share of the width that each gets, like [0.6, 0.4]. Only if the user set them. |
+| `sizes` | [Sizes](#sizes) | "fit": each slot is as wide as what is in it. |
+| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
+| `id` | text | A name, so that other parts of the file can speak of it. |
+| `title` | text | A header above it. |
+| `icon` | text | The icon in the header. |
+| `fold` | [Fold](#fold) | Whether it can be folded away, and how it is at first. Without it, it can't. |
+| `look` | list of [PaneLook](#panelook) | What is drawn below or around its slots, from the outside in. |
+| `each` | yes or no | The look goes around each slot rather than around all of them. |
+| `tint` | number | A hue from 0 to 360 that tints it. The theme decides how strongly. |
 
 ### Part
 
@@ -322,6 +333,7 @@ What a slot holds: one control, a text, a picture. The first key says which, and
 | `grows` | [Side](#side) | For an automenu: where the next slots go, "right", "left", "up" or "down". Without it, where there is room. |
 | `category-first` | yes or no | For an automenu: its first slot holds the name of its category. |
 | `frozen` | yes or no | Its name on the screen can be frozen while the rest scrolls. |
+| `height` | number | How high its slot is, in points, if the user made it higher than what is in it. |
 
 ### Arrows
 
@@ -435,36 +447,22 @@ One of: text, [TilesOfPart](#tilesofpart).
 
 One of: `right`, `left`, `up`, `down`.
 
-### Row
-
-Slots of one pane, next to each other. They are as wide as each other, unless something else is said.
-
-| Key | Value | Meaning |
-| --- | --- | --- |
-| `row` (needed) | list of [TilesOfPart](#tilesofpart) | From left to right. |
-| `widths` | list of number | The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them. |
-| `sizes` | [Sizes](#sizes) | "fit": each slot as large as what is in it. "even": all as large as each other. |
-| `id` | text | A name, so that other parts of the file can speak of it. |
-| `title` | text | A header above it. |
-| `icon` | text | The icon in the header. |
-| `fold` | [Fold](#fold) | Whether it can be folded away, and how it is at first. Without it, it can't. |
-| `look` | list of [Look](#look) | What is drawn below or around its slots, from the outside in. |
-| `each` | yes or no | The look goes around each slot rather than around all of them. |
-| `tint` | number | A hue from 0 to 360 that tints it. The theme decides how strongly. |
-| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
-| `width` | number | How wide it is, in points. For the towers of a menu and the panes of a box. |
-| `app` | text | For the areas of a window: the app that all of them belong to. |
-
 ### Sizes
 
 - `fit`: As large as what is in it.
 - `even`: All as large as each other.
 
+### Narrow
+
+- `scroll`
+- `wrap`: Slots that don't fit go to the next line.
+- `steps`: Scrolls slot by slot, with an arrow at the edge.
+
 ### Fold
 
 One of: `open`, `closed`.
 
-### Look
+### PaneLook
 
 - `none`
 - `raised`: A box lighter than what it lies on.
@@ -473,71 +471,53 @@ One of: `open`, `closed`.
 - `moat`: A thicker border around the slots.
 - `lines`: Thin lines between the slots, as in a table.
 
-### Narrow
+### ColumnOfPart
 
-- `scroll`
-- `wrap`: Slots that don't fit go to the next line.
-- `steps`: Scrolls slot by slot, with an arrow at the edge.
-
-### Column
-
-Slots of one pane, on top of each other. Each is as high as what is in it, unless something else is said.
+A pane whose slots are on top of each other. Each is as high as what is in it, unless something else is said.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `column` (needed) | list of [TilesOfPart](#tilesofpart) | From top to bottom. |
-| `heights` | list of number | The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them. |
-| `sizes` | [Sizes](#sizes) | "fit": each slot as large as what is in it. "even": all as large as each other. |
+| `column` (needed) | list of [Part](#part) | Its slots, from top to bottom. |
+| `sizes` | [Sizes](#sizes) | "even": all slots are as high as each other. |
+| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
 | `id` | text | A name, so that other parts of the file can speak of it. |
 | `title` | text | A header above it. |
 | `icon` | text | The icon in the header. |
 | `fold` | [Fold](#fold) | Whether it can be folded away, and how it is at first. Without it, it can't. |
-| `look` | list of [Look](#look) | What is drawn below or around its slots, from the outside in. |
+| `look` | list of [PaneLook](#panelook) | What is drawn below or around its slots, from the outside in. |
 | `each` | yes or no | The look goes around each slot rather than around all of them. |
 | `tint` | number | A hue from 0 to 360 that tints it. The theme decides how strongly. |
-| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
-| `width` | number | How wide it is, in points. For the towers of a menu and the panes of a box. |
-| `app` | text | For the areas of a window: the app that all of them belong to. |
 
-### Beside
+### BesideOfPart
 
 Panes next to each other.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `beside` (needed) | list of [TilesOfPart](#tilesofpart) | From left to right. |
-| `widths` | list of number | The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them. |
-| `sizes` | [Sizes](#sizes) | "fit": each slot as large as what is in it. "even": all as large as each other. |
+| `widths` | list of number | The share of the width that each gets, like [0.6, 0.4]. Only if the user set them. |
 | `id` | text | A name, so that other parts of the file can speak of it. |
 | `title` | text | A header above it. |
 | `icon` | text | The icon in the header. |
 | `fold` | [Fold](#fold) | Whether it can be folded away, and how it is at first. Without it, it can't. |
-| `look` | list of [Look](#look) | What is drawn below or around its slots, from the outside in. |
+| `look` | list of [PaneLook](#panelook) | What is drawn below or around its slots, from the outside in. |
 | `each` | yes or no | The look goes around each slot rather than around all of them. |
 | `tint` | number | A hue from 0 to 360 that tints it. The theme decides how strongly. |
-| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
-| `width` | number | How wide it is, in points. For the towers of a menu and the panes of a box. |
-| `app` | text | For the areas of a window: the app that all of them belong to. |
 
-### Stacked
+### StackedOfPart
 
-Panes on top of each other.
+Panes on top of each other. Each is as high as what is in it.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
 | `stacked` (needed) | list of [TilesOfPart](#tilesofpart) | From top to bottom. |
-| `heights` | list of number | The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them. |
-| `sizes` | [Sizes](#sizes) | "fit": each slot as large as what is in it. "even": all as large as each other. |
 | `id` | text | A name, so that other parts of the file can speak of it. |
 | `title` | text | A header above it. |
 | `icon` | text | The icon in the header. |
 | `fold` | [Fold](#fold) | Whether it can be folded away, and how it is at first. Without it, it can't. |
-| `look` | list of [Look](#look) | What is drawn below or around its slots, from the outside in. |
+| `look` | list of [PaneLook](#panelook) | What is drawn below or around its slots, from the outside in. |
 | `each` | yes or no | The look goes around each slot rather than around all of them. |
 | `tint` | number | A hue from 0 to 360 that tints it. The theme decides how strongly. |
-| `narrow` | [Narrow](#narrow) | What it does when there isn't enough room. |
-| `width` | number | How wide it is, in points. For the towers of a menu and the panes of a box. |
-| `app` | text | For the areas of a window: the app that all of them belong to. |
 
 ### Together
 

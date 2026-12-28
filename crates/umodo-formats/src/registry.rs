@@ -24,6 +24,8 @@ pub enum Role {
 pub struct Type {
     /// "menu" in "menu/1".
     pub name: &'static str,
+    /// What it was called before. Files that still say so are read.
+    pub was: Option<&'static str>,
     pub version: u32,
     pub title: &'static str,
     /// The extension, without the dot. None for files that have a fixed name.
@@ -63,9 +65,10 @@ impl Report {
 }
 
 macro_rules! heads {
-    ($($t:ty: $name:literal, $head:expr, $check:expr;)*) => {$(
+    ($($t:ty: $name:literal $(was $was:literal)?, $head:expr, $check:expr;)*) => {$(
         impl Format for $t {
             const TYPE: &'static str = $name;
+            $(const WAS: Option<&'static str> = Some($was);)?
             fn head(&self) -> &Head { let f: fn(&$t) -> &Head = $head; f(self) }
             fn problems(&self, out: &mut Vec<Problem>) { let f: fn(&$t, &mut Vec<Problem>) = $check; f(self, out) }
         }
@@ -97,7 +100,7 @@ heads! {
     media::Kiips: "kiip", |m| &m.head, media::Kiips::check;
     own::Recodoo: "recodoo", |m| &m.0.head, |_, _| {};
     own::Showdoo: "showdoo", |m| &m.0.head, |_, _| {};
-    own::Idek: "idek", |m| &m.head, |_, _| {};
+    own::Space: "space" was "idek", |m| &m.head, |_, _| {};
     own::Main: "main", |m| &m.head, |_, _| {};
     own::Setup: "setup", |m| &m.head, |_, _| {};
     own::Settings: "settings", |m| &m.head, |_, _| {};
@@ -151,7 +154,8 @@ impl Lined for own::EntryHead {
 fn check_json<T: Format>(text: &str) -> Result<Checked, NotRead> {
     let f = File::<T>::read(text)?;
     let mut problems = f.problems();
-    let v = crate::doc::read_json::<T>(text).map(|r| r.0).unwrap_or(Value::Null);
+    let mut v = crate::doc::read_json::<T>(text).map(|r| r.0).unwrap_or(Value::Null);
+    crate::doc::as_meant::<T>(text, &mut v, "", &mut vec![]);
     add(&mut problems, schema::check(&schema_of::<T>(), &v), "");
     // Places are easier to find by their lines.
     for p in problems.iter_mut().filter(|p| p.at.starts_with('/')) {
@@ -168,11 +172,13 @@ fn check_lines<H: Lined>(text: &str) -> Result<Checked, NotRead> {
     let (head, line) = (schema_of::<H>(), schema_of::<H::Line>());
     let mut first = true;
     for (n, l) in text.lines().enumerate().filter(|l| !l.1.trim().is_empty()) {
-        let Ok(v) = json::glance(l) else { continue };
+        let Ok(mut v) = json::glance(l) else { continue };
         let s = if first && v.get("umodo").is_some() {
             first = false;
+            crate::doc::as_meant::<H>(l, &mut v, "", &mut vec![]);
             &head
         } else {
+            crate::doc::as_meant::<H::Line>(l, &mut v, "", &mut vec![]);
             &line
         };
         add(&mut problems, schema::check(s, &v), &format!("line {}", n + 1));
@@ -210,7 +216,7 @@ macro_rules! types {
             static HEAD: LazyLock<Value> = LazyLock::new(|| schema::publish::<$t>($name, <$t as Format>::VERSION, $title, $about, types!(@part $($line)?)));
             $(static LINE: LazyLock<Value> = LazyLock::new(|| schema::publish::<$line>($name, <$t as Format>::VERSION, $title, $about, Some("line")));)?
             Type {
-                name: $name, version: <$t as Format>::VERSION, title: $title, ext: $ext, file: $file, role: Role::$role, app: $app, about: $about,
+                name: $name, was: <$t as Format>::WAS, version: <$t as Format>::VERSION, title: $title, ext: $ext, file: $file, role: Role::$role, app: $app, about: $about,
                 lines: types!(@lines $($line)?), schema: &HEAD, line_schema: types!(@schema LINE $($line)?),
                 check: types!(@check $t $(, $line)?), tidy: types!(@tidy $t $(, $line)?),
             }
@@ -229,16 +235,16 @@ macro_rules! types {
 }
 
 types! {
-    "stak" "Stak" Some("stak"), None, Both "Stax, Idex" text::Stak => text::Line: "Text in boxes that belong together, one line per block, read from top to bottom. As `_.stak` it describes the folder that it lies in.";
-    "boxy" "Box" Some("boxy"), None, Both "Stax, Idex" text::Boxy => text::Line: "One box: text, files and parts of apps. As `budget.xlsx.boxy` it is what is written around that file, and as `_.boxy` what is around the files of its folder.";
-    "ican" "Canvas" Some("ican"), None, Companion "Idex" canvas::Canvas: "Where the boxes of an idek lie on its canvas, and the lines between them. There is one per idek, `_idek/idex/_.ican`.";
+    "stak" "Stak" Some("stak"), None, Both "Idex" text::Stak => text::Line: "Text in boxes that belong together, one line per block, read from top to bottom. As `_.stak` it describes the folder that it lies in.";
+    "boxy" "Box" Some("boxy"), None, Both "Idex" text::Boxy => text::Line: "One box: text, files and parts of apps. As `budget.xlsx.boxy` it is what is written around that file, and as `_.boxy` what is around the files of its folder.";
+    "ican" "Canvas" Some("ican"), None, Companion "Idex" canvas::Canvas: "Where the boxes of a space lie on its canvas, and the lines between them. There is one per space, `_space/idex/_.ican`.";
     "draw" "Drawdoo" Some("draw"), None, Item "Drawdoo" draw::Drawing: "Objects drawn on a screen, a picture, a video or a canvas. It holds all that is needed to draw them, but the pictures and videos.";
     "track" "Track" Some("tcore"), None, Companion "trakore" track::TrackHead => track::Record: "What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the history of that file; in the folder of a device it is what trakore recorded there.";
     "jinfo" "Infos" Some("jinfo"), None, Companion "Umodex" info::Jinfo: "Infos about the file or folder that it is named after, and about many files at once.";
     "link" "Link" Some("ulink"), None, Companion "Umodex" info::LinkFile: "A link to a file, a folder or a page that still works after it was moved or renamed, on every system.";
     "seek" "Search" Some("seek"), None, Item "Explorer" info::Seek: "A saved search: what is searched, which infos are shown, and how.";
     "got" "Results" Some("got"), None, Item "Explorer" info::GotHead => info::Found: "What a search found, one line per result. The first line says which search it was, and when.";
-    "work" "Workspace" Some("uwork"), None, Item "Umodo" work::Work: "How windows, areas or panels are arranged, and what is open in them.";
+    "work" "Workspace" Some("uwork"), None, Item "Umodo" work::Work: "How windows, apps, areas or panels are arranged, and what is open in them.";
     "menu" "Menu" Some("umenu"), None, Item "Menus" menu::Menu: "A menu: its slots, what they do, where it appears and how it looks.";
     "keys" "Hotkeys" Some("ukeys"), None, Item "Hotkeys" doo::Keys: "A set of hotkeys and hotstrings: the keys, what they run, and when they hold.";
     "when" "Trigger" Some("uwhen"), None, Item "Triggers" doo::When: "Something that runs by itself when something else happens.";
@@ -250,7 +256,7 @@ types! {
     "recodoo" "Recodoo" Some("recodoo"), None, Companion "Mindoo" own::Recodoo: "A recording that an AI works from: which stretch of which tracks it keeps, the recordings beside it, the task and what came of it.";
     "showdoo" "Showdoo" Some("showdoo"), None, Companion "Mindoo" own::Showdoo: "A recording that is made into a video, described in the same way as a recodoo.";
     "auto" "Automenu data" None, None, Message "Menus" menu::Autos: "What an automenu sends each time that it runs: what it found, and if it wants, how that is shown and what it does.";
-    "idek" "Idek" None, Some("_idek/id.json"), Own "Umodo" own::Idek: "Says that the folder above is an idek, and which one.";
+    "space" "Space" None, Some("_space/id.json"), Own "Umodo" own::Space: "Says that the folder above is a space, and which one.";
     "package" "Package" None, Some("manifest.json"), Own "Umodo" own::Package: "What an app, a plugin, a service or a bridge is, what it brings, and what it wants to be allowed to do.";
     "settings" "Settings" None, Some("setup/settings/<app>/settings.json"), Own "Umodo" own::Settings: "The settings of one app or plugin that are different from how they come.";
     "setup" "Setup" None, Some("setup/setup.json"), Own "Umodo" own::Setup: "The apps, plugins and bridges that a profile uses.";
@@ -261,7 +267,7 @@ types! {
 
 /// The type called `name`.
 pub fn by_name(name: &str) -> Option<&'static Type> {
-    TYPES.iter().find(|t| t.name == name)
+    TYPES.iter().find(|t| t.name == name || t.was == Some(name))
 }
 
 /// The type of a file by its name.

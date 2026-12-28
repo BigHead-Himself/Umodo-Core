@@ -1,5 +1,16 @@
 # draw-core changes
 
+## 0.4.0 (2026-12-28)
+
+What was called an idek is a space now, in the files too: `_space/id.json` (`space/1`) instead of `_idek/id.json`
+(`idek/1`), and links to pictures say `space-id` instead of `idek`. Folders and drawdoos from before are read, and an
+`_idek` folder stays where it is.
+
+- `file::space_file`, `space_of`, `read_space` and `write_space` instead of `idek_file`, `idek_of`, `read_idek` and
+  `write_idek`; they take and return `umodo_formats::types::own::Space`. It isn't `model::Space`, which says what the
+  coordinates of a drawing are on.
+- A version before 0.4.0 doesn't see the spaces that this one makes. Apps that share a folder move to it together.
+
 ## 0.3.0 (2026-12-26)
 
 Drawdoos have the file formats that all of Umodo uses (`draw/1`, `track/1`, `idek/1`; see the folder `formats`). Files of

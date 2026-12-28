@@ -1,6 +1,7 @@
 """Can a small model read, change and write Umodo's files?
 
-    python tools/ai-test/run.py [--model claude-haiku-5-5] [--only read,change,write] [--times 1] [--keep <folder>]
+    python tools/ai-test/run.py [--model claude-haiku-5-5] [--only read,change,write] [--files .umenu,.stak] [--times 1]
+        [--keep <folder>]
 
 read:   it gets one file and nothing about the formats, and answers questions about it.
 change: it gets one file and nothing about the formats, and changes something in it. Everything else has to stay.
@@ -41,9 +42,9 @@ READ = {
     "Explorer.ukeys": [
         ("What has to be done to get the large preview?", lambda a: says("space")(a) and re.search("twice|two|double|again", str(a).lower())),
         ("In which programs does the right mouse button not open the menu?", says("blender.exe", "photoshop.exe")),
-        ("Which hotkey makes a new box in Stax now?", says("ctrl+enter")),
+        ("Which hotkey makes a new box in Idex now?", says("ctrl+enter")),
         ("What does typing ##date write?", lambda a: re.search(r"date|yyyy|today|\d{4}-\d\d-\d\d", str(a).lower())),
-        ("Which of Stax's hotkeys was turned off?", lambda a: re.search("split.?box", str(a).lower())),
+        ("Which of Idex's hotkeys was turned off?", lambda a: re.search("split.?box", str(a).lower())),
     ],
     "Timeline.draw": [
         ("What does the comment on the train say?", says("3.2 hours")),
@@ -58,6 +59,13 @@ READ = {
         ("The width of the photos can be set. Which values can it have at least and at most?", says(80, 400)),
         ("How many hours from Porto to Lisbon?", says(2.9)),
         ("Which files are shown beside each other?", says("budget.xlsx", "costs-chart.png")),
+        ("Which paragraph stands under the title \"What was left\"?", says("hotels")),
+    ],
+    "Writing.uwork": [
+        ("Which apps are beside each other in the window with tabs?", says("explorer", "idex")),
+        ("What is above the empty area in the first of the two apps?", says("contents")),
+        ("Which files are open as tabs in the area Page?", says("report.stak", "sources.stak")),
+        ("Which sections does the panel on the right of the second app have?", says("space overview", "links")),
     ],
     "Short cut.cura": [
         ("From which second of talk.mp4 does its second part start?", says(61)),
@@ -115,11 +123,15 @@ def same_but(path, want):
 
 
 def zip_added(old, new):
-    column = at(new, "layout", "beside", 1, "column")
-    i = next((i for i, x in enumerate(column) if x.get("button") == "Zip"), None)
-    if i is None or column[i].get("does") != "zip.py" or "row" not in column[i - 1]:
-        return f"no Zip below the row: {json.dumps(column)}"
-    del column[i]
+    panes = at(new, "layout", "beside", 1, "stacked")
+    # In a pane of its own below the row, or at the top of the column that comes after it.
+    row = next(i for i, x in enumerate(panes) if "row" in x)
+    below = panes[row + 1]
+    of = below["column"] if "column" in below else panes
+    i = of.index(below) if of is panes else 0
+    if of[i].get("button") != "Zip" or of[i].get("does") != "zip.py":
+        return f"no Zip below the row: {json.dumps(panes)}"
+    del of[i]
     return None if new == old else "something else was changed too"
 
 
@@ -192,13 +204,26 @@ def text(v):
     return json.dumps(v, ensure_ascii=False)
 
 
+def kitchen(boxes, names):
+    """Plan and Costs beside each other, and Notes below them, also if that isn't said."""
+    top = boxes["stacked"][0] if "stacked" in boxes else boxes
+    said = [names.get(b) for b in boxes["stacked"][1:]] if "stacked" in boxes else ["Notes"]
+    return [names.get(b) for b in top["beside"]] == ["Plan", "Costs"] and top.get("widths") == [0.6, 0.4] and said == ["Notes"]
+
+
 WRITE = [
     ("menu", [], "Images.umenu", "A menu called Images that opens at the mouse. A column of three buttons: \"Copy path\" runs copy-path.py, and copy-quoted.py if it is clicked while Ctrl is held; \"Shrink\" opens a menu to the side that has the two buttons 50% and 25%, both of which run shrink.py with the value percent 50 or 25; \"Delete\" runs delete.py. The accent color is #ff8800.", need(
         copy_path=lambda v: has(v, button="Copy path", does="copy-path.py", keys=[{"hotkey": "Ctrl+LMouse", "does": "copy-quoted.py"}]),
-        shrink=lambda v: has(v, button="Shrink") and has(v, doo="shrink.py", **{"with": {"percent": 50}}) and has(v, doo="shrink.py", **{"with": {"percent": 25}}),
+        shrink=lambda v: (has(v, button="Shrink") or has(v, menu_button="Shrink")) and has(v, doo="shrink.py", **{"with": {"percent": 50}}) and has(v, doo="shrink.py", **{"with": {"percent": 25}}),
         delete=lambda v: has(v, button="Delete", does="delete.py"),
         accent=lambda v: has(v, accent="#ff8800"),
         at_the_mouse=lambda v: v.get("place", {}).get("at") == "mouse")),
+    ("menu", [], "Around.umenu", "A radial menu called Around that grows on both sides of the mouse like wings, with a button Back in its middle that runs back.py. On the left there are three steps: Cut, which runs cut.py; Copy, which runs copy.py, and beside it Copy path, which runs copy-path.py; and Paste, which runs paste.py. On the right there is one step, where an automenu shows up to 5 windows that windows.py finds.", need(
+        wings=lambda v: v.get("type") == "wings" and has(v.get("center"), button="Back", does="back.py"),
+        left=lambda v: [[p.get("button") for p in s.get("row", [s])] for f in v["left"] for s in f["steps"]] == [["Cut"], ["Copy", "Copy path"], ["Paste"]],
+        right=lambda v: [[p.get("auto") for p in s.get("row", [s])] for f in v["right"] for s in f["steps"]] == [[v["autos"][0]["auto"]]],
+        windows=lambda v: "windows.py" in text(v["autos"][0]["runs"]),
+        five=lambda v: v["autos"][0].get("most") == 5 or has(v["right"], auto=lambda a: True, max=5))),
     ("seek", ["search"], "Photos 2026.seek", "A saved search called \"Photos 2026\": pictures in the folder D:/Photos that were changed in 2026, have a rating of 4 or more and don't have the tag private. Shown as cards, the best rated first, in groups by city.", need(
         folder=lambda v: "D:/Photos" in text(v["search"]),
         year=lambda v: re.search(r"dm:=?2026|modified:=?2026", text(v["search"])),
@@ -226,6 +251,13 @@ WRITE = [
         bold=lambda v: has(v, bold=lambda b: "comes last" in b),
         table=lambda v: any([[str(c) for c in r] for r in x["table"]] == [["Room", "Boxes"], ["Kitchen", "12"], ["Bath", "3"]] and x.get("header") is True for x in v if "table" in x),
         checkboxes=lambda v: [o["checkbox"] for o in flat(v) if "checkbox" in o] == [True, False, False] and all(w in text(v) for w in ("Call the landlord", "Rent a van", "Pack")))),
+    ("stak", [], "Kitchen.stak", "A stak called Kitchen with three boxes. Plan and Costs are beside each other, Plan takes 60% of the width; Notes is below both. In Plan there is the picture plan.png on the left, and beside it two paragraphs on top of each other, each in a slot of its own: \"Sink at the window.\" and \"Oven at the wall.\". Costs embeds budget.xlsx. In Notes there is the title Paint, and under it the paragraph \"White.\".", need(
+        boxes=lambda v: [x["box"] for x in v if "box" in x] == ["Plan", "Costs", "Notes"],
+        page=lambda v: kitchen(v[0].get("boxes"), {x["id"]: x["box"] for x in v if "box" in x}),
+        panes=lambda v: any("beside" in x["panes"] and isinstance(x["panes"]["beside"][0], str) and len(x["panes"]["beside"][1]["column"]) == 2 for x in v if "panes" in x),
+        in_slots=lambda v: sum("slot" in x for x in v) == 3 and has(v, file="plan.png", slot=lambda s: True) and has(v, text="Oven at the wall.", slot=lambda s: True),
+        budget=lambda v: has(v, file="budget.xlsx"),
+        title=lambda v: any(a.get("title") == "Paint" and b.get("text") == "White." for a, b in zip(v, v[1:])))),
     ("draw", [], "Door.draw", "A drawing on a canvas: a red (#ff0000) arrow, 5 wide, from 100,100 to 300,200, and to its right a rectangle, 200 wide and 80 high, whose top left corner is at 320,160, with the text \"The door\" in it.", need(
         arrow=lambda v: has(v, object="arrow", points=[[100, 100], [300, 200]], color="#ff0000", width=5, arrow=True),
         rectangle=lambda v: has(v, points=lambda p: sorted(map(tuple, p)) == [(320, 160), (320, 240), (520, 160), (520, 240)], closed=True) and "The door" in text(v))),
@@ -247,11 +279,12 @@ WRITE = [
         talk=lambda v: has(v["tracks"], speed=2, length=15, **{"from": 30}),
         hello=lambda v: has(v["tracks"], start=2, length=2, text=lambda t: "Hello" in text(t), place=lambda p: p.get("at") == [640, 360]),
         music=lambda v: any("music.mp3" in text(c) and c.get("gain") == -10 and c.get("length", 20) == 20 for c in flat(v["tracks"])))),
-    ("work", [], "Coding.uwork", "It is called Coding and opened with Win+3. On monitor 1 there is one maximized window: on the left, 30% wide, Explorer's area Contents in C:/Code, and beside it, 70% wide, Stax's area Page with C:/Code/notes.stak. On monitor 2 the program code.exe fills the right half.", need(
+    ("work", [], "Coding.uwork", "It is called Coding and opened with Win+3. On monitor 1 there is one maximized window: on the left, 30% wide, the app Explorer with its area Contents in C:/Code, and beside it, 70% wide, the app Idex with its area Page with C:/Code/notes.stak above an empty area, and the section Outline in a panel on Idex's right edge, 260 wide. On monitor 2 the program code.exe fills the right half.", need(
         hotkey=lambda v: re.fullmatch(r"Win\+(3|\[Digit3\])", v["hotkey"]),
         maximized=lambda v: has(v["windows"], monitor="1", state="maximized"),
-        explorer=lambda v: has(v, area="Contents", app="Explorer", opens=lambda o: "C:/Code" in text(o)),
-        stax=lambda v: has(v, area="Page", app="Stax", opens="C:/Code/notes.stak"),
+        explorer=lambda v: has(v, app="Explorer", areas=lambda a: has(a, area="Contents", opens=lambda o: "C:/Code" in text(o))),
+        idex=lambda v: has(v, app="Idex", areas=lambda a: a["stacked"][0].get("opens") == "C:/Code/notes.stak" and a["stacked"][1] == {}),
+        panel=lambda v: has(v, app="Idex", panels=lambda p: p["right"][0]["size"] == 260 and p["right"][0]["sections"][0]["section"] == "Outline"),
         widths=lambda v: has(v, widths=[0.3, 0.7]),
         code=lambda v: has(v["windows"], app="code.exe", monitor="2", at=[0.5, 0], size=[0.5, 1]))),
     ("package", [], "manifest.json", "A plugin called Word count (its own name is word-count), version 0.2.0, for Umodo 1.5 or newer, by Kim under the MIT license. It is a Python program, code/count.py, on every system. It wants to read files. It brings a doo that counts the words of a file, and adds it to the menu of tabs (umodo:tab-menu) as \"Count words\". One setting: whether numbers count as words, which is off at first.", need(
@@ -352,6 +385,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--model", default="claude-haiku-5-5")
     p.add_argument("--only", default="read,change,write")
+    p.add_argument("--files", default="", help="only files that end like one of these")
     p.add_argument("--times", type=int, default=1)
     p.add_argument("--keep", help="where the files that it writes are kept")
     a = p.parse_args()
@@ -369,6 +403,7 @@ def main():
             jobs += [("change", f, lambda f=f, w=w, t=t, d=folder: change(a.model, f, w, t, d)) for f, w, t in CHANGE]
         if "write" in a.only:
             jobs += [("write", x[2], lambda x=x, d=folder: write(a.model, *x, d)) for x in WRITE]
+    jobs = [j for j in jobs if j[1].endswith(tuple(a.files.split(",")))]
     total, used = {}, {}
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
         for (kind, name, _), (n, bad, u, first) in zip(jobs, pool.map(lambda j: j[2](), jobs)):

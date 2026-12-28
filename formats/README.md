@@ -11,14 +11,14 @@ The pages, the schemas and the checks in the code are all made from the Rust typ
 | --- | --- | --- |
 | [stak](stak.md) | `name.stak`, `name.ext.stak`, `_.stak` (lines) | Text in boxes that belong together, one line per block, read from top to bottom. As `_.stak` it describes the folder that it lies in. |
 | [boxy](boxy.md) | `name.boxy`, `name.ext.boxy`, `_.boxy` (lines) | One box: text, files and parts of apps. As `budget.xlsx.boxy` it is what is written around that file, and as `_.boxy` what is around the files of its folder. |
-| [ican](ican.md) | `_idek/idex/_.ican` | Where the boxes of an idek lie on its canvas, and the lines between them. There is one per idek, `_idek/idex/_.ican`. |
+| [ican](ican.md) | `_space/idex/_.ican` | Where the boxes of a space lie on its canvas, and the lines between them. There is one per space, `_space/idex/_.ican`. |
 | [draw](draw.md) | `name.draw` | Objects drawn on a screen, a picture, a video or a canvas. It holds all that is needed to draw them, but the pictures and videos. |
 | [track](track.md) | `name.ext.tcore`, `_.tcore` (lines) | What happened, one line per event. Beside a file, `plan.stak.tcore`, it is the history of that file; in the folder of a device it is what trakore recorded there. |
 | [jinfo](jinfo.md) | `name.ext.jinfo`, `_.jinfo` | Infos about the file or folder that it is named after, and about many files at once. |
 | [link](link.md) | `name.ext.ulink` | A link to a file, a folder or a page that still works after it was moved or renamed, on every system. |
 | [seek](seek.md) | `name.seek` | A saved search: what is searched, which infos are shown, and how. |
 | [got](got.md) | `name.got` (lines) | What a search found, one line per result. The first line says which search it was, and when. |
-| [work](work.md) | `name.uwork` | How windows, areas or panels are arranged, and what is open in them. |
+| [work](work.md) | `name.uwork` | How windows, apps, areas or panels are arranged, and what is open in them. |
 | [menu](menu.md) | `name.umenu` | A menu: its slots, what they do, where it appears and how it looks. |
 | [keys](keys.md) | `name.ukeys` | A set of hotkeys and hotstrings: the keys, what they run, and when they hold. |
 | [when](when.md) | `name.uwhen` | Something that runs by itself when something else happens. |
@@ -30,7 +30,7 @@ The pages, the schemas and the checks in the code are all made from the Rust typ
 | [recodoo](recodoo.md) | `name.ext.recodoo`, `_.recodoo` | A recording that an AI works from: which stretch of which tracks it keeps, the recordings beside it, the task and what came of it. |
 | [showdoo](showdoo.md) | `name.ext.showdoo`, `_.showdoo` | A recording that is made into a video, described in the same way as a recodoo. |
 | [auto](auto.md) | sent between programs | What an automenu sends each time that it runs: what it found, and if it wants, how that is shown and what it does. |
-| [idek](idek.md) | `_idek/id.json` | Says that the folder above is an idek, and which one. |
+| [space](space.md) | `_space/id.json` | Says that the folder above is a space, and which one. |
 | [package](package.md) | `manifest.json` | What an app, a plugin, a service or a bridge is, what it brings, and what it wants to be allowed to do. |
 | [settings](settings.md) | `setup/settings/<app>/settings.json` | The settings of one app or plugin that are different from how they come. |
 | [setup](setup.md) | `setup/setup.json` | The apps, plugins and bridges that a profile uses. |
@@ -107,12 +107,12 @@ Paths are written with `/` on every system.
 | --- | --- |
 | `picture.png`, `../Album/pic23.png` | From the folder of the file that says it |
 | `C:/Music/a.flac`, `/home/me/a.flac` | A whole path. It only works on one device |
-| `documents:/Report/a.stak` | From a known folder: `home`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`, `shared` (on phones), `idek` (the idek that the file is in), `profile`, `umodo` |
+| `documents:/Report/a.stak` | From a known folder: `home`, `desktop`, `documents`, `downloads`, `music`, `pictures`, `videos`, `shared` (on phones), `space` (the space that the file is in), `profile`, `umodo` |
 | `volume:9C33-6BBD/Photos/a.jpg` | On a certain disk, by its number, whatever letter or place it has now |
 | `item:0193f2a0-…` | An item of Umodex |
 | `https://…` | On the web |
 
-`part` says which part of a file is meant: `page=3`, `sheet=Costs`, `heading=Costs`, `box=c7k2`, `t=10,20` (seconds), `xywh=percent:10,10,50,50` (left, top, width, height). It is a key of its own, never behind a `#` in the path, because `#` can be part of a file's name.
+`part` says which part of a file is meant: `page=3`, `sheet=Costs`, `title=Costs` (a title in the text), `box=c7k2`, `t=10,20` (seconds), `xywh=percent:10,10,50,50` (left, top, width, height). It is a key of its own, never behind a `#` in the path, because `#` can be part of a file's name.
 
 A file that must be found again after it was moved is written as an object with everything that helps: see [link](link.md). The same keys can stand wherever a file is named.
 
@@ -130,13 +130,32 @@ A file that must be found again after it was moved is written as an object with 
 
 ## How things lie
 
-Menus, panels, boxes and windows use the same four words:
+Menus, boxes, panels and windows use the same four words, two for slots and two for panes:
 
 ```json
-{"beside": [{"column": [{"button": "Copy"}, {"button": "Paste"}]}, {"row": [{}, {}]}], "widths": [0.6, 0.4]}
+{"beside": [{"column": [{"button": "Copy"}, {"button": "Paste"}]}, {"row": [{}, {}]}, {"button": "More"}], "widths": [0.5, 0.3, 0.2]}
 ```
 
-`row` and `column` hold the slots of one pane. `beside` and `stacked` hold panes next to and on top of each other. Anything else is a slot, and `{}` is an empty one. `widths` and `heights` are shares of the whole, and only there if somebody set them. The slots of a row are all as wide as each other, and those of a column as high as what is in them; `sizes` says so if it is the other way around: `"sizes": "fit"` for a row, `"even"` for a column.
+- **`row` and `column` are panes.** They hold slots next to or on top of each other, and never another pane.
+- **`beside` and `stacked` hold panes** next to or on top of each other, and can hold each other.
+- **Anything else is a slot**, and `{}` is an empty one. A slot that isn't in a `row` or a `column` has a pane to itself, like More above.
+
+What lies in what:
+
+| In | Lie | A slot holds |
+| --- | --- | --- |
+| a [menu](menu.md), a [doo](doo.md), a plugin's panel | panes | one control, text or picture |
+| a radial [menu](menu.md) | steps, rays, heads or curves, each of them one `row` or a single slot | the same |
+| a box, in a [stak](stak.md) or a [boxy](boxy.md) | panes. The line `panes` names their slots, and the lines after it say in which slot they are | text of any length, or one embed, or one control |
+| a [page](stak.md) of boxes, in `boxes` | boxes, only `beside` each other and `stacked` | |
+| a [window](work.md), in `apps`, and an app, in `areas` | apps and areas, only `beside` each other and `stacked` | |
+
+How large they are is only written if somebody has set it:
+
+- `widths` are the shares of a `row` or a `beside`. Without them, all are as wide as each other. `"sizes": "fit"` makes each slot of a row as wide as what is in it.
+- Menus and boxes are as high as what is in them, and so are the panes in them. A slot that was made higher has a `height`, in points. `"sizes": "even"` makes all slots of a column as high as the highest. Only a window has a height to divide, so only there `stacked` has `heights`.
+
+If somebody has written a pane into a `row` or a `column`, Umodo reads it as what it can only mean, `beside` or `stacked`, and writes it like that the next time.
 
 ## Searches and formulas
 
@@ -156,7 +175,7 @@ Umodex knows files, folders, web pages, parts of files, and things that are none
 | sound (`mp3`, `flac`, `m4a`, `ogg`, `opus`, `wav`, …) | `title`, `artist`, `album`, `album-artist`, `composer`, `genre`, `year`, `track`, `disc`, `comment`, `length`, `bitrate`, `sample-rate`, `channels` |
 | pictures (`jpg`, `png`, `webp`, `gif`, `heic`, `tif`, `psd`, `exr`, …) | `width`, `height`, `taken`, `camera` |
 | films (`mp4`, `mkv`, `webm`, `mov`, `avi`, …) | `width`, `height`, `length`, `title`, `taken` |
-| notes (`md`) | `tag`, `heading` (`Umodo Apps; Core Apps` is "Core Apps" below "Umodo Apps"), and their properties |
+| notes (`md`) | `tag`, `titles` (the headings; `Umodo Apps; Core Apps` is "Core Apps" below "Umodo Apps"), and their properties |
 
 - **Of two that say something different, the later one holds.** What stands in a file counts as said when that file was last written. Values that were added, like tags, come together from everywhere. What a file no longer says is gone, and what the logs say shows again.
 - **What stands in a song, a picture or a film only holds where nobody has said anything else.** A title that somebody has given a song counts more than the one in the file, however old it is. Notes are written by hand, so what stands in them counts as said when they were last written.

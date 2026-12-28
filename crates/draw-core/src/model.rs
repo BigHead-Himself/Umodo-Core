@@ -65,7 +65,7 @@ pub enum Kind {
     Circle,
     Free,
     Shape,
-    /// A picture (P, CapsLock+P): a rectangle filled with an image file of the idek.
+    /// A picture (P, CapsLock+P): a rectangle filled with an image file of the space.
     Picture,
     /// D or S with V and the wheel: 3, 5, 6 points, or more.
     Triangle,
@@ -155,7 +155,7 @@ pub struct Born {
 /// from the image's top left, clockwise.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
-    /// The image file, relative to the idek's folder.
+    /// The image file, relative to the folder of the space that the drawdoo is in.
     pub file: String,
     /// The image's size in pixels.
     pub w: u32,

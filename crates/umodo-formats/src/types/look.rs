@@ -100,7 +100,7 @@ pub const COLORS: &[(&str, &str)] = &[
     ("border-strong", "borders that must be seen"),
     ("text", "text"),
     ("text-2", "less important text"),
-    ("text-strong", "headings"),
+    ("text-strong", "titles"),
     ("muted", "text that is out of use"),
     ("faint", "hints in empty fields"),
     ("accent", "the main color: what is chosen or on"),

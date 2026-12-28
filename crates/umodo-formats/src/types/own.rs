@@ -1,4 +1,4 @@
-//! Files that only Umodo writes: recordings, ideks, the main folder, packages, settings.
+//! Files that only Umodo writes: recordings, spaces, the main folder, packages, settings.
 
 use super::common::{Head, Link, OneOrMany, Things, form, words};
 use super::run::{Does, Holds, Input};
@@ -95,19 +95,19 @@ form! {
         about: Option<String>,
     }
 
-    /// Tells that the folder above is an idek, and which one.
-    Idek {
+    /// Says that the folder above is a space, and which one.
+    Space {
         #[serde(flatten)]
         head: Head,
         /// Its id, which it keeps when it is renamed, moved or copied to another computer.
         id: String,
         ;
         made: Option<String>,
-        /// The ids of ideks that became part of it. Links that were made there still work.
+        /// The ids of spaces that became part of it. Links that were made there still work.
         was: Vec<String>,
-        /// It was copied from this idek.
+        /// It was copied from this space.
         copy_of: Option<String>,
-        /// The drawdoo that opens with it: its path from the folder of the idek.
+        /// The drawdoo that opens with it: its path from the folder of the space.
         draw: Option<String>,
     }
 

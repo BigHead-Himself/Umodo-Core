@@ -344,13 +344,15 @@ fn open_and_in_order() {
 #[test]
 fn places() {
     let d = Dir::new("places");
-    d.write("my idek/_idek/id.json", "{}");
-    d.write("my idek/drawings/a.draw", "x");
+    d.write("my space/_space/id.json", "{}");
+    d.write("my space/drawings/a.draw", "x");
+    d.write("older/_idek/id.json", "{}");
     let u = Umodex::open(Setup { umodo: Some(d.0.join("umodo")), ..d.setup("pc") }, |_| {}).unwrap();
     assert!(u.wait(std::time::Duration::from_secs(60)));
     let at = |a: &str, from: &str| u.place(a, Path::new(&d.path(from))).map(|p| umodo_formats::address::path_text(&p));
-    assert_eq!(at("idek:/drawings/a.draw", "my idek/drawings/deep"), Some(d.path("my idek/drawings/a.draw")));
-    assert_eq!(at("idek:/drawings/a.draw", "other"), None);
+    assert_eq!(at("space:/drawings/a.draw", "my space/drawings/deep"), Some(d.path("my space/drawings/a.draw")));
+    assert_eq!(at("space:/a.draw", "older/drawings"), Some(d.path("older/a.draw")));
+    assert_eq!(at("space:/drawings/a.draw", "other"), None);
     let base = umodo_formats::address::path_text(&d.0);
     assert_eq!(at("umodo:/apps", ""), Some(format!("{base}/umodo/apps")));
     assert_eq!(at("profile:/a", ""), Some(format!("{base}/a")));

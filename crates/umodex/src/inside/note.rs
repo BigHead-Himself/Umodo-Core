@@ -1,4 +1,4 @@
-//! Notes in Markdown, as Obsidian writes them: their headings, tags and properties.
+//! Notes in Markdown, as Obsidian writes them: their headings, which Umodo calls titles, tags and properties.
 
 use super::{open, put, text};
 use rustc_hash::FxHashSet;
@@ -81,7 +81,7 @@ pub fn read(text: &str, a: &mut Act) {
             in_line(l, &mut tags);
         }
     }
-    put(a, "heading", headings);
+    put(a, "titles", headings);
     let mut seen = FxHashSet::default();
     tags.retain(|t| seen.insert(t.to_lowercase()));
     if !tags.is_empty() {

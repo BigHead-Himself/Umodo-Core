@@ -1,7 +1,7 @@
 //! Doos: what describes one (`.udoo`), groups of them (`.udoos`), sets of hotkeys (`.ukeys`), triggers (`.uwhen`).
 
 use super::common::{Duration, Head, OneOrMany, Things, form, words};
-use super::metal::{Part, Tiles, check_metal};
+use super::metal::{Layout, Part, Tiles, check_metal};
 use super::run::{Context, Day, Does, Hotkey, Input, Output, check_context, check_does, check_hotkey};
 use crate::schema::{Grade, Problem};
 use serde_json::{Map, Value};

@@ -668,18 +668,18 @@ fn written_by_others() {
     fs::remove_dir_all(&d).unwrap();
 }
 
-/// Pictures are found again when the drawdoo is taken to another idek: by the idek that the path starts from, and by a
+/// Pictures are found again when the drawdoo is taken to another space: by the space that the path starts from, and by a
 /// fingerprint. And names: a drawdoo is renamed with all that belongs to it.
 #[test]
-fn ideks_pictures_and_names() {
-    let d = folder("ideks");
-    let idek = d.join("idek-00001");
-    fs::create_dir_all(idek.join("pictures")).unwrap();
-    fs::create_dir_all(idek.join("Drawdoos")).unwrap();
-    fs::write(idek.join("pictures").join("a.png"), "not really a picture").unwrap();
-    let made = file::write_idek(&idek, Some("a"), None).unwrap();
-    assert_eq!((made.id.len(), file::write_idek(&idek, Some("a"), None).unwrap().id), (36, made.id.clone()));
-    let path = file::path_of(&idek.join("Drawdoos"), "a");
+fn spaces_pictures_and_names() {
+    let d = folder("spaces");
+    let space = d.join("space-00001");
+    fs::create_dir_all(space.join("pictures")).unwrap();
+    fs::create_dir_all(space.join("Drawdoos")).unwrap();
+    fs::write(space.join("pictures").join("a.png"), "not really a picture").unwrap();
+    let made = file::write_space(&space, Some("a"), None).unwrap();
+    assert_eq!((made.id.len(), file::write_space(&space, Some("a"), None).unwrap().id), (36, made.id.clone()));
+    let path = file::path_of(&space.join("Drawdoos"), "a");
     let (mut open, mut doc) = (Open::new(), Doc::new("a".into(), 1000, Space::default()));
     let mut all = act(&mut doc, 2000, "drew", |d| {
         let mut o = Object::new(d.ids.object(), Kind::Picture, 2000);
@@ -693,7 +693,7 @@ fn ideks_pictures_and_names() {
     open.save(&path, &doc, &all, looks).unwrap();
     let v = read(&path);
     let (pic, on) = (&v["objects"][0], &v["objects"][1]);
-    assert_eq!((&pic["media"]["file"]["file"], &pic["media"]["file"]["idek"]), (&json!("pictures/a.png"), &json!(made.id)));
+    assert_eq!((&pic["media"]["file"]["file"], &pic["media"]["file"]["space-id"]), (&json!("pictures/a.png"), &json!(made.id)));
     assert_eq!(pic["media"]["file"]["hash"], json!(format!("blake3:{}", blake3::hash(b"not really a picture").to_hex())));
     assert_eq!((&on["in"], &on["looks"]["on"], &on["looks"]["on-area"], &on["looks"]["on-points"]), (&pic["id"], &pic["id"], &json!([1, 2, 3, 4]), &json!([[1, 2], [4, 6]])));
     // What it looks like isn't part of its history, and goes when it is no longer true.
@@ -705,7 +705,7 @@ fn ideks_pictures_and_names() {
     let then: Value = serde_json::from_str(&open.text_at("a", 2500, path.parent().unwrap(), |o, doc| looks(o).filter(|_| doc.objects.len() == 2))).unwrap();
     assert_eq!((&then["umodo"], &then["seq"], &then["changed"]), (&json!("draw/1"), &json!(1), &json!("1970-01-01T00:00:02Z")));
     assert_eq!((&then["objects"][1]["points"][0], &then["objects"][1]["id"], &then["objects"][1]["looks"]["like"]), (&json!([0, 5]), &v["objects"][1]["id"], &json!("a line")));
-    assert_eq!(then["objects"][0]["media"]["file"]["file"], idek.join("pictures/a.png").to_string_lossy().replace('\\', "/"));
+    assert_eq!(then["objects"][0]["media"]["file"]["file"], space.join("pictures/a.png").to_string_lossy().replace('\\', "/"));
     let none_yet: Value = serde_json::from_str(&open.text_at("a", 500, path.parent().unwrap(), |_, _| None)).unwrap();
     assert_eq!((&none_yet["seq"], &none_yet["objects"]), (&json!(0), &json!([])));
 
@@ -713,21 +713,48 @@ fn ideks_pictures_and_names() {
     fs::write(path.with_file_name("a.draw.jinfo"), "{}").unwrap();
     fs::write(path.with_file_name("a.drawing"), "").unwrap();
     file::rename(&path, &to).unwrap();
-    let mut names: Vec<_> = fs::read_dir(idek.join("Drawdoos")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    let mut names: Vec<_> = fs::read_dir(space.join("Drawdoos")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     names.sort();
     assert_eq!(names, ["a.drawing", "the plan.draw", "the plan.draw.jinfo", "the plan.draw.tcore"]);
     assert_eq!((Open::load(&to).unwrap().1.name.as_str(), file::name_of(&to), file::name_of(&path.with_file_name("a.drawing"))), ("the plan", Some("the plan"), None));
     fs::write(path.with_file_name("b.draw"), "{objects: []}").unwrap();
     assert!(file::rename(&to, &path.with_file_name("b.draw")).unwrap_err().contains("there already"));
-    assert_eq!(file::drawdoos(&idek.join("Drawdoos")).iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["the plan", "b"]);
-    assert_eq!(file::current(&idek.join("Drawdoos")).unwrap().file_name().unwrap(), "b.draw");
-    let copy = file::write_idek(&idek, None, Some(&made.id)).unwrap();
+    assert_eq!(file::drawdoos(&space.join("Drawdoos")).iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["the plan", "b"]);
+    assert_eq!(file::current(&space.join("Drawdoos")).unwrap().file_name().unwrap(), "b.draw");
+    let copy = file::write_space(&space, None, Some(&made.id)).unwrap();
     assert_eq!((copy.copy_of.as_deref(), copy.id == made.id, copy.draw.as_deref()), (Some(made.id.as_str()), false, Some("a.draw")));
 
     // Through the clipboard.
-    let text = Open::text_of(&doc, &idek, looks);
+    let text = Open::text_of(&doc, &space, looks);
     let back = Open::read_text(&text, "b").unwrap();
     assert_eq!((norms(&back.objects), back.on_disk), (norms(&doc.objects), false));
+    fs::remove_dir_all(&d).unwrap();
+}
+
+/// Folders from before 0.4.0, when a space was called an idek.
+#[test]
+fn folders_with_an_older_name() {
+    let d = folder("older-names");
+    let old = d.join("_idek").join("id.json");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, r#"{"umodo": "idek/1", "id": "0193f2a0", "draw": "a.draw", "mine:x": 1}"#).unwrap();
+    let path = file::path_of(&d, "a");
+    let text = r#"{"umodo": "draw/1", "space": {"on": "canvas"}, "objects": [{"object": "picture", "id": "a1b2c", "points": [[0, 0], [9, 0], [9, 9], [0, 9]], "media": {"file": {"file": "a.png", "idek": "0193f2a0", "hash": "blake3:1"}, "size": [9, 9]}}]}"#;
+    fs::write(&path, text).unwrap();
+    assert_eq!((file::space_of(&path).unwrap().1.id.as_str(), file::current(&d)), ("0193f2a0", Some(path.clone())));
+
+    // It stays where it is, with all that is in it.
+    assert_eq!(file::write_space(&d, Some("b"), None).unwrap().id, "0193f2a0");
+    let v = read(&old);
+    assert_eq!((&v["umodo"], &v["draw"], &v["mine:x"], d.join("_space").exists()), (&json!("space/1"), &json!("b.draw"), &json!(1), false));
+    let (mut open, mut doc) = Open::load(&path).unwrap();
+    let all = act(&mut doc, 3000, "moved", |d| d.objects[0].points[0].x = 5.0);
+    open.save(&path, &doc, &all, none).unwrap();
+    assert_eq!(read(&path)["objects"][0]["media"]["file"], json!({"file": "a.png", "space-id": "0193f2a0", "hash": "blake3:1"}));
+    // A new one has the new name.
+    fs::create_dir_all(d.join("new")).unwrap();
+    file::write_space(&d.join("new"), None, None).unwrap();
+    assert!(d.join("new/_space/id.json").exists());
     fs::remove_dir_all(&d).unwrap();
 }
 

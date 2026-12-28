@@ -7,7 +7,8 @@ write drawdoos programmatically:
   pictures, parents, comments, what they point at, and the counters that give out numbers.
 - `ops`: the steps of its history (`Op`), how to note an app's own change (`record`), what can be undone (`stacks`),
   and the drawdoo as it was at a given time (`rewind`).
-- `file`: the drawdoo in its files (`Open`): reading, saving, its history, the clipboard; and the idek that it is in.
+- `file`: the drawdoo in its files (`Open`): reading, saving, its history, the clipboard; and the space (the project folder)
+  that it is in.
 - `form`: how both fit together: ids, colours, points.
 
 The files are Umodo's own formats, described in [`formats/draw.md`](../../formats/draw.md) and
@@ -18,7 +19,7 @@ and writes them. An AI or a script that only knows those pages can write a drawd
 |---|---|
 | `<name>.draw` | The drawdoo as it is now (`draw/1`). |
 | `<name>.draw.tcore` | Its history (`track/1`): one line per step, with who did it and only what is different. |
-| `_idek/id.json` | Which idek the folder is, and the drawdoo that opens with it (`idek/1`). |
+| `_space/id.json` | Which space the folder is, and the drawdoo that opens with it (`space/1`). |
 
 No operating-system code and no drawing. How shapes are drawn and edited by hand (the curves, gestures, undo and
 redo, looks, the descriptions for an AI reader) is Drawdoo's, the app in the
@@ -29,13 +30,13 @@ other app can.
 
 ```toml
 [dependencies]
-draw-core = { git = "https://github.com/BigHead-Himself/Umodo-Core", tag = "draw-core-v0.3.0" }
+draw-core = { git = "https://github.com/BigHead-Himself/Umodo-Core", tag = "draw-core-v0.4.0" }
 ```
 
 ```rust
 use draw_core::{file::{self, Open}, model::{Kind, Object, Point}, ops};
 
-let path = file::current(idek_folder).expect("a drawdoo");
+let path = file::current(space_folder).expect("a drawdoo");
 let (mut open, mut doc) = Open::load(&path)?;
 let before = doc.objects.clone();
 let mut line = Object::new(doc.ids.object(), Kind::Line, now);
@@ -60,7 +61,7 @@ What it takes care of:
   isn't written (`Open::only_look`).
 - **Crashes.** Each file is written as a whole or not at all, the history first. If only that was written, the missing
   steps are done when the drawdoo is opened the next time.
-- **Pictures** are kept by their path from the folder of the idek, its id, and a fingerprint, so that they are found again
+- **Pictures** are kept by their path from the folder of the space, its id, and a fingerprint, so that they are found again
   when the drawdoo is moved.
 
 In a program, objects and points have numbers, which hold for as long as the drawdoo is open (`Open::name` and

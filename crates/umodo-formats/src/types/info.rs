@@ -4,7 +4,7 @@
 use super::common::{Head, Infos, Link, Target, Things, form, words};
 use super::metal::{Part, Tiles};
 use super::run::ValueSpec;
-use super::work::Area;
+use super::work::Ui;
 use crate::schema::{Grade, Problem};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -105,8 +105,9 @@ form! {
         /// Which infos are shown of what is found, in this order.
         show: Vec<Show>,
         view: Option<View>,
-        /// Explorer's arrangement: its panels, their sections, and other areas beside it.
-        ui: Option<Tiles<Area>>,
+        /// Explorer's arrangement: its Contents area with its panels and their sections, or the whole app with other areas
+        /// beside it.
+        ui: Option<Ui>,
         /// A word that stands for this search in the search bar.
         word: Option<String>,
         hotkey: Option<String>,

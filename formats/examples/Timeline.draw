@@ -63,7 +63,7 @@
       "media": {
         "file": {
           "file": "pictures/porto.jpg",
-          "idek": "0193f2a0-7c1e-7b3a-9d55-2f1e8c0a4b6d",
+          "space-id": "0193f2a0-7c1e-7b3a-9d55-2f1e8c0a4b6d",
           "hash": "blake3:5ad1c7e09b3f4826a1d0e9c8b7f65432100f1e2d3c4b5a69788796a5b4c3d2e1"
         },
         "size": [1200, 600],

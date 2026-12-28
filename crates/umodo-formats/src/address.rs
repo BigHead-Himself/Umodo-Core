@@ -4,7 +4,7 @@
 //! cover.jpg, ../Album/pic1.png      a path from the file that says it (from its folder)
 //! C:/Users/me/a.txt, /home/me/a     a path from the root of a drive or of the system
 //! //server/share/a.txt              a path on the network
-//! idek:/drawings/a.draw             a path inside a place with a name: this idek, this profile, the user's music…
+//! space:/drawings/a.draw            a path inside a place with a name: this space, this profile, the user's music…
 //! volume:9C33-6BBD/films/a.mkv      a path on a disk that may come up under another letter
 //! item:0193f2a0-…                   an item of Umodex
 //! https://…                         a page or a file on the web
@@ -12,7 +12,7 @@
 //!
 //! Paths are written with `/` on every system; `\` is understood when reading. A single letter before the colon is a
 //! drive. A name with a colon in its first part (only possible outside Windows) is written with `./` in front.
-//! What part of a file is meant (a page, a heading, a time range) is never in the address but beside it, in `part`.
+//! What part of a file is meant (a page, a title in the text, a time range) is never in the address but beside it, in `part`.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ pub enum Address {
 
 /// Places that every device has, wherever they are there.
 pub const PLACES: &[(&str, &str)] = &[
-    ("idek", "the idek (the project folder) that the file is in"),
+    ("space", "the space (the project folder) that the file is in"),
     ("profile", "the user's Umodo data, the folder your-stuff"),
     ("umodo", "the folder Umodo is installed in"),
     ("home", "the user's own folder"),
@@ -262,7 +262,7 @@ mod tests {
             "C:/",
             "/home/me/a",
             "//server/share/a.txt",
-            "idek:/drawings/a.draw",
+            "space:/drawings/a.draw",
             "profile:/assets",
             "item:0193f2a0",
             "https://example.org/a?b=c#d",
@@ -310,7 +310,7 @@ mod tests {
             assert_eq!(show("../Album/a.png").unwrap(), "/trips/Album/a.png");
             assert_eq!(show("music:/x/y.mp3").unwrap(), "/music/x/y.mp3");
         }
-        assert_eq!(show("idek:/x"), None);
+        assert_eq!(show("space:/x"), None);
         assert_eq!(show("https://x.org"), None);
     }
 

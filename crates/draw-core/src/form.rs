@@ -465,17 +465,17 @@ pub fn put_object(o: &Object, old: Option<&f::Object>, names: &mut Names, link: 
     n
 }
 
-/// What is written about a file that an object shows: where it is from the drawdoo's folder, the idek that this path starts
-/// from, and a fingerprint, so that it is still found when the drawdoo is moved into another idek.
-pub fn link_to(address: &str, old: Option<&Link>, idek: Option<&str>, print: impl Fn(&str) -> Option<String>) -> Link {
+/// What is written about a file that an object shows: where it is from the drawdoo's folder, the space that this path starts
+/// from, and a fingerprint, so that it is still found when the drawdoo is moved into another space.
+pub fn link_to(address: &str, old: Option<&Link>, space: Option<&str>, print: impl Fn(&str) -> Option<String>) -> Link {
     if let Some(l @ Link::More(t)) = old.filter(|l| l.address() == Some(address)) {
-        // The drawdoo is in another idek now. If the file came along, it is the one there that is meant.
-        let came = t.idek.as_deref() != idek && t.hash.is_some() && idek.is_some() && print(address) == t.hash;
-        return if came { Link::More(Box::new(Target { idek: idek.map(Into::into), ..(**t).clone() })) } else { l.clone() };
+        // The drawdoo is in another space now. If the file came along, it is the one there that is meant.
+        let came = t.space_id.as_deref() != space && t.hash.is_some() && space.is_some() && print(address) == t.hash;
+        return if came { Link::More(Box::new(Target { space_id: space.map(Into::into), ..(**t).clone() })) } else { l.clone() };
     }
     match print(address) {
         None => Link::At(address.into()),
-        Some(hash) => Link::More(Box::new(Target { file: Some(address.into()), idek: idek.map(Into::into), hash: Some(hash), ..Default::default() })),
+        Some(hash) => Link::More(Box::new(Target { file: Some(address.into()), space_id: space.map(Into::into), hash: Some(hash), ..Default::default() })),
     }
 }
 
@@ -487,12 +487,12 @@ mod tests {
     fn a_picture_that_came_along_is_the_one_that_is_meant() {
         let here = |a: &str| (a == "pictures/a.png").then(|| "blake3:1".to_string());
         let l = link_to("pictures/a.png", None, Some("one"), here);
-        let idek = |l: &Link| if let Link::More(t) = l { t.idek.clone() } else { None };
-        assert_eq!(idek(&l), Some("one".into()));
-        assert_eq!(idek(&link_to("pictures/a.png", Some(&l), Some("two"), here)), Some("two".into()));
+        let space = |l: &Link| if let Link::More(t) = l { t.space_id.clone() } else { None };
+        assert_eq!(space(&l), Some("one".into()));
+        assert_eq!(space(&link_to("pictures/a.png", Some(&l), Some("two"), here)), Some("two".into()));
         // It is still in the other one, or another picture is called like it here.
-        assert_eq!(idek(&link_to("pictures/a.png", Some(&l), Some("two"), |_| None)), Some("one".into()));
-        assert_eq!(idek(&link_to("pictures/a.png", Some(&l), Some("two"), |_| Some("blake3:2".into()))), Some("one".into()));
+        assert_eq!(space(&link_to("pictures/a.png", Some(&l), Some("two"), |_| None)), Some("one".into()));
+        assert_eq!(space(&link_to("pictures/a.png", Some(&l), Some("two"), |_| Some("blake3:2".into()))), Some("one".into()));
     }
 
     #[test]

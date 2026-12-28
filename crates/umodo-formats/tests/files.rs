@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use umodo_formats::doc::{Access, File, Format, Lines, NotRead};
 use umodo_formats::registry::{self, TYPES};
 use umodo_formats::types::common::{Head, Thing};
-use umodo_formats::types::{doo::Keys, menu::Menu, text::Stak};
+use umodo_formats::types::{doo::Keys, menu::Menu, metal::Layout, text::Stak};
 use umodo_formats::{docs, json as j, schema};
 
 /// The folder `formats` of the repository. On another device, `UMODO_FORMATS` says where a copy of it lies.
@@ -518,8 +518,8 @@ fn spoil(v: &mut Value, rng: &mut fastrand::Rng) {
 /// The type is its first key, also if nobody gave it one.
 #[test]
 fn a_new_file_says_what_it_is() {
-    let idek = umodo_formats::types::own::Idek { id: "x".into(), ..Default::default() };
-    assert_eq!(File::new(idek).json(), json!({"umodo": "idek/1", "id": "x"}));
+    let space = umodo_formats::types::own::Space { id: "x".into(), ..Default::default() };
+    assert_eq!(File::new(space).json(), json!({"umodo": "space/1", "id": "x"}));
     let lines = Lines::new(umodo_formats::types::track::TrackHead::default(), vec![]);
     assert_eq!(lines.text(), "{\"umodo\":\"track/1\"}\n");
 }

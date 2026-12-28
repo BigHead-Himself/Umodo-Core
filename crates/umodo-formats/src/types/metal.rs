@@ -1,17 +1,31 @@
-//! Default metal: how rows, columns and panes lie, and the controls in them. Menus, the panels of apps and plugins, the
-//! insides of boxes and the areas of windows are all described with it.
+//! Default metal: how panes and slots lie, and the controls in them. Menus, the panels of apps and plugins, doos and the
+//! insides of boxes are all described with it. Windows ([`super::work::Areas`]) and pages ([`super::text::Boxes`]) use the
+//! same words for their areas and boxes.
+//!
+//! It follows the tiling mechanic of Umodo's plan (Planning.md, "Tiling Mechanic"): a pane holds slots, in a row or in a
+//! column, and never another pane.
 
 use super::common::{Color, Empty, form, words};
 use super::run::{Does, Hotkey};
 use crate::schema::{Grade, Problem};
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::{DeserializeOwned, Error};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::borrow::Cow;
+use std::marker::PhantomData;
 
-/// How things lie. Four words say it: row and column for the slots of one pane, beside and stacked for panes next to
-/// each other and on top of each other. Anything else is a slot.
+/// The words that say how things lie.
+pub const WAYS: [&str; 4] = ["row", "column", "beside", "stacked"];
+
+/// Said of a pane that stands in a row or a column.
+pub const ONLY_SLOTS: &str = "a row or a column only holds slots; panes lie in `beside` or `stacked`";
+
+/// Said of apps, areas or boxes that stand in a row or a column.
+pub const NO_ROWS: &str = "only slots lie in a row or a column; apps, areas and boxes lie in `beside` or `stacked`";
+
+/// How the panes and slots of a menu, a box, a panel or a doo lie. A row and a column are panes, and hold slots. Beside and
+/// stacked hold panes. Anything else is a slot, which has a pane to itself if it isn't in a row or a column.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Tiles<S> {
@@ -29,16 +43,19 @@ impl<S: Default> Default for Tiles<S> {
 }
 
 macro_rules! ways {
-    ($($(#[$m:meta])* $name:ident $field:ident $(#[$i:meta])* $shares:ident $(($sizes:literal))?;)*) => {$(
+    ($($(#[$m:meta])* $name:ident $called:literal { $(#[$w:meta])* $field:ident : $of:ty, $($(#[$f:meta])* $more:ident : $ty:ty,)* })*) => {$(
         $(#[$m])*
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
         #[serde(rename_all = "kebab-case", bound(deserialize = "S: DeserializeOwned"))]
+        #[schemars(rename = $called)]
         pub struct $name<S> {
-            $(#[$i])*
-            pub $field: Vec<Tiles<S>>,
-            /// The share of the whole that each gets, like [0.6, 0.4]. Only if the user set them.
-            #[serde(default, skip_serializing_if = "Empty::empty")]
-            pub $shares: Vec<f64>,
+            $(#[$w])*
+            pub $field: Vec<$of>,
+            $(
+                $(#[$f])*
+                #[serde(default, skip_serializing_if = "Empty::empty")]
+                pub $more: $ty,
+            )*
             #[serde(flatten)]
             pub pane: Pane,
         }
@@ -46,31 +63,49 @@ macro_rules! ways {
 }
 
 ways! {
-    /// Slots of one pane, next to each other. They are as wide as each other, unless something else is said.
-    Row row
-        /// From left to right.
-        widths;
-    /// Slots of one pane, on top of each other. Each is as high as what is in it, unless something else is said.
-    Column column
-        /// From top to bottom.
-        heights;
+    /// A pane whose slots are next to each other. They are as wide as each other, unless something else is said.
+    Row "RowOf{S}" {
+        /// Its slots, from left to right.
+        #[serde(deserialize_with = "slots")]
+        #[schemars(with = "Vec<OneSlot<S>>")]
+        row: S,
+        /// The share of the width that each gets, like [0.6, 0.4]. Only if the user set them.
+        widths: Vec<f64>,
+        /// "fit": each slot is as wide as what is in it.
+        sizes: Option<Sizes>,
+        /// What it does when there isn't enough room.
+        narrow: Option<Narrow>,
+    }
+    /// A pane whose slots are on top of each other. Each is as high as what is in it, unless something else is said.
+    Column "ColumnOf{S}" {
+        /// Its slots, from top to bottom.
+        #[serde(deserialize_with = "slots")]
+        #[schemars(with = "Vec<OneSlot<S>>")]
+        column: S,
+        /// "even": all slots are as high as each other.
+        sizes: Option<Sizes>,
+        /// What it does when there isn't enough room.
+        narrow: Option<Narrow>,
+    }
     /// Panes next to each other.
-    Beside beside
+    Beside "BesideOf{S}" {
         /// From left to right.
-        widths;
-    /// Panes on top of each other.
-    Stacked stacked
+        beside: Tiles<S>,
+        /// The share of the width that each gets, like [0.6, 0.4]. Only if the user set them.
+        widths: Vec<f64>,
+    }
+    /// Panes on top of each other. Each is as high as what is in it.
+    Stacked "StackedOf{S}" {
         /// From top to bottom.
-        heights;
+        stacked: Tiles<S>,
+    }
 }
 
 form! {
-    /// What can be said about a pane as a whole.
+    /// What can be said about a pane, or about several that lie together.
     #[schemars(inline)]
     Pane {
         ;
-        /// "fit": each slot as large as what is in it. "even": all as large as each other.
-        sizes: Option<Sizes>,
         /// A name, so that other parts of the file can speak of it.
         id: Option<String>,
         /// A header above it.
@@ -86,12 +121,6 @@ form! {
         /// A hue from 0 to 360 that tints it. The theme decides how strongly.
         #[schemars(range(min = 0, max = 360))]
         tint: Option<f64>,
-        /// What it does when there isn't enough room.
-        narrow: Option<Narrow>,
-        /// How wide it is, in points. For the towers of a menu and the panes of a box.
-        width: Option<f64>,
-        /// For the areas of a window: the app that all of them belong to.
-        app: Option<String>,
     }
 }
 
@@ -103,6 +132,7 @@ words! {
         Even,
     }
     Fold { Open, Closed }
+    #[schemars(rename = "PaneLook")]
     Look {
         /// A box lighter than what it lies on.
         Raised,
@@ -126,65 +156,111 @@ words! {
     Arrows { UpDown, LeftRight }
 }
 
-impl<'de, S: DeserializeOwned> Deserialize<'de> for Tiles<S> {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        // Which of the forms it is stands in its keys, so what is wrong in it can be said about that form.
-        let v = Value::deserialize(d)?;
-        let has = |k: &str| v.get(k).is_some();
-        let e = D::Error::custom;
-        Ok(if has("row") {
-            Tiles::Row(serde_json::from_value(v).map_err(e)?)
-        } else if has("column") {
-            Tiles::Column(serde_json::from_value(v).map_err(e)?)
-        } else if has("beside") {
-            Tiles::Beside(serde_json::from_value(v).map_err(e)?)
-        } else if has("stacked") {
-            Tiles::Stacked(serde_json::from_value(v).map_err(e)?)
-        } else {
-            Tiles::Slot(serde_json::from_value(v).map_err(e)?)
-        })
-    }
+/// Whether this is panes or a pane, and not a slot.
+pub fn is_pane(v: &Value) -> bool {
+    v.is_object() && WAYS.iter().any(|w| v.get(w).is_some())
 }
 
-impl<S: JsonSchema> JsonSchema for Tiles<S> {
+/// The slots of a pane.
+fn slots<'de, D: Deserializer<'de>, S: DeserializeOwned>(d: D) -> Result<Vec<S>, D::Error> {
+    only_slots(d, ONLY_SLOTS)
+}
+
+/// Slots, and `why` there can't be panes among them: one would be read as an empty slot.
+pub(crate) fn only_slots<'de, D: Deserializer<'de>, S: DeserializeOwned>(d: D, why: &str) -> Result<Vec<S>, D::Error> {
+    let l = Vec::<Value>::deserialize(d)?;
+    l.into_iter().map(|v| if is_pane(&v) { Err(D::Error::custom(why)) } else { serde_json::from_value(v).map_err(D::Error::custom) }).collect()
+}
+
+/// The schema of `S`, but without these words, so that what has one of them isn't taken for a slot with a strange key.
+pub(crate) fn without<S: JsonSchema>(g: &mut SchemaGenerator, words: &[&str], why: &str) -> Schema {
+    let mut s = g.subschema_for::<S>();
+    s.insert("properties".into(), words.iter().map(|w| (w.to_string(), json!({"not": {}, "description": why}))).collect::<Map<_, _>>().into());
+    s
+}
+
+/// The schema of a slot in a row or a column.
+pub struct OneSlot<S>(PhantomData<S>);
+
+impl<S: JsonSchema> JsonSchema for OneSlot<S> {
+    fn inline_schema() -> bool {
+        true
+    }
     fn schema_name() -> Cow<'static, str> {
-        format!("TilesOf{}", S::schema_name()).into()
+        format!("SlotOf{}", S::schema_name()).into()
     }
     fn json_schema(g: &mut SchemaGenerator) -> Schema {
-        // A slot is what has none of the four words, so that a fault inside a row isn't taken for a slot with a strange key.
-        let mut slot = g.subschema_for::<S>();
-        slot.insert("properties".into(), serde_json::json!({"row": false, "column": false, "beside": false, "stacked": false}));
-        let forms = [g.subschema_for::<Row<S>>(), g.subschema_for::<Column<S>>(), g.subschema_for::<Beside<S>>(), g.subschema_for::<Stacked<S>>(), slot];
-        json_schema!({
-            "description": "How things lie: {\"row\": […]} and {\"column\": […]} for the slots of one pane, {\"beside\": […]} and {\"stacked\": […]} for panes. Anything else is a slot.",
-            "anyOf": forms
-        })
+        without::<S>(g, &WAYS, ONLY_SLOTS)
     }
 }
 
-impl<S> Tiles<S> {
-    /// The word, what lies in it, the shares and the word for them.
-    fn way(&self) -> Option<(&'static str, &Vec<Tiles<S>>, &'static str, &Vec<f64>, &Pane)> {
-        Some(match self {
-            Tiles::Row(x) => ("row", &x.row, "widths", &x.widths, &x.pane),
-            Tiles::Column(x) => ("column", &x.column, "heights", &x.heights, &x.pane),
-            Tiles::Beside(x) => ("beside", &x.beside, "widths", &x.widths, &x.pane),
-            Tiles::Stacked(x) => ("stacked", &x.stacked, "heights", &x.heights, &x.pane),
-            Tiles::Slot(_) => return None,
-        })
-    }
+/// Reads and describes what is made of panes. Which of the forms it is stands in its keys, so what is wrong in it can be said
+/// about that form. `$not`: the words that have no form here, and `$why`.
+macro_rules! layout {
+    ($name:ident $(<$s:ident>)? = $called:expr; $($word:literal $var:ident $form:ty,)* | $slot:ident $of:ty, $not:expr, $why:expr; $about:literal) => {
+        impl<'de $(, $s: serde::de::DeserializeOwned)?> serde::Deserialize<'de> for $name $(<$s>)? {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let v = serde_json::Value::deserialize(d)?;
+                let e = |e: serde_json::Error| <D::Error as serde::de::Error>::custom(e);
+                $(
+                    if v.get($word).is_some() {
+                        return serde_json::from_value(v).map($name::$var).map_err(e);
+                    }
+                )*
+                let barred: &[&str] = $not;
+                if barred.iter().any(|w| v.get(w).is_some()) {
+                    return Err(<D::Error as serde::de::Error>::custom($why));
+                }
+                serde_json::from_value(v).map($name::$slot).map_err(e)
+            }
+        }
+        impl $(<$s: schemars::JsonSchema>)? schemars::JsonSchema for $name $(<$s>)? {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                $called.into()
+            }
+            fn json_schema(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                let forms = [$(g.subschema_for::<$form>(),)* crate::types::metal::without::<$of>(g, &crate::types::metal::WAYS, $why)];
+                schemars::json_schema!({"description": $about, "anyOf": forms})
+            }
+        }
+    };
+}
+pub(crate) use layout;
 
-    pub fn pane(&self) -> Option<&Pane> {
-        self.way().map(|w| w.4)
-    }
+layout! {
+    Tiles<S> = format!("TilesOf{}", S::schema_name());
+    "row" Row Row<S>, "column" Column Column<S>, "beside" Beside Beside<S>, "stacked" Stacked Stacked<S>, |
+    Slot S, &[], ONLY_SLOTS;
+    "How panes and slots lie. {\"row\": […]} and {\"column\": […]} are panes, and only have slots in them. {\"beside\": […]} and {\"stacked\": […]} hold panes. Anything else is a slot, which has a pane to itself here."
+}
+
+/// What lies in one of the four words.
+pub enum Inner<'a, L: Layout> {
+    Panes(&'a [L]),
+    Slots(&'a [L::Slot]),
+}
+
+/// One of the four words, what lies in it, and the shares that each gets, with the word for them.
+pub struct Way<'a, L: Layout> {
+    pub word: &'static str,
+    pub inner: Inner<'a, L>,
+    pub share: &'static str,
+    pub shares: &'a [f64],
+}
+
+/// What is made of panes: a menu, a box, a page, a window.
+pub trait Layout: Sized {
+    type Slot;
+    /// Err: it is a slot itself.
+    fn way(&self) -> Result<Way<'_, Self>, &Self::Slot>;
 
     /// The slots in reading order, with where they stand.
-    pub fn slots(&self) -> Vec<(String, &S)> {
-        fn go<'a, S>(t: &'a Tiles<S>, at: String, out: &mut Vec<(String, &'a S)>) {
-            match (t.way(), t) {
-                (Some((word, l, ..)), _) => l.iter().enumerate().for_each(|(i, x)| go(x, format!("{at}/{word}/{i}"), out)),
-                (None, Tiles::Slot(s)) => out.push((at, s)),
-                _ => {}
+    fn slots(&self) -> Vec<(String, &Self::Slot)> {
+        fn go<'a, L: Layout>(l: &'a L, at: String, out: &mut Vec<(String, &'a L::Slot)>) {
+            match l.way() {
+                Err(s) => out.push((at, s)),
+                Ok(Way { word, inner: Inner::Slots(s), .. }) => out.extend(s.iter().enumerate().map(|(i, x)| (format!("{at}/{word}/{i}"), x))),
+                Ok(Way { word, inner: Inner::Panes(p), .. }) => p.iter().enumerate().for_each(|(i, x)| go(x, format!("{at}/{word}/{i}"), out)),
             }
         }
         let mut out = vec![];
@@ -192,20 +268,141 @@ impl<S> Tiles<S> {
         out
     }
 
-    /// There must be as many shares as slots, and together they make 1.
-    pub fn check(&self, at: &str, out: &mut Vec<Problem>) {
-        let Some((word, l, share, shares, _)) = self.way() else { return };
-        let mut odd = |say: String| out.push(Problem { grade: Grade::Odd, at: format!("{at}/{share}"), say });
-        let sum = shares.iter().sum::<f64>();
-        if !shares.is_empty() && shares.len() != l.len() {
-            odd(format!("{word} has {}, but {} {share}; they are taken as even", crate::schema::count(l.len(), "slot"), shares.len()));
-        } else if !shares.is_empty() && (sum - 1.0).abs() > 0.02 {
-            odd(format!("the {share} make {sum:.2} together instead of 1; they are scaled to fit"));
+    /// The rows and columns, with where they stand.
+    fn rows(&self) -> Vec<(String, &[Self::Slot])> {
+        fn go<'a, L: Layout>(l: &'a L, at: String, out: &mut Vec<(String, &'a [L::Slot])>) {
+            match l.way() {
+                Err(_) => {}
+                Ok(Way { word, inner: Inner::Slots(s), .. }) => out.push((format!("{at}/{word}"), s)),
+                Ok(Way { word, inner: Inner::Panes(p), .. }) => p.iter().enumerate().for_each(|(i, x)| go(x, format!("{at}/{word}/{i}"), out)),
+            }
         }
-        for (i, t) in l.iter().enumerate() {
-            t.check(&format!("{at}/{word}/{i}"), out);
+        let mut out = vec![];
+        go(self, String::new(), &mut out);
+        out
+    }
+
+    /// There must be as many shares as things that get one, and together they make 1.
+    fn check(&self, at: &str, out: &mut Vec<Problem>) {
+        let Ok(Way { word, inner, share, shares }) = self.way() else { return };
+        let (n, what) = match &inner {
+            Inner::Panes(p) => (p.len(), "pane"),
+            Inner::Slots(s) => (s.len(), "slot"),
+        };
+        check_shares(word, n, what, share, shares, at, out);
+        if let Inner::Panes(p) = inner {
+            p.iter().enumerate().for_each(|(i, x)| x.check(&format!("{at}/{word}/{i}"), out));
         }
     }
+}
+
+/// `word`: what has the shares, `n` and `what`: how many things get one. `share`: the key that they stand in.
+pub(crate) fn check_shares(word: &str, n: usize, what: &str, share: &str, shares: &[f64], at: &str, out: &mut Vec<Problem>) {
+    let sum = shares.iter().sum::<f64>();
+    let say = if shares.is_empty() {
+        return;
+    } else if shares.len() != n {
+        format!("{word} has {}, but {} {share}; they are taken as even", crate::schema::count(n, what), shares.len())
+    } else if (sum - 1.0).abs() > 0.02 {
+        format!("the {share} make {sum:.2} together instead of 1; they are scaled to fit")
+    } else {
+        return;
+    };
+    out.push(Problem { grade: Grade::Odd, at: format!("{at}/{share}"), say });
+}
+
+impl<S> Layout for Tiles<S> {
+    type Slot = S;
+    fn way(&self) -> Result<Way<'_, Self>, &S> {
+        Ok(match self {
+            Tiles::Row(x) => Way { word: "row", inner: Inner::Slots(&x.row), share: "widths", shares: &x.widths },
+            Tiles::Column(x) => Way { word: "column", inner: Inner::Slots(&x.column), share: "", shares: &[] },
+            Tiles::Beside(x) => Way { word: "beside", inner: Inner::Panes(&x.beside), share: "widths", shares: &x.widths },
+            Tiles::Stacked(x) => Way { word: "stacked", inner: Inner::Panes(&x.stacked), share: "", shares: &[] },
+            Tiles::Slot(s) => return Err(s),
+        })
+    }
+}
+
+impl<S> Tiles<S> {
+    /// What is said about it as a whole.
+    pub fn pane(&self) -> Option<&Pane> {
+        Some(match self {
+            Tiles::Row(x) => &x.pane,
+            Tiles::Column(x) => &x.pane,
+            Tiles::Beside(x) => &x.pane,
+            Tiles::Stacked(x) => &x.pane,
+            Tiles::Slot(_) => return None,
+        })
+    }
+}
+
+/// The word for panes that corresponds to one for slots.
+const LIFTED: [(&str, &str); 2] = [("row", "beside"), ("column", "stacked")];
+
+/// A first look for rows and columns that hold panes, or that say how apps, areas or boxes lie. Only the schema knows whether
+/// it is meant that way.
+pub fn odd_rows(v: &Value) -> bool {
+    fn some(v: &Value) -> bool {
+        LIFTED.iter().any(|(w, to)| v.get(w).is_some() || matches!(v.get(to), Some(Value::Array(l)) if l.iter().any(some)))
+    }
+    match v {
+        Value::Object(m) => {
+            LIFTED.iter().any(|(w, _)| matches!(m.get(*w), Some(Value::Array(l)) if l.iter().any(is_pane)))
+                || ["apps", "areas", "boxes"].iter().any(|k| m.get(*k).is_some_and(some))
+                || m.values().any(odd_rows)
+        }
+        Value::Array(l) => l.iter().any(odd_rows),
+        _ => false,
+    }
+}
+
+/// A row or a column that can't be one, because of what is in it: says `beside` or `stacked` instead. Returns that word.
+pub fn reword(pane: &mut Value) -> Option<&'static str> {
+    let m = pane.as_object_mut()?;
+    let (word, to) = LIFTED.into_iter().find(|w| m.contains_key(w.0) && !m.contains_key(w.1))?;
+    let place = m.keys().position(|k| k == word)?;
+    let l = m.shift_remove(word)?;
+    m.shift_insert(place, to.into(), l);
+    Some(to)
+}
+
+/// Takes the panes out of a row or a column: they lie beside each other or on top of each other then, and so do the slots
+/// before, between and after them, each group in a pane of its own. Nothing moves by that. Returns the word that says so
+/// now. None: there is none in it.
+pub fn lift(pane: &mut Value) -> Option<&'static str> {
+    let m = pane.as_object_mut()?;
+    let (word, to) = LIFTED.into_iter().find(|w| matches!(m.get(w.0), Some(Value::Array(l)) if l.iter().any(is_pane)) && !m.contains_key(w.1))?;
+    let place = m.keys().position(|k| k == word)?;
+    let Some(Value::Array(l)) = m.shift_remove(word) else { return None };
+    let shares = if word == "row" { m.shift_remove("widths") } else { None };
+    let shares: Vec<f64> = shares.iter().filter_map(Value::as_array).flatten().filter_map(Value::as_f64).collect();
+    let share = |i: usize| if shares.len() == l.len() { shares[i] } else { 0.0 };
+    // These are about slots.
+    let own: Vec<(&str, Value)> = ["sizes", "narrow"].into_iter().filter_map(|k| Some((k, m.shift_remove(k)?))).collect();
+    let (mut panes, mut widths, mut i) = (vec![], vec![], 0);
+    while i < l.len() {
+        let n = if is_pane(&l[i]) { 1 } else { l[i..].iter().take_while(|x| !is_pane(x)).count() };
+        let sum: f64 = (i..i + n).map(share).sum();
+        panes.push(if n == 1 {
+            l[i].clone()
+        } else {
+            let mut one = Map::new();
+            one.insert(word.into(), l[i..i + n].to_vec().into());
+            if sum > 0.0 {
+                one.insert("widths".into(), (i..i + n).map(|j| (share(j) / sum * 1e4).round() / 1e4).collect::<Vec<_>>().into());
+            }
+            one.extend(own.iter().map(|(k, v)| (k.to_string(), v.clone())));
+            one.into()
+        });
+        widths.push((sum * 1e4).round() / 1e4);
+        i += n;
+    }
+    m.shift_insert(place, to.into(), panes.into());
+    if shares.len() == l.len() {
+        m.shift_insert(place + 1, "widths".into(), widths.into());
+    }
+    Some(to)
 }
 
 /// What a slot of default metal holds: one control, a text, a picture. The first key says which, and its value is what
@@ -342,6 +539,8 @@ form! {
         category_first: bool,
         /// Its name on the screen can be frozen while the rest scrolls.
         frozen: bool,
+        /// How high its slot is, in points, if the user made it higher than what is in it.
+        height: Option<f64>,
     }
 }
 
@@ -437,49 +636,53 @@ impl JsonSchema for Part {
 pub fn check_metal(t: &Tiles<Part>, at: &str, out: &mut Vec<Problem>) {
     t.check(at, out);
     for (here, p) in t.slots() {
-        let here = format!("{at}{here}");
-        let mut say = |grade, key: &str, say: String| out.push(Problem { grade, at: if key.is_empty() { here.clone() } else { format!("{here}/{key}") }, say });
-        let m = &p.more;
-        if let Some((c, v)) = &p.what {
-            let choice = matches!(c, Control::Dropdown | Control::Radio | Control::Buttons | Control::Cycle);
-            if choice && m.choices.is_empty() && m.from.is_none() {
-                say(Grade::Odd, "", format!("a {} needs `choices` to choose from", c.word()));
-            }
-            if choice
-                && !v.is_null()
-                && !m.choices.is_empty()
-                && !m.choices.iter().any(|x| match x {
-                    Choice::Text(t) => v.as_str() == Some(t),
-                    Choice::Number(n) => v.as_f64() == Some(*n),
-                    Choice::More { choice, .. } => choice == v,
-                })
-            {
-                say(Grade::Odd, c.word(), format!("{v} isn't one of the choices"));
-            }
-            if let (Some(n), true) = (v.as_f64(), matches!(c, Control::Slider | Control::Dial | Control::Number))
-                && (m.min.is_some_and(|x| n < x) || m.max.is_some_and(|x| n > x))
-            {
-                say(Grade::Odd, c.word(), format!("{n} lies outside of `min` and `max`"));
-            }
-            if matches!(c, Control::Slider | Control::Dial) && (m.min.is_none() || m.max.is_none()) {
-                say(Grade::Odd, "", format!("a {} needs `min` and `max`; 0 and 1 are taken", c.word()));
-            }
-        } else if *m != More::default() && m.title.is_none() && m.icon.is_none() {
-            say(Grade::Wrong, "", "no key says what this is, like \"button\" or \"slider\"".into());
+        check_part(p, &format!("{at}{here}"), out);
+    }
+}
+
+/// What can be wrong in a slot of default metal.
+pub fn check_part(p: &Part, here: &str, out: &mut Vec<Problem>) {
+    let mut say = |grade, key: &str, say: String| out.push(Problem { grade, at: if key.is_empty() { here.into() } else { format!("{here}/{key}") }, say });
+    let m = &p.more;
+    if let Some((c, v)) = &p.what {
+        let choice = matches!(c, Control::Dropdown | Control::Radio | Control::Buttons | Control::Cycle);
+        if choice && m.choices.is_empty() && m.from.is_none() {
+            say(Grade::Odd, "", format!("a {} needs `choices` to choose from", c.word()));
         }
-        if let Some(f) = m.from.as_deref().and_then(|f| f.strip_prefix('=')).or(m.only_if.as_deref())
-            && let Err(e) = crate::formula::parse(f)
+        if choice
+            && !v.is_null()
+            && !m.choices.is_empty()
+            && !m.choices.iter().any(|x| match x {
+                Choice::Text(t) => v.as_str() == Some(t),
+                Choice::Number(n) => v.as_f64() == Some(*n),
+                Choice::More { choice, .. } => choice == v,
+            })
         {
-            say(Grade::Wrong, if m.only_if.is_some() { "only-if" } else { "from" }, format!("the formula can't be read: {}", e.say));
+            say(Grade::Odd, c.word(), format!("{v} isn't one of the choices"));
         }
-        if let Some(i) = &m.inside {
-            check_metal(i, &format!("{here}/inside"), out);
+        if let (Some(n), true) = (v.as_f64(), matches!(c, Control::Slider | Control::Dial | Control::Number))
+            && (m.min.is_some_and(|x| n < x) || m.max.is_some_and(|x| n > x))
+        {
+            say(Grade::Odd, c.word(), format!("{n} lies outside of `min` and `max`"));
         }
-        if let Some(Menulet::Layout(i)) = m.menu.as_deref() {
-            check_metal(i, &format!("{here}/menu"), out);
+        if matches!(c, Control::Slider | Control::Dial) && (m.min.is_none() || m.max.is_none()) {
+            say(Grade::Odd, "", format!("a {} needs `min` and `max`; 0 and 1 are taken", c.word()));
         }
-        for (i, k) in p.more.keys.iter().enumerate() {
-            super::run::check_hotkey(k, &format!("{here}/keys/{i}"), out);
-        }
+    } else if (More { height: None, ..m.clone() }) != More::default() && m.title.is_none() && m.icon.is_none() {
+        say(Grade::Wrong, "", "no key says what this is, like \"button\" or \"slider\"".into());
+    }
+    if let Some(f) = m.from.as_deref().and_then(|f| f.strip_prefix('=')).or(m.only_if.as_deref())
+        && let Err(e) = crate::formula::parse(f)
+    {
+        say(Grade::Wrong, if m.only_if.is_some() { "only-if" } else { "from" }, format!("the formula can't be read: {}", e.say));
+    }
+    if let Some(i) = &m.inside {
+        check_metal(i, &format!("{here}/inside"), out);
+    }
+    if let Some(Menulet::Layout(i)) = m.menu.as_deref() {
+        check_metal(i, &format!("{here}/menu"), out);
+    }
+    for (i, k) in p.more.keys.iter().enumerate() {
+        super::run::check_hotkey(k, &format!("{here}/keys/{i}"), out);
     }
 }

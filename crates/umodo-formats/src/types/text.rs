@@ -2,15 +2,14 @@
 
 use super::common::{Color, Empty, Head, Infos, Link, form, words};
 use super::look::Fonts;
-use super::metal::{Fold, Part, Tiles, check_metal};
-use super::work::Area;
+use super::metal::{Fold, Inner, Layout, NO_ROWS, Part, Tiles, Way, check_metal, layout};
+use super::work::Ui;
 use crate::schema::{Grade, Problem};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
-use std::collections::HashSet;
 
 /// Text: a plain one, or a list of pieces, some of which are formatted or are controls.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -179,8 +178,8 @@ form! {
         theme: Option<String>,
         fonts: Option<Fonts>,
         /// How the boxes lie on the page, by their ids, if not simply below each other:
-        /// {"beside": ["b1", {"stacked": ["b2", "b3"]}]}.
-        boxes: Option<Tiles<String>>,
+        /// {"beside": ["b1", {"stacked": ["b2", "b3"]}]}. One that isn't named here goes below the one before it.
+        boxes: Option<Boxes>,
         /// How wide the page is, in points. Without it, as wide as the area that shows it.
         width: Option<f64>,
         /// Files in its folder that it doesn't show, such as notes that were converted to boxes.
@@ -194,6 +193,9 @@ form! {
         ;
         /// A box begins here. Its value is its title, "" if it has none.
         r#box: Option<Rich>,
+        /// A title in the text of a box, like a heading in Markdown. It stays in its box; what should be a box of its own
+        /// is a `box`.
+        title: Option<Rich>,
         /// A paragraph.
         text: Option<Rich>,
         /// A point of a list.
@@ -208,9 +210,11 @@ form! {
         table: Option<Vec<Vec<Rich>>>,
         /// A line across.
         divider: Option<bool>,
-        /// Controls and other default metal.
+        /// Controls and other default metal: panes of them, or a single one in a slot.
         metal: Option<Tiles<Part>>,
-        /// Splits the box into slots, by their names: {"row": ["a", "b"]}. The lines after it say which slot they are in.
+        /// Panes of the box with several slots, by their names: {"row": ["a", "b"]}, or
+        /// {"beside": ["a", {"column": ["b", "c"]}]}. The lines after it say which slot they are in. What isn't in one has a
+        /// pane to itself, as wide as the box, so most boxes need no such line.
         panes: Option<Tiles<Slot>>,
         /// A file, a picture, a table or a part of an app that is shown here. Its value is its title.
         embed: Option<String>,
@@ -222,9 +226,11 @@ form! {
         /// Boxes: its name in this file, four or more small letters and digits. Only boxes have one. If it is missing,
         /// Umodo fills it in.
         id: Option<String>,
-        /// Boxes: how deep it lies in the tree, from 1. Bullets and numbered points: how far they are indented, from 1.
+        /// Boxes: how deep it lies in the tree, from 1. Titles: how large it is, from 1, the largest. Bullets and numbered
+        /// points: how far they are indented, from 1.
         level: Option<u32>,
-        /// The slot that this line is in.
+        /// The slot that this line is in. A slot holds either text, which can have several lines, or a single embed, or a
+        /// single control.
         slot: Option<String>,
         /// Boxes: infos of the box.
         infos: Infos,
@@ -245,14 +251,12 @@ form! {
         item: Option<String>,
         /// Embeds: a page on the web.
         web: Option<String>,
-        /// Embeds: which part of it is shown: a sheet, a page, a heading, a time.
+        /// Embeds: which part of it is shown: a sheet, a page, a title in the text, a time.
         part: Option<String>,
-        /// Embeds: a part of an app, as it was left.
-        ui: Option<Box<Area>>,
-        /// How high it is, in points. Without it, as high as what is in it.
+        /// Embeds: a part of an app, as it was left: an inner area, or a whole app with its panels.
+        ui: Option<Ui>,
+        /// How high it is, in points. Without it, as high as what is in it. How wide it is follows from its pane.
         height: Option<f64>,
-        /// How wide it is, in points.
-        width: Option<f64>,
         /// Embeds: how a picture fills its place.
         fit: Option<Fit>,
         /// Embeds: only to look at.
@@ -302,13 +306,60 @@ impl Default for Slot {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct NoSlot {}
 
+/// How the boxes of a page lie: a box, by its id, or several beside each other or on top of each other. Each is as high as
+/// what is in it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Boxes {
+    Beside(BoxesBeside),
+    Stacked(BoxesStacked),
+    One(String),
+}
+
+/// Boxes next to each other.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BoxesBeside {
+    /// From left to right.
+    pub beside: Vec<Boxes>,
+    /// The share of the width that each gets, like [0.6, 0.4]. Only if the user set them.
+    #[serde(default, skip_serializing_if = "Empty::empty")]
+    pub widths: Vec<f64>,
+}
+
+/// Boxes on top of each other.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BoxesStacked {
+    /// From top to bottom.
+    pub stacked: Vec<Boxes>,
+}
+
+layout! {
+    Boxes = "Boxes";
+    "beside" Beside BoxesBeside, "stacked" Stacked BoxesStacked, |
+    One String, &["row", "column"], NO_ROWS;
+    "How the boxes of a page lie: {\"beside\": […]}, {\"stacked\": […]}, or a box, by its id."
+}
+
+impl Layout for Boxes {
+    type Slot = String;
+    fn way(&self) -> Result<Way<'_, Self>, &String> {
+        Ok(match self {
+            Boxes::Beside(x) => Way { word: "beside", inner: Inner::Panes(&x.beside), share: "widths", shares: &x.widths },
+            Boxes::Stacked(x) => Way { word: "stacked", inner: Inner::Panes(&x.stacked), share: "", shares: &[] },
+            Boxes::One(s) => return Err(s),
+        })
+    }
+}
+
 /// The kinds of lines.
-pub const LINE_KINDS: &[&str] = &["box", "text", "bullet", "numbered", "quote", "code", "table", "divider", "metal", "panes", "embed", "wire", "empty"];
+pub const LINE_KINDS: &[&str] =
+    &["box", "title", "text", "bullet", "numbered", "quote", "code", "table", "divider", "metal", "panes", "embed", "wire", "empty"];
 
 impl Line {
     pub fn kinds(&self) -> Vec<&'static str> {
         let there = [
             self.r#box.is_some(),
+            self.title.is_some(),
             self.text.is_some(),
             self.bullet.is_some(),
             self.numbered.is_some(),
@@ -327,7 +378,7 @@ impl Line {
 
     /// The words in it.
     pub fn plain(&self) -> String {
-        let r = [&self.r#box, &self.text, &self.bullet, &self.numbered, &self.quote].into_iter().flatten().next();
+        let r = [&self.r#box, &self.title, &self.text, &self.bullet, &self.numbered, &self.quote].into_iter().flatten().next();
         if let Some(r) = r {
             return r.plain();
         }
@@ -340,8 +391,10 @@ impl Line {
 
 /// What can be wrong in a page. `at` of each line is its number in the file, from 1.
 pub fn check_page(head: &PageHead, lines: &[(usize, Line)], single: bool, out: &mut Vec<Problem>) {
-    let mut ids: HashSet<&str> = HashSet::new();
-    let mut slots: Option<Vec<String>> = None;
+    // The boxes in the order of their lines.
+    let mut ids: Vec<&str> = vec![];
+    // The slots of this box, and what is in each.
+    let mut slots: Vec<(String, &str)> = vec![];
     let mut level = 0;
     let say =
         |n: usize, key: &str, grade, say: String| Problem { grade, at: if key.is_empty() { format!("line {n}") } else { format!("line {n}/{key}") }, say };
@@ -355,7 +408,7 @@ pub fn check_page(head: &PageHead, lines: &[(usize, Line)], single: bool, out: &
         }
         let Some(kind) = kinds.first() else { continue };
         if *kind == "box" {
-            slots = None;
+            slots.clear();
             let new = l.level.unwrap_or(1);
             if single {
                 out.push(say(n, "", Grade::Odd, "a boxy is a single box; several are a stak".into()));
@@ -366,37 +419,56 @@ pub fn check_page(head: &PageHead, lines: &[(usize, Line)], single: bool, out: &
             level = new;
             match l.id.as_deref() {
                 None => out.push(say(n, "", Grade::Odd, "the box has no id; Umodo gives it one when it opens the file".into())),
-                Some(id) if !ids.insert(id) => out.push(say(n, "id", Grade::Odd, format!("another box is called \"{id}\" too; Umodo gives this one a new id"))),
-                Some(id) if id.contains(['.', '/', ' ']) => out.push(say(n, "id", Grade::Wrong, "an id has only letters and digits".into())),
-                _ => {}
+                Some(id) if ids.contains(&id) => {
+                    out.push(say(n, "id", Grade::Odd, format!("another box is called \"{id}\" too; Umodo gives this one a new id")))
+                }
+                Some(id) => {
+                    ids.push(id);
+                    if id.contains(['.', '/', ' ']) {
+                        out.push(say(n, "id", Grade::Wrong, "an id has only letters and digits".into()));
+                    }
+                }
             }
         } else if l.id.is_some() && *kind != "metal" && *kind != "embed" {
             out.push(say(n, "id", Grade::Odd, "only boxes, embeds and controls have ids".into()));
         }
         if let Some(p) = &l.panes {
-            let mut names: Vec<String> = vec![];
             for (at, s) in p.slots() {
                 if let Slot::Named(s) = s {
-                    if names.contains(s) || slots.as_ref().is_some_and(|o| o.contains(s)) {
+                    if slots.iter().any(|o| o.0 == *s) {
                         out.push(say(n, &format!("panes{at}"), Grade::Wrong, format!("the slot \"{s}\" is there twice in this box")));
                     }
-                    names.push(s.clone());
+                    slots.push((s.clone(), ""));
                 }
             }
             let mut inner = vec![];
             p.check("", &mut inner);
             out.extend(inner.into_iter().map(|p| Problem { at: format!("line {n}/panes{}", p.at), ..p }));
-            slots.get_or_insert_default().extend(names);
         }
-        if let Some(s) = &l.slot
-            && !slots.as_ref().is_some_and(|o| o.contains(s))
-        {
-            out.push(say(n, "slot", Grade::Wrong, format!("no `panes` line of this box names the slot \"{s}\"; the line goes below the panes")));
+        if let Some(s) = &l.slot {
+            // Everything that is text can follow each other in a slot.
+            let holds = if matches!(*kind, "embed" | "metal" | "empty") { *kind } else { "text" };
+            match slots.iter_mut().find(|o| o.0 == *s) {
+                None => out.push(say(n, "slot", Grade::Wrong, format!("no `panes` line of this box names the slot \"{s}\"; the line goes below the panes"))),
+                Some(o) if o.1.is_empty() || (o.1, holds) == ("text", "text") => o.1 = holds,
+                Some(_) => out.push(say(
+                    n,
+                    "slot",
+                    Grade::Wrong,
+                    format!("the slot \"{s}\" is taken: it holds text, or a single embed or control. This line gets a pane of its own below"),
+                )),
+            }
+            if l.metal.as_ref().is_some_and(|m| m.way().is_ok()) {
+                out.push(say(n, "metal", Grade::Wrong, "a slot holds a single control; several stand in a line without `slot`".into()));
+            }
         }
         if let Some(m) = &l.metal {
             let mut inner = vec![];
             check_metal(m, "", &mut inner);
             out.extend(inner.into_iter().map(|p| Problem { at: format!("line {n}/metal{}", p.at), ..p }));
+        }
+        if let Some(u) = &l.ui {
+            u.check(&format!("line {n}/ui"), out);
         }
         if l.embed.is_some() && l.file.is_none() && l.folder.is_none() && l.item.is_none() && l.web.is_none() && l.ui.is_none() {
             out.push(say(n, "", Grade::Wrong, "an embed needs what it shows: `file`, `folder`, `item`, `web` or `ui`".into()));
@@ -412,9 +484,22 @@ pub fn check_page(head: &PageHead, lines: &[(usize, Line)], single: bool, out: &
         }
     }
     if let Some(b) = &head.boxes {
+        let mut inner = vec![];
+        b.check("", &mut inner);
+        out.extend(inner.into_iter().map(|p| Problem { at: format!("line 1/boxes{}", p.at), ..p }));
+        // Which box each one is, counted from the first.
+        let mut there: Vec<(usize, &str)> = vec![];
         for (at, s) in b.slots() {
-            if !ids.contains(s.as_str()) {
-                out.push(Problem { grade: Grade::Odd, at: format!("line 1/boxes{at}"), say: format!("no box is called \"{s}\"") });
+            let mut say = |grade, say: String| out.push(Problem { grade, at: format!("line 1/boxes{at}"), say });
+            match ids.iter().position(|id| id == s) {
+                None => say(Grade::Odd, format!("no box is called \"{s}\"")),
+                Some(i) if there.iter().any(|t| t.0 == i) => say(Grade::Wrong, format!("the box \"{s}\" is there twice")),
+                Some(i) => {
+                    if let Some(t) = there.iter().find(|t| t.0 > i) {
+                        say(Grade::Odd, format!("\"{s}\" comes after \"{}\" here, but before it in the file, which is the order that it is read in", t.1));
+                    }
+                    there.push((i, s));
+                }
             }
         }
     }

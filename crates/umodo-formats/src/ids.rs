@@ -45,7 +45,7 @@ fn spell(count: usize, taken: impl Fn(&str) -> bool, mut chance: impl FnMut() ->
     }
 }
 
-/// An id that nothing else in the world has, like that of an idek or an item: a UUID of version 7, so newer ones are larger.
+/// An id that nothing else in the world has, like that of a space or an item: a UUID of version 7, so newer ones are larger.
 pub fn long() -> String {
     let (a, b) = (chance(), chance());
     let ms = crate::time::now() as u64 / 1000;

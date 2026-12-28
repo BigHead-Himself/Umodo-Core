@@ -112,10 +112,10 @@ What a link points to, and every way to find it again. They are tried from the c
 | `file` | text | The path of the file, from the folder of the file that says it. |
 | `folder` | text | The path of the folder, if it is a folder. |
 | `item` | text | Its item in Umodex. |
-| `part` | text | Which part of it is meant: "page=3", "heading=Costs", "t=10,20" (seconds), "xywh=percent:10,10,50,50", "sheet=Costs", "box=c7k2". |
+| `part` | text | Which part of it is meant: "page=3", "title=Costs" (a title in the text), "t=10,20" (seconds), "xywh=percent:10,10,50,50", "sheet=Costs", "box=c7k2". |
 | `title` | text | The name to show. |
 | `paths` | object | Where it was last found on each device: the device's name and the whole path. |
-| `idek` | text | The idek that the path starts from, by its id, for files that are passed from one idek to another. |
+| `space-id` | text | The id of the space that the path starts from, for files that are passed from one space to another. |
 | `ids` | list of text | The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in "ntfs:60ce708e9c336bbd:5000000012ab4". Linux gives the number of a deleted file to the next one: behind a dot follows which file it is that has this number, as in "ext4:0e1b3a77c2d4f689:24409e.6d7c39a0". |
 | `size` | whole number | Bytes. |
 | `changed` | text | When it was last changed. |

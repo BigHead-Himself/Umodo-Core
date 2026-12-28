@@ -2,12 +2,12 @@
 //! - `<name>.draw`, the drawdoo as it is now (`draw/1`): JSON that says what is there in words an AI understands too.
 //! - `<name>.draw.tcore`, its history (`track/1`): one line per step, with who did it and only what is different, so that
 //!   every step can be taken back.
-//! - `_idek/id.json` in the folder of the piece of work that it belongs to (an idek): which one that is.
+//! - `_space/id.json` in the folder of the piece of work that it belongs to (a space): which one that is.
 //!
 //! [`Open`] is a drawdoo that a program has open. Nothing on disk is kept open or locked: whoever saves takes in what others
 //! have changed meanwhile. What this crate doesn't know (keys of a newer version, or of a plugin) stays in the file.
 //!
-//! Numbering (drawdoo-#####, idek-#####), where the drawdoos folder is and when Drawdoo was active are
+//! Numbering (drawdoo-#####, space-#####), where the drawdoos folder is and when Drawdoo was active are
 //! Drawdoo's business, not the format's.
 
 use crate::form::{self, Looks, Names};
@@ -23,7 +23,8 @@ use umodo_formats::history::{self, History, Past, bare};
 use umodo_formats::merge::patch;
 use umodo_formats::schema::Problem;
 use umodo_formats::types::draw::{self as f, Drawing};
-use umodo_formats::types::own::Idek;
+// Not to be mixed up with the space that a drawing's coordinates are in, `model::Space`.
+use umodo_formats::types::own::Space;
 use umodo_formats::types::track::{Moment, Record};
 use umodo_formats::{ids, time};
 
@@ -753,25 +754,25 @@ fn same_file(a: &Path, b: &Path) -> bool {
     matches!((real(a), real(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-// --------------------------------------------------------------------------------------------------------- ideks
+// --------------------------------------------------------------------------------------------------------- spaces
 
-/// The folder that the paths of pictures start from, and the idek that it is.
+/// The folder that the paths of pictures start from, and the space that it is.
 struct Home {
     folder: PathBuf,
-    idek: Option<String>,
+    space: Option<String>,
 }
 
-/// Of the idek that the drawdoo is in, or its own folder if it is in none.
+/// Of the space that the drawdoo is in, or its own folder if it is in none.
 fn home(drawdoo: &Path) -> Home {
-    match idek_of(drawdoo) {
-        Some((folder, idek)) => Home { folder, idek: Some(idek.id) },
-        None => Home { folder: drawdoo.parent().unwrap_or(Path::new(".")).into(), idek: None },
+    match space_of(drawdoo) {
+        Some((folder, space)) => Home { folder, space: Some(space.id) },
+        None => Home { folder: drawdoo.parent().unwrap_or(Path::new(".")).into(), space: None },
     }
 }
 
 impl Home {
     fn link(&self, address: &str, old: Option<&umodo_formats::types::common::Link>) -> umodo_formats::types::common::Link {
-        form::link_to(address, old, self.idek.as_deref(), |a| {
+        form::link_to(address, old, self.space.as_deref(), |a| {
             let mut h = blake3::Hasher::new();
             io::copy(&mut fs::File::open(self.folder.join(a)).ok()?, &mut h).ok()?;
             Some(format!("blake3:{}", h.finalize().to_hex()))
@@ -779,27 +780,29 @@ impl Home {
     }
 }
 
-/// The file that says that a folder is an idek, and which one.
-pub fn idek_file(folder: &Path) -> PathBuf {
-    folder.join("_idek").join("id.json")
+/// The file that says that a folder is a space, and which one. In folders from before 0.4.0 it is `_idek/id.json`, and stays
+/// that.
+pub fn space_file(folder: &Path) -> PathBuf {
+    let [now, before] = ["_space", "_idek"].map(|f| folder.join(f).join("id.json"));
+    if !now.exists() && before.exists() { before } else { now }
 }
 
-/// The idek that this file is in: its folder, and what its `_idek/id.json` says.
-pub fn idek_of(path: &Path) -> Option<(PathBuf, Idek)> {
-    path.ancestors().skip(1).find_map(|f| Some((f.to_path_buf(), read_idek(f)?)))
+/// The space that this file is in: its folder, and what its `_space/id.json` says.
+pub fn space_of(path: &Path) -> Option<(PathBuf, Space)> {
+    path.ancestors().skip(1).find_map(|f| Some((f.to_path_buf(), read_space(f)?)))
 }
 
-pub fn read_idek(folder: &Path) -> Option<Idek> {
-    File::<Idek>::load(&idek_file(folder)).ok().map(|f| f.data).filter(|i| !i.id.is_empty())
+pub fn read_space(folder: &Path) -> Option<Space> {
+    File::<Space>::load(&space_file(folder)).ok().map(|f| f.data).filter(|i| !i.id.is_empty())
 }
 
-/// Says that a folder is an idek, if it isn't one yet, and which drawdoo opens with it. `copy_of`: the idek that it was
+/// Says that a folder is a space, if it isn't one yet, and which drawdoo opens with it. `copy_of`: the space that it was
 /// copied from.
-pub fn write_idek(folder: &Path, drawdoo: Option<&str>, copy_of: Option<&str>) -> Result<Idek, String> {
-    let at = idek_file(folder);
-    let mut file = match File::<Idek>::load(&at) {
+pub fn write_space(folder: &Path, drawdoo: Option<&str>, copy_of: Option<&str>) -> Result<Space, String> {
+    let at = space_file(folder);
+    let mut file = match File::<Space>::load(&at) {
         Ok(f) => f,
-        Err(_) if !at.exists() => File::new(Idek::default()),
+        Err(_) if !at.exists() => File::new(Space::default()),
         Err(e) => return Err(format!("{}: {e}", at.display())),
     };
     if file.data.id.is_empty() || copy_of.is_some() {
@@ -842,9 +845,9 @@ pub fn drawdoos(folder: &Path) -> Vec<Found> {
     out
 }
 
-/// The drawdoo that opens with an idek: the one it names, else the one changed last.
+/// The drawdoo that opens with a space: the one it names, else the one changed last.
 pub fn current(folder: &Path) -> Option<PathBuf> {
-    if let Some(p) = read_idek(folder).and_then(|i| i.draw).map(|d| folder.join(d)).filter(|p| p.exists()) {
+    if let Some(p) = read_space(folder).and_then(|i| i.draw).map(|d| folder.join(d)).filter(|p| p.exists()) {
         return Some(p);
     }
     let changed = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();

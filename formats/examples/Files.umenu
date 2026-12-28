@@ -1,12 +1,12 @@
 {
   "umodo": "menu/1",
   "title": "Files",
-  "about": "Opens beside the mouse in Explorer. The left tower holds what was used last.",
+  "about": "Opens beside the mouse in Explorer. The panes on the left hold what was used last.",
   "layout": {
     "beside": [
-      {"column": [{"category": "Recent", "icon": "clock"}, {"auto": "recent", "max": 8}], "width": 260},
+      {"stacked": [{"category": "Recent", "icon": "clock"}, {"auto": "recent", "max": 8, "grows": "down"}]},
       {
-        "column": [
+        "stacked": [
           {"button": "Rename", "icon": "pencil", "does": "rename.py", "tip": "Renames what is selected"},
           {
             "row": [
@@ -14,13 +14,19 @@
               {"button": "Paste", "does": {"send": "Ctrl+V"}}
             ]
           },
-          {"doo": "resize.py", "shows": ["width"], "with": {"format": "png"}},
-          {"button": "More", "menu": "More.umenu"},
-          {}
+          {
+            "column": [
+              {"doo": "resize.py", "shows": ["width"], "with": {"format": "png"}},
+              {"button": "More", "menu": "More.umenu"},
+              {}
+            ]
+          }
         ]
       }
-    ]
+    ],
+    "widths": [0.6, 0.4]
   },
+  "width": 440,
   "autos": [
     {
       "auto": "recent",

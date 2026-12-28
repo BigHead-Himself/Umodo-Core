@@ -214,5 +214,5 @@ impl State {
 
 /// The key of an info, as it is compared, of which a list would only be in the way: it is shown if somebody asks for it.
 pub(crate) fn is_long(key: &str) -> bool {
-    key_stem(key) == "heading"
+    key_stem(key) == "titles"
 }

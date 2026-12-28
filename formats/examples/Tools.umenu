@@ -7,13 +7,18 @@
   "rings": [
     {
       "curves": [
-        {"curve": [{"button": "Draw", "icon": "pencil", "does": "drawdoo:draw"}]},
-        {"curve": [{"button": "Pictures", "icon": "image"}]},
-        {"curve": [{"button": "Text", "icon": "type"}]}
+        {"button": "Draw", "icon": "pencil", "does": "drawdoo:draw"},
+        {"button": "Pictures", "icon": "image"},
+        {
+          "row": [
+            {"button": "Text", "icon": "type", "does": "idex:new-box"},
+            {"button": "Table", "icon": "table", "does": "idex:new-table"}
+          ]
+        }
       ],
       "height": 70
     },
-    {"curves": [{"curve": [{"auto": "pictures"}], "arc": [0.333, 0.667]}]}
+    {"curves": [{"row": [{"auto": "pictures"}], "arc": [0.333, 0.667]}]}
   ],
   "slices": [{"arc": [0.333, 0.667], "ring": 0, "most": 3}],
   "autos": [

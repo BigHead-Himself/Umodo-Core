@@ -2,7 +2,7 @@
 name = "draw-core"
 description = "Drawdoos as data, a Umodo core service: the model, the steps of its history and the files (draw/1, track/1), the minimum for any app to read and write drawdoos programmatically. No operating-system code, no drawing."
 # Its own version, not the workspace's: apps pin it (git tag draw-core-v<version>). See README.md.
-version = "0.3.0"
+version = "0.4.0"
 edition.workspace = true
 publish.workspace = true
 

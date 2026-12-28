@@ -9,7 +9,7 @@ together: `@song rating:>4 #live p.album.year:<1980`.
 | `log`, `items` | What was said stands in logs, one per device and month (`your-stuff/umodex/<device>/2026-12.jsonl`). The items are put together from the logs of all devices, in whatever order these arrive. |
 | `bind`, `anchor` | Which files the items are, and finding them again after they were moved, renamed or replaced. |
 | `companion` | Infos that stand in files: a `.jinfo` beside what it describes, and the infos in Umodo's own files. |
-| `inside`, `reading`, `facts` | What stands in files of other programs: artist and length of a song, size of a picture or a film, headings, tags and properties of a note. Only in the files that one asks for, and only where nobody has said anything else. |
+| `inside`, `reading`, `facts` | What stands in files of other programs: artist and length of a song, size of a picture or a film, titles, tags and properties of a note. Only in the files that one asks for, and only where nobody has said anything else. |
 | `find`, `bundle`, `see` | Searches items, infos looked at as items (`@tag`, `@rating aggregate(1)`), and what is connected (`p.album.year`). |
 | `ask`, `results`, `live`, `export` | Order, groups and columns; results that stay up to date; results as `.got`, JSON or CSV. |
 | `link` | Follows a link (`.ulink`) to a file, wherever that was moved to. |

@@ -1,8 +1,8 @@
-//! A canvas (`_.ican`): where the boxes of an idek lie, and what connects them.
+//! A canvas (`_.ican`): where the boxes of a space lie, and what connects them.
 
 use super::common::{Head, Things, form, words};
-use super::metal::{Fold, Tiles};
-use super::work::{Area, check_areas};
+use super::metal::{Fold, Layout, Tiles};
+use super::work::Ui;
 use crate::schema::{Grade, Problem};
 use std::collections::HashSet;
 
@@ -27,11 +27,11 @@ form! {
     /// Something on the canvas. One of the first five keys says what it is.
     Thing {
         ;
-        /// A box: its file, from the folder of the idek. "trip/_.stak" with an `id` is one box of that stak.
+        /// A box: its file, from the folder of the space. "trip/_.stak" with an `id` is one box of that stak.
         r#box: Option<String>,
-        /// A box that only holds parts of apps, and so has no file.
-        ui: Option<Tiles<Area>>,
-        /// Objects of the idek's drawdoo that lie at this height among the boxes, by their ids.
+        /// A box that only holds parts of apps, in its slots, and so has no file.
+        ui: Option<Tiles<Ui>>,
+        /// Objects of the space's drawdoo that lie at this height among the boxes, by their ids.
         draws: Vec<String>,
         /// A frame around other things. Its value is its title.
         frame: Option<String>,
@@ -147,7 +147,8 @@ impl Canvas {
                 out.push(Problem { grade: Grade::Odd, at: at.clone(), say: "has no id; Umodo gives it one when it opens the file".into() });
             }
             if let Some(u) = &t.ui {
-                check_areas(u, &format!("{at}/ui"), out);
+                u.check(&format!("{at}/ui"), out);
+                u.slots().into_iter().for_each(|(here, u)| u.check(&format!("{at}/ui{here}"), out));
             }
         }
         for (i, w) in self.wires.each() {

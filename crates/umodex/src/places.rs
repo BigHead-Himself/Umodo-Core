@@ -1,4 +1,4 @@
-//! Where the named places of addresses are on this device: `documents:/Report`, `idek:/drawings/a.draw`,
+//! Where the named places of addresses are on this device: `documents:/Report`, `space:/drawings/a.draw`,
 //! `volume:9C33-6BBD/films`.
 
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ pub struct Here {
     pub disks: Vec<(String, String)>,
 }
 
-/// The places as a file in this folder sees them: it can be in an idek.
+/// The places as a file in this folder sees them: it can be in a space.
 pub struct Seen<'a>(pub &'a Here, pub &'a Path);
 
 /// Disks have the same number in every system, written in different ways: `9C33-6BBD`, `9c336bbd`.
@@ -26,7 +26,8 @@ fn number(s: &str) -> String {
 impl Places for Seen<'_> {
     fn folder(&self, place: &str) -> Option<PathBuf> {
         match place {
-            "idek" => self.1.ancestors().find(|a| a.join("_idek").is_dir()).map(Path::to_path_buf),
+            // Spaces were called ideks before.
+            "space" => self.1.ancestors().find(|a| a.join("_space").is_dir() || a.join("_idek").is_dir()).map(Path::to_path_buf),
             "profile" => self.0.profile.clone(),
             "umodo" => self.0.umodo.clone(),
             _ => of_user(place),

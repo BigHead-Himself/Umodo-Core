@@ -301,15 +301,15 @@ form! {
         folder: Option<String>,
         /// Its item in Umodex.
         item: Option<String>,
-        /// Which part of it is meant: "page=3", "heading=Costs", "t=10,20" (seconds), "xywh=percent:10,10,50,50",
-        /// "sheet=Costs", "box=c7k2".
+        /// Which part of it is meant: "page=3", "title=Costs" (a title in the text), "t=10,20" (seconds),
+        /// "xywh=percent:10,10,50,50", "sheet=Costs", "box=c7k2".
         part: Option<String>,
         /// The name to show.
         title: Option<String>,
         /// Where it was last found on each device: the device's name and the whole path.
         paths: Map<String, Value>,
-        /// The idek that the path starts from, by its id, for files that are passed from one idek to another.
-        idek: Option<String>,
+        /// The id of the space that the path starts from, for files that are passed from one space to another.
+        space_id: Option<String>,
         /// The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in
         /// "ntfs:60ce708e9c336bbd:5000000012ab4". Linux gives the number of a deleted file to the next one: behind a dot
         /// follows which file it is that has this number, as in "ext4:0e1b3a77c2d4f689:24409e.6d7c39a0".

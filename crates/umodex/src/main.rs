@@ -31,7 +31,7 @@ options
   --device <name>           the name of this device [the computer's name]
   --root <folder>           only index this folder; can be given several times [all disks]
   --index <folder>          where the file indexes are kept [<profile>/local/index]
-  --inside <search>         looks into these files too, for the artist of a song, the size of a picture or the headings of
+  --inside <search>         looks into these files too, for the artist of a song, the size of a picture or the titles in
                             a note, e.g. --inside "@audio in:C:/Music"; can be given several times [none]
   --sort <keys>             by any infos and formulas, e.g. --sort "rating desc; modified desc" [name]
   --group <keys>            in groups, e.g. --group "genre; year by decade"

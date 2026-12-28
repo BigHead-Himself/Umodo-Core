@@ -36,6 +36,11 @@ impl std::fmt::Display for Problem {
     }
 }
 
+/// A schema that nothing fits: of a key that can't stand there. Its description says why.
+pub fn never(schema: &Value) -> bool {
+    schema.get("not").and_then(Value::as_object).is_some_and(|m| m.is_empty())
+}
+
 /// Said of a text that doesn't fit the pattern of its key. Whoever knows better what is wrong with it says that instead.
 pub const NO_FIT: &str = "hasn't the form that is needed here";
 
@@ -109,14 +114,21 @@ impl<'a> Checker<'a> {
             return;
         }
         let wrong = |out: &mut Vec<Problem>, say: String| out.push(Problem { grade: Grade::Wrong, at: at.into(), say });
+        if never(schema) {
+            wrong(out, schema.get("description").and_then(Value::as_str).unwrap_or("can't stand here").into());
+            return;
+        }
         let s = self.follow(schema);
-        // Beside a $ref there can be more keys; both count.
+        // Beside a $ref there can be keys that are needed or can't stand here; both count.
         if schema.get("$ref").is_some()
             && !std::ptr::eq(s, schema)
-            && let (Some(Value::Object(p)), Value::Object(m)) = (schema.get("properties"), v)
+            && let Value::Object(m) = v
         {
-            for k in m.keys().filter(|k| p.get(*k) == Some(&Value::Bool(false))) {
-                out.push(Problem { grade: Grade::Wrong, at: format!("{at}/{k}"), say: format!("\"{k}\" can't stand here") });
+            for (k, p) in schema.get("properties").and_then(Value::as_object).into_iter().flatten().filter(|(k, p)| never(p) && m.contains_key(*k)) {
+                self.value(p, &m[k], &format!("{at}/{k}"), out, depth + 1);
+            }
+            for k in schema.get("required").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter(|k| !m.contains_key(*k)) {
+                wrong(out, format!("\"{k}\" is missing"));
             }
         }
         if let Some(Value::Array(all)) = s.get("allOf") {
@@ -244,17 +256,27 @@ impl<'a> Checker<'a> {
             if p.is_empty() {
                 return;
             }
+            // A word that can't stand here says more about what was meant than one that is missing, and there is nothing else
+            // to say then.
+            let barred = x.get("properties").and_then(Value::as_object).into_iter().flatten().filter(|(k, s)| never(s) && v.get(k.as_str()).is_some());
+            let mut b = vec![];
+            barred.for_each(|(k, s)| self.value(s, v, &format!("{at}/{k}"), &mut b, depth + 1));
+            if !b.is_empty() {
+                if found.as_ref().is_none_or(|f| f.0 > 900) {
+                    found = Some((900, b));
+                }
+                continue;
+            }
             // What is wrong deep inside means that the form was right; a missing key or another type at the top means
             // that it wasn't.
             let s = self.follow(x);
-            let need = s.get("required").and_then(Value::as_array).map_or(0, |r| r.iter().filter_map(Value::as_str).filter(|k| v.get(*k).is_none()).count());
-            let barred = x
-                .get("properties")
-                .and_then(Value::as_object)
-                .map_or(0, |p| p.iter().filter(|(k, s)| **s == Value::Bool(false) && v.get(k.as_str()).is_some()).count());
+            let need = |s: &Value| {
+                s.get("required").and_then(Value::as_array).map_or(0, |r| r.iter().filter_map(Value::as_str).filter(|k| v.get(*k).is_none()).count())
+            };
+            let need = need(s) + if std::ptr::eq(s, x) { 0 } else { need(x) };
             let fits = s.get("type").and_then(Value::as_str).is_none_or(|t| is_type(v, t));
             let wrong = p.iter().filter(|q| q.grade == Grade::Wrong).count();
-            let score = usize::from(!fits) * 10_000 + (need + barred) * 1000 + wrong * 10 + p.len();
+            let score = usize::from(!fits) * 10_000 + need * 1000 + wrong * 10 + p.len();
             if found.as_ref().is_none_or(|f| score < f.0) {
                 found = Some((score, p));
             }

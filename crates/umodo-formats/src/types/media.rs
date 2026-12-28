@@ -81,7 +81,7 @@ form! {
         objects: Vec<String>,
         /// What the drawdoo does here.
         role: Option<Role>,
-        /// The drawdoo is a copy that no longer follows the one in the idek.
+        /// The drawdoo is a copy that no longer follows the one in the space.
         baked: bool,
         place: Option<Placing>,
         /// How loud, in decibels.

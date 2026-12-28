@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://umodo.org/formats/idek-1.schema.json",
-  "title": "Idek",
-  "description": "Says that the folder above is an idek, and which one.",
+  "$id": "https://umodo.org/formats/space-1.schema.json",
+  "title": "Space",
+  "description": "Says that the folder above is a space, and which one.",
   "type": "object",
   "properties": {
     "umodo": {
-      "const": "idek/1",
+      "const": "space/1",
       "description": "The type of the file and the version of its meaning. Always the first key."
     },
     "title": {"type": "string", "description": "The name that people see. Without it, the file's own name."},
@@ -41,12 +41,12 @@
     "was": {
       "type": "array",
       "items": {"type": "string"},
-      "description": "The ids of ideks that became part of it. Links that were made there still work."
+      "description": "The ids of spaces that became part of it. Links that were made there still work."
     },
-    "copy-of": {"type": "string", "description": "It was copied from this idek."},
+    "copy-of": {"type": "string", "description": "It was copied from this space."},
     "draw": {
       "type": "string",
-      "description": "The drawdoo that opens with it: its path from the folder of the idek."
+      "description": "The drawdoo that opens with it: its path from the folder of the space."
     }
   },
   "required": ["umodo", "id"],

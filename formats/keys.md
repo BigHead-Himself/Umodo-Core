@@ -50,7 +50,7 @@ A set of hotkeys and hotstrings: the keys, what they run, and when they hold.
     {"hotkey": "Ctrl+Down", "type": "loop", "every": "40ms", "does": "explorer:next", "passes": true},
     {"hotstring": "##date", "then": "nothing", "does": {"types": "=format(now, \"yyyy-MM-dd\")"}}
   ],
-  "changes": [{"of": "stax/new-box", "hotkey": "Ctrl+Enter"}, {"of": "stax/split-box", "off": true}]
+  "changes": [{"of": "idex/new-box", "hotkey": "Ctrl+Enter"}, {"of": "idex/split-box", "off": true}]
 }
 ```
 

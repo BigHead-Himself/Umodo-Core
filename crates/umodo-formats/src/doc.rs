@@ -9,6 +9,7 @@ use crate::json::{self, Broken};
 use crate::merge::{self, Conflict, Prefer};
 use crate::schema::{self, Grade, Problem};
 use crate::types::common::Head;
+use crate::types::metal;
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -19,6 +20,8 @@ use std::path::{Path, PathBuf};
 pub trait Format: Serialize + DeserializeOwned + JsonSchema + PartialEq + Default {
     /// "menu" in "menu/1".
     const TYPE: &'static str;
+    /// What it was called before. A file that still says so is read, and says the new name when it is saved.
+    const WAS: Option<&'static str> = None;
     /// Goes up when files of the version before would mean something else.
     const VERSION: u32 = 1;
     /// What a file can say in its `needs` that this version knows.
@@ -103,7 +106,7 @@ fn open<T: Format>(v: &Value) -> Result<Opened, NotRead> {
             say: format!("should be a type and a version, like \"{}/{}\"", T::TYPE, T::VERSION),
         }),
         Some(Some((name, version))) => {
-            if name != T::TYPE {
+            if name != T::TYPE && T::WAS != Some(name) {
                 let slip = crate::registry::by_name(name).is_none() && crate::query::words::closest(name, [T::TYPE]).is_some();
                 if !slip {
                     return Err(NotRead::Other(format!("this is a file of the type {name}, not {}", T::TYPE)));
@@ -233,6 +236,53 @@ fn value<T: Serialize>(t: &T) -> Value {
     serde_json::to_value(t).unwrap_or(Value::Null)
 }
 
+/// Reads what was written before a word changed, or in a way that can only be meant as another one. `text` is the file or the
+/// line, `at` stands before the places in the notes.
+pub(crate) fn as_meant<T: JsonSchema>(text: &str, raw: &mut Value, at: &str, notes: &mut Vec<Problem>) {
+    if text.contains("\"idek\"") {
+        older_links(raw);
+    }
+    if (text.contains("row") || text.contains("column")) && metal::odd_rows(raw) {
+        lift::<T>(raw, at, notes);
+    }
+}
+
+/// Spaces were called ideks before, and links to their files said `idek` instead of `space-id`.
+fn older_links(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            if let Some(i) = m.keys().position(|k| k == "idek")
+                && m["idek"].is_string()
+                && (m.contains_key("file") || m.contains_key("folder"))
+                && !m.contains_key("space-id")
+            {
+                let id = m.shift_remove("idek").unwrap_or_default();
+                m.shift_insert(i, "space-id".into(), id);
+            }
+            m.values_mut().for_each(older_links);
+        }
+        Value::Array(l) => l.iter_mut().for_each(older_links),
+        _ => {}
+    }
+}
+
+/// Only slots lie in a row or a column. People and AIs also write panes into one, or lay the apps of a window or the boxes of a
+/// page in one. That can only be meant in one way, so it is put right here: see [`metal::lift`].
+fn lift<T: JsonSchema>(raw: &mut Value, at: &str, notes: &mut Vec<Problem>) {
+    // The same words can stand elsewhere, as in an app's own state. The schema knows where they say how things lie.
+    let schema = schemars::schema_for!(T).to_value();
+    // Those further inside show once the outer ones are right.
+    for _ in 0..1000 {
+        let Some(p) = schema::check(&schema, raw).into_iter().find(|p| p.say == metal::ONLY_SLOTS || p.say == metal::NO_ROWS) else { return };
+        // The layout, from the place of the word: `/layout` from `/layout/row/2/column`, or `/boxes` from `/boxes/row`.
+        let (up, mend): (usize, fn(&mut Value) -> Option<&'static str>) = if p.say == metal::ONLY_SLOTS { (3, metal::lift) } else { (1, metal::reword) };
+        let Some(pane) = p.at.rsplitn(up + 1, '/').nth(up) else { return };
+        let Some(to) = raw.pointer_mut(pane).and_then(mend) else { return };
+        let word = if to == "beside" { "row" } else { "column" };
+        notes.push(Problem { grade: Grade::Odd, at: format!("{at}{pane}"), say: format!("only slots lie in a {word}, so what lies in it is `{to}` now") });
+    }
+}
+
 impl<T: Format> File<T> {
     pub fn new(data: T) -> File<T> {
         File {
@@ -260,6 +310,7 @@ impl<T: Format> File<T> {
         for v in o.old.unwrap_or(T::VERSION)..T::VERSION {
             T::migrate(v, &mut raw);
         }
+        as_meant::<T>(text, &mut raw, "", &mut notes);
         raw["umodo"] =
             raw.get("umodo").filter(|_| matches!(o.access, Access::Look(_))).cloned().unwrap_or_else(|| format!("{}/{}", T::TYPE, T::VERSION).into());
         let data: T = salvage_file(&raw, &mut notes).ok_or_else(|| NotRead::Other(format!("this can't be read as a {} file", T::TYPE)))?;
@@ -454,6 +505,7 @@ impl<L: Serialize + DeserializeOwned + JsonSchema + PartialEq> Row<L> {
         };
         let was = raw.clone();
         bring_up(&mut raw);
+        as_meant::<L>(line, &mut raw, &format!("line {n}"), notes);
         let mut inner = vec![];
         let data: Option<L> = salvage(&raw, &mut inner);
         notes.extend(inner.into_iter().map(|p| Problem { at: format!("line {n}{}", p.at), ..p }));
