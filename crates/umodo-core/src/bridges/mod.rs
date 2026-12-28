@@ -33,11 +33,51 @@ pub struct Bridge {
     /// The programs that it belongs to: "excel.exe".
     pub programs: Vec<String>,
     pub off: bool,
+    /// What each of its doos has to be allowed: "program:change".
+    pub needs: BTreeMap<String, String>,
+    /// The part of it that lies where its program looks for add-ons.
+    pub addon: Option<Addon>,
+    /// What to do in the program when the bridge doesn't answer.
+    pub help: String,
+}
+
+/// Files that a program needs in a folder of its own.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct Addon {
+    /// The folder in the package.
+    pub from: String,
+    /// Where they go on each system. "*" stands for every folder there is, and "{vaults}" for the vaults of Obsidian.
+    pub to: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    /// It answers.
+    Linked,
+    /// Its program isn't open.
+    Closed,
+    /// The program is open, and nothing is heard.
+    Silent,
+    Off,
+}
+
+impl State {
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Linked => "linked",
+            State::Closed => "closed",
+            State::Silent => "silent",
+            State::Off => "off",
+        }
+    }
 }
 
 type Say = Arc<Mutex<Box<dyn Write + Send>>>;
 
 struct Link {
+    /// Several windows of a program can have a link of the same name: which one this is.
+    id: u64,
     say: Say,
     child: Option<Child>,
     since: Instant,
@@ -52,6 +92,14 @@ pub struct Bridges {
     wait: Mutex<BTreeMap<u64, Sender<Result<Value, String>>>>,
     /// When each one was heard last, and what it says: name, whether it was said to it, text.
     pub messages: RwLock<Vec<(i64, String, bool, String)>>,
+    /// The programs that are open, in small letters.
+    pub open: RwLock<std::collections::BTreeSet<String>>,
+    /// In a made-up world: how each one is.
+    pub play: RwLock<BTreeMap<String, State>>,
+    /// Which one was told last that its program is in front.
+    front: Mutex<Option<String>>,
+    /// When a bridge was started in vain last, and why.
+    pub wrong: RwLock<BTreeMap<String, (Instant, String)>>,
     n: AtomicU64,
     pub mark: AtomicU64,
     pub port: AtomicU64,
@@ -70,10 +118,22 @@ impl Bridges {
             icon: i.manifest.head.icon.clone().unwrap_or("plug".into()),
             about: i.manifest.head.about.clone().unwrap_or_default(),
             programs: serde_json::from_value(more(&i.manifest, &i.folder, "programs")).unwrap_or_default(),
+            needs: serde_json::from_value(more(&i.manifest, &i.folder, "needs")).unwrap_or_default(),
+            addon: serde_json::from_value(more(&i.manifest, &i.folder, "add-on")).ok(),
+            help: more(&i.manifest, &i.folder, "help").as_str().unwrap_or("").into(),
             name: i.name, version: i.version, folder: i.folder, manifest: i.manifest, off: i.off,
         }).collect();
         *self.all.write().unwrap() = l;
         self.mark.fetch_add(1, Ordering::Relaxed);
+        // A made-up world says how its programs are.
+        if core.stands_at().is_some() && let Some(v) = std::fs::read_to_string(core.home.local("cache").join("bridges.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
+            *self.play.write().unwrap() = v["states"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), [State::Linked, State::Closed, State::Silent, State::Off].into_iter().find(|s| s.word() == v)?))).collect();
+            *self.messages.write().unwrap() = v["messages"].as_array().into_iter().flatten().filter_map(|m| Some((umodo_formats::time::read_utc(m[0].as_str()?)?, m[1].as_str()?.to_string(), m[2].as_bool()?, m[3].as_str()?.to_string()))).collect();
+            let said = v["contexts"].as_object().cloned().unwrap_or_default();
+            for (k, l) in said {
+                core.say(&k, l.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect());
+            }
+        }
     }
 
     pub fn mark(&self) -> u64 {
@@ -124,11 +184,21 @@ impl Bridges {
     }
 
     pub fn close(&self, name: &str) {
-        if let Some(l) = self.links.lock().unwrap().remove(name)
-            && let Some(mut c) = l.child
-        {
-            let _ = c.kill();
-            let _ = c.wait();
+        if let Some(l) = self.links.lock().unwrap().remove(name) {
+            // Its input ends, and so does it. That gives it time to let go of its program.
+            drop(l.say);
+            if let Some(mut c) = l.child {
+                std::thread::spawn(move || {
+                    for _ in 0..40 {
+                        if matches!(c.try_wait(), Ok(Some(_))) {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    let _ = c.kill();
+                    let _ = c.wait();
+                });
+            }
         }
         self.mark.fetch_add(1, Ordering::Relaxed);
     }
@@ -143,6 +213,10 @@ impl Bridges {
         let b = self.get(who).ok_or_else(|| format!("The bridge \"{who}\" isn't installed"))?;
         if b.off {
             return Err(format!("The bridge to {} is off", b.title));
+        }
+        if let Some(n) = b.needs.get(what) && crate::core::has_core() && crate::core::core().denied(who, n) {
+            let say = crate::packages::ASKS.iter().find(|a| a.0 == n).map_or(n.as_str(), |a| a.1);
+            return Err(format!("The bridge to {} isn't allowed to: {}", b.title, say.to_lowercase()));
         }
         if !self.is_linked(who) {
             self.start(&b)?;
@@ -184,16 +258,156 @@ impl Bridges {
         quiet(&mut c);
         let mut child = c.spawn().map_err(|e| format!("{} can't be started: {e}", w[0]))?;
         let (i, o) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-        self.links.lock().unwrap().insert(b.name.clone(), Link { say: Arc::new(Mutex::new(Box::new(i))), child: Some(child), since: Instant::now(), hello: Value::Null });
+        let id = self.n.fetch_add(1, Ordering::Relaxed) + 1;
+        self.links.lock().unwrap().insert(b.name.clone(), Link { id, say: Arc::new(Mutex::new(Box::new(i))), child: Some(child), since: Instant::now(), hello: Value::Null });
         self.mark.fetch_add(1, Ordering::Relaxed);
+        self.front.lock().unwrap().take();
         let name = b.name.clone();
         std::thread::spawn(move || {
             for l in BufReader::new(o).lines().map_while(Result::ok) {
                 hear(&name, &l);
             }
-            gone(&name);
+            gone(&name, id);
         });
         Ok(())
+    }
+
+    fn tell(&self, name: &str, what: Value) {
+        let say = self.links.lock().unwrap().get(name).map(|l| l.say.clone());
+        if let Some(say) = say {
+            let mut w = say.lock().unwrap();
+            let _ = writeln!(w, "{what}").and_then(|_| w.flush());
+        }
+    }
+
+    pub fn state(&self, b: &Bridge) -> State {
+        if let Some(s) = self.play.read().unwrap().get(&b.name) {
+            return *s;
+        }
+        if b.off {
+            State::Off
+        } else if self.is_linked(&b.name) {
+            State::Linked
+        } else if self.is_open(&b.programs) {
+            State::Silent
+        } else {
+            State::Closed
+        }
+    }
+
+    pub fn is_open(&self, programs: &[String]) -> bool {
+        let o = self.open.read().unwrap();
+        programs.iter().any(|p| o.contains(&p.to_lowercase()))
+    }
+
+    /// Asks it something that every bridge can answer, and says how long that took.
+    pub fn test(&self, name: &str) -> Result<Duration, String> {
+        let t = Instant::now();
+        self.run(name, "ping", Map::new())?;
+        Ok(t.elapsed())
+    }
+
+    /// Looks which programs are open, starts and ends the bridges that are programs of their own, and says once when there
+    /// is a bridge for a program that has none.
+    pub fn look(&self, core: &Arc<Core>) {
+        let open: std::collections::BTreeSet<String> = core.sys.windows().iter().map(|w| w.app.to_lowercase()).collect();
+        if *self.open.read().unwrap() != open {
+            *self.open.write().unwrap() = open.clone();
+            self.mark.fetch_add(1, Ordering::Relaxed);
+            core.wake_apps();
+        }
+        for b in self.all.read().unwrap().clone() {
+            let (linked, there) = (self.is_linked(&b.name), self.is_open(&b.programs));
+            if b.off || b.manifest.runs.is_empty() {
+                continue;
+            }
+            if linked && !there {
+                self.close(&b.name);
+                core.say(&b.name, vec![]);
+                self.say_who(core);
+            } else if !linked && there && self.wrong.read().unwrap().get(&b.name).is_none_or(|w| w.0.elapsed() > Duration::from_secs(30)) {
+                let e = self.start(&b).err().unwrap_or_else(|| "It ended by itself".into());
+                self.wrong.write().unwrap().insert(b.name.clone(), (Instant::now(), e));
+                self.say_who(core);
+            }
+        }
+        // They only look around often while their program is in front.
+        let now = core.sys.front().map_or(String::new(), |w| w.app.to_lowercase());
+        let new = self.all.read().unwrap().iter().find(|b| b.programs.iter().any(|p| p.to_lowercase() == now)).map_or(String::new(), |b| b.name.clone());
+        let old = self.front.lock().unwrap().replace(new.clone());
+        if old.as_ref() != Some(&new) {
+            self.tell(&old.unwrap_or_default(), json!({"front": false}));
+            self.tell(&new, json!({"front": true}));
+        }
+        // Programs without their bridge.
+        if core.stands_at().is_some() || !core.settings.is_on("bridges", "offers") {
+            return;
+        }
+        let mut said: Vec<String> = serde_json::from_value(core.settings.get("bridges", "said")).unwrap_or_default();
+        let new = core.packages.offers.read().unwrap().iter().filter(|o| o.kind == "bridge" && self.is_open(&o.fits) && !said.contains(&o.name)).cloned().collect::<Vec<_>>();
+        for o in new.into_iter().filter(|o| self.get(&o.name).is_none()) {
+            said.push(o.name.clone());
+            let _ = core.settings.set("bridges", "said", Some(json!(said)));
+            core.ask_toast("plug", &format!("There is a bridge between Umodo and {}", o.title), vec![("Install", "bridges", "get", json!({"name": o.name})), ("Never for this one", "bridges", "never", json!({"name": o.name}))]);
+        }
+    }
+
+    /// Says which programs can be reached.
+    pub fn say_who(&self, core: &Core) {
+        let l = self.all.read().unwrap().iter().filter(|b| self.is_linked(&b.name)).map(|b| format!("bridges:connected/{}", b.name)).collect();
+        core.say("bridges", l);
+    }
+
+    /// Where the add-on of a bridge goes on this computer.
+    pub fn places(&self, core: &Core, b: &Bridge) -> Vec<PathBuf> {
+        let Some(a) = &b.addon else { return vec![] };
+        let l = a.to.get(std::env::consts::OS).cloned().unwrap_or_default();
+        l.iter().flat_map(|p| spread(core, p)).collect()
+    }
+
+    /// Whether the add-on lies there as it came with the bridge.
+    pub fn is_put(&self, core: &Core, b: &Bridge) -> bool {
+        let Some(a) = &b.addon else { return true };
+        let from = b.folder.join(&a.from);
+        let l = self.places(core, b);
+        !l.is_empty() && l.iter().all(|to| crate::home::files(&from, &[], &[]).iter().all(|f| {
+            let name = f.strip_prefix(&from).unwrap();
+            std::fs::read(f).ok() == std::fs::read(to.join(name)).ok()
+        }))
+    }
+
+    /// Puts the add-on where its program looks for it: after installing, and when it is repaired.
+    pub fn put(&self, core: &Core, b: &Bridge) -> Result<Vec<PathBuf>, String> {
+        let Some(a) = &b.addon else { return Ok(vec![]) };
+        let from = b.folder.join(&a.from);
+        let l = self.places(core, b);
+        if l.is_empty() {
+            return Err(format!("{} wasn't found on this computer", b.title));
+        }
+        for to in &l {
+            for f in crate::home::files(&from, &[], &[]) {
+                let p = to.join(f.strip_prefix(&from).unwrap());
+                std::fs::create_dir_all(p.parent().unwrap()).and_then(|_| std::fs::copy(&f, &p)).map_err(|e| format!("{}: {e}", p.display()))?;
+            }
+            // Where it finds Umodo.
+            std::fs::write(to.join("umodo-place.json"), json!({"file": core.home.local("settings").join("bridges.json")}).to_string()).map_err(|e| format!("{}: {e}", to.display()))?;
+            after(b, to)?;
+        }
+        Ok(l)
+    }
+
+    /// Takes the add-on out of its program again.
+    pub fn take(&self, core: &Core, b: &Bridge) {
+        let Some(a) = &b.addon else { return };
+        let from = b.folder.join(&a.from);
+        for to in self.places(core, b) {
+            for f in crate::home::files(&from, &[], &[]) {
+                let _ = std::fs::remove_file(to.join(f.strip_prefix(&from).unwrap()));
+            }
+            let _ = std::fs::remove_file(to.join("umodo-place.json"));
+            // Only if nothing else is in it.
+            let _ = std::fs::remove_dir(&to);
+        }
     }
 
     /// How long the link is there.
@@ -201,20 +415,80 @@ impl Bridges {
         self.links.lock().unwrap().get(name).map(|l| l.since.elapsed())
     }
 
-    fn joined(&self, name: &str, say: Say, hello: Value) {
-        self.links.lock().unwrap().insert(name.into(), Link { say, child: None, since: Instant::now(), hello });
+    fn joined(&self, name: &str, id: u64, say: Say, hello: Value) {
+        self.links.lock().unwrap().insert(name.into(), Link { id, say, child: None, since: Instant::now(), hello });
+        self.front.lock().unwrap().take();
+        self.wrong.write().unwrap().remove(name);
         self.note(name, false, "connected");
     }
 }
 
-fn gone(name: &str) {
+/// Folders that a pattern stands for: "%APPDATA%/Blender Foundation/Blender/*/scripts/startup".
+fn spread(core: &Core, p: &str) -> Vec<PathBuf> {
+    let mut l: Vec<PathBuf> = vec![PathBuf::new()];
+    if let Some(rest) = p.strip_prefix("{vaults}/") {
+        let _ = core;
+        return crate::autos::vaults().into_iter().map(|v| v.0.join(rest)).collect();
+    }
+    let parts: Vec<&str> = p.split('/').collect();
+    for (i, part) in parts.iter().enumerate() {
+        let part = match part.strip_prefix('%').and_then(|x| x.strip_suffix('%')) {
+            Some(v) => std::env::var(v).unwrap_or_default(),
+            None if *part == "~" => std::env::var("HOME").or(std::env::var("USERPROFILE")).unwrap_or_default(),
+            None if i == 0 && part.is_empty() => "/".into(),
+            None => part.to_string(),
+        };
+        l = if part.contains('*') {
+            let (a, b) = part.split_once('*').unwrap();
+            l.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path())).filter(|d| d.is_dir() && d.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with(a) && n.ends_with(b) })).collect()
+        } else {
+            l.into_iter().map(|d| d.join(&part)).collect()
+        };
+        // What comes before the last "*" has to be there; the rest is made.
+        if !parts[i + 1..].iter().any(|x| x.contains('*')) && part.contains('*') {
+            l.retain(|d| d.is_dir());
+        }
+    }
+    // Without a "*", the program's own folder has to be there: the first one below the variable.
+    if !p.contains('*') {
+        l.retain(|d| d.ancestors().nth(parts.len().saturating_sub(3)).is_some_and(|a| a.is_dir()));
+    }
+    l
+}
+
+/// What some programs want besides files.
+fn after(b: &Bridge, to: &std::path::Path) -> Result<(), String> {
+    if b.name == "obsidian" {
+        // The list of the plugins that are on.
+        let p = to.parent().and_then(|p| p.parent()).ok_or("The vault has no settings")?.join("community-plugins.json");
+        let mut l: Vec<String> = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let id = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if !l.contains(&id) {
+            l.push(id);
+            std::fs::write(&p, serde_json::to_string_pretty(&l).unwrap()).map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(windows)]
+    if b.name == "premiere" {
+        crate::os::win::cep_without_signature()?;
+    }
+    Ok(())
+}
+
+fn gone(name: &str, id: u64) {
     if !crate::core::has_core() {
         return;
     }
     let core = crate::core::core();
+    // Another window of the program has taken over.
+    if core.bridges.links.lock().unwrap().get(name).is_some_and(|l| l.id != id) {
+        return;
+    }
     core.bridges.close(name);
     core.bridges.note(name, false, "gone");
     core.say(name, vec![]);
+    core.bridges.say_who(core);
+    core.wake_apps();
 }
 
 /// A line that a bridge said.
@@ -300,16 +574,25 @@ fn meet(s: TcpStream, word: &str) -> std::io::Result<()> {
     }
     let name = v["bridge"].as_str().unwrap_or("").to_string();
     s.set_read_timeout(None)?;
-    begin(&name, Arc::new(Mutex::new(Box::new(s))), v["hello"].clone());
+    let id = begin(&name, Arc::new(Mutex::new(Box::new(s))), v["hello"].clone());
     for l in r.lines().map_while(Result::ok) {
         hear(&name, &l);
     }
-    gone(&name);
+    gone(&name, id);
     Ok(())
 }
 
-fn begin(name: &str, say: Say, hello: Value) {
-    if crate::core::has_core() {
-        crate::core::core().bridges.joined(name, say, hello);
+fn begin(name: &str, say: Say, hello: Value) -> u64 {
+    if !crate::core::has_core() {
+        return 0;
     }
+    let c = crate::core::core();
+    if c.bridges.get(name).is_none_or(|b| b.off) {
+        return 0;
+    }
+    let id = c.bridges.n.fetch_add(1, Ordering::Relaxed) + 1;
+    c.bridges.joined(name, id, say, hello);
+    c.bridges.say_who(c);
+    c.wake_apps();
+    id
 }

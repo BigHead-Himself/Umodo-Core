@@ -55,6 +55,9 @@ pub fn make(folder: &Path) -> Result<(), String> {
     core.settings.set("umodo", "hotkeys-on", Some(json!(false)))?;
     core.settings.set("umodo", "clipboard-history", Some(json!(false)))?;
     core.settings.set("umodo", "updates", Some(json!(false)))?;
+    for b in ["blender", "excel", "obsidian", "photoshop"] {
+        core.get_package("bridge", b)?;
+    }
     Ok(())
 }
 

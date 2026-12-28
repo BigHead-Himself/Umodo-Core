@@ -1,0 +1,60 @@
+{
+  "umodo": "package/1",
+  "title": "Premiere Pro",
+  "about": "Sequences, clips and markers.",
+  "icon": "clapperboard",
+  "share": {"by": "Umodo"},
+  "package": "premiere",
+  "type": "bridge",
+  "version": "0.1.0",
+  "asks": ["program:read", "program:change", "program:code"],
+  "contexts": [
+    {"name": "premiere:sequence", "title": "A sequence is open"},
+    {"name": "premiere:clip", "title": "A clip is selected", "about": "In the timeline"}
+  ],
+  "doos": [
+    {
+      "name": "premiere:marker",
+      "title": "Set a marker",
+      "about": "At the playhead of the sequence in front",
+      "icon": "map-pin",
+      "inputs": [{"input": "name", "title": "Name"}, {"input": "text", "title": "Comment"}]
+    },
+    {
+      "name": "premiere:go-to",
+      "title": "Move the playhead",
+      "about": "",
+      "icon": "arrow-right-to-line",
+      "inputs": [{"input": "to", "title": "Seconds", "type": "number", "needed": true}]
+    },
+    {
+      "name": "premiere:sequences",
+      "title": "Sequences",
+      "about": "All sequences of the project",
+      "icon": "list-video",
+      "outputs": [{"output": "sequences", "title": "Sequences", "type": "json", "many": true}]
+    },
+    {
+      "name": "premiere:open-sequence",
+      "title": "Open a sequence",
+      "about": "By its name",
+      "icon": "clapperboard",
+      "inputs": [{"input": "name", "title": "Name", "needed": true}]
+    },
+    {
+      "name": "premiere:picture",
+      "title": "Save the frame as PNG",
+      "about": "What the sequence shows at the playhead",
+      "icon": "image-down",
+      "inputs": [{"input": "to", "title": "File", "needed": true}]
+    },
+    {
+      "name": "premiere:run-script",
+      "title": "Run a script",
+      "about": "Runs ExtendScript. What the last line gives comes back",
+      "icon": "code",
+      "inputs": [{"input": "code", "title": "Code", "needed": true}],
+      "outputs": [{"output": "value", "title": "What it gives"}]
+    }
+  ]
+}

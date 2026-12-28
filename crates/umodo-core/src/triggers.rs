@@ -302,6 +302,9 @@ impl Core {
                 if n % 4 == 0 {
                     c.triggers.tick(&c);
                 }
+                if n % 8 == 4 {
+                    c.bridges.look(&c);
+                }
                 if n % 20 == 0 {
                     c.mind_the_look();
                 }

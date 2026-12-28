@@ -1,0 +1,61 @@
+{
+  "umodo": "package/1",
+  "title": "After Effects",
+  "about": "Compositions, layers and expressions.",
+  "icon": "sparkles",
+  "share": {"by": "Umodo"},
+  "package": "after-effects",
+  "type": "bridge",
+  "version": "0.1.0",
+  "asks": ["program:read", "program:change", "program:code"],
+  "contexts": [
+    {"name": "after-effects:comp", "title": "A composition is open"},
+    {"name": "after-effects:layer", "title": "A layer is selected"},
+    {"name": "after-effects:text-layer", "title": "A text layer is selected"},
+    {"name": "after-effects:property", "title": "A property is selected", "about": "One that can have keyframes"}
+  ],
+  "doos": [
+    {
+      "name": "after-effects:run-script",
+      "title": "Run a script",
+      "about": "Runs ExtendScript. What the last line gives comes back",
+      "icon": "code",
+      "inputs": [{"input": "code", "title": "Code", "needed": true}],
+      "outputs": [{"output": "value", "title": "What it gives"}]
+    },
+    {
+      "name": "after-effects:expression",
+      "title": "Set an expression",
+      "about": "On every property that is selected",
+      "icon": "square-function",
+      "inputs": [{"input": "code", "title": "Expression", "needed": true}]
+    },
+    {
+      "name": "after-effects:go-to",
+      "title": "Move the time",
+      "about": "",
+      "icon": "arrow-right-to-line",
+      "inputs": [{"input": "to", "title": "Seconds", "type": "number", "needed": true}]
+    },
+    {
+      "name": "after-effects:comps",
+      "title": "Compositions",
+      "about": "All compositions of the project",
+      "icon": "film",
+      "outputs": [{"output": "comps", "title": "Compositions", "type": "json", "many": true}]
+    },
+    {
+      "name": "after-effects:open-comp",
+      "title": "Open a composition",
+      "about": "By its name",
+      "icon": "film",
+      "inputs": [{"input": "name", "title": "Name", "needed": true}]
+    },
+    {
+      "name": "after-effects:null",
+      "title": "Null for the selected layers",
+      "about": "Adds a null in their middle, and makes it their parent",
+      "icon": "crosshair"
+    }
+  ]
+}

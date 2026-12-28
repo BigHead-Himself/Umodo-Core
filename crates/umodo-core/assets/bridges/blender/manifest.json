@@ -1,0 +1,85 @@
+{
+  "umodo": "package/1",
+  "title": "Blender",
+  "about": "Modes, editors and objects of the open file.",
+  "icon": "box",
+  "share": {"by": "Umodo"},
+  "package": "blender",
+  "type": "bridge",
+  "version": "0.1.0",
+  "asks": ["program:read", "program:change", "program:code"],
+  "contexts": [
+    {
+      "name": "blender:over",
+      "title": "The mouse is over an editor",
+      "about": "With its name after it: blender:over/dopesheet, blender:over/view-3d, blender:over/node, blender:over/sequencer, blender:over/text"
+    },
+    {
+      "name": "blender:mode",
+      "title": "Blender is in a mode",
+      "about": "With its name after it: blender:mode/object, blender:mode/edit, blender:mode/pose, blender:mode/sculpt"
+    },
+    {
+      "name": "blender:type",
+      "title": "An object of a type is active",
+      "about": "With its name after it: blender:type/mesh, blender:type/curve, blender:type/camera"
+    },
+    {"name": "blender:playing", "title": "The animation plays"},
+    {"name": "blender:rendering", "title": "A picture is being rendered"}
+  ],
+  "doos": [
+    {
+      "name": "blender:run-python",
+      "title": "Run Python",
+      "about": "Runs Python in Blender. What is put into the variable result comes back",
+      "icon": "code",
+      "inputs": [{"input": "code", "title": "Code", "needed": true}],
+      "outputs": [{"output": "value", "title": "What it gives", "type": "json"}]
+    },
+    {
+      "name": "blender:operator",
+      "title": "Run an operator",
+      "about": "Like mesh.subdivide, in the editor under the mouse",
+      "icon": "square-function",
+      "inputs": [
+        {"input": "name", "title": "Operator", "needed": true},
+        {"input": "with", "title": "What it gets", "type": "json"}
+      ]
+    },
+    {
+      "name": "blender:render",
+      "title": "Render a picture",
+      "about": "Renders the current frame into a file",
+      "icon": "camera",
+      "inputs": [{"input": "to", "title": "File", "needed": true}]
+    },
+    {
+      "name": "blender:editor",
+      "title": "Change the editor under the mouse",
+      "about": "Turns it into another one",
+      "icon": "app-window",
+      "inputs": [
+        {
+          "input": "to",
+          "title": "Editor",
+          "about": "dopesheet, view-3d, graph, node, sequencer, text, outliner or properties",
+          "needed": true
+        }
+      ]
+    },
+    {
+      "name": "blender:frame",
+      "title": "Go to a frame",
+      "about": "",
+      "icon": "arrow-right-to-line",
+      "inputs": [{"input": "to", "title": "Frame", "type": "number", "needed": true}]
+    },
+    {
+      "name": "blender:objects",
+      "title": "Objects",
+      "about": "The objects of the scene",
+      "icon": "box",
+      "outputs": [{"output": "objects", "title": "Objects", "type": "json", "many": true}]
+    }
+  ]
+}

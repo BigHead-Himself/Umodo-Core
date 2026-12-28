@@ -1,0 +1,20 @@
+{
+  "programs": ["obsidian.exe", "obsidian"],
+  "needs": {
+    "open": "program:change",
+    "new-note": "program:change",
+    "insert": "program:change",
+    "command": "program:change",
+    "commands": "program:read",
+    "read": "program:read"
+  },
+  "help": "Open Obsidian's settings, go to Community plugins, and turn on Umodo Bridge. If it isn't in the list, press Repair and open the vault again.",
+  "add-on": {
+    "from": "add-on",
+    "to": {
+      "windows": ["{vaults}/.obsidian/plugins/umodo-bridge"],
+      "linux": ["{vaults}/.obsidian/plugins/umodo-bridge"],
+      "macos": ["{vaults}/.obsidian/plugins/umodo-bridge"]
+    }
+  }
+}

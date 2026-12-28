@@ -53,6 +53,8 @@ pub struct Toast {
     pub icon: String,
     pub text: String,
     pub undo: Option<(String, String, Args)>,
+    /// Other buttons: what stands on each, and the app, the command and what it gets.
+    pub buttons: Vec<(String, String, String, Args)>,
     pub until: f64,
     pub n: u64,
 }
@@ -842,10 +844,19 @@ impl Shell {
         self.closed_inner.pop();
     }
 
+    /// A toast that asks something. It stays longer.
+    pub fn ask(&mut self, icon: &str, text: impl Into<String>, buttons: Vec<(String, String, String, Args)>) {
+        self.toast(icon, text, None);
+        if let Some(t) = self.toasts.last_mut() {
+            t.until += 25.0;
+            t.buttons = buttons;
+        }
+    }
+
     pub fn toast(&mut self, icon: &str, text: impl Into<String>, undo: Option<(String, String, Args)>) {
         self.next_toast += 1;
         let time = self.live.values().map(|l| l.time).fold(0.0, f64::max);
-        self.toasts.push(Toast { icon: icon.into(), text: text.into(), until: time + if undo.is_some() { 9.0 } else { 5.0 }, undo, n: self.next_toast });
+        self.toasts.push(Toast { icon: icon.into(), text: text.into(), until: time + if undo.is_some() { 9.0 } else { 5.0 }, undo, buttons: vec![], n: self.next_toast });
         if self.toasts.len() > 4 {
             self.toasts.remove(0);
         }

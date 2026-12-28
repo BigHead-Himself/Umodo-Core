@@ -74,6 +74,9 @@ pub struct Comment {
 
 /// What a package can ask for: its word, what people read, its icon, and what of the core needs it.
 pub const ASKS: &[(&str, &str, &str, &[&str])] = &[
+    ("program:read", "Read what is open in it", "eye", &[]),
+    ("program:change", "Change what is open in it", "pencil", &[]),
+    ("program:code", "Run code in it", "code", &[]),
     ("files:read", "Read your files", "file-search", &["read"]),
     ("files:write", "Change your files", "file-pen", &["write", "trash"]),
     ("run", "Run doos and open programs", "play", &["run", "open"]),
@@ -227,7 +230,13 @@ impl Core {
         }
         self.world.write().unwrap().variables.insert("moapps.updates".into(), json!(news));
         self.say("packages", said);
+        self.bridges.say_who(self);
         *self.packages.denies.write().unwrap() = l.into_iter().filter(|i| !i.denies.is_empty()).map(|i| (i.name, i.denies)).collect();
+    }
+
+    /// Whether something was turned off that a package asked for.
+    pub fn denied(&self, who: &str, ask: &str) -> bool {
+        self.packages.denies.read().unwrap().get(who).is_some_and(|d| d.iter().any(|x| x == ask))
     }
 
     /// Whether a package may ask the core for something.
@@ -253,7 +262,12 @@ impl Core {
             match r {
                 Ok(()) => {
                     c.packages.getting.write().unwrap().remove(&name);
-                    c.toast("package-check", format!("{title} is installed"));
+                    // A bridge also has a part that belongs in its program.
+                    match c.bridges.get(&name).filter(|_| kind == "bridge").map(|b| (b.addon.is_some(), c.bridges.put(&c, &b), b)) {
+                        Some((true, Ok(_), b)) => c.toast("package-check", format!("{title} is installed. {}", if b.help.is_empty() { "It works once the program was started again." } else { &b.help })),
+                        Some((true, Err(e), _)) => c.toast("circle-alert", format!("The bridge is here, but not in {title}: {e}")),
+                        _ => c.toast("package-check", format!("{title} is installed")),
+                    }
                 }
                 Err(_) if stopped => { c.packages.getting.write().unwrap().remove(&name); }
                 Err(e) => { c.packages.getting.write().unwrap().insert(name.clone(), Getting::Failed(e)); }
@@ -368,6 +382,9 @@ impl Core {
     pub fn remove_package(&self, name: &str, all: bool) -> Result<(), String> {
         let i = self.installed().into_iter().find(|i| i.name == name).ok_or("It isn't installed")?;
         self.bridges.close(name);
+        if let Some(b) = self.bridges.get(name) {
+            self.bridges.take(self, &b);
+        }
         let up = i.folder.parent().map(Path::to_path_buf).unwrap_or(i.folder.clone());
         std::fs::remove_dir_all(&up).map_err(|e| format!("{}: {e}", up.display()))?;
         if all {

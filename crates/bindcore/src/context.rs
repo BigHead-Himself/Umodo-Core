@@ -76,7 +76,8 @@ impl World {
     fn named(&self, n: &str) -> bool {
         match n {
             "core:text-field" | "text-field" => self.text_field,
-            _ => self.said.contains(n) || n.strip_prefix("app:").is_some_and(|a| a.eq_ignore_ascii_case(&self.app)),
+            // "blender:over" also holds while "blender:over/dopesheet" does.
+            _ => self.said.contains(n) || self.said.range(format!("{n}/")..).next().is_some_and(|s| s.strip_prefix(n).is_some_and(|r| r.starts_with('/'))) || n.strip_prefix("app:").is_some_and(|a| a.eq_ignore_ascii_case(&self.app)),
         }
     }
 

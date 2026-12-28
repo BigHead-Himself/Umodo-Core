@@ -1,0 +1,71 @@
+{
+  "umodo": "package/1",
+  "title": "Photoshop",
+  "about": "Layers, documents and actions.",
+  "icon": "image",
+  "share": {"by": "Umodo"},
+  "package": "photoshop",
+  "type": "bridge",
+  "version": "0.1.0",
+  "asks": ["program:read", "program:change", "program:code"],
+  "runs": {
+    "windows": [
+      "powershell.exe",
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "{folder}/bridge.ps1"
+    ]
+  },
+  "contexts": [
+    {"name": "photoshop:document", "title": "A document is open"},
+    {"name": "photoshop:text-layer", "title": "A text layer is active"},
+    {"name": "photoshop:selection", "title": "A part of the picture is selected"},
+    {
+      "name": "photoshop:busy",
+      "title": "It waits for an answer",
+      "about": "A window of Photoshop is open, or text is being typed"
+    }
+  ],
+  "doos": [
+    {
+      "name": "photoshop:run-script",
+      "title": "Run a script",
+      "about": "Runs JavaScript in Photoshop. What the last line gives comes back",
+      "icon": "code",
+      "inputs": [{"input": "code", "title": "Code", "needed": true}],
+      "outputs": [{"output": "value", "title": "What it gives"}]
+    },
+    {
+      "name": "photoshop:action",
+      "title": "Run an action",
+      "about": "Runs an action from the Actions panel",
+      "icon": "play",
+      "inputs": [{"input": "set", "title": "Set", "needed": true}, {"input": "name", "title": "Action", "needed": true}]
+    },
+    {
+      "name": "photoshop:new-layer",
+      "title": "New layer",
+      "about": "Adds an empty layer above the active one",
+      "icon": "layers",
+      "inputs": [{"input": "name", "title": "Name"}]
+    },
+    {
+      "name": "photoshop:layers",
+      "title": "Layers",
+      "about": "The layers of the document in front, from top to bottom",
+      "icon": "layers",
+      "outputs": [{"output": "layers", "title": "Layers", "type": "json", "many": true}]
+    },
+    {
+      "name": "photoshop:save-copy",
+      "title": "Save a copy as PNG",
+      "about": "The document stays as it is",
+      "icon": "image-down",
+      "inputs": [{"input": "to", "title": "File", "needed": true}]
+    }
+  ]
+}

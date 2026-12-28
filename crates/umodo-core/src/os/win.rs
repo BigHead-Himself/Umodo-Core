@@ -1116,3 +1116,16 @@ pub fn is_offline(p: &Path) -> bool {
     let a = unsafe { Fs::GetFileAttributesW(wide(&p.to_string_lossy()).as_ptr()) };
     a != Fs::INVALID_FILE_ATTRIBUTES && a & Fs::FILE_ATTRIBUTE_OFFLINE != 0
 }
+
+/// Lets Adobe's programs load add-ons that Adobe hasn't signed, for this person only.
+pub fn cep_without_signature() -> Result<(), String> {
+    use windows_sys::Win32::System::Registry as R;
+    let v = wide("1");
+    for n in 11..=13 {
+        let e = unsafe { R::RegSetKeyValueW(R::HKEY_CURRENT_USER, wide(&format!(r"Software\Adobe\CSXS.{n}")).as_ptr(), wide("PlayerDebugMode").as_ptr(), R::REG_SZ, v.as_ptr().cast(), v.len() as u32 * 2) };
+        if e != 0 {
+            return Err(std::io::Error::from_raw_os_error(e as i32).to_string());
+        }
+    }
+    Ok(())
+}

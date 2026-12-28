@@ -1152,6 +1152,15 @@ fn toasts(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
                             });
                         }
                     }
+                    for (i, (label, app, command, args)) in x.buttons.iter().cloned().enumerate() {
+                        let b = Btn::new(label).small();
+                        if ui.add(if i == 0 { b.main() } else { b }).clicked() {
+                            s.later(move |s| {
+                                s.toasts.retain(|t| t.n != n);
+                                s.run(&app, &command, args, None);
+                            });
+                        }
+                    }
                     if ui.add(Btn::new("").icon("x").flat().small()).clicked() {
                         s.later(move |s| s.toasts.retain(|t| t.n != n));
                     }

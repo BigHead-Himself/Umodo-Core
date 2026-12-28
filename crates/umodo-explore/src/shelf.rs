@@ -34,7 +34,8 @@ impl Saved {
         self.seek.view.get_or_insert_with(Default::default)
     }
     pub fn sort(mut self, by: &str) -> Self {
-        self.view().sort = by.split(';').map(|s| s.trim().into()).collect();
+        // "-date" is short for "date desc".
+        self.view().sort = by.split(';').map(str::trim).map(|s| s.strip_prefix('-').map_or(s.to_string(), |s| format!("{s} desc"))).collect();
         self
     }
     pub fn group(mut self, by: &str) -> Self {

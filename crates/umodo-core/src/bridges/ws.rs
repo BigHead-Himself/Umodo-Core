@@ -93,6 +93,7 @@ pub fn meet(mut s: TcpStream, word: &str) -> Result<()> {
     let accept = base64(&sha1(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes()));
     write!(s, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n")?;
     let mut name = String::new();
+    let mut id = 0;
     let mut text: Vec<u8> = vec![];
     loop {
         let mut h = [0u8; 2];
@@ -135,7 +136,7 @@ pub fn meet(mut s: TcpStream, word: &str) -> Result<()> {
                     }
                     name = v["bridge"].as_str().unwrap_or("").to_string();
                     s.set_read_timeout(None)?;
-                    begin(&name, Arc::new(Mutex::new(Box::new(Out(s.try_clone()?, vec![])))), v["hello"].clone());
+                    id = begin(&name, Arc::new(Mutex::new(Box::new(Out(s.try_clone()?, vec![])))), v["hello"].clone());
                 } else {
                     hear(&name, &l);
                 }
@@ -144,7 +145,7 @@ pub fn meet(mut s: TcpStream, word: &str) -> Result<()> {
         }
     }
     if !name.is_empty() {
-        gone(&name);
+        gone(&name, id);
     }
     Ok(())
 }

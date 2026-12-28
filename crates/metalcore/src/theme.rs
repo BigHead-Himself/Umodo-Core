@@ -337,7 +337,7 @@ impl Theme {
             ("text-2", "text", "panel", 0.25),
             ("text-strong", "text", "far", 0.6),
             ("muted", "text", "panel", 0.42),
-            ("faint", "text", "panel", 0.56),
+            ("faint", "text", "panel", 0.54),
             ("accent-light", "accent", "far", if self.dark { 0.5 } else { 0.3 }),
             ("accent-2-light", "accent-2", "far", if self.dark { 0.4 } else { 0.3 }),
             ("done", "accent", "accent", 0.0),

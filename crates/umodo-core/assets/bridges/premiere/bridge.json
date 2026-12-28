@@ -1,0 +1,19 @@
+{
+  "programs": ["adobe premiere pro.exe"],
+  "needs": {
+    "marker": "program:change",
+    "go-to": "program:change",
+    "sequences": "program:read",
+    "open-sequence": "program:change",
+    "picture": "program:read",
+    "run-script": "program:code"
+  },
+  "help": "Its part in Premiere Pro is loaded when Premiere Pro starts. Close it and open it again.",
+  "add-on": {
+    "from": "add-on",
+    "to": {
+      "windows": ["%APPDATA%/Adobe/CEP/extensions/org.umodo.premiere"],
+      "macos": ["~/Library/Application Support/Adobe/CEP/extensions/org.umodo.premiere"]
+    }
+  }
+}

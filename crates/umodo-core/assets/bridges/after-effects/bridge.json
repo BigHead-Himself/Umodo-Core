@@ -1,0 +1,19 @@
+{
+  "programs": ["afterfx.exe"],
+  "needs": {
+    "run-script": "program:code",
+    "expression": "program:change",
+    "go-to": "program:change",
+    "comps": "program:read",
+    "open-comp": "program:change",
+    "null": "program:change"
+  },
+  "help": "Its part in After Effects is loaded when After Effects starts. Close it and open it again.",
+  "add-on": {
+    "from": "add-on",
+    "to": {
+      "windows": ["%APPDATA%/Adobe/CEP/extensions/org.umodo.after-effects"],
+      "macos": ["~/Library/Application Support/Adobe/CEP/extensions/org.umodo.after-effects"]
+    }
+  }
+}

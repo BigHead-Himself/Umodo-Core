@@ -257,6 +257,16 @@ impl Core {
         self.window(move |s| s.toast(&i, t, None));
     }
 
+    /// Asks something on a toast, with buttons that run commands of apps. Without a window, the system says it.
+    pub fn ask_toast(&self, icon: &str, text: &str, buttons: Vec<(&str, &str, &str, Value)>) {
+        if self.opened.read().unwrap().is_empty() {
+            self.sys.notify("Umodo", text);
+        }
+        let (i, t) = (icon.to_string(), text.to_string());
+        let b = buttons.into_iter().map(|b| (b.0.to_string(), b.1.to_string(), b.2.to_string(), umodo_sdk::Args(b.3))).collect();
+        self.window(move |s| s.ask(&i, t, b));
+    }
+
     /// Something that apps show has changed without them: they look again.
     pub fn wake_apps(&self) {
         self.window(|s| s.apps.nudge());
