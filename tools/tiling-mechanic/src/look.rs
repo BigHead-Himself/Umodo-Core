@@ -311,9 +311,9 @@ fn bullet_shape(r: egui::Rect, points: Edge) -> Vec<Pos2> {
 pub const SIGN: (f32, f32) = (10.0, 2.0);
 pub const DOT: (f32, f32) = (2.0, 4.0);
 
-/// A bullet, or a circle if that is what it is. On it a plus, or a ÷ if it divides or squeezes: at the left and right with
+/// A bullet, or a circle if that is what it is. On it a plus, or a ÷ if something gets smaller: at the left and right with
 /// its line upright, as the edge there is.
-fn bullet(p: &Painter, v: View, s: &Surface, h: &Handle, hot: bool, divides: bool) {
+fn bullet(p: &Painter, v: View, s: &Surface, h: &Handle, hot: bool) {
     let Grip::Bullet { of, side } = h.grip else { return };
     let (points, c) = ((!h.round).then_some(h.points), color(level(s.kind, of)).0);
     // On whole pixels of the screen, however many of them a point has.
@@ -334,13 +334,13 @@ fn bullet(p: &Painter, v: View, s: &Surface, h: &Handle, hot: bool, divides: boo
     // Filled, not drawn as lines: egui moves those by half a pixel, each to its own side.
     let (long, wide) = SIGN;
     let fill = |r: egui::Rect| { p.rect_filled(r, 0.0, BACK); };
-    if side.is_side() || !divides {
+    if side.is_side() || !h.squeezes {
         fill(part(m, wide, long));
     }
-    if !side.is_side() || !divides {
+    if !side.is_side() || !h.squeezes {
         fill(part(m, long, wide));
     }
-    if divides {
+    if h.squeezes {
         let far = whole(DOT.1);
         for far in [-far, far] {
             fill(part(m + if side.is_side() { vec2(far, 0.0) } else { vec2(0.0, far) }, DOT.0, DOT.0));
@@ -538,8 +538,8 @@ pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mo
             if let Some(cut) = hand.cut(s, placed, mouse.0, mouse.1, ctrl) {
                 divide(p, v, s, placed, &cut, mouse);
             }
-            if let Some(h) = hand.dragged() {
-                bullet(p, v, s, h, true, true);
+            if let Some(h) = hand.dragged(s, placed, mouse.0, mouse.1, ctrl) {
+                bullet(p, v, s, &h, true);
             }
             return;
         }
@@ -606,7 +606,7 @@ pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mo
         let r = v.r(h.rect);
         let hot = over == Some(n);
         match &h.grip {
-            Grip::Bullet { .. } => bullet(p, v, s, h, hot, h.squeezes),
+            Grip::Bullet { .. } => bullet(p, v, s, h, hot),
             Grip::More { .. } => {
                 for x in [-5.0, 0.0, 5.0] {
                     p.circle_filled(r.center() + vec2(x, 0.0), if hot { 2.0 } else { 1.5 }, if hot { TEXT } else { DIM });

@@ -97,7 +97,7 @@ impl Desk {
         let on = Hand::under(&self.s, &self.s.place(), self.mouse.0, self.mouse.1, k).filter(|_| self.hand.held.is_none() && self.s.kind.rules().lines)?;
         let into = grips::same_level(&on, &clip);
         self.hand.menu = None;
-        if let Some(why) = grips::refuses(&self.s, into, &clip, false) {
+        if let Some(why) = grips::refuses(&self.s, into, &clip) {
             return Some(why);
         }
         self.act(&Op::Paste { into, clip });
@@ -282,9 +282,9 @@ struct App {
 
 const NAMES: [(&str, &str); 3] = [("Standard menu", "One tower of panes. It grows on all four sides"), ("Page of Stax", "Boxes with headings; in them, panes of slots. It grows down, and the boxes share its width"), ("Umodo window", "App areas, and in them inner areas. It grows on all four sides, unless it is maximized")];
 
-const HELP: &str = "Tap Shift (quickly, without moving the mouse) for tiling mode, which shows the plus bullets. Blue: the box. Mint: the pane or app area. Purple: the slot or inner area under the mouse. Circles: one more in the same row or column.   B: mint for all panes.\n\
+const HELP: &str = "Tap Shift (quickly) for tiling mode, which shows the plus bullets. Blue: the box. Mint: the pane or app area. Purple: the slot or inner area under the mouse. Circles: one more in the same row or column.   B: mint for all panes.\n\
 Click to add one more on that side: with + nothing gets smaller, with ÷ what is there makes room. It goes along the longest edge there is, or with the key left of 1 held only along that side.   Drag inwards to split there, or in the middle while Ctrl is held.   M: maximize the window.\n\
-Right-click in tiling mode, in the menu or on the page: copy, cut, paste or replace a slot, pane or box.   Ctrl+C, Ctrl+X: the slot under the mouse, the pane at its edge, the box at its heading.   Ctrl+V: there, also over what is there.\n\
+Right-click in tiling mode, in the menu or on the page: copy, cut, paste or replace a slot, pane or box.   Ctrl+C, Ctrl+X: the slot under the mouse, the pane at any edge of a slot, the box at its heading.   Ctrl+V: there, also over what is there.\n\
 Drag an edge or an outer border to size it; right-click an edge (quickly, without moving) to split, join or swap.   \u{2039} \u{203a} in a heading: level of a box.   F, E: fit, even.   Delete: empty a slot, not in tiling mode.   Ctrl+Z: undo.   R: start again.   Ctrl+S, Ctrl+O: save, open.";
 
 /// The room beside the boxes of a page, left and right. At the right it holds the bullets of a box, and then the scroll
@@ -411,7 +411,7 @@ impl App {
 
     /// Whether Shift was tapped since the last picture.
     fn tapped(&mut self, ctx: &egui::Context, time: f64) -> bool {
-        let (events, mut at, down) = ctx.input(|i| (i.events.clone(), i.pointer.latest_pos().unwrap_or_default(), i.pointer.any_down()));
+        let (events, down) = ctx.input(|i| (i.events.clone(), i.pointer.any_down()));
         let mut done = false;
         for e in events {
             let key = match e {
@@ -419,13 +419,9 @@ impl App {
                 egui::Event::ModifiersChanged(m) => if m.shift { Key::Down } else { Key::Up },
                 egui::Event::Key { key: egui::Key::ShiftLeft | egui::Key::ShiftRight, .. } => continue,
                 egui::Event::Key { pressed: true, .. } | egui::Event::PointerButton { pressed: true, .. } | egui::Event::MouseWheel { .. } | egui::Event::Text(_) | egui::Event::WindowFocused(_) => Key::Other,
-                egui::Event::PointerMoved(to) => {
-                    at = to;
-                    Key::Moved
-                }
                 _ => continue,
             };
-            done ^= self.tap.step(key, time, at.x, at.y);
+            done ^= self.tap.step(key, time);
         }
         done
     }
@@ -831,7 +827,7 @@ fn shots(dir: &str) {
     q.show(slot, (0.6, 0.6));
     near.push(("With ÷ something there gets smaller, with + nothing".into(), q.d.clone(), trip));
     q.pull(Target::Slot(slot), Edge::Bottom, (0.5, 0.6));
-    near.push(("Dragged inwards, a bullet stays and has a ÷".into(), q.d.clone(), trip));
+    near.push(("Dragged inwards, a bullet stays, with a ÷ if it squeezes".into(), q.d.clone(), trip));
     q.drop();
     q.hover(-90.0, 0.0);
     near.push(("... and the pane has become three".into(), q.d.clone(), trip));
@@ -913,10 +909,8 @@ fn shots(dir: &str) {
     all.push(("Tiling mode: no center buttons, and a right click".into(), q.d.clone(), trip));
     press(&mut q);
     let text = first(&q.d.s, "text");
-    ask(&mut q, text, (0.2, 0.3), "Paste Slot");
-    all.push(("On another slot, which isn't empty".into(), q.d.clone(), trip));
-    let (x, y) = q.d.mouse;
-    q.hover(x, y + 26.0);
+    ask(&mut q, text, (0.2, 0.3), "Replace Slot");
+    all.push(("On another slot: Replace, or Paste if it is empty".into(), q.d.clone(), trip));
     press(&mut q);
     q.hover(-90.0, 0.0);
     all.push(("Replaced, and tiling mode is off".into(), q.d.clone(), trip));
@@ -933,6 +927,14 @@ fn shots(dir: &str) {
         q.hover(-90.0, 0.0);
         all.push((says[1].into(), q.d.clone(), at));
     }
+    // No room for two on top of each other.
+    let mut q = Script::new(a_page());
+    let first_box = q.d.s.groups.leaves()[0];
+    q.pull(Target::Group(first_box), Edge::Bottom, (0.5, 0.4));
+    all.push(("Dragged where there is no room for two: a plus".into(), q.d.clone(), trip));
+    q.drop();
+    q.hover(-90.0, 0.0);
+    all.push(("... and nothing got smaller".into(), q.d.clone(), vec2(26.0, -60.0)));
     // A pane with a row of three, for a narrow pane.
     let mut q = Script::new(a_menu());
     let auto = first(&q.d.s, "automenu");
@@ -947,7 +949,7 @@ fn shots(dir: &str) {
     let (x, y) = q.find(slot, |g| *g == Grip::Bullet { of: Target::Group(costs), side: Edge::Left });
     q.hover(x + 6.0, y + 6.0);
     all.push(("At the side of the page: as tall as the row".into(), q.d.clone(), vec2(46.0, 122.0 - q.d.s.place().group(tides).y)));
-    panels(&mut Sheet::new([1886, 1586]), &dir.join("copy.png"), 3, vec2(618.0, 516.0), &all);
+    panels(&mut Sheet::new([1886, 2110]), &dir.join("copy.png"), 3, vec2(618.0, 516.0), &all);
 
     // A page, step by step.
     let mut steps: Vec<(String, Desk, egui::Vec2)> = vec![];

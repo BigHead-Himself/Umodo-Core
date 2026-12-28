@@ -1,7 +1,7 @@
 //! A pretend mouse on the three kinds of surface.
 
 use super::*;
-use crate::grips::{BULLET, Does, GAP, HIT, Level, QUICK, STATIC, bullets, close, level};
+use crate::grips::{BULLET, Does, GAP, HIT, Level, QUICK, STATIC, TAP, bullets, close, level};
 use crate::tmec::{At, Groups, axis_of};
 use umodo_layout::Rect;
 
@@ -733,18 +733,41 @@ fn borders_have_the_brightness_that_was_asked_for() {
 // ----- when they show --------------------------------------------------------------------------------------------------
 
 #[test]
-fn a_tap_on_shift_is_quick_alone_and_in_place() {
-    let tap = |list: &[(Key, f64, f32)]| {
+fn a_tap_on_shift_is_quick_and_alone() {
+    let tap = |list: &[(Key, f64)]| {
         let mut t = Tap::default();
-        list.iter().filter(|(key, time, x)| t.step(*key, *time, *x, 0.0)).count()
+        list.iter().filter(|(key, time)| t.step(*key, *time)).count()
     };
-    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Up, 0.1, 0.0)]), 1);
-    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Moved, 0.1, 3.0), (Key::Up, 0.2, 3.0)]), 1);
-    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Up, QUICK + 0.05, 0.0)]), 0, "held");
-    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Moved, 0.05, 9.0), (Key::Moved, 0.1, 0.0), (Key::Up, 0.15, 0.0)]), 0, "moved, and back");
-    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Other, 0.05, 0.0), (Key::Up, 0.1, 0.0)]), 0, "a capital letter");
-    assert_eq!(tap(&[(Key::Up, 0.1, 0.0)]), 0);
-    assert_eq!(tap(&[(Key::Down, 0.0, 0.0), (Key::Up, 0.1, 0.0), (Key::Down, 0.3, 0.0), (Key::Up, 0.4, 0.0)]), 2);
+    assert_eq!(TAP, 0.35);
+    assert_eq!(tap(&[(Key::Down, 0.0), (Key::Up, 0.1)]), 1);
+    assert_eq!(tap(&[(Key::Down, 0.0), (Key::Up, 0.34)]), 1);
+    assert_eq!(tap(&[(Key::Down, 0.0), (Key::Up, 0.36)]), 0, "held");
+    assert_eq!(tap(&[(Key::Down, 0.0), (Key::Other, 0.05), (Key::Up, 0.1)]), 0, "a capital letter");
+    assert_eq!(tap(&[(Key::Up, 0.1)]), 0);
+    assert_eq!(tap(&[(Key::Down, 0.0), (Key::Up, 0.1), (Key::Down, 0.3), (Key::Up, 0.4)]), 2);
+}
+
+#[test]
+fn the_mouse_can_move_during_a_tap_on_shift() {
+    let mut h = window();
+    let slot = first(&h.app.desks[1].s, "picture");
+    let at = h.middle(1, slot);
+    h.hover(at);
+    let since = h.time;
+    h.shift = true;
+    for n in 0..2 {
+        h.step(vec![egui::Event::PointerMoved(at + vec2(n as f32 * 30.0, 0.0))]);
+    }
+    h.shift = false;
+    h.step(vec![]);
+    assert!(h.app.bullets && h.time - since < TAP);
+    // A click with Shift held is none.
+    h.shift = true;
+    h.press(at, true);
+    h.press(at, false);
+    h.shift = false;
+    h.step(vec![]);
+    assert!(h.app.bullets);
 }
 
 #[test]
@@ -932,7 +955,9 @@ fn a_bullet_has_a_plus_only_if_nothing_there_gets_smaller() {
 }
 
 #[test]
-fn the_bullet_that_is_dragged_stays_with_a_division_sign_until_it_is_let_go() {
+fn the_bullet_that_is_dragged_stays_and_foresees_whether_something_gets_smaller() {
+    let dragged = |q: &Script| q.d.hand.dragged(&q.d.s, &q.d.s.place(), q.d.mouse.0, q.d.mouse.1, false);
+    let mut seen = [0, 0];
     for (s, what) in [(a_menu(), "hotkey"), (a_page(), "picture"), (a_window(Kind::Window), "Canvas")] {
         let slot = first(&s, what);
         let on = Focus::on(&s, slot).unwrap();
@@ -944,24 +969,63 @@ fn the_bullet_that_is_dragged_stays_with_a_division_sign_until_it_is_let_go() {
             // Pressed, and moved less than a drag: all are still there, with the sign that they had.
             q.go(x, y, true, false);
             q.go(x + 2.0, y, true, false);
-            assert!(q.d.hand.dragged().is_none() && signs(&q.d) == before && before.0 + before.1.len() > 1);
-            // Dragged inwards, only this one is left, where it was, and with a ÷, wherever the mouse goes.
-            let r = of.rect(&s.place());
+            assert!(dragged(&q).is_none() && signs(&q.d) == before && before.0 + before.1.len() > 1);
+            // Dragged inwards, only this one is left, where it was, and with the same sign wherever the mouse goes.
+            let was = s.place();
+            let r = of.rect(&was);
             let middle = r.center();
+            let mut said = vec![];
             for to in [(x + (middle.0 - x) * 0.7, y + (middle.1 - y) * 0.7), middle, (r.x - 60.0, r.y - 60.0), middle] {
                 q.go(to.0, to.1, true, false);
-                assert_eq!(q.d.hand.dragged().map(|h| &h.grip), Some(&h.grip));
+                let one = dragged(&q).unwrap();
+                assert!(one.grip == h.grip && one.rect == h.rect);
                 let (plus, divide) = signs(&q.d);
-                assert!(plus == 0 && divide.len() == 1 && divide[0].distance(pos2(100.0 + x, 100.0 + y)) < 0.72, "{of:?} {side:?}: {plus} {divide:?}");
-                assert_eq!(drawn(&q.d).1[0].1, side.is_side());
+                assert_eq!((plus, divide.len()), if one.squeezes { (0, 1) } else { (1, 0) }, "{of:?} {side:?}");
+                assert!(divide.iter().all(|at| at.distance(pos2(100.0 + x, 100.0 + y)) < 0.72) && drawn(&q.d).1.iter().all(|d| d.1 == side.is_side()));
+                said.push(one.squeezes);
             }
-            // Let go, it is gone too.
+            assert!(said.iter().all(|one| *one == said[0]), "{of:?} {side:?}: {said:?}");
+            // Let go, it is gone too, and what it said is true.
             q.go(middle.0, middle.1, false, false);
             let done = q.d.last == Some(Ok(()));
-            assert!(q.d.hand.dragged().is_none() && q.d.hand.bullets != done);
+            assert!(dragged(&q).is_none() && q.d.hand.bullets != done);
             assert!(!done || signs(&q.d) == (0, vec![]), "{of:?} {side:?}");
+            let (now, least) = (q.d.s.place(), |a: Rect, b: Rect| (b.w - a.w).min(b.h - a.h));
+            let less = was.slots.iter().map(|(id, a)| least(*a, now.slot(*id))).fold(least(r, of.rect(&now)), f32::min);
+            assert_eq!(said[0], !done || less < -1.5, "{of:?} {side:?}: {less}");
+            seen[said[0] as usize] += 1;
         }
     }
+    assert!(seen.iter().all(|n| *n > 5), "{seen:?}");
+}
+
+#[test]
+fn a_full_box_with_a_row_to_itself_keeps_its_size_when_a_bullet_is_dragged_into_it() {
+    // Nothing in "Trip to the coast" has room to spare, so there is a plus, and a new box above or below it.
+    let s = a_page();
+    let was = s.place();
+    let of = s.groups.leaves()[0];
+    for side in [Edge::Top, Edge::Bottom] {
+        let mut q = Script::new(s.clone());
+        q.pull(Target::Group(of), side, (0.5, 0.5));
+        assert_eq!((signs(&q.d).0, signs(&q.d).1.len()), (1, 0));
+        q.drop();
+        let now = q.d.s.place();
+        assert_eq!((now.group(of).w, now.group(of).h), (was.group(of).w, was.group(of).h));
+        assert_eq!(q.d.s.groups.leaves().len(), s.groups.leaves().len() + 1);
+        assert!(was.slots.iter().all(|(id, r)| (now.slot(*id).w, now.slot(*id).h) == (r.w, r.h)));
+        // Sideways, both share the width.
+        let mut q = Script::new(s.clone());
+        q.pull(Target::Group(of), if side == Edge::Top { Edge::Left } else { Edge::Right }, (0.5, 0.5));
+        assert_eq!((signs(&q.d).0, signs(&q.d).1.len()), (0, 1));
+    }
+    // One with room to spare is divided.
+    let food = *s.group.iter().find(|g| g.1.title == "Food").unwrap().0;
+    let mut q = Script::new(s.clone());
+    q.pull(Target::Group(food), Edge::Bottom, (0.5, 0.5));
+    assert_eq!((signs(&q.d).0, signs(&q.d).1.len()), (0, 1));
+    q.drop();
+    assert!(q.d.s.place().group(food).h < was.group(food).h - 50.0);
 }
 
 #[test]
@@ -1425,10 +1489,8 @@ fn what_was_copied_is_pasted_where_it_is_empty_and_replaces_elsewhere() {
     choose(&mut q, "Copy Slot");
     // Tiling mode goes on after that.
     assert!(q.d.hand.bullets && q.d.undo.is_empty());
-    assert_eq!(asked(&mut q, text)[..3], ["(Paste Slot)", "Replace Slot", "Copy Slot"]);
-    assert_eq!(choose(&mut q, "Paste Slot"), Some("The destination slot must be empty."));
-    assert!(q.d.undo.is_empty() && q.d.hand.bullets);
-    asked(&mut q, text);
+    // It is one or the other, by whether something is there.
+    assert_eq!(asked(&mut q, text)[..2], ["Replace Slot", "Copy Slot"]);
     choose(&mut q, "Replace Slot");
     assert_eq!(holds(&q.d.s, text), "picture");
     // It is the same picture, and tiling mode is over.
@@ -1436,7 +1498,7 @@ fn what_was_copied_is_pasted_where_it_is_empty_and_replaces_elsewhere() {
     assert!(!q.d.hand.bullets);
     // An empty one takes it either way.
     let free = empty(&q.d.s);
-    assert_eq!(asked(&mut q, free)[..2], ["Paste Slot", "Replace Slot"]);
+    assert_eq!(asked(&mut q, free)[..2], ["Paste Slot", "Copy Slot"]);
     choose(&mut q, "Paste Slot");
     assert!(holds(&q.d.s, free) == "picture" && !q.d.hand.bullets);
     q.d.s.check().unwrap();
@@ -1449,7 +1511,7 @@ fn what_was_copied_is_pasted_where_it_is_empty_and_replaces_elsewhere() {
     let tides = *q.d.s.group.iter().find(|g| g.1.title == "Tides").unwrap().0;
     let to = q.slot_in(Target::Group(tides));
     let Target::Pane(p) = pane(&q.d.s, to) else { unreachable!() };
-    assert_eq!(asked(&mut q, to)[..2], ["(Paste Pane)", "Replace Pane"]);
+    assert_eq!(asked(&mut q, to)[..2], ["Replace Pane", "Copy Slot"]);
     choose(&mut q, "Replace Pane");
     let line = &q.d.s.pane[&p].line;
     assert_eq!(line.leaves().iter().map(|s| holds(&q.d.s, *s)).collect::<Vec<_>>(), ["picture", "table"]);
@@ -1460,7 +1522,7 @@ fn what_was_copied_is_pasted_where_it_is_empty_and_replaces_elsewhere() {
     let (order, food) = (outline(&q.d.s), *q.d.s.group.iter().find(|g| g.1.title == "Food").unwrap().0);
     let to = q.slot_in(Target::Group(food));
     // Four panes, two of them beside each other: too much for a third of the page.
-    assert_eq!(asked(&mut q, to)[..2], ["(Paste Box)", "Replace Box"]);
+    assert_eq!(asked(&mut q, to)[..2], ["Replace Box", "Copy Slot"]);
     choose(&mut q, "Replace Box");
     let s = &q.d.s;
     assert_eq!((s.group[&food].title.as_str(), s.group[&food].panes.leaves().len()), ("Trip to the coast", s.group[&trip].panes.leaves().len()));
@@ -1483,17 +1545,19 @@ fn where_a_slot_would_get_too_narrow_nothing_can_be_put() {
     let mut q = Script::new(s);
     asked(&mut q, one);
     choose(&mut q, "Copy Pane");
-    assert_eq!(asked(&mut q, small)[..2], ["(Paste Pane)", "(Replace Pane)"]);
-    let says: Vec<_> = q.d.hand.menu.as_ref().unwrap().entries[..2].iter().map(|e| e.says).collect();
-    assert_eq!(says, [Some("The destination is too small."); 2]);
     let was = q.d.s.clone();
-    choose(&mut q, "Replace Pane");
+    assert_eq!(asked(&mut q, small)[..2], ["(Paste Pane)", "Copy Slot"]);
+    assert_eq!(choose(&mut q, "Paste Pane"), Some("The destination is too small."));
     assert_eq!(q.d.s, was);
+    // The same if something is there.
+    q.d.s.slot.get_mut(&small).unwrap().holds = Holds::Content("picture".into());
+    assert_eq!(asked(&mut q, small)[..2], ["(Replace Pane)", "Copy Slot"]);
+    assert_eq!(choose(&mut q, "Replace Pane"), Some("The destination is too small."));
     // Slots of a menu hold other things.
     let mut menu = Script::new(a_menu());
     menu.d.hand.clip = q.d.hand.clip.clone();
     let item = first(&menu.d.s, "hotkey");
-    assert_eq!(asked(&mut menu, item)[..2], ["(Paste Pane)", "(Replace Pane)"]);
+    assert_eq!(asked(&mut menu, item)[..2], ["(Replace Pane)", "Copy Slot"]);
     assert_eq!(choose(&mut menu, "Replace Pane"), Some("This was copied from a box."));
 }
 
@@ -1615,6 +1679,14 @@ fn ctrl_c_x_and_v_are_about_what_the_mouse_is_on() {
         h.step(vec![egui::Event::Copy]);
         assert_eq!((h.app.clip.as_ref().map(|c| c.of), h.app.says.0.as_str()), (Some(of), says));
         assert!(h.app.desks[1].undo.is_empty());
+    }
+    // At an edge between two slots it is the pane too, on both sides of it.
+    let next = placed.slots.iter().find(|x| x.0 != slot && was.pane_of(x.0) == Some(on.pane)).unwrap();
+    let (left, right) = if next.1.x > s.x { (s, next.1) } else { (next.1, s) };
+    for x in [left.right() - 2.0, (left.right() + right.x) / 2.0, right.x + 2.0] {
+        h.hover(to(x, s.center().1));
+        h.step(vec![egui::Event::Copy]);
+        assert_eq!((h.app.clip.as_ref().map(|c| c.of), h.app.says.0.as_str()), (Some(Target::Pane(on.pane)), "Pane copied"), "{x}");
     }
     // A slot goes into another one, whether or not that is empty, and also in tiling mode, which then ends.
     h.hover(to(s.center().0, s.center().1));

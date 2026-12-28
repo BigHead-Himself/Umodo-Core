@@ -139,6 +139,8 @@ pub struct Count {
     /// Cut, how often more than one got larger, and how often it stayed as an empty one. And the ways to fill the gap that
     /// were compared with the one taken.
     pub cuts: usize,
+    /// A box or pane without room for two, whose new part came on top of its size.
+    pub on_top: usize,
     pub more_than_one: usize,
     pub emptied: usize,
     pub other_ways: usize,
@@ -549,6 +551,15 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
                 return Err(fail(format!("box {g} had the parent {:?}, now {:?}", before.parent(*g), s.parent(*g)), &s));
             }
         }
+        if let (Op::Split { of, side, .. }, true) = (&op, s.kind.rules().tall_as_content) {
+            let (r, q) = (of.rect(&placed), of.rect(&after));
+            if !side.is_side() && s.has(*of) && !matches!(of, Target::Slot(_)) && (r.h - q.h).abs() < 0.5 {
+                c.on_top += 1;
+                if before.squeezed_in(&placed, &s) {
+                    return Err(fail(format!("{of:?} is as high as before, and something in it isn't"), &s));
+                }
+            }
+        }
         if let Op::Split { of, side, .. } | Op::AddShort { by: of, side } = &op {
             // Nothing outside of it moves, up to where the surface had to grow, and to the wider gaps between the panes of a
             // menu.
@@ -741,6 +752,7 @@ pub fn all(steps: usize, seeds: std::ops::Range<u64>) -> bool {
                         sum.same_from_there += c.same_from_there;
                         sum.resized += c.resized;
                         sum.cuts += c.cuts;
+                        sum.on_top += c.on_top;
                         sum.more_than_one += c.more_than_one;
                         sum.emptied += c.emptied;
                         sum.other_ways += c.other_ways;

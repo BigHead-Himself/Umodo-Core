@@ -1122,8 +1122,8 @@ impl Surface {
         if by_content {
             if room_for_two {
                 self.make_tall(at, &Node::Leaf(id), rest, &|s| placed.slot(s).h.max(1.0), &placed);
-            } else {
-                // The old one gets as low as it can.
+            } else if self.lowest_of(at, &Node::Leaf(id), rect.x, rect.w) < rect.h - 0.5 {
+                // The old one gets as low as it can. If it is already, nothing in it changes.
                 for s in self.slots_in(at, &Node::Leaf(id)) {
                     let slot = self.slot.get_mut(&s).unwrap();
                     slot.tall = if slot.holds == Holds::Nothing { LOWEST } else { 0.0 };

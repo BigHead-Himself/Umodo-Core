@@ -6,7 +6,8 @@
 //! What is added goes along the longest edge that this side is a part of. With vkc0 held (the key left of 1), only along
 //! the side itself, in the room of the one whose bullet it is. A line shows that edge while the mouse is on the bullet.
 //! The sign on it says who makes room: with a plus nobody does, the surface grows; with a ÷ something that is there gets
-//! smaller. A drag inwards always divides, so the bullet that is dragged has a ÷ too.
+//! smaller. The same goes for a drag inwards: where there is no room for two on top of each other, what is there keeps its
+//! size and the new part comes on top of that, and so the bullet that is dragged has a plus.
 //!
 //! In menus and boxes, a click with the right button opens a menu while bullets show: it copies or cuts the slot, pane or
 //! box that is active, and puts what was copied in the place of another one.
@@ -21,8 +22,10 @@ pub const BULLET: f32 = 20.0;
 pub const HIT: f32 = 26.0;
 /// How far bullets stay from each other. Each is half of that away from its edge, so also across the edge.
 pub const GAP: f32 = 4.0;
-/// A click with the right button, or a tap on Shift, counts as quick up to this many seconds, and as static up to this
-/// many pixels. With the left button on a bullet, more than that is a drag.
+/// A tap on Shift takes at most this many seconds, wherever the mouse goes meanwhile.
+pub const TAP: f64 = 0.35;
+/// A click with the right button counts as quick up to this many seconds, and as static up to this many pixels. With the
+/// left button on a bullet, more than that is a drag.
 pub const QUICK: f64 = 0.25;
 pub const STATIC: f32 = 4.0;
 /// How far around a surface it is still the one that the mouse is at.
@@ -399,11 +402,11 @@ impl Default for Mouse {
     }
 }
 
-/// Tells a tap on Shift from all else that is done with that key: pressed and released quickly, alone, and with the
-/// mouse at rest.
+/// Tells a tap on Shift from all else that is done with that key: pressed and released quickly, and nothing else pressed
+/// in between, since that would be a capital letter, or a click with Shift held.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Tap {
-    down: Option<(f64, f32, f32)>,
+    down: Option<f64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -412,18 +415,15 @@ pub enum Key {
     Up,
     /// Another key, a mouse button, the wheel.
     Other,
-    Moved,
 }
 
 impl Tap {
     /// True when a tap is complete.
-    pub fn step(&mut self, key: Key, time: f64, x: f32, y: f32) -> bool {
-        let still = |d: &(f64, f32, f32)| (d.1 - x).hypot(d.2 - y) <= STATIC;
+    pub fn step(&mut self, key: Key, time: f64) -> bool {
         match key {
-            Key::Down => self.down = Some((time, x, y)),
+            Key::Down => self.down = Some(time),
             Key::Other => self.down = None,
-            Key::Moved => self.down = self.down.filter(still),
-            Key::Up => return self.down.take().is_some_and(|d| still(&d) && time - d.0 <= QUICK),
+            Key::Up => return self.down.take().is_some_and(|since| time - since <= TAP),
         }
         false
     }
@@ -526,17 +526,10 @@ pub fn word(of: Target) -> &'static str {
     }
 }
 
-/// Why something that was copied can't go somewhere, if it can't. With `empty` only where nothing is lost.
-pub fn refuses(s: &Surface, into: Target, clip: &Arc<Clip>, empty: bool) -> Option<&'static str> {
+/// Why something that was copied can't go somewhere, if it can't.
+pub fn refuses(s: &Surface, into: Target, clip: &Arc<Clip>) -> Option<&'static str> {
     if !s.suits(clip) {
         return Some(if clip.from.kind == Kind::Menu { "This was copied from a menu." } else { "This was copied from a box." });
-    }
-    if empty && !s.is_empty(into) {
-        return Some(match into {
-            Target::Slot(_) => "The destination slot must be empty.",
-            Target::Pane(_) => "The destination pane must be empty.",
-            Target::Group(_) => "The destination box must be empty.",
-        });
     }
     (!s.can(&Op::Paste { into, clip: clip.clone() })).then_some("The destination is too small.")
 }
@@ -550,21 +543,23 @@ pub fn same_level(on: &Focus, clip: &Clip) -> Target {
     }
 }
 
-/// The menu of what is active, in menus and boxes: what was copied goes there, and each of the three can be copied or cut.
+/// The menu of what is active, in menus and boxes: what was copied goes there, which is called Paste if that is empty and
+/// Replace if it isn't, and each of the three can be copied or cut.
 pub fn place_menu(s: &Surface, placed: &Placed, on: &Focus, clip: Option<&Arc<Clip>>, x: f32, y: f32, k: f32) -> EdgeMenu {
     let mut entries = vec![];
     if let Some(clip) = clip {
         let into = same_level(on, clip);
-        let names = match into {
-            Target::Slot(_) => ["Paste Slot", "Replace Slot"],
-            Target::Pane(_) => ["Paste Pane", "Replace Pane"],
-            Target::Group(_) => ["Paste Box", "Replace Box"],
+        let name = match (into, s.is_empty(into)) {
+            (Target::Slot(_), true) => "Paste Slot",
+            (Target::Slot(_), false) => "Replace Slot",
+            (Target::Pane(_), true) => "Paste Pane",
+            (Target::Pane(_), false) => "Replace Pane",
+            (Target::Group(_), true) => "Paste Box",
+            (Target::Group(_), false) => "Replace Box",
         };
-        for (name, empty) in names.into_iter().zip([true, false]) {
-            let says = refuses(s, into, clip, empty);
-            let does = if says.is_none() { Does::Op(Op::Paste { into, clip: clip.clone() }) } else { Does::Nothing };
-            entries.push(Entry { says, on: Some((into.rect(placed), level(s.kind, into))), ..Entry::new(name, does) });
-        }
+        let says = refuses(s, into, clip);
+        let does = if says.is_none() { Does::Op(Op::Paste { into, clip: clip.clone() }) } else { Does::Nothing };
+        entries.push(Entry { says, on: Some((into.rect(placed), level(s.kind, into))), ..Entry::new(name, does) });
     }
     let all = if s.kind == Kind::Menu { [["Copy Slot", "Copy Pane", "Copy Menu"], ["Cut Slot", "Cut Pane", "Cut Menu"]] } else { [["Copy Slot", "Copy Pane", "Copy Box"], ["Cut Slot", "Cut Pane", "Cut Box"]] };
     for (names, cut) in all.into_iter().zip([false, true]) {
@@ -643,8 +638,8 @@ impl Hand {
         Hand { bullets: self.bullets, scope: self.scope, clip: self.clip.clone(), ..Hand::default() }
     }
 
-    /// What Ctrl+C and Ctrl+X are about, in menus and boxes: a box if the mouse is on its heading, a pane if it is at its
-    /// edge, and else a slot.
+    /// What Ctrl+C and Ctrl+X are about, in menus and boxes: a box if the mouse is on its heading, a slot if it is inside
+    /// of one, and a pane if it is at an edge of that, also between two slots, where it can't be told which one is meant.
     pub fn pointed(s: &Surface, placed: &Placed, x: f32, y: f32, k: f32) -> Option<Target> {
         let rules = s.kind.rules();
         let on = Hand::under(s, placed, x, y, k).filter(|_| rules.lines)?;
@@ -657,6 +652,7 @@ impl Hand {
         if !r.expand(near).contains(x, y) {
             return None;
         }
+        let r = placed.slot(on.slot);
         let inside = r.expand(-near.min(r.w.min(r.h) / 4.0));
         Some(if inside.contains(x, y) { Target::Slot(on.slot) } else { Target::Pane(on.pane) })
     }
@@ -779,8 +775,13 @@ impl Hand {
     }
 
     /// The bullet that is being dragged. It stays where it is until the button is let go, and all others are gone meanwhile.
-    pub fn dragged(&self) -> Option<&Handle> {
-        if let Some(Held::Bullet { handle, moved: true, .. }) = &self.held { Some(handle) } else { None }
+    /// It has a ÷ if what is divided gets smaller, and a plus if the new part comes on top of it. Where the mouse divides
+    /// nothing, that is foreseen from a cut through the middle.
+    pub fn dragged(&self, s: &Surface, placed: &Placed, x: f32, y: f32, ctrl: bool) -> Option<Handle> {
+        let Some(Held::Bullet { of, side, handle, moved: true, .. }) = &self.held else { return None };
+        let to = self.cut(s, placed, x, y, ctrl).and_then(|cut| cut.to).or_else(|| s.cut(placed, *of, *side, None));
+        let next = to.and_then(|(op, _)| s.after(&op));
+        Some(Handle { squeezes: next.is_none_or(|next| s.squeezed_in(placed, &next)), ..handle.clone() })
     }
 
     /// Lets go of a bullet or a cut, and nothing is done.
