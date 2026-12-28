@@ -72,7 +72,7 @@ impl<'a> Btn<'a> {
         self.tip = tip.into();
         self
     }
-    /// The hotkey that does the same, faint at the right.
+    /// The hotkey that does the same, faint at the right; in the tooltip if the button is only an icon.
     pub fn hot(mut self, keys: impl Into<Cow<'a, str>>) -> Self {
         self.hot = keys.into();
         self
@@ -195,7 +195,7 @@ impl<'a> Btn<'a> {
 impl Widget for Btn<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let name = if self.text.is_empty() { self.tip.lines().next().unwrap_or("").to_string() } else { self.text.to_string() };
-        let (on, tip) = (self.on, self.tip.to_string());
+        let (on, tip) = (self.on, if self.hot.is_empty() || !self.text.is_empty() { self.tip.to_string() } else { format!("{}  `{}`", self.tip, self.hot) });
         let r = if self.big { self.round_one(ui) } else { self.usual(ui) };
         r.widget_info(|| match on {
             Some(on) => WidgetInfo::selected(Role::Button, r.enabled(), on, &name),
@@ -213,7 +213,7 @@ impl Btn<'_> {
         let icon = (size * 1.22).round();
         let pad = if self.text.is_empty() { (high - icon) / 2.0 } else { 7.0 };
         let room = if self.fill { ui.available_width() } else { self.most.min(ui.available_width().max(high)) };
-        let hot = (!self.hot.is_empty()).then(|| line(ui, &self.hot, t.small(), t.c.muted, room * 0.5));
+        let hot = (!self.hot.is_empty() && !self.text.is_empty()).then(|| line(ui, &self.hot, t.small(), t.c.muted, room * 0.5));
         let mut used = pad * 2.0;
         if !self.icon.is_empty() {
             used += icon + if self.text.is_empty() { 0.0 } else { 5.0 };

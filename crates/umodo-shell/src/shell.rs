@@ -145,6 +145,8 @@ pub struct Shell {
     pub texts: bool,
     /// How large everything is.
     pub zoom: f32,
+    /// A text for the clipboard, until the next picture.
+    copied: Option<String>,
     /// The commands that were run from the palette, the last one last.
     pub recent: Vec<(String, String)>,
     /// How large windows want to be when they are made.
@@ -184,6 +186,7 @@ impl Shell {
             texts: false,
             zoom: 1.0,
             recent: vec![],
+            copied: None,
             sizes: Default::default(),
             places: Default::default(),
             first: None,
@@ -863,6 +866,7 @@ impl Shell {
                 self.run(&other, &command, args, from);
             }
             Say::Drag(l) => self.carry = Some(Carry::Load(l)),
+            Say::Copy(s) => self.copied = Some(s),
             Say::Changed(a) => self.apps.say(app, ToApp::Save(a)),
             Say::Wire { area, name, value } => {
                 let Some((w, k, _, _)) = self.find(area) else { return };
@@ -1014,6 +1018,9 @@ impl Shell {
                 ctx.request_repaint();
             }
             return;
+        }
+        if let Some(s) = self.copied.take() {
+            ctx.copy_text(s);
         }
         // Keys that the app had no use for, and what is left of the wheel.
         let names: Vec<String> = self.apps.running.keys().cloned().collect();

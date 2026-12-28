@@ -210,6 +210,8 @@ pub enum Say {
     Drag(Load),
     /// What the area is saved with has changed.
     Changed(Area),
+    /// Puts a text on the clipboard.
+    Copy(String),
     /// Other areas can follow this: "selection", "ask".
     Wire { area: Area, name: String, #[serde(with = "crate::json_text")] value: Value },
 }

@@ -1,0 +1,21 @@
+[package]
+name = "umodo-explore"
+description = "Explorer's Contents area as a part that every app can use: searches, filters, trees and views over items with infos"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+umodo-formats.workspace = true
+umodo-sdk.workspace = true
+metalcore.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+
+[lib]
+doctest = false
+
+[dev-dependencies]
+umodo-shell.workspace = true

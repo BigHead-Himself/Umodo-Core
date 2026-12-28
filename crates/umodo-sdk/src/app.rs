@@ -191,6 +191,11 @@ impl Cx {
         self.say(Say::Toast { icon: icon.into(), text: text.into(), undo: None });
     }
 
+    /// Puts a text on the clipboard.
+    pub fn copy(&mut self, text: impl Into<String>) {
+        self.say(Say::Copy(text.into()));
+    }
+
     /// A line about what was done, with a way back: a command of this app.
     pub fn undo_toast(&mut self, icon: &str, text: impl Into<String>, command: &str, args: Value) {
         self.say(Say::Toast { icon: icon.into(), text: text.into(), undo: Some((command.into(), args.into())) });

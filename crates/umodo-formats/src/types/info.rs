@@ -283,6 +283,10 @@ form! {
 words! {
     ViewKind {
         Icons, List, Cards, Tiles, Bricks, Table, Tree, Custom,
+        /// Columns of cards, one for each value of the first group. Cards are dragged from one to another.
+        Board,
+        /// Along a ruler of time, with a lane for each group. `x` is the info where a thing begins, `y` where it ends.
+        Lanes,
         /// Rows and columns of colored fields.
         HeatMap,
         Lines, Bars, Bubbles, Treemap, Pie,
