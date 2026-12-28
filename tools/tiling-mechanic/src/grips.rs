@@ -3,6 +3,8 @@
 //! Plus bullets add and divide. They only show after a tap on Shift, and belong to what is active. A click on one adds
 //! something on its side, and dragging it inwards divides what it belongs to. A circle instead of a bullet says that what
 //! comes stays in the row or column that is there; with Ctrl, that it comes between two and takes its room from both.
+//! The sign on it says who makes room: with a plus nobody does, the surface grows; with a ÷ something that is there gets
+//! smaller. A drag inwards always divides, so the bullet that is dragged has a ÷ too.
 
 use crate::tmec::{At, Groups, Holds, Id, Kind, Line, Op, Placed, Surface, Target, axis_of, span};
 use umodo_layout::{Axis, Edge, Rect};
@@ -91,11 +93,13 @@ pub struct Handle {
     pub round: bool,
     /// A click takes the room from both sides of the edge.
     pub both: bool,
+    /// A click makes something smaller that is there: a ÷ instead of a plus.
+    pub squeezes: bool,
 }
 
 impl Handle {
     fn new(grip: Grip, rect: Rect) -> Handle {
-        Handle { grip, rect, hit: rect, points: Edge::Top, round: false, both: false }
+        Handle { grip, rect, hit: rect, points: Edge::Top, round: false, both: false, squeezes: false }
     }
     pub fn is_bullet(&self) -> bool {
         matches!(self.grip, Grip::Bullet { .. })
@@ -197,7 +201,8 @@ pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, ctrl: boo
         let r = of.rect(placed);
         for side in Edge::ALL {
             let mut points = side;
-            let both = ctrl && !matches!(of, Target::Slot(_)) && s.can(&Op::Between { by: of, side });
+            let between = if ctrl && !matches!(of, Target::Slot(_)) { s.after(&Op::Between { by: of, side }) } else { None };
+            let both = between.is_some();
             let at = if let Target::Slot(slot) = of {
                 points = side.opposite();
                 match next_in_line(s, slot, side) {
@@ -214,8 +219,9 @@ pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, ctrl: boo
             } else {
                 on_side(r, side, size / 2.0 + px)
             };
-            if both || s.can(&Op::Add { by: of, side }) {
-                out.push(Handle { grip: Grip::Bullet { of, side }, rect: square(at, size), hit: square(at, HIT * px), points, round: both || stays_in_line(s, of, side), both });
+            if let Some(next) = between.or_else(|| s.after(&Op::Add { by: of, side })) {
+                let squeezes = s.squeezed_in(placed, &next);
+                out.push(Handle { grip: Grip::Bullet { of, side }, rect: square(at, size), hit: square(at, HIT * px), points, round: both || stays_in_line(s, of, side), both, squeezes });
             }
         }
     }
@@ -495,8 +501,8 @@ pub struct Cut {
 
 #[derive(Clone, Debug)]
 pub enum Held {
-    /// A bullet, and whether the mouse has moved so far that it is a drag.
-    Bullet { of: Target, side: Edge, both: bool, rect: Rect, x: f32, y: f32, moved: bool },
+    /// A bullet as it was when it was taken, and whether the mouse has moved so far that it is a drag.
+    Bullet { of: Target, side: Edge, handle: Handle, x: f32, y: f32, moved: bool },
     /// An outer border, and where the mouse took hold of it. Until it lets go, points are counted from where the surface
     /// began then.
     Border { sides: (Option<Edge>, Option<Edge>), x: f32, y: f32, was: Surface },
@@ -620,7 +626,7 @@ impl Hand {
     /// held, in the middle.
     pub fn cut(&self, s: &Surface, placed: &Placed, x: f32, y: f32, ctrl: bool) -> Option<Cut> {
         let (of, side) = match self.held.as_ref()? {
-            Held::Bullet { of, side, rect, moved: true, .. } if !rect.contains(x, y) => aim(s, placed, *of, *side, x, y)?,
+            Held::Bullet { of, side, handle, moved: true, .. } if !handle.rect.contains(x, y) => aim(s, placed, *of, *side, x, y)?,
             Held::Cut { axis, at } => {
                 let slot = placed.slot_at(x, y);
                 let of = match at {
@@ -633,6 +639,11 @@ impl Hand {
             _ => return None,
         };
         Some(Cut { of, side, to: s.cut(placed, of, side, (!ctrl).then_some((x, y))) })
+    }
+
+    /// The bullet that is being dragged. It stays where it is until the button is let go, and all others are gone meanwhile.
+    pub fn dragged(&self) -> Option<&Handle> {
+        if let Some(Held::Bullet { handle, moved: true, .. }) = &self.held { Some(handle) } else { None }
     }
 
     /// Lets go of a bullet or a cut, and nothing is done.
@@ -678,16 +689,15 @@ impl Hand {
                 return None;
             }
             let cut = self.cut(s, &placed, m.x, m.y, m.ctrl);
-            let Some(Held::Bullet { of, side, both, moved, .. }) = self.held.take() else { unreachable!() };
-            let op = if moved { cut?.to?.0 } else if both { Op::Between { by: of, side } } else { Op::Add { by: of, side } };
+            let Some(Held::Bullet { of, side, handle, moved, .. }) = self.held.take() else { unreachable!() };
+            let op = if moved { cut?.to?.0 } else if handle.both { Op::Between { by: of, side } } else { Op::Add { by: of, side } };
             self.bullets = false;
             return Some(op);
         }
         if left_down {
             let over = self.over(s, &placed, &m);
-            let both = over.as_ref().is_some_and(|h| h.both);
-            match over.map(|h| (h.grip, h.rect)) {
-                Some((Grip::Bullet { of, side }, rect)) => self.held = Some(Held::Bullet { of, side, both, rect, x: m.x, y: m.y, moved: false }),
+            match over.map(|h| (h.grip.clone(), h)) {
+                Some((Grip::Bullet { of, side }, handle)) => self.held = Some(Held::Bullet { of, side, handle, x: m.x, y: m.y, moved: false }),
                 Some((Grip::Border { x, y }, _)) => self.held = Some(Held::Border { sides: (x, y), x: m.x, y: m.y, was: s.clone() }),
                 Some((Grip::Line(line), _)) => self.held = Some(Held::Line { line, x: m.x, y: m.y, was: s.clone() }),
                 Some((grip, _)) => self.held = Some(Held::Button { grip }),

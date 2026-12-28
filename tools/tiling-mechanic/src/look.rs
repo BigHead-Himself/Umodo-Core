@@ -306,8 +306,14 @@ fn bullet_shape(r: egui::Rect, points: Edge) -> Vec<Pos2> {
     }).collect()
 }
 
-/// A bullet, or a circle if it points nowhere.
-fn bullet(p: &Painter, r: egui::Rect, points: Option<Edge>, c: Color32, hot: bool) {
+/// How wide the lines of the sign on a bullet are, and how large the dots of a ÷.
+pub const SIGN: f32 = 1.6;
+pub const DOT: f32 = 0.95;
+
+/// A bullet, or a circle if that is what it is. On it a plus, or a ÷ if it divides or squeezes.
+fn bullet(p: &Painter, v: View, s: &Surface, h: &Handle, hot: bool, divides: bool) {
+    let Grip::Bullet { of, .. } = h.grip else { return };
+    let (r, points, c) = (v.r(h.rect), (!h.round).then_some(h.points), color(level(s.kind, of)).0);
     // A dark rim, so that it stands out from whatever it covers. The one under the mouse has a white one. None gets larger,
     // since others can be right beside it.
     for (r, c) in [(r.expand(1.0), if hot { Color32::WHITE } else { BACK.gamma_multiply(0.85) }), (r, c)] {
@@ -317,9 +323,15 @@ fn bullet(p: &Painter, r: egui::Rect, points: Option<Edge>, c: Color32, hot: boo
         };
     }
     let d = r.width() * 0.27;
-    let s = Stroke::new(1.6, BACK);
-    p.line_segment([r.center() - vec2(d, 0.0), r.center() + vec2(d, 0.0)], s);
-    p.line_segment([r.center() - vec2(0.0, d), r.center() + vec2(0.0, d)], s);
+    let line = Stroke::new(SIGN, BACK);
+    p.line_segment([r.center() - vec2(d, 0.0), r.center() + vec2(d, 0.0)], line);
+    if divides {
+        for y in [-1.1 * d, 1.1 * d] {
+            p.circle_filled(r.center() + vec2(0.0, y), DOT, BACK);
+        }
+    } else {
+        p.line_segment([r.center() - vec2(0.0, d), r.center() + vec2(0.0, d)], line);
+    }
 }
 
 /// The level of what an edge lies between.
@@ -512,6 +524,9 @@ pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mo
             if let Some(cut) = hand.cut(s, placed, mouse.0, mouse.1, ctrl) {
                 divide(p, v, s, placed, &cut, mouse);
             }
+            if let Some(h) = hand.dragged() {
+                bullet(p, v, s, h, true, true);
+            }
             return;
         }
         Some(Held::Border { sides, .. }) => return mark_border(p, v, s, placed, [sides.0, sides.1]),
@@ -567,7 +582,7 @@ pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mo
         let r = v.r(h.rect);
         let hot = over == Some(n);
         match &h.grip {
-            Grip::Bullet { of, .. } => bullet(p, r, if h.round { None } else { Some(h.points) }, color(level(s.kind, *of)).0, hot),
+            Grip::Bullet { .. } => bullet(p, v, s, h, hot, h.squeezes),
             Grip::More { .. } => {
                 for x in [-5.0, 0.0, 5.0] {
                     p.circle_filled(r.center() + vec2(x, 0.0), if hot { 2.0 } else { 1.5 }, if hot { TEXT } else { DIM });

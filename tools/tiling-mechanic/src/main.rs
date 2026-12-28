@@ -248,7 +248,7 @@ struct App {
 const NAMES: [(&str, &str); 3] = [("Standard menu", "One tower of panes. It grows on all four sides"), ("Page of Stax", "Boxes with headings; in them, panes of slots. It grows down, and the boxes share its width"), ("Umodo window", "App areas, and in them inner areas. It grows on all four sides, unless it is maximized")];
 
 const HELP: &str = "Tap Shift (quickly, without moving the mouse) to show or hide the plus bullets. Blue: the box. Mint: the pane or app area. Purple: the slot or inner area under the mouse. Circles: one more in the same row or column.   B: mint for all panes.\n\
-Click to add one more on that side. Drag inwards to split there, or in the middle while Ctrl is held. Ctrl+click on a circle between two panes or boxes: both make room.   M: maximize the window.\n\
+Click to add one more on that side: with + nothing gets smaller, with ÷ what is there makes room. Drag inwards to split there, or in the middle while Ctrl is held. Ctrl+click on a circle between two: both make room.   M: maximize the window.\n\
 Drag an edge or an outer border to size it; right-click an edge (quickly, without moving) to split, join or swap.   \u{2039} \u{203a} in a heading: level of a box.   F, E: fit, even.   Delete: empty a slot.   Ctrl+Z: undo.   R: start again.   Ctrl+S, Ctrl+O: save, open.";
 
 /// The room beside the boxes of a page, left and right. At the right it holds the bullets of a box, and then the scroll
@@ -759,9 +759,9 @@ fn shots(dir: &str) {
     let of = pane(&page.d.s, slot);
     let mut q = Script::new(a_page());
     q.show(slot, (0.6, 0.6));
-    near.push(("Circles stay in the row, bullets make panes".into(), q.d.clone(), trip));
+    near.push(("With ÷ something there gets smaller, with + nothing".into(), q.d.clone(), trip));
     q.pull(Target::Slot(slot), Edge::Bottom, (0.5, 0.6));
-    near.push(("Purple, dragged across the row: a mint line".into(), q.d.clone(), trip));
+    near.push(("Dragged inwards, a bullet stays and has a ÷".into(), q.d.clone(), trip));
     q.drop();
     q.hover(-90.0, 0.0);
     near.push(("... and the pane has become three".into(), q.d.clone(), trip));

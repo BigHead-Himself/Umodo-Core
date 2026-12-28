@@ -135,6 +135,14 @@ pub struct Count {
     pub left_out: usize,
     /// The mouse somewhere, without a tap on Shift: no bullet.
     pub quiet: usize,
+    /// Bullets that were clicked to see whether their sign is right, and how often a side where the surface can grow still
+    /// had a ÷, since something that was stretched gave up its spare room.
+    pub pluses: usize,
+    pub divisions: usize,
+    pub spare_taken: usize,
+    /// The least that something got smaller by with a ÷, and the most with a plus, which is rounding.
+    pub least_squeezed: Option<f32>,
+    pub most_rounded: f32,
 }
 
 /// The rules for what may show.
@@ -149,6 +157,33 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
         }
     }
     let on = some_focus(s, rng);
+    // One of them is clicked: a ÷ if anything that is there gets smaller, and a plus if nothing does.
+    let all = bullets(s, placed, &on, Scope::Box, rng.u32(0..3) == 0, 1.0);
+    if let Some(h) = rng.choice(&all) {
+        let Grip::Bullet { of, side } = h.grip else { unreachable!() };
+        let mut next = s.clone();
+        if let Err(e) = next.apply(&if h.both { Op::Between { by: of, side } } else { Op::Add { by: of, side } }) {
+            return Some(format!("{:?} shows, and is refused: {e:?}", h.grip));
+        }
+        let now = next.place();
+        // A pane that is taken apart is as many panes afterwards, which says nothing about its slots.
+        let whole = |x: &&(Id, Rect)| s.pane[&x.0].line.leaves().iter().all(|slot| next.pane_of(*slot) == Some(x.0));
+        let all = placed.slots.iter().map(|x| (x.1, now.slot(x.0))).chain(placed.panes.iter().filter(whole).map(|x| (x.1, now.pane(x.0)))).chain(placed.groups.iter().map(|x| (x.1, now.group(x.0))));
+        // What gets wider can need fewer lines, and then it is lower without having been squeezed.
+        let less = all.map(|(a, b)| if b.w > a.w + tmec::ROUNDING { 0.0 } else { (a.w - b.w).max(a.h - b.h) }).fold(0.0, f32::max);
+        if h.squeezes { c.divisions += 1 } else { c.pluses += 1 }
+        if (less > tmec::ROUNDING) != h.squeezes {
+            return Some(format!("{:?} says that it squeezes: {}, and something gets smaller by {less}", h.grip, h.squeezes));
+        }
+        if h.squeezes {
+            c.least_squeezed = Some(c.least_squeezed.map_or(less, |l| l.min(less)));
+        } else {
+            c.most_rounded = c.most_rounded.max(less);
+        }
+        if h.squeezes && s.kind.rules().grows.contains(&side) && !matches!(of, Target::Slot(_)) && !h.both {
+            c.spare_taken += 1;
+        }
+    }
     for (scope, k) in [(Scope::Pane, 1.0), (Scope::Box, 1.0), (Scope::Pane, 0.3 + 0.7 * rng.f32())] {
         let all = bullets(s, placed, &on, scope, rng.u32(0..3) == 0, k);
         c.looks += 1;
@@ -174,7 +209,9 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
             let off = if side.is_side() { y - r.center().1 } else { x - r.center().0 };
             if off.abs() > 0.6 {
                 c.off_center += 1;
-                let there = |o: &Handle| { let q = o.rect.center(); let (a, b) = if side.is_side() { (q.0 - x, q.1 - r.center().1) } else { (q.1 - y, q.0 - r.center().0) }; a.abs() < size && b.abs() < size };
+                // Those of a pane and its box give way to each other, and one of them may then have to go on to where there is room.
+                let pair = |o: &Handle| matches!((&o.grip, of), (Grip::Bullet { of: Target::Group(_), side: e }, Target::Pane(_)) | (Grip::Bullet { of: Target::Pane(_), side: e }, Target::Group(_)) if *e == side);
+                let there = |o: &Handle| { let q = o.rect.center(); let (a, b) = if side.is_side() { (q.0 - x, q.1 - r.center().1) } else { (q.1 - y, q.0 - r.center().0) }; a.abs() < size && b.abs() < if pair(o) { 3.0 * size } else { size } };
                 if !all.iter().enumerate().any(|(m, o)| m != n && there(o)) {
                     return Some(format!("{:?} is {off} off the middle for nothing, {scope:?}, {k}", h.grip));
                 }
@@ -546,6 +583,11 @@ pub fn all(steps: usize, seeds: std::ops::Range<u64>) -> bool {
                         sum.left_out += c.left_out;
                         sum.quiet += c.quiet;
                         sum.widest = sum.widest.max(c.widest);
+                        sum.pluses += c.pluses;
+                        sum.divisions += c.divisions;
+                        sum.spare_taken += c.spare_taken;
+                        sum.least_squeezed = [sum.least_squeezed, c.least_squeezed].into_iter().flatten().reduce(f32::min);
+                        sum.most_rounded = sum.most_rounded.max(c.most_rounded);
                     }
                     Err(e) => {
                         if sum.failed == 0 {

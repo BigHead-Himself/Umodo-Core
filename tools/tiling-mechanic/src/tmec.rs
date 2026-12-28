@@ -71,6 +71,9 @@ impl Kind {
     }
 }
 
+/// Edges lie on whole pixels, so something can get smaller by this much without having been squeezed.
+pub const ROUNDING: f32 = 2.01;
+
 /// The tab bar of an app area.
 pub const BAR: f32 = 24.0;
 
@@ -810,7 +813,27 @@ impl Surface {
 
     /// Whether a change would work.
     pub fn can(&self, op: &Op) -> bool {
-        self.clone().apply(op).is_ok()
+        self.after(op).is_some()
+    }
+
+    /// What a change would make of it, if it works.
+    pub fn after(&self, op: &Op) -> Option<Surface> {
+        let mut next = self.clone();
+        next.apply(op).is_ok().then_some(next)
+    }
+
+    /// Whether something that is there now is smaller in `next`: a slot, or several together as a pane, a box or an app area.
+    pub fn squeezed_in(&self, placed: &Placed, next: &Surface) -> bool {
+        let now = next.place();
+        let smaller = |r: Rect, q: Rect| q.w < r.w - ROUNDING || q.h < r.h - ROUNDING;
+        // A text that gets wider may need fewer lines: then it is lower, but has all the room it wants.
+        let wider = |r: Rect, q: Rect| q.w > r.w + ROUNDING;
+        // A pane that is taken apart is several panes afterwards, which says nothing about its slots.
+        let whole = |p: Id| self.pane[&p].line.leaves().iter().all(|s| next.pane_of(*s) == Some(p));
+        let slots = placed.slots.iter().map(|(id, r)| (*r, now.slot(*id)));
+        let panes = placed.panes.iter().filter(|p| whole(p.0)).map(|(id, r)| (*r, now.pane(*id)));
+        let groups = placed.groups.iter().map(|(id, r)| (*r, now.group(*id)));
+        slots.chain(panes).chain(groups).any(|(r, q)| smaller(r, q) && !wider(r, q))
     }
 
     // ----- what the user does -------------------------------------------------------------------------------

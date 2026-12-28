@@ -654,6 +654,98 @@ fn every_pane_of_the_box_can_show_its_bullets_too() {
     }
 }
 
+/// The signs that are drawn: how many pluses, and where each ÷ is.
+fn signs(d: &Desk) -> (usize, Vec<Pos2>) {
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1500.0, 1500.0))), ..Default::default() };
+    let out = ctx.run_ui(raw, |ui| draw(&ui.ctx().layer_painter(egui::LayerId::background()), View { at: pos2(100.0, 100.0), k: 1.0 }, d, false));
+    let (mut flat, mut upright, mut dots) = (vec![], 0, 0);
+    for s in &out.shapes {
+        match &s.shape {
+            egui::Shape::LineSegment { points: [a, b], stroke } if stroke.width == look::SIGN && stroke.color == look::BACK => if a.y == b.y { flat.push(a.lerp(*b, 0.5)) } else { upright += 1 },
+            egui::Shape::Circle(c) if c.radius == look::DOT => dots += 1,
+            _ => {}
+        }
+    }
+    assert_eq!(flat.len(), upright + dots / 2);
+    let at: Vec<Pos2> = out.shapes.iter().filter_map(|s| if let egui::Shape::Circle(c) = &s.shape { (c.radius == look::DOT).then_some(c.center) } else { None }).collect();
+    (upright, at.chunks(2).map(|p| p[0].lerp(p[1], 0.5)).collect())
+}
+
+#[test]
+fn a_bullet_has_a_plus_only_if_nothing_there_gets_smaller() {
+    let sign = |s: &Surface, slot: Id, ctrl: bool, of: Target, side: Edge| {
+        let all = bullets(s, &s.place(), &Focus::on(s, slot).unwrap(), Scope::Pane, ctrl, 1.0);
+        let h = all.iter().find(|h| h.grip == Grip::Bullet { of, side }).unwrap_or_else(|| panic!("{of:?} {side:?}"));
+        if h.squeezes { '÷' } else { '+' }
+    };
+    let four = |s: &Surface, slot: Id, of: Target| [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom].map(|side| sign(s, slot, false, of, side)).iter().collect::<String>();
+    // A menu grows on all sides. In its row the slots share the width, and in its column it gets taller.
+    let s = a_menu();
+    let hotkey = first(&s, "hotkey");
+    assert_eq!(four(&s, hotkey, pane(&s, hotkey)), "++++");
+    assert_eq!(four(&s, hotkey, Target::Slot(hotkey)), "÷÷++");
+    let item = s.pane[&s.pane_of(first(&s, "automenu")).unwrap()].line.leaves()[1];
+    assert_eq!(&four(&s, item, Target::Slot(item))[..4], "÷÷");
+    // A page only grows down, so what comes beside something shares the width.
+    let s = a_page();
+    let picture = first(&s, "picture");
+    let on = Focus::on(&s, picture).unwrap();
+    assert_eq!(four(&s, picture, Target::Group(on.group)), "÷÷++");
+    assert_eq!(four(&s, picture, Target::Pane(on.pane)), "÷÷++");
+    // A window grows, and its inner areas share the room of their app. Maximized, all do.
+    let s = a_window(Kind::Window);
+    let canvas = first(&s, "Canvas");
+    let app = Target::Group(s.group_of(canvas).unwrap());
+    assert_eq!((four(&s, canvas, app), four(&s, canvas, Target::Slot(canvas))), ("++++".into(), "÷÷÷÷".into()));
+    // With Ctrl, both sides make room.
+    assert_eq!((sign(&s, canvas, true, app, Edge::Left), sign(&s, canvas, true, app, Edge::Right)), ('÷', '+'));
+    let s = a_window(Kind::FullWindow);
+    assert_eq!(four(&s, canvas, app), "÷÷÷÷");
+    // What the handles say is what is drawn.
+    for (s, slot) in [(a_menu(), hotkey), (a_page(), picture), (a_window(Kind::Window), canvas)] {
+        let mut q = Script::new(s);
+        q.show(slot, (0.5, 0.4));
+        let all = q.d.hand.shows(&q.d.s, &q.d.s.place(), 1.0);
+        let squeeze = all.iter().filter(|h| h.squeezes).count();
+        let (plus, divide) = signs(&q.d);
+        assert_eq!((plus, divide.len()), (all.iter().filter(|h| h.is_bullet()).count() - squeeze, squeeze));
+        assert!(plus > 0 && squeeze > 0);
+    }
+}
+
+#[test]
+fn the_bullet_that_is_dragged_stays_with_a_division_sign_until_it_is_let_go() {
+    for (s, what) in [(a_menu(), "hotkey"), (a_page(), "picture"), (a_window(Kind::Window), "Canvas")] {
+        let slot = first(&s, what);
+        let on = Focus::on(&s, slot).unwrap();
+        for h in bullets(&s, &s.place(), &on, Scope::Pane, false, 1.0) {
+            let Grip::Bullet { of, side } = h.grip else { unreachable!() };
+            let mut q = Script::new(s.clone());
+            let (x, y) = q.find(slot, |g| *g == h.grip);
+            let before = signs(&q.d);
+            // Pressed, and moved less than a drag: all are still there, with the sign that they had.
+            q.go(x, y, true, false);
+            q.go(x + 2.0, y, true, false);
+            assert!(q.d.hand.dragged().is_none() && signs(&q.d) == before && before.0 + before.1.len() > 1);
+            // Dragged inwards, only this one is left, where it was, and with a ÷, wherever the mouse goes.
+            let r = of.rect(&s.place());
+            let middle = r.center();
+            for to in [(x + (middle.0 - x) * 0.7, y + (middle.1 - y) * 0.7), middle, (r.x - 60.0, r.y - 60.0), middle] {
+                q.go(to.0, to.1, true, false);
+                assert_eq!(q.d.hand.dragged().map(|h| &h.grip), Some(&h.grip));
+                let (plus, divide) = signs(&q.d);
+                assert!(plus == 0 && divide.len() == 1 && divide[0].distance(pos2(100.0 + x, 100.0 + y)) < 0.01, "{of:?} {side:?}: {plus} {divide:?}");
+            }
+            // Let go, it is gone too.
+            q.go(middle.0, middle.1, false, false);
+            let done = q.d.last == Some(Ok(()));
+            assert!(q.d.hand.dragged().is_none() && q.d.hand.bullets != done);
+            assert!(!done || signs(&q.d) == (0, vec![]), "{of:?} {side:?}");
+        }
+    }
+}
+
 #[test]
 fn a_drag_starts_after_a_few_pixels_and_can_be_given_up() {
     let s = a_page();
@@ -1357,6 +1449,35 @@ fn a_tap_shows_the_bullets_and_a_click_on_one_ends_that_on_all_three() {
         assert_eq!(h.all(), [0, 0, 0]);
         h.hover(at);
         assert_eq!(h.all(), [0, 0, 0]);
+    }
+}
+
+#[test]
+fn in_the_whole_window_only_the_dragged_bullet_stays() {
+    let mut h = window();
+    for n in 0..3 {
+        let s = h.app.desks[n].s.clone();
+        let slot = first(&s, ["hotkey", "picture", "Canvas"][n]);
+        let at = h.middle(n, slot);
+        h.hover(at);
+        h.tap();
+        let of = Target::Slot(slot);
+        let on = Focus::on(&s, slot).unwrap();
+        let k = h.app.places(full())[n].v.k;
+        let c = bullets(&s, &s.place(), &on, Scope::Pane, false, k).into_iter().find(|b| b.grip == Grip::Bullet { of, side: Edge::Left }).unwrap().rect.center();
+        let v = h.app.places(full())[n].v;
+        let to = v.at + vec2(c.0, c.1) * v.k;
+        h.hover(to);
+        h.press(to, true);
+        assert!(signs(&h.app.desks[n]).0 > 0, "{n}: pressed, and all still show");
+        for _ in 0..3 {
+            h.hover(at);
+            let (plus, divide) = signs(&h.app.desks[n]);
+            assert!(plus == 0 && divide.len() == 1, "{n}: {plus} {divide:?}");
+        }
+        h.press(at, false);
+        assert_eq!(h.app.desks[n].s.slot.len(), s.slot.len() + 1, "{n}");
+        assert_eq!((signs(&h.app.desks[n]), h.all()), ((0, vec![]), [0, 0, 0]));
     }
 }
 
