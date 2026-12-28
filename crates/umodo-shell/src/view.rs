@@ -843,11 +843,11 @@ fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, grou
     }
     if let Some(r) = side.handle {
         let edge = side.edge;
-        let resp = ui.interact(r.expand(1.0), id(("handle", win, group, slot, edge as u8)), Sense::click_and_drag());
+        let resp = ui.interact(r, id(("handle", win, group, slot, edge as u8)), Sense::click_and_drag());
         let on = (resp.hovered() || resp.dragged()) && !tiling;
         ui.painter().rect_filled(if on { r.expand(1.0) } else { r }, 3.0, h.main.gamma_multiply(if tiling { 0.12 } else if on { 0.95 } else { 0.38 }));
         if !tiling {
-            covers.push(r.expand(1.0));
+            covers.push(r);
             if on {
                 ui.ctx().set_cursor_icon(if resp.dragged() { if upright { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical } } else { CursorIcon::PointingHand });
             }
@@ -1104,13 +1104,15 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     let held = s.contexts(win);
     let kind = k.focus.and_then(|f| k.inner.get(&f)).filter(|i| i.now().app == app).map(|i| i.now().kind.clone()).unwrap_or_default();
     let tip = if s.tip.is_empty() { m.tips.first().cloned().unwrap_or_default() } else { s.tip.clone() };
+    let mut hots: Vec<(&keys::Hot, &umodo_sdk::Command)> = s.hot.iter().filter(|h| h.app == app).filter_map(|h| m.commands.iter().find(|c| c.name == h.command).map(|c| (h, c))).filter(|(h, c)| !c.quiet && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|w| held.contains(&if w.contains(':') { w.clone() } else { format!("{app}:{w}") }))).collect();
+    // The most specific ones are the ones worth telling.
+    hots.sort_by_key(|(h, _)| std::cmp::Reverse(h.when.len()));
+    // Where there is little room, the hotkeys go first.
+    let tip = if room.width() < 640.0 && !hots.is_empty() { String::new() } else { tip };
     let tip_wide = wide(ui, t.small(), &tip).min(room.width() * 0.45);
     let end = room.max.x - tip_wide - 14.0;
     let mut x = b.max.x + 9.0;
     let p = p.with_clip_rect(room);
-    let mut hots: Vec<(&keys::Hot, &umodo_sdk::Command)> = s.hot.iter().filter(|h| h.app == app).filter_map(|h| m.commands.iter().find(|c| c.name == h.command).map(|c| (h, c))).filter(|(h, c)| !c.quiet && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|w| held.contains(&if w.contains(':') { w.clone() } else { format!("{app}:{w}") }))).collect();
-    // The most specific ones are the ones worth telling.
-    hots.sort_by_key(|(h, _)| std::cmp::Reverse(h.when.len()));
     for (n, (h, c)) in hots.iter().enumerate() {
         let (a, b) = (keys::shown(&h.keys), &c.title);
         let w = wide(ui, t.small(), &a) + wide(ui, t.small(), b) + 24.0;
@@ -1209,6 +1211,8 @@ fn tiling(s: &mut Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
         None => (),
     }
     let k = s.work(win).unwrap();
+    // What is active follows the mouse, also while nothing is pressed.
+    let over = if busy && k.hand.held.is_none() { None } else { k.hand.over(&k.surface, &geo.placed, &m) };
     // Which area is used now, by a border that is a little lighter, and no more than that.
     let p = ui.painter().with_clip_rect(*geo.work);
     let placed = &geo.placed;
@@ -1217,12 +1221,12 @@ fn tiling(s: &mut Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
         p.rect_stroke(g.rect, 0.0, Stroke::new(1.0, tiles::neutral(t, 0.18 + if on == Some(g.id) { tiles::ACTIVE } else { 0.0 })), StrokeKind::Inside);
     }
     tiles::doing(&p, t, v, &k.surface, placed, &k.hand, (x, y), ctrl);
-    let line = placed.lines.iter().find(|l| l.rect.expand(2.5).contains(x, y));
     let sizes = |a: tmec::Axis| if a == tmec::Axis::Vertical { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical };
-    match (&k.hand.held, line) {
+    match (&k.hand.held, over.map(|h| h.grip)) {
         (Some(tmec::Held::Line { line, .. }), _) => ctx.set_cursor_icon(sizes(line.axis)),
-        (Some(_), _) => (),
-        (None, Some(l)) if !k.hand.bullets && k.hand.menu.is_none() => ctx.set_cursor_icon(sizes(l.axis)),
+        (Some(tmec::Held::Bullet { .. }), _) | (None, Some(tmec::Grip::Bullet { .. })) => ctx.set_cursor_icon(CursorIcon::PointingHand),
+        (Some(tmec::Held::Cut { axis, .. }), _) => ctx.set_cursor_icon(sizes(*axis)),
+        (None, Some(tmec::Grip::Line(l))) if k.hand.menu.is_none() => ctx.set_cursor_icon(sizes(l.axis)),
         _ => (),
     }
 }

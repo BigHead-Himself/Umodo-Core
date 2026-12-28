@@ -204,6 +204,12 @@ impl Apps {
     /// Lets the apps draw their parts of a window, those that have something new. Returns what they said meanwhile.
     pub fn draw(&mut self, ctx: &Context, frame: &Frame, asks: BTreeMap<String, (Vec<Place>, Vec<Event>)>) -> Vec<(String, FromApp)> {
         self.n += 1;
+        // Those that have nothing in this window any more.
+        for (_, r) in self.running.iter_mut().filter(|(name, _)| !asks.contains_key(*name)) {
+            if let Some(p) = r.pictures.get_mut(&frame.window) {
+                *p = Picture { n: p.n, asked: p.asked, again: f64::MAX, ..Default::default() };
+            }
+        }
         let mut waits: Vec<String> = vec![];
         for (app, (places, events)) in asks {
             let n = self.n;

@@ -25,24 +25,37 @@ fn main() {
         q.save(&format!("{to}/{n:02} {name}.png"));
         println!("{:>6} ms  {name}", since.elapsed().as_millis());
     };
+    let which = std::env::args().nth(2).unwrap_or_default();
     q.shell.open_window("trees");
     q.settle();
-    save(&q, "areas of an app");
-    q.click("Explore");
-    save(&q, "an area with panels");
-    q.over("Beech");
-    save(&q, "tooltip");
-    q.click("Beech");
-    q.hot("Ctrl+Shift+P");
-    save(&q, "palette");
-    q.write("tab");
-    save(&q, "palette, searched");
-    q.hot("Esc");
-    q.hot("Esc+Alt");
-    save(&q, "cheat sheet");
-    q.hot("Esc");
-    q.hot("Ctrl+G");
-    save(&q, "toast");
-    q.hot("`+N");
-    save(&q, "another tab");
+    if which.is_empty() || which == "a" {
+        q.click("Beech");
+        q.hot("Ctrl+Shift+P");
+        q.write("tab");
+        save(&q, "palette, searched");
+        q.hot("Escape");
+        q.hot("Esc+Alt");
+        save(&q, "cheat sheet");
+        q.hot("Escape");
+        q.hot("Ctrl+N");
+        save(&q, "another app tab");
+        q.click("Trees");
+        q.hot("Ctrl+W");
+        save(&q, "one is left");
+        q.click_at(400.0, 60.0);
+    }
+    if which.is_empty() || which == "b" {
+        q.at(500.0, 300.0);
+        q.tap_shift();
+        save(&q, "tiling mode");
+        q.at(1090.0, 372.0);
+        save(&q, "over the bullet of the right edge");
+        q.click_at(1090.0, 372.0);
+        save(&q, "an area was added");
+        q.tap_shift();
+        q.click("Picture");
+        save(&q, "a picture beside it");
+        q.right_click_at(650.0, 300.0);
+        save(&q, "menu of an edge");
+    }
 }

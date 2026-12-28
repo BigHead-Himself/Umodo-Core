@@ -1120,7 +1120,9 @@ impl Shell {
             if i.kind.is_empty() || !self.apps.known.contains_key(&i.app) || i.main.width() < 1.0 || i.main.height() < 1.0 {
                 continue;
             }
-            let p = Place { area: i.area, kind: i.kind.clone(), part: Part::Main, rect: i.main, clip: i.main, focus: front && focus == Some(i.slot), room: i.room };
+            let bare = self.apps.known.get(&i.app).and_then(|k| k.manifest.area(&i.kind)).is_some_and(|a| a.bare);
+            let rect = if bare { i.main } else { i.main.shrink2(egui::vec2(8.0, 6.0)) };
+            let p = Place { area: i.area, kind: i.kind.clone(), part: Part::Main, rect, clip: i.main, focus: front && focus == Some(i.slot), room: i.room };
             out.entry(i.app.clone()).or_default().0.push(p);
         }
         for (side, d, x, slot, group) in geo.sections() {
@@ -1186,9 +1188,17 @@ impl Shell {
     fn input(&mut self, ui: &Ui, geo: &Geo, out: &mut BTreeMap<String, (Vec<Place>, Vec<Event>)>) {
         let win = geo.win;
         let ctx = ui.ctx().clone();
-        let (events, time, focused) = ctx.input(|i| (i.events.clone(), i.time, i.focused));
+        let (mut events, time, focused) = ctx.input(|i| (i.events.clone(), i.time, i.focused));
         if focused {
             self.front = win;
+        }
+        // The mouse may be over something else without having moved: when a panel closes, or tiling mode begins.
+        if let Some((at, seen)) = self.live.get(&win).filter(|l| l.grab.is_none()).and_then(|l| Some((l.at?, l.seen.clone()))) {
+            let owner = self.owner(&ctx, geo, at);
+            let same = if owner.is_empty() { seen.is_empty() } else { seen.len() == 1 && seen.contains(&owner) };
+            if !same && !events.iter().any(|e| matches!(e, Event::PointerMoved(_) | Event::PointerGone)) {
+                events.insert(0, Event::PointerMoved(at));
+            }
         }
         let mut live = self.live.remove(&win).unwrap_or_default();
         live.time = time;
@@ -1459,7 +1469,10 @@ impl Shell {
         }
         // The shell's own controls, unless bullets lie on them.
         let bullets = self.window(geo.win).is_some_and(|w| w.now().hand.bullets);
-        let control = !bullets && (l.covers.iter().any(|c| c.contains(at)) || ctx.egui_is_using_pointer());
+        // The line between two areas goes before what lies at their edges.
+        let p = at - geo.work.min;
+        let line = geo.placed.lines.iter().any(|l| l.rect.expand(2.0).contains(p.x, p.y));
+        let control = !bullets && !line && (l.covers.iter().any(|c| c.contains(at)) || ctx.egui_is_using_pointer());
         control || !geo.work.contains(at) || ctx.layer_id_at(at).is_some_and(|l| l.order > egui::Order::Middle) || self.apps.running.values().any(|r| r.pictures.get(&geo.win).is_some_and(|p| p.over_at.iter().any(|o| o.contains(at))))
     }
 

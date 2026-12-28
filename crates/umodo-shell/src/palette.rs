@@ -106,7 +106,8 @@ impl Shell {
                     icon: c.icon.clone(),
                     about: c.about.clone(),
                     group: if c.group.is_empty() { m.title.clone() } else { c.group.clone() },
-                    keys: own.iter().map(|h| keys::shown(&h.keys)).collect(),
+                    // This one is a key held with another, and none of the usual ones.
+                    keys: if c.name == "cheat-sheet" { vec!["Esc+Alt".into()] } else { own.iter().map(|h| keys::shown(&h.keys)).collect() },
                     here: here && !c.quiet,
                 });
             }
@@ -127,7 +128,6 @@ pub fn show(s: &Shell, ui: &mut Ui, win: Win, all: Rect) {
     let ctx = ui.ctx().clone();
     let t = th(ui);
     let mut new = p.clone();
-    new.fresh = false;
     new.follow = false;
     let wide = if p.sheet { (all.width() - 60.0).min(980.0) } else { (all.width() - 40.0).min(560.0) };
     let high = if p.sheet { (all.height() - 90.0).min(720.0) } else { (all.height() - 90.0).min(430.0) };
@@ -154,8 +154,10 @@ pub fn show(s: &Shell, ui: &mut Ui, win: Win, all: Rect) {
         pop::frame(&t).show(ui, |ui| {
             ui.set_width(wide);
             ui.horizontal(|ui| {
-                let more = if p.sheet { 190.0 } else { 0.0 };
+                let more = if p.sheet { 128.0 } else { 0.0 };
                 let f = Field::new(&mut new.text).faint(if p.sheet { "Find a hotkey" } else { "What do you want to do?" }).icon("search").id(Id::unique("palette")).wide(wide - more).focus(p.fresh).show(ui);
+                // The first time that something is shown, it is only measured: the keyboard comes with the next frame.
+                new.fresh = p.fresh && !f.response.has_focus();
                 if f.response.changed() {
                     new.at = 0;
                 }
@@ -226,7 +228,7 @@ fn line(ui: &mut Ui, t: &Theme, e: &Entry, typed: &str, on: bool) -> egui::Respo
     }
     let p = ui.painter();
     if on {
-        p.rect_filled(r, t.round(), t.c.row_hover);
+        p.rect_filled(r, t.round(), metalcore::theme::mix(t.c.raised_2, t.c.accent, 0.22));
     }
     icons::paint(p, r.left_center() + vec2(15.0, 0.0), &e.icon, 15.0, if on { t.c.text_strong } else { t.c.text_2 });
     let g = ui.painter().layout_job(marked(t, &e.title, typed, t.font(), if on { t.c.text_strong } else { t.c.text }));
@@ -261,7 +263,8 @@ fn sheet(ui: &mut Ui, t: &Theme, list: &[Entry], p: &Palette, wide: f32, high: f
     }
     let columns = (wide / 300.0).floor().max(1.0) as usize;
     let gap = 12.0;
-    let w = (wide - gap * (columns as f32 - 1.0)) / columns as f32;
+    // What scrolls it has room at the right.
+    let w = (wide - 12.0 - gap * (columns as f32 - 1.0)) / columns as f32;
     egui::ScrollArea::vertical().max_height(high).auto_shrink([false, true]).show(ui, |ui| {
         // Each group goes into the column that is shortest so far.
         let from = ui.cursor().min;

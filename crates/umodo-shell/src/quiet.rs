@@ -107,6 +107,18 @@ impl Quiet {
         self.press(c.x, c.y, PointerButton::Secondary)
     }
 
+    pub fn right_click_at(&mut self, x: f32, y: f32) -> &mut Quiet {
+        self.press(x, y, PointerButton::Secondary)
+    }
+
+    /// A tap on Shift turns tiling mode on and off.
+    pub fn tap_shift(&mut self) -> &mut Quiet {
+        self.stage.hold(Modifiers::SHIFT);
+        self.frame();
+        self.stage.hold(Modifiers::NONE);
+        self.settle()
+    }
+
     pub fn double_click(&mut self, text: &str) -> &mut Quiet {
         let c = self.need(text).center();
         for _ in 0..2 {

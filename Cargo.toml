@@ -10,7 +10,6 @@ publish = false
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_norway = "0.9"
-serde_bytes = "0.11"
 bytemuck = "1"
 postcard = { version = "1", features = ["use-std"] }
 fastrand = "2"

@@ -113,6 +113,8 @@ pub struct AreaKind {
     pub least: f32,
     /// It goes up to the top of its area, and leaves room for the icons in the corners by itself.
     pub up: bool,
+    /// It goes up to its edges, as a canvas does. Others keep a little away from them.
+    pub bare: bool,
 }
 
 impl AreaKind {
@@ -129,6 +131,10 @@ impl AreaKind {
     }
     pub fn up(mut self) -> Self {
         self.up = true;
+        self
+    }
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 }

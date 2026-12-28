@@ -308,7 +308,8 @@ impl Panelled<'_> {
                 let long = HANDLE.0.min(length * 0.4);
                 // Inside of what it belongs to, so that it never lies on a neighbour.
                 let c = whole.center();
-                let half = HANDLE.1 / 2.0;
+                // With a closed panel it is at the very edge, where the line between two areas can be taken hold of too.
+                let half = HANDLE.1 / 2.0 + if divisions.is_empty() { 2.0 } else { 0.0 };
                 match e {
                     Edge::Left => Rect::from_center_size(pos2(at + half, c.y), vec2(HANDLE.1, long)),
                     Edge::Right => Rect::from_center_size(pos2(at - half, c.y), vec2(HANDLE.1, long)),
