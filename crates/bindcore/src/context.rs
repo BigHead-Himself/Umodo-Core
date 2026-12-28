@@ -88,7 +88,7 @@ impl World {
         let clock = now.local();
         h.app.as_ref().is_none_or(|a| a.all().iter().any(app))
             && h.window.as_ref().is_none_or(|w| like(w, &self.window))
-            && h.area.as_ref().is_none_or(|a| a.eq_ignore_ascii_case(&self.area))
+            && h.area.as_ref().is_none_or(|a| a.eq_ignore_ascii_case(if a.contains('/') { &self.area } else { self.area.split('/').next().unwrap_or("") }))
             && h.text_field.is_none_or(|t| t == self.text_field)
             && h.track.as_ref().is_none_or(|t| is_like(self.tracks.get(t), h.is.as_ref(), now))
             && h.variable.as_ref().is_none_or(|t| is_like(self.variables.get(t), h.is.as_ref(), now))

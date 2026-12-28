@@ -7,7 +7,7 @@ pub mod context;
 pub mod matcher;
 pub mod table;
 
-pub use code::Code;
+pub use code::{Code, PLACE};
 pub use context::{SYSTEM, World, is_like};
 pub use matcher::{Fire, Input, Matcher, Phase, Verdict};
 pub use table::{Bound, Set, Table};

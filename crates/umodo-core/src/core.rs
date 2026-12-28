@@ -44,6 +44,13 @@ pub struct Core {
     pub packages: Packages,
     pub bridges: Bridges,
     pub log: Log,
+    pub counts: crate::counts::Counts,
+    pub uses: crate::uses::Uses,
+    pub undo: crate::undo::Undo,
+    /// For fields that set a hotkey.
+    pub recorder: crate::keys::Recorder,
+    /// Keys are caught before any window gets them.
+    pub hooked: AtomicBool,
     pub apps: RwLock<Vec<Manifest>>,
     pub world: RwLock<World>,
     /// Which programs said which contexts: "excel" -> "excel:in-cell".
@@ -53,10 +60,12 @@ pub struct Core {
     pub opened: RwLock<Vec<String>>,
     front: Mutex<Option<Bell>>,
     /// Demo installations stand still in time.
-    clock: AtomicI64,
+    clock: RwLock<Option<(String, Now)>>,
     /// Runs end once this counts up.
     stop: AtomicI64,
     pub quiet: AtomicBool,
+    /// Until when, if not until somebody ends it.
+    pub quiet_until: AtomicI64,
     /// Whoever runs the program starts it once more after it has ended.
     pub again: AtomicBool,
 }
@@ -83,6 +92,7 @@ pub struct Built {
 }
 
 pub const BUILT: &[Built] = &[
+    Built { name: "show", title: "Show Umodo", icon: "app-window", about: "Brings Umodo's window to the front, or opens one.", inputs: &[] },
     Built { name: "launcher", title: "Launcher", icon: "rocket", about: "Opens the Launcher as a pop-up.", inputs: &[] },
     Built { name: "palette", title: "Search everything", icon: "search", about: "Commands, apps, files and settings in one search.", inputs: &[] },
     Built { name: "new-window", title: "New window", icon: "app-window", about: "A new window of Umodo.", inputs: &[] },
@@ -104,7 +114,8 @@ pub const BUILT: &[Built] = &[
     Built { name: "notify", title: "Show a message", icon: "message-square", about: "Shows a line in the corner.", inputs: &[("text", "Text", "text", "")] },
     Built { name: "setting", title: "Change a setting", icon: "settings-2", about: "Changes a setting of Umodo or of an app.", inputs: &[("app", "App", "text", "umodo"), ("name", "Setting", "text", ""), ("value", "Value", "text", "")] },
     Built { name: "light-dark", title: "Light or dark", icon: "sun-moon", about: "Switches between the light and the dark look.", inputs: &[] },
-    Built { name: "silence", title: "Silence triggers", icon: "bell-off", about: "No trigger runs until this is run again.", inputs: &[] },
+    Built { name: "silence", title: "Silence triggers", icon: "bell-off", about: "No trigger runs until this is run again, or for a while.", inputs: &[("time", "How long", "duration", "")] },
+    Built { name: "trigger", title: "Run a trigger", icon: "zap", about: "Does what a trigger does, as if it had just happened.", inputs: &[("trigger", "Trigger", "text", "")] },
     Built { name: "stop", title: "Stop all doos", icon: "octagon-x", about: "Ends every doo that is running.", inputs: &[] },
     Built { name: "settings", title: "Settings", icon: "settings", about: "The settings of an app.", inputs: &[("app", "App", "text", "")] },
     Built { name: "restart", title: "Restart Umodo", icon: "refresh-cw", about: "Closes Umodo and opens it again as it was.", inputs: &[] },
@@ -130,6 +141,11 @@ impl Core {
             settings: Settings::open(&home),
             clips: Clips::open(&home),
             log: Log::open(&home),
+            counts: crate::counts::Counts::open(&home),
+            uses: Default::default(),
+            undo: Default::default(),
+            recorder: Default::default(),
+            hooked: AtomicBool::new(false),
             sys,
             doos: Default::default(),
             keys: Default::default(),
@@ -144,17 +160,26 @@ impl Core {
             more: Default::default(),
             opened: Default::default(),
             front: Mutex::new(None),
-            clock: AtomicI64::new(i64::MIN),
+            clock: Default::default(),
             stop: AtomicI64::new(0),
             quiet: AtomicBool::new(false),
+            quiet_until: AtomicI64::new(0),
             again: AtomicBool::new(false),
             home,
         };
         c.settings.define("umodo", "Umodo", crate::services::settings());
+        let mut apps = apps;
+        apps.extend(c.installed().iter().filter(|i| i.kind == "app" && !i.off).filter_map(Core::app_of).filter(|m| !apps.iter().any(|a| a.name == m.name)).collect::<Vec<_>>());
         for m in &apps {
             c.settings.define(&m.name, &m.title, m.settings.clone());
         }
         *c.apps.write().unwrap() = apps;
+        c.stand_still(&c.settings.text("umodo", "stands-at"));
+        if let Ok(s) = std::fs::read_to_string(c.home.local("settings").join("variables.json")) && let Ok(Value::Object(m)) = serde_json::from_str(&s) {
+            c.world.write().unwrap().variables = m.into_iter().collect();
+        }
+        c.packages.fetch(&c);
+        c.bridges.load(&c);
         c.reload();
         Arc::new(c)
     }
@@ -162,6 +187,14 @@ impl Core {
     /// Makes it the one that [`core`] gives.
     pub fn share(self: Arc<Core>) -> Arc<Core> {
         CORE.get_or_init(|| self).clone()
+    }
+
+    /// Ends what it has started: menus, bridges, doos that still run.
+    pub fn end(&self) {
+        self.stop_all();
+        self.menus.ask(crate::menus::Ask::End);
+        self.bridges.end();
+        self.counts.keep();
     }
 
     /// Reads doos, hotkeys, menus, automenus and triggers again.
@@ -183,12 +216,18 @@ impl Core {
     }
 
     pub fn now(&self) -> Now {
-        match self.clock.load(Ordering::Relaxed) { i64::MIN => Now::here(), t => Now { at: t, ..Now::here() } }
+        self.clock.read().unwrap().as_ref().map_or_else(Now::here, |c| c.1.clone())
     }
 
-    /// Stands still at a moment, for demonstrations.
-    pub fn stand_still(&self, at: i64) {
-        self.clock.store(at, Ordering::Relaxed);
+    /// Stands still at a moment, for demonstrations: "2026-11-18T14:30". Anything else: goes with the clock.
+    pub fn stand_still(&self, at: &str) {
+        let ok = umodo_formats::time::Time::read(at.trim()).is_some();
+        *self.clock.write().unwrap() = ok.then(|| (at.trim().to_string(), Now::fixed(at.trim())));
+    }
+
+    /// The moment it stands still at, if it does.
+    pub fn stands_at(&self) -> Option<String> {
+        self.clock.read().unwrap().as_ref().map(|c| c.0.clone())
     }
 
     /// Where requests to the windows go.
@@ -450,6 +489,23 @@ impl Core {
         r.map(|r| r.out)
     }
 
+    /// Runs one doo with values, and says all that came of it.
+    pub fn try_doo(self: &Arc<Self>, name: &str, with: &Map<String, Value>, stop: &dyn Fn() -> bool) -> Result<crate::doos::Ran, String> {
+        let since = Instant::now();
+        let file = self.doos.get(name).filter(|d| d.path.extension().is_none_or(|e| e != "udoos"));
+        let Some(d) = file else {
+            return self.run_now(&Does::Doo(name.into()), with).map(|out| crate::doos::Ran { out, said: String::new(), took: since.elapsed() });
+        };
+        let id = self.log.begin(&d.name, "doo", self.now().at);
+        let mut w = Map::new();
+        for (k, v) in with {
+            w.insert(k.clone(), self.filled(v, with));
+        }
+        let r = d.run(&w, stop);
+        self.log.end(id, r.as_ref().map(|r| (r.took, r.said.clone())).map_err(|e| e.clone()));
+        r
+    }
+
     /// Runs the nodes of a group, each once all that is wired to it has run.
     fn group(self: &Arc<Self>, name: &str, with: Map<String, Value>, depth: usize) -> Result<Map<String, Value>, String> {
         let d = self.doos.get(name).ok_or_else(|| format!("there is no group \"{name}\""))?;
@@ -512,6 +568,7 @@ impl Core {
             self.window(move |s| s.run("umodo", command, a, None));
         };
         match what {
+            "show" => drop(crate::services::call(self, "", "front", Value::Null)?),
             "launcher" => self.window(|s| { s.open("launcher", "main", How::Window, None, Value::Null); }),
             "palette" => shell("palette"),
             "new-window" => shell("new-window"),
@@ -579,8 +636,13 @@ impl Core {
                 self.look_again();
             }
             "silence" => {
-                let q = !self.quiet.fetch_xor(true, Ordering::Relaxed);
+                let q = !self.quiet.load(Ordering::Relaxed);
+                self.silence(q, umodo_formats::time::read_duration(&text("time")).map(|d| d.0));
                 self.toast(if q { "bell-off" } else { "bell" }, if q { "Triggers are silent" } else { "Triggers run again" });
+            }
+            "trigger" => {
+                let t = self.triggers.get(&text("trigger")).ok_or("There is no such trigger")?;
+                return self.try_trigger(&t, with);
             }
             "stop" => self.stop_all(),
             "settings" => {

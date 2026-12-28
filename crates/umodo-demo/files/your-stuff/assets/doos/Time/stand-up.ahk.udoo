@@ -1,0 +1,12 @@
+{
+  "umodo": "doo/1",
+  "about": "Says that it is time for a break.",
+  "icon": "person-standing",
+  "tags": ["health"],
+  "good-for": ["hotkey"],
+  "inputs": [
+    {"input": "text", "title": "Text", "default": "Time to stand up"},
+    {"input": "seconds", "title": "For", "type": "number", "min": 1, "max": 60, "step": 1, "unit": "s", "default": 6}
+  ],
+  "systems": ["windows"]
+}

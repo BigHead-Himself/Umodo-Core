@@ -213,7 +213,7 @@ impl Btn<'_> {
         let icon = (size * 1.22).round();
         let pad = if self.text.is_empty() { (high - icon) / 2.0 } else { 7.0 };
         let room = if self.fill { ui.available_width() } else { self.most.min(ui.available_width().max(high)) };
-        let hot = (!self.hot.is_empty() && !self.text.is_empty()).then(|| line(ui, &self.hot, t.small(), t.c.muted, room * 0.5));
+        let hot = (!self.hot.is_empty() && !self.text.is_empty()).then(|| line(ui, &self.hot, t.small(), if self.kind == Kind::Main { mix(t.c.on_accent, t.c.accent, 0.25) } else { t.c.muted }, room * 0.5));
         let mut used = pad * 2.0;
         if !self.icon.is_empty() {
             used += icon + if self.text.is_empty() { 0.0 } else { 5.0 };
@@ -281,7 +281,7 @@ impl Btn<'_> {
         }
         if let Some(h) = hot {
             let w = h.size().x;
-            put(p, Rect::from_min_max(pos2(rect.max.x - pad - w, rect.min.y), rect.max), h, t.c.muted);
+            put(p, Rect::from_min_max(pos2(rect.max.x - pad - w, rect.min.y), rect.max), h, if self.kind == Kind::Main { mix(l.text, l.fill, 0.3) } else { t.c.muted });
         }
         if !self.badge.is_empty() {
             let at = if self.fill { pos2(rect.max.x - 14.0, rect.center().y) } else { rect.right_top() + vec2(-3.0, 3.0) };

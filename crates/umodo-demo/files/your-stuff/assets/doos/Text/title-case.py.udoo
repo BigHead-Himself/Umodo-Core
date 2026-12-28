@@ -1,0 +1,10 @@
+{
+  "umodo": "doo/1",
+  "about": "Writes a text as a title: \"the harbor at night\" becomes \"The Harbor at Night\".",
+  "icon": "case-upper",
+  "tags": ["text"],
+  "infos": {"rating": 5},
+  "good-for": ["node", "hotkey"],
+  "inputs": [{"input": "text", "title": "Text", "default": "the harbor at night", "from": "{selection}"}],
+  "outputs": [{"output": "text", "title": "Text"}]
+}

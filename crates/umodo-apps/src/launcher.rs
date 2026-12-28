@@ -118,7 +118,8 @@ impl Launcher {
             return;
         }
         let kinds = core().settings.text("launcher", "group") == "by-kind";
-        let apps = self.apps();
+        let gone = hidden();
+        let apps: Vec<Manifest> = self.apps().into_iter().filter(|m| !gone.contains(&m.name)).collect();
         flow::scroll_y(ui, "apps", |ui| {
             let groups: Vec<(&str, Vec<&Manifest>)> = if kinds {
                 let set = ["settings", "bridges", "plugins", "moapps", "themes"];
@@ -157,6 +158,15 @@ impl Launcher {
                                 }
                             }
                             pop::menu_line(ui);
+                            if pop::menu_item(ui, "eye-off", "Hide from here", "").clicked() {
+                                let mut l = hidden();
+                                l.push(m.name.clone());
+                                let _ = core().settings.set("launcher", "hidden", Some(json!(l)));
+                                cx.undo_toast("eye-off", format!("{} is still found by searching", m.title), "show", json!({"app": m.name}));
+                            }
+                            if pop::menu_item(ui, "store", "Show in Moapps", "").clicked() {
+                                cx.open_in("moapps", "apps", How::Here, Some(v.area), json!({"page": m.name}));
+                            }
                             if pop::menu_item(ui, "settings", "Settings", "").clicked() {
                                 cx.open_in("settings", "main", How::Here, Some(v.area), json!({"app": m.name}));
                             }
@@ -173,6 +183,11 @@ impl Launcher {
             }
         });
     }
+}
+
+/// Apps that somebody doesn't want to see here.
+fn hidden() -> Vec<String> {
+    serde_json::from_value(core().settings.get("launcher", "hidden")).unwrap_or_default()
 }
 
 /// What was opened last, newest first.
@@ -196,7 +211,8 @@ impl App for Launcher {
             areas: vec![AreaKind::new("main", "Launcher", "rocket", "Opens apps, areas, workspaces and settings").panel(Panel::at(Edge::Bottom).with(Division::new(92.0, &["last-used"])).closed()).panel(Panel::at(Edge::Top).with(Division::bar("view")).closed())],
             sections: vec![Section::new("last-used", "Last used", "clock", "What was opened last, the newest first"), Section::new("view", "View", "layout-grid", "How the apps are shown").bare()],
             contexts: vec![Context::new("launcher:open", "Launcher is open", "The Launcher is shown somewhere")],
-            settings: vec![Setting::new("Buttons", "group", "Groups", "All apps together, or by what they are for.", SetBy::Choice(vec!["together".into(), "by-kind".into()]), "together"), Setting::new("Buttons", "order", "Order", "The apps in the order they were dragged to.", SetBy::Text, Value::Null)],
+            settings: vec![Setting::new("Buttons", "group", "Groups", "All apps together, or by what they are for.", SetBy::Choice(vec!["together".into(), "by-kind".into()]), "together"), Setting::new("Buttons", "order", "Order", "The apps in the order they were dragged to.", SetBy::Text, Value::Null), Setting::new("Buttons", "hidden", "Hidden", "Apps that aren't shown here. Searching still finds them.", SetBy::Text, Value::Null)],
+            commands: vec![Command::new("show", "Show a hidden app", "eye", &[]).quiet()],
             tips: vec!["Three letters and Enter open any app.".into(), "Drag an app to where it should be.".into()],
             ..Manifest::new("launcher", "Launcher", "rocket", 35.0, "Opens other apps")
         }
@@ -208,6 +224,16 @@ impl App for Launcher {
     fn close(&mut self, _: &mut Cx, a: Area) {
         self.fresh.remove(&a);
         self.find.remove(&a);
+    }
+
+    fn run(&mut self, _: &mut Cx, r: &Run) -> bool {
+        if r.command != "show" {
+            return false;
+        }
+        let mut l = hidden();
+        l.retain(|a| Some(a.as_str()) != r.args.0["app"].as_str());
+        let _ = core().settings.set("launcher", "hidden", Some(json!(l)));
+        true
     }
 
     fn view(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {
@@ -236,7 +262,8 @@ impl App for Launcher {
             }
             "view" => {
                 let by = core().settings.text("launcher", "group") == "by-kind";
-                ui.horizontal(|ui| {
+                v.first_row(ui, |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
                     for (k, text, icon) in [("together", "Together", "layout-grid"), ("by-kind", "By kind", "folders")] {
                         if ui.hbtn((k == "by-kind") == by, icon, text, "").clicked() {
                             let _ = core().settings.set("launcher", "group", Some(json!(k)));

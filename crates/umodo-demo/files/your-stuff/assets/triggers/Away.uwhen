@@ -1,0 +1,1 @@
+{"umodo": "when/1", "title": "Away", "about": "Pauses the music when nobody is there.", "infos": {"folder": "Computer"}, "on": {"track": "app.idle", "is": ">10m", "for": "1m"}, "does": {"send": "PlayPause"}, "off": true}

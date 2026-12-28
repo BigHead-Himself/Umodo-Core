@@ -141,10 +141,26 @@ form! {
         ;
         /// Only if all of these hold.
         when: Vec<Context>,
+        /// Different things in different cases. The first one whose contexts all hold runs; `does` runs if none of them
+        /// does.
+        cases: Vec<Case>,
         /// It runs at most once in this time.
         rest: Option<Duration>,
+        /// The user is asked first, and it only runs if they say so.
+        asks_first: bool,
         /// Turned off.
         off: bool,
+    }
+
+    /// What a trigger does in a certain case.
+    Case {
+        /// What runs then. An empty list does nothing.
+        does: Does,
+        ;
+        /// All of these have to hold.
+        when: Vec<Context>,
+        /// "If it is a weekday". Without it, the case is called after its contexts.
+        title: Option<String>,
     }
 
     /// What a trigger waits for. One of the first six keys says what.
@@ -352,5 +368,9 @@ impl When {
         }
         check_does(&self.does, "/does", out);
         self.when.iter().enumerate().for_each(|(i, c)| check_context(c, &format!("/when/{i}"), out));
+        for (n, c) in self.cases.iter().enumerate() {
+            check_does(&c.does, &format!("/cases/{n}/does"), out);
+            c.when.iter().enumerate().for_each(|(i, c)| check_context(c, &format!("/cases/{n}/when/{i}"), out));
+        }
     }
 }

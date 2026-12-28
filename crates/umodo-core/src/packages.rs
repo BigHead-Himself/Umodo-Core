@@ -3,13 +3,15 @@
 
 use crate::core::Core;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use umodo_formats::doc::File;
 use umodo_formats::types::common::Head;
 use umodo_formats::types::own::{Package, Setup, Uses};
+use umodo_sdk::Manifest;
+use umodo_shell::apps::Starter;
 
 /// Where a server will say what there is.
 pub const SERVER: &str = "https://catalog.umodo.invalid/v1";
@@ -111,7 +113,7 @@ impl Core {
         }).collect()
     }
 
-    fn uses(&self, f: impl FnOnce(&mut Setup)) -> Result<(), String> {
+    fn set_uses(&self, f: impl FnOnce(&mut Setup)) -> Result<(), String> {
         let p = self.setup_path();
         let mut d = File::<Setup>::load(&p).unwrap_or_else(|_| File::new(Setup { head: Head::new("setup", 1), uses: Default::default() }));
         f(&mut d.data);
@@ -121,7 +123,7 @@ impl Core {
     }
 
     pub fn switch_package(&self, name: &str, on: bool) -> Result<(), String> {
-        self.uses(|s| {
+        self.set_uses(|s| {
             if !s.uses.good().any(|u| u.package == name) {
                 s.uses.push(Uses { package: name.into(), ..Default::default() });
             }
@@ -153,7 +155,7 @@ impl Core {
         for e in std::fs::read_dir(to.parent().unwrap()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir() && *p != to) {
             let _ = std::fs::remove_dir_all(e);
         }
-        self.uses(|s| if !s.uses.good().any(|u| u.package == name) {
+        self.set_uses(|s| if !s.uses.good().any(|u| u.package == name) {
             s.uses.push(Uses { package: name.into(), ..Default::default() })
         })?;
         self.bridges.load(self);
@@ -170,13 +172,40 @@ impl Core {
         if all {
             let _ = std::fs::remove_file(self.settings.path(name));
         }
-        self.uses(|s| {
+        self.set_uses(|s| {
             let rest: Vec<Uses> = s.uses.good().filter(|u| u.package != name).cloned().collect();
             s.uses = rest.into();
         })?;
         self.bridges.load(self);
         self.reload();
         Ok(())
+    }
+
+    /// What a package that is an app says of itself, in `app.json` beside its manifest: `<app> --manifest` writes it.
+    pub fn app_of(i: &Installed) -> Option<Manifest> {
+        serde_json::from_str(&std::fs::read_to_string(i.folder.join("app.json")).ok()?).ok()
+    }
+
+    /// How an app runs that is installed as a package: as a process of its own.
+    pub fn program(self: &Arc<Core>, i: &Installed) -> Option<(Manifest, Starter)> {
+        let m = Core::app_of(i)?;
+        let runs = &i.manifest.runs;
+        let sys = format!("{}-{}", std::env::consts::OS, if std::env::consts::ARCH == "x86_64" { "x64" } else { std::env::consts::ARCH });
+        let words = runs.get(&sys).or(runs.get(std::env::consts::OS)).or(runs.get("any"))?.clone();
+        let at: Map<String, Value> = [("folder".to_string(), json!(i.folder.to_string_lossy()))].into_iter().collect();
+        let (folder, name, core) = (i.folder.clone(), m.name.clone(), self.clone());
+        let start: Starter = Arc::new(move |bell| {
+            let w: Vec<String> = words.iter().map(|w| metalcore::files::fill(w, &at)).collect();
+            let mut c = std::process::Command::new(&w[0]);
+            c.args(&w[1..]).current_dir(&folder);
+            umodo_sdk::spawn(c, Arc::new(crate::services::For(core.clone(), name.clone())), bell).map_err(|e| format!("{}: {e}", w[0]))
+        });
+        Some((m, start))
+    }
+
+    /// The apps that are installed as packages and not switched off.
+    pub fn programs(self: &Arc<Core>) -> Vec<(Manifest, Starter)> {
+        self.installed().iter().filter(|i| i.kind == "app" && !i.off).filter_map(|i| self.program(i)).collect()
     }
 
     /// What there is newer than what is installed.

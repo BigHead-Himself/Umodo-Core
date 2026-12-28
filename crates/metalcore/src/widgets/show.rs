@@ -6,6 +6,21 @@ use crate::theme::mix;
 use crate::{icons, th};
 use egui::{Color32, FontId, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 
+/// The logo of Umodo.
+pub fn logo(ui: &Ui, center: egui::Pos2, size: f32) {
+    let px = (size * ui.ctx().pixels_per_point()).round().max(1.0) as u32;
+    let key = egui::Id::unique(("logo", px));
+    let t: egui::TextureHandle = match ui.data(|d| d.get_temp(key)) {
+        Some(t) => t,
+        None => {
+            let t = ui.ctx().load_texture("logo", crate::render::logo(px), egui::TextureOptions::LINEAR);
+            ui.data_mut(|d| d.insert_temp(key, t.clone()));
+            t
+        }
+    };
+    ui.painter().image(t.id(), Rect::from_center_size(center, vec2(size, size)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+}
+
 /// Text with or without an icon, on one line.
 pub fn entry(ui: &mut Ui, icon: &str, text: &str, font: FontId, c: Color32) -> Response {
     let t = th(ui);

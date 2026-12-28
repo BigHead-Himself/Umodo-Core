@@ -1,0 +1,1 @@
+{"umodo": "when/1", "title": "Render finished", "about": "Says so when Blender has rendered a scene.", "tags": ["3d"], "infos": {"folder": "Projects"}, "on": {"event": "blender:rendered"}, "does": [{"doo": "umodo:notify", "with": {"text": "{file} is rendered"}}, {"doo": "umodo:show-in-folder", "with": {"path": "{file}"}}]}

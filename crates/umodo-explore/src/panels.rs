@@ -40,7 +40,7 @@ pub fn area(name: &str, title: &str, icon: &str, about: &str, trees: &[Tree], ri
     AreaKind::new(name, title, icon, about)
         .panel(Panel::at(Edge::Top).with(Division::bar("select")).with(Division::bar("seeks")))
         .panel(Panel::at(Edge::Left).with(Division::new(210.0, &shown).inactive(&rest)))
-        .panel(Panel::at(Edge::Right).with(r).closed())
+        .panel(if right.is_empty() { Panel::at(Edge::Right).with(r).closed() } else { Panel::at(Edge::Right).with(r) })
         .panel(Panel::at(Edge::Bottom).with(Division::bar("view")).closed())
 }
 
@@ -71,7 +71,7 @@ impl Explorer {
         let wide = ui.available_width();
         let kinds = self.source.kinds();
         let trees = self.source.trees();
-        let has_at = !trees.is_empty();
+        let mut has_at = !trees.is_empty();
         let one_row = wide > 760.0 || !has_at && wide > 430.0;
         ui.spacing_mut().item_spacing.y = 3.0;
         v.first_row(ui, |ui| {
@@ -100,14 +100,21 @@ impl Explorer {
             if kinds.len() > 1 {
                 self.kind_drop(ui, &kinds);
             }
+            // What is left of the first row is enough for the address, but not for the search.
+            if !one_row && has_at && ui.available_width() > 150.0 {
+                let w = ui.available_width();
+                self.address(ui, cx, &trees, w);
+                has_at = false;
+            }
             if one_row {
                 if has_at {
                     let room = ui.available_width();
                     let share = if self.ask.at.is_empty() && self.at_edit.is_none() { 150.0 } else { (room * 0.42).max(150.0) };
                     self.address(ui, cx, &trees, share);
                 }
-                let room = ui.available_width();
+                let room = ui.available_width() - self.end_room(ui);
                 self.find_bar(ui, room);
+                self.end_buttons(ui);
             }
         });
         if !one_row {
@@ -120,11 +127,25 @@ impl Explorer {
             }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
-                let w = ui.available_width();
+                let w = ui.available_width() - self.end_room(ui);
                 self.find_bar(ui, w);
+                self.end_buttons(ui);
             });
         }
         let _ = t;
+    }
+
+    fn end_room(&self, ui: &Ui) -> f32 {
+        let t = th(ui);
+        self.end.iter().map(|e| if e.2.is_empty() { t.row() + 5.0 } else { line(ui, &e.2, t.font(), t.c.text, 300.0).size().x + t.row() + 16.0 }).sum()
+    }
+
+    fn end_buttons(&mut self, ui: &mut Ui) {
+        for e in self.end.clone() {
+            if ui.hbtn(e.4, &e.1, &e.2, &e.3).clicked() {
+                self.did.push(Did::Act(e.0, vec![]));
+            }
+        }
     }
 
     fn kind_drop(&mut self, ui: &mut Ui, kinds: &[crate::item::Kind]) {
@@ -466,16 +487,23 @@ impl Explorer {
         let infos = self.source.infos(&self.ask.kind);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
-            for (n, (k, title, icon)) in ALL.iter().enumerate() {
-                let hot = if n < 9 { format!("Alt+{}", n + 1) } else { String::new() };
-                if ui.add(Btn::new("").icon(*icon).on(self.custom.is_none() && kind == *k).tip(*title).hot(hot)).clicked() {
+            for (n, (k, title, icon)) in ALL.iter().take(9).enumerate() {
+                if ui.add(Btn::new("").icon(*icon).on(self.custom.is_none() && kind == *k).tip(*title).hot(format!("Alt+{}", n + 1))).clicked() {
                     let k = k.clone();
                     later = Some(Box::new(move |e| e.show_as(k)));
                 }
-                if n == 8 {
-                    ui.div();
-                }
             }
+            // Charts are rarer, and share a button.
+            let graph = ALL.iter().skip(9).find(|a| a.0 == kind && self.custom.is_none());
+            let b = ui.add(Btn::new(graph.map_or("", |g| g.1)).icon(graph.map_or("chart-pie", |g| g.2)).on(graph.is_some()).arrow().tip("Charts"));
+            pop::menu(&b, |ui| {
+                for (k, title, icon) in ALL.iter().skip(9) {
+                    if pop::menu_item(ui, icon, title, if kind == *k { "â€¢" } else { "" }).clicked() {
+                        let k = k.clone();
+                        later = Some(Box::new(move |e| e.show_as(k)));
+                    }
+                }
+            });
             for (name, title, icon) in self.extra.clone() {
                 if ui.add(Btn::new(title.as_str()).icon(icon.as_str()).on(self.custom.as_deref() == Some(&name)).tip(title.as_str())).clicked() {
                     later = Some(Box::new(move |e| { e.custom = Some(name); e.did.push(Did::Changed) }));

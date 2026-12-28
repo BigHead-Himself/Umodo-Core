@@ -40,7 +40,16 @@
       "items": {"$ref": "#/$defs/Context"},
       "description": "Only if all of these hold."
     },
+    "cases": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/Case"},
+      "description": "Different things in different cases. The first one whose contexts all hold runs; `does` runs if none of them\ndoes."
+    },
     "rest": {"description": "It runs at most once in this time.", "$ref": "#/$defs/Duration"},
+    "asks-first": {
+      "type": "boolean",
+      "description": "The user is asked first, and it only runs if they say so."
+    },
     "off": {"type": "boolean", "description": "Turned off."}
   },
   "required": ["umodo", "on", "does"],
@@ -201,6 +210,23 @@
         "not": {"description": "What must not hold.", "$ref": "#/$defs/Context"}
       },
       "description": "Conditions; all that are named must hold."
+    },
+    "Case": {
+      "type": "object",
+      "properties": {
+        "does": {"$ref": "#/$defs/Does", "description": "What runs then. An empty list does nothing."},
+        "when": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Context"},
+          "description": "All of these have to hold."
+        },
+        "title": {
+          "type": "string",
+          "description": "\"If it is a weekday\". Without it, the case is called after its contexts."
+        }
+      },
+      "required": ["does"],
+      "description": "What a trigger does in a certain case."
     }
   }
 }

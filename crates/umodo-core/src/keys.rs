@@ -3,8 +3,8 @@
 use crate::home::{Home, files};
 use bindcore::{Code, Set, Table};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use umodo_formats::doc::File;
 use umodo_formats::types::common::{Head, Things};
 use umodo_formats::types::doo::{Change, Keys as KeySet};
@@ -26,18 +26,89 @@ pub struct HotKeys {
     pub mark: AtomicU64,
 }
 
+/// Takes the next keys for a field that sets a hotkey. Meanwhile no hotkey runs.
+#[derive(Default)]
+pub struct Recorder {
+    on: AtomicBool,
+    /// What is held now, in the order that it went down; the most that was held at once; what came of it.
+    keys: Mutex<(Vec<Code>, Vec<Code>, Option<String>)>,
+}
+
+/// The key left of 1, whatever is printed on it.
+const LEFT_OF_1: Code = Code(bindcore::PLACE + 0x29);
+
+/// "Ctrl+Shift+G": of keys that are there twice, either one, unless it is alone or an AltGr.
+fn written(l: &[Code]) -> String {
+    l.iter().map(|c| if l.len() == 1 || c.0 == 0xA5 { *c } else { c.any_side() }.name()).collect::<Vec<_>>().join("+")
+}
+
+impl Recorder {
+    pub fn begin(&self) {
+        *self.keys.lock().unwrap() = Default::default();
+        self.on.store(true, Ordering::Relaxed);
+    }
+    pub fn end(&self) {
+        self.on.store(false, Ordering::Relaxed);
+    }
+    pub fn is_on(&self) -> bool {
+        self.on.load(Ordering::Relaxed)
+    }
+
+    /// A key went down or up. True: it is taken, and nobody else gets it.
+    pub fn feed(&self, code: Code, place: Option<Code>, down: bool) -> bool {
+        if !self.is_on() {
+            return false;
+        }
+        let c = if place == Some(LEFT_OF_1) { LEFT_OF_1 } else { code };
+        let mut k = self.keys.lock().unwrap();
+        // A plain click ends it, wherever it goes.
+        if c == Code(1) && k.0.is_empty() {
+            return false;
+        }
+        if c.is_wheel() || down {
+            if !k.0.contains(&c) {
+                k.0.push(c);
+                k.1 = k.0.clone();
+            }
+        }
+        if c.is_wheel() || !down {
+            if k.1.contains(&c) {
+                k.2 = Some(written(&k.1));
+                self.on.store(false, Ordering::Relaxed);
+            } else {
+                // It was down before.
+                return false;
+            }
+        }
+        true
+    }
+
+    /// What is held so far.
+    pub fn so_far(&self) -> String {
+        written(&self.keys.lock().unwrap().0)
+    }
+    /// What was pressed, once.
+    pub fn take(&self) -> Option<String> {
+        self.keys.lock().unwrap().2.take()
+    }
+}
+
 /// The commands of an app as a set of hotkeys: "drawdoo/pen".
 pub fn of_app(m: &Manifest) -> Set {
     let mut keys = KeySet { head: Head { title: Some(m.title.clone()), icon: Some(m.icon.clone()), ..Head::new("keys", 1) }, ..Default::default() };
     for c in &m.commands {
         for (n, k) in c.keys.iter().enumerate() {
             let mut when: Vec<Context> = vec![];
-            if !c.area.is_empty() {
-                when.push(Context::Is(Box::new(umodo_formats::types::run::Holds { area: Some(format!("{}/{}", m.name, c.area)), ..Default::default() })));
+            // A command of the whole app works in all of its areas; one of Umodo itself everywhere.
+            if !c.area.is_empty() || m.name != "umodo" {
+                let area = if c.area.is_empty() { m.name.clone() } else { format!("{}/{}", m.name, c.area) };
+                when.push(Context::Is(Box::new(umodo_formats::types::run::Holds { area: Some(area), ..Default::default() })));
             }
             when.extend(c.when.iter().map(|w| Context::Name(w.clone())));
             let id = format!("{}{}{}", c.name, if c.area.is_empty() { String::new() } else { format!("-{}", c.area) }, if n > 0 { format!("-{}", n + 1) } else { String::new() });
-            keys.keys.push(Hotkey { hotkey: Some(plain(k)), id: Some(id), does: Some(Does::Doo(format!("{}:{}", m.name, c.name))), when, title: Some(c.title.clone()), about: Some(c.about.clone()).filter(|a| !a.is_empty()), ..Default::default() });
+            let mut infos = umodo_formats::types::common::Infos::default();
+            infos.put("folder", if c.group.is_empty() { m.title.clone() } else { format!("{}/{}", m.title, c.group) });
+            keys.keys.push(Hotkey { infos, hotkey: Some(plain(k)), id: Some(id), does: Some(Does::Doo(format!("{}:{}", m.name, c.name))), when, title: Some(c.title.clone()), about: Some(c.about.clone()).filter(|a| !a.is_empty()), ..Default::default() });
         }
     }
     Set { name: m.name.clone(), path: PathBuf::new(), user: false, keys }
@@ -77,6 +148,33 @@ impl HotKeys {
     /// Whether a hotkey is a command of one of Umodo's own areas.
     pub fn is_of_app(&self, id: &str) -> bool {
         id.split_once('/').is_some_and(|(s, _)| self.apps.read().unwrap().iter().any(|a| a.name == s))
+    }
+
+    /// The file with somebody's own hotkeys.
+    pub fn mine(&self) -> PathBuf {
+        self.mine.read().unwrap().clone()
+    }
+
+    /// Changes something about a hotkey. Of one that a program brings, only what is different is written down.
+    pub fn alter(&self, id: &str, f: impl FnOnce(&mut Hotkey)) -> Result<(), String> {
+        let t = self.all();
+        let b = t.get(id).ok_or("It isn't there any more")?;
+        let mut to = b.hotkey.clone();
+        f(&mut to);
+        if b.user {
+            return self.change(id, to);
+        }
+        // No contexts at all are an empty one, since what is left out stays as it was.
+        if to.when.is_empty() {
+            to.when.push(Context::Is(Default::default()));
+        }
+        let was = t.sets[b.set].keys.keys.each().find(|x| x.0 == b.n).map(|x| serde_json::to_value(x.1).unwrap_or_default()).unwrap_or_default();
+        let mut d = serde_json::to_value(&to).unwrap_or_default();
+        if let Some(m) = d.as_object_mut() {
+            m.retain(|k, v| was.get(k.as_str()) != Some(v) && !(k == "when" && was.get("when").is_none() && *v == serde_json::json!([{}])));
+        }
+        let d: Hotkey = serde_json::from_value(d).map_err(|e| e.to_string())?;
+        if d == Hotkey::default() { self.back(id) } else { self.change(id, d) }
     }
 
     fn edit(&self, f: impl FnOnce(&mut KeySet)) -> Result<(), String> {

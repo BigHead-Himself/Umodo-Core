@@ -4,7 +4,9 @@
 pub mod win;
 
 use crate::core::Core;
-use crate::sys::{Nothing, Sys};
+#[cfg(not(windows))]
+use crate::sys::Nothing;
+use crate::sys::Sys;
 use std::sync::Arc;
 
 /// What this system does for Umodo.
@@ -15,17 +17,13 @@ pub fn sys() -> Arc<dyn Sys> {
     Arc::new(Nothing)
 }
 
-/// Catches hotkeys and shows menus from now on.
-pub fn start(core: &Arc<Core>) -> Result<(), String> {
+/// Catches hotkeys and shows menus from now on, with an icon beside the clock if it is wanted.
+pub fn start(core: &Arc<Core>, tray: bool) -> Result<(), String> {
     #[cfg(windows)]
-    return win::start(core);
+    return win::start(core, tray);
     #[cfg(not(windows))]
     {
-        let _ = core;
+        let _ = (core, tray);
         Err("Hotkeys and menus in front of other programs aren't there on this system yet".into())
     }
 }
-
-#[cfg(windows)]
-#[allow(dead_code)]
-type Unused = Nothing;

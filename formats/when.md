@@ -30,7 +30,9 @@ Something that runs by itself when something else happens.
 | `on` (needed) | [Listener](#listener) | What it waits for. |
 | `does` (needed) | [Does](#does) | What runs then. |
 | `when` | list of [Context](#context) | Only if all of these hold. |
+| `cases` | list of [Case](#case) | Different things in different cases. The first one whose contexts all hold runs; `does` runs if none of them does. |
 | `rest` | [Duration](#duration) | It runs at most once in this time. |
+| `asks-first` | yes or no | The user is asked first, and it only runs if they say so. |
 | `off` | yes or no | Turned off. |
 
 ### Listener
@@ -110,3 +112,13 @@ Conditions; all that are named must hold.
 | `system` | [OneOrMany](#oneormany) | "windows", "linux", "macos", "android" or "ios", or several of them. |
 | `if` | text | A formula over the infos of what is selected, like "rating > 3". |
 | `not` | [Context](#context) | What must not hold. |
+
+### Case
+
+What a trigger does in a certain case.
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `does` (needed) | [Does](#does) | What runs then. An empty list does nothing. |
+| `when` | list of [Context](#context) | All of these have to hold. |
+| `title` | text | "If it is a weekday". Without it, the case is called after its contexts. |

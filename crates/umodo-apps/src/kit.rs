@@ -119,9 +119,8 @@ pub fn control(ui: &mut Ui, by: &SetBy, v: &mut Value, wide: f32) -> bool {
             }
         }
         SetBy::Text => {
-            let mut s = v.as_str().unwrap_or("").to_string();
-            Field::new(&mut s).wide(wide).show(ui);
-            if Some(s.as_str()) != v.as_str() && !(s.is_empty() && v.is_null()) {
+            let mut s = v.as_str().map_or_else(|| if v.is_null() { String::new() } else { v.to_string() }, str::to_string);
+            if typed(ui, "text", &mut s, "", 1, wide) {
                 *v = json!(s);
             }
         }
@@ -135,7 +134,7 @@ pub fn control(ui: &mut Ui, by: &SetBy, v: &mut Value, wide: f32) -> bool {
         }
         SetBy::Hotkey => {
             let mut s = v.as_str().unwrap_or("").to_string();
-            if hotkey_button(ui, &mut s, "Press keys") {
+            if hotk(ui, "keys", &mut s, "Press keys", wide.min(180.0)) {
                 *v = json!(s);
             }
         }
@@ -330,7 +329,7 @@ pub fn say_when(w: &When) -> String {
                 l.push(format!("Title has \"{w}\""));
             }
             if let Some(a) = &h.area {
-                l.push(match a.split_once('/') { Some((x, y)) => format!("{}: {}", core().app(x).map_or(theme::pretty(x), |m| m.title), core().app(x).and_then(|m| m.area(y).map(|a| a.title.clone())).unwrap_or(theme::pretty(y))), None => a.clone() });
+                l.push(match a.split_once('/') { Some((x, y)) => format!("{}: {}", core().app(x).map_or(theme::pretty(x), |m| m.title), core().app(x).and_then(|m| m.area(y).map(|a| a.title.clone())).unwrap_or(theme::pretty(y))), None => format!("In {}", core().app(a).map_or(theme::pretty(a), |m| m.title)) });
             }
             if let Some(v) = &h.variable {
                 l.push(format!("{v} is {}", h.is.as_ref().map_or("on".into(), |v| v.to_string())));
@@ -362,7 +361,8 @@ pub fn say_when(w: &When) -> String {
 pub fn when_editor(ui: &mut Ui, id: &str, l: &mut Vec<When>) -> bool {
     let mut gone = None;
     let mut changed = false;
-    ui.horizontal_wrapped(|ui| {
+    if !l.is_empty() {
+        ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
         for (n, w) in l.iter().enumerate() {
             let holds = core().holds(std::slice::from_ref(w));
@@ -370,7 +370,8 @@ pub fn when_editor(ui: &mut Ui, id: &str, l: &mut Vec<When>) -> bool {
                 gone = Some(n);
             }
         }
-    });
+        });
+    }
     if let Some(n) = gone {
         l.remove(n);
         changed = true;
@@ -402,7 +403,11 @@ pub fn places(l: &[When]) -> Vec<String> {
         When::Name(n) => { let n = n.trim_start_matches('!'); let (a, b) = n.split_once(':').unwrap_or(("umodo", n)); format!("{}/{}", core().app(a).map_or(theme::pretty(a), |m| m.title), theme::pretty(b)) }
         When::Is(h) => match (&h.app, &h.area) {
             (Some(a), _) => format!("Programs/{}", theme::pretty(a.all().first().map_or("", |a| a.trim_end_matches(".exe")))),
-            (_, Some(a)) => { let (x, y) = a.split_once('/').unwrap_or((a, "")); format!("{}/{}", core().app(x).map_or(theme::pretty(x), |m| m.title), theme::pretty(y)) }
+            (_, Some(a)) => {
+                let (x, y) = a.split_once('/').unwrap_or((a, ""));
+                let of = core().app(x).map_or(theme::pretty(x), |m| m.title);
+                if y.is_empty() { of } else { format!("{of}/{}", theme::pretty(y)) }
+            }
             _ => say_when(w),
         },
     }).collect()
@@ -431,4 +436,111 @@ pub fn tile(ui: &mut Ui, ic: &str, text: &str, tip: &str, hue: f32, dot: bool, s
     let g = ui.ctx().fonts_mut(|f| f.layout_job(j));
     ui.painter().galley(pos2(r.center().x, at.max.y + 7.0), g, t.c.text);
     if tip.is_empty() { resp } else { resp.tip(tip) }
+}
+
+/// A text that is only taken once its field is left. True: it is another one now.
+pub fn typed(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, text: &mut String, faint: &str, lines: usize, wide: f32) -> bool {
+    let id = ui.scope_id().with(("typed", id));
+    let kept: Option<(String, String)> = ui.data(|d| d.get_temp(id));
+    let mut now = match kept { Some((was, s)) if was == *text => s, _ => text.clone() };
+    let f = Field::new(&mut now).id(id).faint(faint).lines(lines).wide(wide).show(ui);
+    if f.done || !f.has_focus() {
+        ui.data_mut(|d| d.remove::<(String, String)>(id));
+        if now != *text && f.done {
+            *text = now;
+            return true;
+        }
+    } else {
+        ui.data_mut(|d| d.insert_temp(id, (text.clone(), now)));
+    }
+    false
+}
+
+/// Puts the caret into a field made with [`typed`], or makes a field made with [`hotk`] listen.
+pub fn go_to(ui: &Ui, word: &'static str, id: impl std::hash::Hash + std::fmt::Debug) {
+    let id = ui.scope_id().with((word, id));
+    if word == "typed" { ui.memory_mut(|m| m.request_focus(id)) } else { ui.data_mut(|d| { d.insert_temp(id, Some(true)); }) }
+}
+
+/// The keys of a hotkey. After a click it takes the next ones that are pressed, whatever they are. True: changed.
+pub fn hotk(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, keys: &mut String, faint: &str, wide: f32) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let c = core();
+    if !c.hooked.load(Relaxed) {
+        return hotkey_button(ui, keys, faint);
+    }
+    let t = th(ui);
+    let id = ui.scope_id().with(("hotk", id));
+    // Some(true): it is to begin.
+    let state: Option<bool> = ui.data(|d| d.get_temp::<Option<bool>>(id)).flatten();
+    if state == Some(true) {
+        c.recorder.begin();
+        ui.data_mut(|d| d.insert_temp(id, Some(false)));
+    }
+    let mine = state.is_some();
+    let on = mine && c.recorder.is_on();
+    let text = if on { let s = c.recorder.so_far(); if s.is_empty() { "Press the keysâ€¦".into() } else { s } } else if keys.is_empty() { faint.to_string() } else { say_keys(keys) };
+    let b = ui.add(Btn::new(text).icon("keyboard").on(on).wide(wide).left().ink(if keys.is_empty() && !on { t.c.muted } else { t.c.text }).tip(if on { "A click elsewhere stops it" } else { "Click, then press the keys. Any key can be held" }));
+    if b.clicked() {
+        if on { c.recorder.end() } else { ui.data_mut(|d| { d.insert_temp(id, Some(true)); }) }
+    } else if on && b.clicked_elsewhere() {
+        c.recorder.end();
+    }
+    if mine {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+        if let Some(s) = c.recorder.take() {
+            ui.data_mut(|d| d.remove::<Option<bool>>(id));
+            let new = *keys != s;
+            *keys = s;
+            return new;
+        }
+        if !on && state == Some(false) {
+            ui.data_mut(|d| d.remove::<Option<bool>>(id));
+        }
+    }
+    false
+}
+
+/// Keys as people read them.
+pub fn say_keys(k: &str) -> String {
+    umodo_formats::keys::Keys::read(&umodo_shell::keys::plain(k)).map_or_else(|_| k.to_string(), |k| umodo_shell::keys::shown(&k))
+}
+
+/// The name and the icon of an app, a bridge or a file that something came with.
+pub fn who(name: &str) -> (String, String) {
+    let c = core();
+    match name {
+        "" | "Mine" => ("Yours".into(), "user".into()),
+        "umodo" | "Umodo" => ("Umodo".into(), "layout-grid".into()),
+        n => c.app(n).map(|m| (m.title, m.icon)).or_else(|| c.bridges.get(n).map(|b| (b.title, b.icon))).unwrap_or_else(|| (theme::pretty(n.rsplit('/').next().unwrap_or(n)), "package".into())),
+    }
+}
+
+/// The places where something is used, as rows; two clicks open them in their apps.
+pub fn used_by(ui: &mut Ui, cx: &mut umodo_sdk::Cx, area: umodo_sdk::Area, l: &[umodo_core::uses::Use]) {
+    if l.is_empty() {
+        ui.faint("Nothing uses it yet.");
+    }
+    for u in l {
+        let of = match u.app { "hotkeys" => "Hotkey", "menus" => "Menu", "triggers" => "Trigger", _ => "Group" };
+        let r = ui.add(Btn::new(if u.app == "hotkeys" { say_keys(&u.title) } else { u.title.clone() }).icon(u.icon.as_str()).left().flat().wide(ui.available_width()).tip(format!("{of}. A click opens it")));
+        if r.clicked() {
+            let (kind, state) = match u.app { "menus" => ("editor", json!({"menu": u.id})), _ => ("explore", json!({"active": u.id})) };
+            cx.open_in(u.app, kind, umodo_sdk::How::Best, Some(area), state);
+        }
+    }
+}
+
+/// Makes a list anew when something that it is made of has changed.
+#[derive(Default)]
+pub struct Marks(Vec<u64>);
+
+impl Marks {
+    pub fn new(&mut self, now: &[u64]) -> bool {
+        let yes = self.0 != now;
+        if yes {
+            self.0 = now.to_vec();
+        }
+        yes
+    }
 }

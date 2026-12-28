@@ -155,6 +155,10 @@ pub struct Shell {
     pub sizes: HashMap<Win, Vec2>,
     /// Where the windows are on the screens, in pixels.
     pub places: HashMap<Win, Rect>,
+    /// The monitors, from left to right, in pixels.
+    pub monitors: Vec<Rect>,
+    /// Where windows were when they were saved: the monitor, their corner and their size as shares of it.
+    pub wants: HashMap<Win, (usize, Option<[f64; 2]>, Option<[f64; 2]>)>,
     /// How long it took until the first window could be seen.
     pub first: Option<std::time::Duration>,
 }
@@ -191,6 +195,8 @@ impl Shell {
             copied: None,
             sizes: Default::default(),
             places: Default::default(),
+            monitors: vec![],
+            wants: Default::default(),
             first: None,
         }
     }
@@ -298,6 +304,10 @@ impl Shell {
             self.next_win += 1;
             let id = self.next_win;
             let new = self.make(|m| m.window(id, x));
+            if x.at.is_some() || x.size.is_some() {
+                let n = x.monitor.as_deref().and_then(|m| m.parse::<usize>().ok()).unwrap_or(1).max(1) - 1;
+                self.wants.insert(id, (n, x.at, x.size));
+            }
             if new.maximized {
                 self.asks.push(Ask::Maximize(id));
             }
@@ -315,7 +325,17 @@ impl Shell {
     /// All that is open, to be opened again the next time.
     pub fn as_work(&self) -> work::Work {
         let known = |n: &str| self.apps.manifest(n);
-        write_all(&self.windows.iter().collect::<Vec<_>>(), &known)
+        let mut all = write_all(&self.windows.iter().collect::<Vec<_>>(), &known);
+        let kept: Vec<Win> = self.windows.iter().filter(|w| !w.popup).map(|w| w.id).collect();
+        for (w, id) in all.windows.iter_mut().zip(kept) {
+            let Some(p) = self.places.get(&id) else { continue };
+            let Some((n, m)) = self.monitors.iter().enumerate().find(|m| m.1.contains(p.center())).or(self.monitors.iter().enumerate().next()) else { continue };
+            let share = |v: f32, all: f32| (v as f64 / all.max(1.0) as f64 * 10_000.0).round() / 10_000.0;
+            w.monitor = (n > 0).then(|| (n + 1).to_string());
+            w.at = Some([share(p.min.x - m.min.x, m.width()), share(p.min.y - m.min.y, m.height())]);
+            w.size = Some([share(p.width(), m.width()), share(p.height(), m.height())]);
+        }
+        all
     }
 
     pub(crate) fn changed(&mut self) {

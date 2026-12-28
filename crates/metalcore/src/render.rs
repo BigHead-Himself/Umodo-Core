@@ -318,6 +318,36 @@ pub fn png(img: &ColorImage) -> Vec<u8> {
     out
 }
 
+/// The logo of Umodo, as large as it is wanted.
+pub fn logo(px: u32) -> ColorImage {
+    static LOGO: std::sync::LazyLock<ColorImage> = std::sync::LazyLock::new(|| {
+        let mut r = png::Decoder::new(std::io::Cursor::new(&include_bytes!("data/logo.png")[..])).read_info().expect("the logo");
+        let mut b = vec![0; r.output_buffer_size().unwrap_or(1 << 22)];
+        let i = r.next_frame(&mut b).expect("the logo");
+        ColorImage::from_rgba_unmultiplied([i.width as usize, i.height as usize], &b[..i.buffer_size()])
+    });
+    let px = px.max(1) as usize;
+    let [w, h] = LOGO.size;
+    // Each pixel is the mean of what it stands for.
+    let k = w as f32 / px as f32;
+    let at = |x: usize, y: usize| -> Color32 {
+        let (x0, x1) = ((x as f32 * k) as usize, (((x + 1) as f32 * k).ceil() as usize).min(w));
+        let (y0, y1) = ((y as f32 * k) as usize, (((y + 1) as f32 * k).ceil() as usize).min(h));
+        let mut s = [0u32; 4];
+        let mut n = 0;
+        for y in y0..y1.max(y0 + 1) {
+            for x in x0..x1.max(x0 + 1) {
+                let p = LOGO.pixels[y.min(h - 1) * w + x.min(w - 1)].to_array();
+                (0..4).for_each(|i| s[i] += p[i] as u32);
+                n += 1;
+            }
+        }
+        let [r, g, b, a] = s.map(|v| (v / n) as u8);
+        Color32::from_rgba_premultiplied(r, g, b, a)
+    };
+    ColorImage::new([px, px], (0..px * px).map(|i| at(i % px, i / px)).collect())
+}
+
 /// A window that nobody sees: runs an interface with made-up input and draws it. For tests, and for the pictures of the
 /// documentation.
 pub struct Stage {

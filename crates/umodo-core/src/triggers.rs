@@ -33,6 +33,8 @@ struct State {
     /// It held when it was looked at last.
     held: bool,
     since: i64,
+    /// When it ran last, for those that rest after it.
+    ran: Option<i64>,
     failed: u32,
     seen: Vec<String>,
 }
@@ -167,12 +169,17 @@ impl Triggers {
         {
             let mut s = self.state.lock().unwrap();
             let s = s.entry(t.name.clone()).or_default();
-            if t.doc.rest.as_ref().is_some_and(|r| s.since < 0 && now + s.since < r.micros().unwrap_or(0)) {
+            if t.doc.rest.as_ref().is_some_and(|r| s.ran.is_some_and(|x| now - x < r.micros().unwrap_or(0))) {
                 return;
             }
-            if t.doc.rest.is_some() {
-                s.since = -now;
-            }
+            s.ran = Some(now);
+        }
+        if t.doc.asks_first {
+            let mut w = with;
+            w.insert("title".into(), json!(t.title));
+            w.insert("trigger".into(), json!(t.name));
+            core.menus.ask(crate::menus::Ask::Show { name: "Ask First".into(), with: w });
+            return;
         }
         self.run(t, with);
     }
@@ -243,8 +250,10 @@ impl Core {
     pub fn try_trigger(self: &Arc<Self>, t: &Trigger, with: Map<String, Value>) -> Result<Map<String, Value>, String> {
         let id = self.log.begin(&t.name, "trigger", self.now().at);
         let since = std::time::Instant::now();
-        let r = self.run_now(&t.doc.does, &with);
-        self.log.end(id, r.as_ref().map(|_| (since.elapsed(), with.get("file").and_then(Value::as_str).unwrap_or("").to_string())).map_err(|e| e.clone()));
+        let (case, does) = self.case_of(&t.doc);
+        let r = self.run_now(&does, &with);
+        let about = [case.as_str(), with.get("file").and_then(Value::as_str).unwrap_or("")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(": ");
+        self.log.end(id, r.as_ref().map(|_| (since.elapsed(), about)).map_err(|e| e.clone()));
         let n = self.triggers.failed(&t.name, r.is_err());
         if n >= FAILS {
             let mut d = t.doc.clone();
@@ -254,6 +263,21 @@ impl Core {
             self.toast("circle-alert", format!("\"{}\" failed {FAILS} times and was switched off", t.title));
         }
         r
+    }
+
+    /// Which case of a trigger holds now: what it is called, and what runs.
+    pub fn case_of(&self, w: &When) -> (String, Does) {
+        match w.cases.iter().enumerate().find(|c| self.holds(&c.1.when)) {
+            Some((n, c)) => (c.title.clone().unwrap_or(format!("Case {}", n + 1)), c.does.clone()),
+            None => (String::new(), w.does.clone()),
+        }
+    }
+
+    /// No trigger runs for this long; without a time, until somebody turns them on again.
+    pub fn silence(&self, on: bool, long: Option<i64>) {
+        self.quiet.store(on, Ordering::Relaxed);
+        self.quiet_until.store(long.filter(|_| on).map_or(0, |l| self.now().at + l), Ordering::Relaxed);
+        self.triggers.mark.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Looks after triggers, the clipboard and the window in front, until the program ends.
@@ -271,8 +295,15 @@ impl Core {
                     let from = c.sys.front().map_or(String::new(), |w| w.app);
                     c.clips.add(&x, &from, c.now().at);
                 }
+                let until = c.quiet_until.load(Ordering::Relaxed);
+                if until != 0 && c.now().at >= until {
+                    c.silence(false, None);
+                }
                 if n % 4 == 0 {
                     c.triggers.tick(&c);
+                }
+                if n % 240 == 0 {
+                    c.counts.keep();
                 }
             }
         });

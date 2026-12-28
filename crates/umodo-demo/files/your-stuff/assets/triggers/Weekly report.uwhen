@@ -1,0 +1,1 @@
+{"umodo": "when/1", "title": "Weekly report", "about": "Opens the report on Friday afternoon.", "tags": ["writing"], "infos": {"folder": "Projects", "made-by": "Claude", "seen": true}, "on": {"at": "16:00", "days": ["fri"]}, "does": {"open": "~/Documents"}}

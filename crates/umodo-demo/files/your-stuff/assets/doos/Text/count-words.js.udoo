@@ -1,0 +1,13 @@
+{
+  "umodo": "doo/1",
+  "about": "Counts words and letters, and says how long the text takes to read.",
+  "icon": "letter-text",
+  "tags": ["text", "writing"],
+  "infos": {"rating": 4},
+  "good-for": ["node", "menu"],
+  "inputs": [
+    {"input": "text", "title": "Text", "default": "Fog came in from the harbor and stayed for three days."},
+    {"input": "speed", "title": "Reading speed", "type": "number", "min": 100, "max": 500, "step": 10, "unit": "wpm", "default": 230}
+  ],
+  "outputs": [{"output": "words", "type": "number"}, {"output": "letters", "type": "number"}, {"output": "minutes", "type": "number"}]
+}

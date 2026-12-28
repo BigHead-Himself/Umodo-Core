@@ -498,7 +498,9 @@ struct Hooked {
     mark: u64,
     out: Sender<Heard>,
     since: Instant,
-    alone: bool,
+    /// Hotkeys are switched on, as the settings with this number say.
+    on: bool,
+    set: u64,
 }
 
 /// What the hook hands to the thread that runs things.
@@ -531,6 +533,14 @@ impl Hooked {
     /// Whether the key goes no further.
     fn feed(&mut self, code: Code, place: Option<Code>, down: bool, at: (i32, i32), types: Option<char>) -> bool {
         let core = self.core.clone();
+        if self.set != core.settings.mark() {
+            self.set = core.settings.mark();
+            let on = core.settings.is_on("umodo", "hotkeys-on");
+            if self.on && !on {
+                self.m.reset();
+            }
+            self.on = on;
+        }
         if code.any_side() == Code::SHIFT {
             core.menus.shift.store(down, Ordering::Relaxed);
         }
@@ -542,6 +552,12 @@ impl Hooked {
                 }
                 return true;
             }
+        }
+        if core.recorder.feed(code, place, down) {
+            return true;
+        }
+        if !self.on {
+            return false;
         }
         let i = Input { code: Some(code), place, down, time: self.now(), mouse: (at.0 as f64, at.1 as f64), types };
         let now = core.now();
@@ -697,7 +713,7 @@ fn front(core: &Arc<Core>) {
 }
 
 /// Catches keys and the mouse, runs what hotkeys do, and shows menus.
-pub fn start(core: &Arc<Core>) -> Result<(), String> {
+pub fn start(core: &Arc<Core>, tray: bool) -> Result<(), String> {
     let (tx, rx) = channel();
     let (ok, done) = channel();
     let c = core.clone();
@@ -710,7 +726,7 @@ pub fn start(core: &Arc<Core>) -> Result<(), String> {
         W::PostThreadMessageW(MENU_THREAD.load(Ordering::Relaxed), WAKE, 0, 0);
     });
     let c = core.clone();
-    std::thread::Builder::new().name("menus".into()).spawn(move || menus(c, rx)).map_err(|e| e.to_string())?;
+    std::thread::Builder::new().name("menus".into()).spawn(move || menus(c, rx, tray)).map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -726,8 +742,7 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
         HOOK_THREAD.store(T::GetCurrentThreadId(), Ordering::Relaxed);
         front(&core);
         let mark = core.keys.mark();
-        let alone = std::env::var_os("UMODO_HOOK_TESTS").is_some();
-        HOOK.with(|h| *h.borrow_mut() = Some(Hooked { m: Matcher::new(core.keys.global()), mark, core: core.clone(), out, since: Instant::now(), alone }));
+        HOOK.with(|h| *h.borrow_mut() = Some(Hooked { m: Matcher::new(core.keys.global()), mark, core: core.clone(), out, since: Instant::now(), on: true, set: u64::MAX }));
         let m = GetModuleHandleW(null());
         let a = W::SetWindowsHookExW(W::WH_KEYBOARD_LL, Some(on_key), m, 0);
         let b = W::SetWindowsHookExW(W::WH_MOUSE_LL, Some(on_mouse), m, 0);
@@ -737,6 +752,7 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
         }
         let e1 = A::SetWinEventHook(W::EVENT_SYSTEM_FOREGROUND, W::EVENT_SYSTEM_FOREGROUND, null_mut(), Some(on_front), 0, 0, W::WINEVENT_OUTOFCONTEXT);
         let e2 = A::SetWinEventHook(W::EVENT_OBJECT_NAMECHANGE, W::EVENT_OBJECT_NAMECHANGE, null_mut(), Some(on_front), 0, 0, W::WINEVENT_OUTOFCONTEXT);
+        core.hooked.store(true, Ordering::Relaxed);
         let _ = ok.send(Ok(()));
         let mut msg: W::MSG = std::mem::zeroed();
         while W::GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -756,7 +772,6 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
                         h.mark = h.core.keys.mark();
                         h.m.set(h.core.keys.global());
                     }
-                    let _ = h.alone;
                     false
                 });
             } else {
@@ -769,6 +784,7 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
         A::UnhookWinEvent(e1);
         A::UnhookWinEvent(e2);
         HOOK.with(|h| *h.borrow_mut() = None);
+        core.hooked.store(false, Ordering::Relaxed);
     }
 }
 
@@ -781,6 +797,7 @@ fn run(core: Arc<Core>, rx: Receiver<Heard>) {
             }
             Heard::Fire(f, t) => {
                 let Some(b) = t.all.get(f.n) else { continue };
+                core.counts.add(&format!("hotkey/{}", b.id), core.now().at);
                 if f.erase > 0 {
                     let l: Vec<K::INPUT> = (0..f.erase).flat_map(|_| [key(8, 0x0E, 0), key(8, 0x0E, K::KEYEVENTF_KEYUP)]).collect();
                     send(&l);
@@ -930,7 +947,98 @@ impl Stand for Desktop {
     }
 }
 
-fn menus(core: Arc<Core>, rx: Receiver<Ask>) {
+// ----- the icon beside the clock --------------------------------------------------------------------------------------
+
+const TRAY: u32 = W::WM_APP + 9;
+
+/// The icon beside the clock: a click brings the window, a right click shows the menu "Tray".
+struct Tray(F::HWND, W::HICON);
+
+unsafe extern "system" fn on_tray(h: F::HWND, msg: u32, w: F::WPARAM, l: F::LPARAM) -> F::LRESULT {
+    if msg == TRAY {
+        let core = crate::core::core();
+        match (l & 0xFFFF) as u32 {
+            W::WM_LBUTTONUP => {
+                let _ = crate::services::call(core, "", "front", serde_json::Value::Null);
+            }
+            W::WM_RBUTTONUP => crate::menus::show(core, "Tray", Map::new()),
+            _ => {}
+        }
+        return 0;
+    }
+    static AGAIN: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    if msg == *AGAIN.get_or_init(|| unsafe { W::RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) }) {
+        // The taskbar has started anew.
+        let i = unsafe { W::GetWindowLongPtrW(h, W::GWLP_USERDATA) } as W::HICON;
+        note(h, i, S::NIM_ADD);
+    }
+    unsafe { W::DefWindowProcW(h, msg, w, l) }
+}
+
+fn note(h: F::HWND, i: W::HICON, what: S::NOTIFY_ICON_MESSAGE) {
+    unsafe {
+        let mut d: S::NOTIFYICONDATAW = std::mem::zeroed();
+        d.cbSize = size_of::<S::NOTIFYICONDATAW>() as u32;
+        (d.hWnd, d.uID, d.hIcon, d.uCallbackMessage) = (h, 1, i, TRAY);
+        d.uFlags = S::NIF_ICON | S::NIF_MESSAGE | S::NIF_TIP | S::NIF_SHOWTIP;
+        for (o, c) in d.szTip.iter_mut().zip(wide("Umodo")) {
+            *o = c;
+        }
+        S::Shell_NotifyIconW(what, &d);
+    }
+}
+
+impl Tray {
+    fn new() -> Option<Tray> {
+        unsafe {
+            let class = wide("UmodoTray");
+            let m = GetModuleHandleW(null());
+            let c = W::WNDCLASSEXW { cbSize: size_of::<W::WNDCLASSEXW>() as u32, lpfnWndProc: Some(on_tray), hInstance: m, lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
+            W::RegisterClassExW(&c);
+            let h = W::CreateWindowExW(0, class.as_ptr(), wide("Umodo").as_ptr(), W::WS_POPUP, 0, 0, 1, 1, null_mut(), null_mut(), m, null());
+            if h.is_null() {
+                return None;
+            }
+            let i = to_icon(&metalcore::logo(W::GetSystemMetrics(W::SM_CXSMICON).max(16) as u32));
+            W::SetWindowLongPtrW(h, W::GWLP_USERDATA, i as isize);
+            note(h, i, S::NIM_ADD);
+            Some(Tray(h, i))
+        }
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        note(self.0, self.1, S::NIM_DELETE);
+        unsafe {
+            W::DestroyWindow(self.0);
+            W::DestroyIcon(self.1);
+        }
+    }
+}
+
+/// An icon of the system from a picture.
+fn to_icon(p: &ColorImage) -> W::HICON {
+    unsafe {
+        let [w, h] = p.size.map(|v| v as i32);
+        let mut b: Vec<u8> = vec![40, 0, 0, 0];
+        b.extend(w.to_le_bytes());
+        // Twice as high: the mask is below.
+        b.extend((2 * h).to_le_bytes());
+        b.extend([1, 0, 32, 0]);
+        b.extend([0; 24]);
+        for y in (0..h as usize).rev() {
+            for q in &p.pixels[y * w as usize..(y + 1) * w as usize] {
+                let [r, g, bl, a] = q.to_srgba_unmultiplied();
+                b.extend([bl, g, r, a]);
+            }
+        }
+        b.extend(vec![0u8; ((w as usize).div_ceil(32) * 4) * h as usize]);
+        W::CreateIconFromResourceEx(b.as_ptr(), b.len() as u32, 1, 0x0003_0000, w, h, 0)
+    }
+}
+
+fn menus(core: Arc<Core>, rx: Receiver<Ask>, tray: bool) {
     unsafe {
         D::SetThreadDpiAwarenessContext(D::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         MENU_THREAD.store(T::GetCurrentThreadId(), Ordering::Relaxed);
@@ -938,6 +1046,7 @@ fn menus(core: Arc<Core>, rx: Receiver<Ask>) {
         let mut msg: W::MSG = std::mem::zeroed();
         W::PeekMessageW(&mut msg, null_mut(), 0, 0, W::PM_NOREMOVE);
         let mut f = Front::new(core, Box::new(Desktop));
+        let _tray = if tray { Tray::new() } else { None };
         let mut wait = None;
         loop {
             let ms = wait.map_or(T::INFINITE, |d: Duration| d.as_millis().clamp(1, 60_000) as u32);

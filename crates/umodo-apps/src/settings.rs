@@ -1,6 +1,6 @@
 //! Settings: every setting of Umodo and its apps in one place, as pages, as files, and variables.
 
-use crate::kit::{control, page, row};
+use crate::kit::{control, page, row, typed};
 use egui::{Ui, vec2};
 use metalcore::*;
 use serde_json::{Value, json};
@@ -223,14 +223,14 @@ impl SettingsApp {
             for (k, val) in &vars {
                 ui.horizontal(|ui| {
                     let mut name = k.clone();
-                    let f = Field::new(&mut name).wide(w * 0.34).id(egui::Id::unique(("var", k))).show(ui);
+                    let f = typed(ui, ("var", k), &mut name, "Name", 1, w * 0.34);
                     let mut text = val.as_str().map_or_else(|| val.to_string(), str::to_string);
-                    let g = Field::new(&mut text).wide(w * 0.5).id(egui::Id::unique(("value", k))).show(ui);
-                    if f.done && name != *k && !name.is_empty() {
+                    let g = typed(ui, ("value", k), &mut text, "Value", 1, w * 0.5);
+                    if f && !name.is_empty() {
                         set.push((k.clone(), None));
                         set.push((name, Some(val.clone())));
                     }
-                    if g.done {
+                    if g {
                         set.push((k.clone(), Some(read(&text))));
                     }
                     if ui.ico("trash-2", "Forget it").clicked() {

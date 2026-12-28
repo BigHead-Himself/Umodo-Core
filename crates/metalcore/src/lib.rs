@@ -14,5 +14,6 @@ pub mod theme;
 pub mod tiles;
 pub mod widgets;
 
+pub use render::logo;
 pub use theme::{Theme, th};
 pub use widgets::*;

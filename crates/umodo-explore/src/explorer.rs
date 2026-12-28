@@ -88,6 +88,9 @@ pub struct Explorer {
     pub extra: Vec<(String, String, String)>,
     /// The one of them that is on.
     pub custom: Option<String>,
+    /// Buttons at the end of the Item Selector: name, icon, text, tooltip, and whether it is lit. A click is an action
+    /// of that name.
+    pub end: Vec<(String, String, String, String, bool)>,
     /// What the "New" button says, and its tooltip. None: there is none.
     pub new: Option<(String, String)>,
     pub selected: BTreeSet<String>,
@@ -136,6 +139,7 @@ impl Explorer {
             actions: vec![],
             extra: vec![],
             custom: None,
+            end: vec![],
             new: None,
             selected: BTreeSet::new(),
             active: None,

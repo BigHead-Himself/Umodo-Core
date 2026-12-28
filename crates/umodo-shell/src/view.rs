@@ -291,8 +291,7 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
         return;
     }
     let logo = pos2(r.min.x + 17.0, r.center().y);
-    p.rect_filled(Rect::from_center_size(logo, vec2(17.0, 17.0)), 5.0, t.c.app);
-    p.rect_filled(Rect::from_center_size(logo + vec2(2.5, 2.5), vec2(8.0, 8.0)), 2.5, t.c.inner);
+    metalcore::show::logo(ui, logo, 18.0);
     p.text(pos2(r.min.x + 31.0, r.center().y), Align2::LEFT_CENTER, "Umodo", t.title(), t.c.text_strong);
     let mut x = r.min.x + 31.0 + wide(ui, t.title(), "Umodo") + 10.0;
     let mut next = |ui: &Ui, icon: &str, c: Color32, tip: &str| {

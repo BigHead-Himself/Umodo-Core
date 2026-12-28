@@ -18,5 +18,8 @@ egui.workspace = true
 serde.workspace = true
 serde_json = { version = "1", features = ["preserve_order"] }
 
+[dev-dependencies]
+umodo-demo.workspace = true
+
 [lib]
 doctest = false

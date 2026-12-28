@@ -1,0 +1,21 @@
+{
+  "umodo": "doos/1",
+  "title": "Publish a title",
+  "about": "Writes a text as a title, copies it, and says so.",
+  "icon": "workflow",
+  "tags": ["writing"],
+  "good-for": ["hotkey", "menu"],
+  "nodes": [
+    {"node": "title", "does": "title-case.py", "at": [80, 60]},
+    {"node": "copy", "does": "umodo:copy", "at": [360, 40]},
+    {"node": "say", "does": "umodo:notify", "at": [360, 180]}
+  ],
+  "wires": [
+    {"from": "in.text", "to": "title.text"},
+    {"from": "title.text", "to": "copy.text"},
+    {"from": "title.text", "to": "say.text"},
+    {"from": "title.text", "to": "out.text"}
+  ],
+  "inputs": [{"input": "text", "title": "Text", "default": "a field guide to quiet places"}],
+  "outputs": [{"output": "text"}]
+}

@@ -49,6 +49,8 @@ pub struct Options {
     pub icon: Option<(Vec<u8>, u32)>,
     /// Windows are beside the screens, and don't take the keyboard: for tries on a desktop that is in use.
     pub shy: bool,
+    /// Gets what is open a little while after it has changed, and at the end.
+    pub saved: Option<Box<dyn FnMut(&Shell)>>,
 }
 
 struct One {
@@ -73,6 +75,8 @@ struct Desktop {
     started: Instant,
     /// How long the first window took.
     pub first: Option<Duration>,
+    /// When what is open was last given to `saved`.
+    kept: Instant,
 }
 
 /// Runs the windows of a shell until the last one is closed, or for good. `make` gets what rings when an app has something new.
@@ -108,7 +112,7 @@ pub fn run(options: Options, make: impl FnOnce(Teller) -> Shell) -> Result<(), S
         new.power_preference = egui_wgpu::wgpu::PowerPreference::LowPower;
     }
     let painter = pollster::block_on(Painter::new(ctx.clone(), config, false, RendererOptions::default()));
-    let mut desktop = Desktop { shell, ctx, painter, windows: HashMap::new(), options, started, first: None };
+    let mut desktop = Desktop { shell, ctx, painter, windows: HashMap::new(), options, started, first: None, kept: Instant::now() };
     events.run_app(&mut desktop).map_err(|e| e.to_string())
 }
 
@@ -143,6 +147,20 @@ impl Desktop {
 
     fn open(&mut self, events: &ActiveEventLoop, id: Win) -> Result<(), String> {
         let popup = self.shell.window(id).is_some_and(|w| w.popup);
+        let mut all: Vec<egui::Rect> = events.available_monitors().map(|m| egui::Rect::from_min_size(egui::pos2(m.position().x as f32, m.position().y as f32), vec2(m.size().width as f32, m.size().height as f32))).filter(|r| r.width() > 0.0).collect();
+        all.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
+        if let Some((n, at, size)) = self.shell.wants.remove(&id)
+            && let Some(m) = all.get(n).or(all.first())
+        {
+            let s = size.map_or(vec2(m.width() * 0.62, m.height() * 0.7), |s| vec2(m.width() * s[0] as f32, m.height() * s[1] as f32));
+            let at = at.map_or(m.center() - s / 2.0, |a| m.min + vec2(m.width() * a[0] as f32, m.height() * a[1] as f32));
+            let r = egui::Rect::from_min_size(at, s);
+            // A window whose monitor is gone would be nowhere.
+            if all.iter().any(|m| m.intersect(r).width() > 80.0 && m.intersect(r).height() > 40.0) {
+                self.shell.places.insert(id, r);
+            }
+        }
+        self.shell.monitors = all;
         let place = self.shell.places.get(&id).copied();
         let size = place.map(|p| p.size()).or(self.shell.sizes.get(&id).copied()).unwrap_or(if popup { vec2(560.0, 440.0) } else { vec2(1180.0, 760.0) });
         let title = self.shell.window(id).map(|w| self.shell.says(w).1).unwrap_or_default();
@@ -283,6 +301,15 @@ impl Desktop {
         }
     }
 
+    /// Gives what is open to whoever keeps it.
+    fn keep(&mut self) {
+        self.kept = Instant::now();
+        self.shell.changed = false;
+        if let Some(f) = &mut self.options.saved {
+            f(&self.shell);
+        }
+    }
+
     /// The border of the window under the mouse.
     fn border(one: &One, at: PhysicalPosition<f64>) -> Option<ResizeDirection> {
         if one.window.is_maximized() || one.window.fullscreen().is_some() {
@@ -385,6 +412,7 @@ impl ApplicationHandler<Tell> for Desktop {
             if let Ok(p) = one.window.outer_position() {
                 let s = one.window.inner_size();
                 if s.width > 0 {
+                    self.shell.changed = true;
                     self.shell.places.insert(id, egui::Rect::from_min_size(egui::pos2(p.x as f32, p.y as f32), vec2(s.width as f32, s.height as f32)));
                 }
             }
@@ -408,10 +436,19 @@ impl ApplicationHandler<Tell> for Desktop {
                 next = Some(next.map_or(at, |n| n.min(at)));
             }
         }
+        if self.shell.changed && self.options.saved.is_some() {
+            let at = self.kept + Duration::from_secs(2);
+            if at <= now {
+                self.keep();
+            } else {
+                next = Some(next.map_or(at, |n| n.min(at)));
+            }
+        }
         events.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.keep();
         self.painter.destroy();
     }
 }

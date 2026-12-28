@@ -1,0 +1,11 @@
+{
+  "umodo": "doo/1",
+  "about": "Puts a new file into the folder for its kind: papers, pictures, archives, sounds.",
+  "icon": "folder-input",
+  "tags": ["files"],
+  "infos": {"rating": 4},
+  "good-for": ["node"],
+  "inputs": [{"input": "file", "title": "File", "type": "file", "needed": true}],
+  "outputs": [{"output": "file", "type": "file"}, {"output": "kind"}],
+  "systems": ["windows"]
+}

@@ -463,9 +463,18 @@ impl Explorer {
     // ---- A table.
 
     fn table(&mut self, ui: &mut Ui, cx: &mut Cx, t: &Theme, now: &Now) {
-        let cols = self.columns();
+        let mut cols = self.columns();
         let row = (self.size() * 1.1).max(t.row());
         let room = ui.available_width() - 10.0;
+        // A little too wide: the wide columns give way, unless somebody sized them, so that nothing hangs over the edge.
+        let sum: f32 = cols.iter().map(|c| c.1).sum();
+        let over = sum + 170.0 - room;
+        if over > 0.0 && !self.seek.show.iter().any(|s| matches!(s, umodo_formats::types::info::Show::More(m) if m.width.is_some())) {
+            let give: f32 = cols.iter().map(|c| (c.1 - 90.0).max(0.0)).sum();
+            if give >= over {
+                cols.iter_mut().for_each(|c| c.1 -= (c.1 - 90.0).max(0.0) * over / give);
+            }
+        }
         let sum: f32 = cols.iter().map(|c| c.1).sum();
         let title = self.seek.show.iter().find_map(|s| match s { umodo_formats::types::info::Show::More(m) if m.info == "title" => m.width, _ => None }).map_or((room - sum).clamp(170.0, 640.0), |w| w as f32);
         let wide = title + sum;

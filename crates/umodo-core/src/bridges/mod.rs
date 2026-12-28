@@ -291,6 +291,13 @@ fn meet(s: TcpStream, word: &str) -> std::io::Result<()> {
     if v["word"] != word {
         return Ok(());
     }
+    // Umodo itself, started once more, or a script: one question, one answer.
+    if let Some(what) = v["call"].as_str() {
+        let a = if crate::core::has_core() { crate::services::call(crate::core::core(), "", what, v["with"].clone()) } else { Err("Umodo is still starting".into()) };
+        let a = match a { Ok(v) => json!({"gives": v}), Err(e) => json!({"problem": e}) };
+        let mut s = s;
+        return writeln!(s, "{a}");
+    }
     let name = v["bridge"].as_str().unwrap_or("").to_string();
     s.set_read_timeout(None)?;
     begin(&name, Arc::new(Mutex::new(Box::new(s))), v["hello"].clone());

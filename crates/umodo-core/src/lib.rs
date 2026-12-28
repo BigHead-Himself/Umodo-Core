@@ -7,6 +7,7 @@
 pub mod autos;
 pub mod bridges;
 pub mod clips;
+pub mod counts;
 mod core;
 pub mod desk;
 pub mod doos;
@@ -21,6 +22,8 @@ pub mod services;
 pub mod settings;
 pub mod sys;
 pub mod triggers;
+pub mod undo;
+pub mod uses;
 
 pub use crate::core::{BUILT, Built, Core, More, built_input, core, has_core};
 pub use home::Home;

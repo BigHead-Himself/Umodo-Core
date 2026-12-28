@@ -1,0 +1,16 @@
+[package]
+name = "umodo-demo"
+description = "Makes a main folder of Umodo with made-up things in it, which look the same on any day: for trying Umodo out, and for pictures"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+umodo-core.workspace = true
+umodo-formats.workspace = true
+umodo-sdk.workspace = true
+metalcore.workspace = true
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[lib]
+doctest = false

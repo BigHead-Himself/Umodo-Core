@@ -27,6 +27,7 @@ pub fn settings() -> Vec<Setting> {
         Setting::new("Clipboard", "clipboard-most", "How many", "Older ones are forgotten, except those that are pinned.", n(10.0, 2000.0, 10.0, ""), 200),
         Setting::new("Doos", "doos-without", "Folders that are left out", "Files and folders whose names have one of these in them, separated by commas.", SetBy::Text, "!,node_modules,__pycache__"),
         Setting::new("Doos", "editor", "Editor for code", "The program that opens a doo's code. Empty: Umodo's own.", SetBy::Text, ""),
+        Setting::new("Time", "stands-at", "Stand still at", "For demonstrations and tests: everything goes by this moment, as 2026-11-18T14:30, instead of the clock.", SetBy::Text, ""),
         Setting::new("Privacy", "ask-permissions", "Ask before a package may do more", "Packages say what they need; new needs are asked for once.", SetBy::Switch, true),
         Setting::new("Privacy", "catalog", "Look for updates", "Once a day, the catalogue is asked for newer versions.", SetBy::Switch, true),
     ]
@@ -84,6 +85,26 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
     let app = || if with["app"].is_string() { t("app") } else { who.to_string() };
     let path = || -> PathBuf { let p = t("path"); if Path::new(&p).is_absolute() { p.into() } else { core.home.stuff().join(p) } };
     Ok(match what {
+        // Umodo was started once more: its window comes to the front, or there is a new one.
+        "front" => {
+            core.window(|s| match s.windows.iter().rev().find(|w| !w.popup).map(|w| w.id) {
+                Some(w) => s.asks.push(umodo_shell::Ask::Front(w)),
+                None => { s.open_window("launcher"); }
+            });
+            Value::Null
+        }
+        "quit" => {
+            core.window(|s| s.asks.push(umodo_shell::Ask::End));
+            Value::Null
+        }
+        "open-app" => {
+            let (a, k, state) = (t("app"), t("area"), with["state"].clone());
+            if core.app(&a).is_none() {
+                return Err(format!("There is no app \"{a}\""));
+            }
+            core.window(move |s| if state.is_null() { s.open_or_focus(&a, &k, "") } else { s.open(&a, &k, umodo_sdk::How::Best, None, state); });
+            Value::Null
+        }
         "setting" => core.settings.get(&app(), &t("name")),
         "set" => {
             core.settings.set(&app(), &t("name"), Some(with["value"].clone()).filter(|v| !v.is_null()))?;

@@ -24,6 +24,7 @@ umodo-shell = { path = "crates/umodo-shell" }
 umodo-core = { path = "crates/umodo-core" }
 umodo-apps = { path = "crates/umodo-apps" }
 umodo-desktop = { path = "crates/umodo-desktop" }
+umodo-demo = { path = "crates/umodo-demo" }
 umodex = { path = "crates/umodex" }
 umodo-formats = { path = "crates/umodo-formats" }
 seekore = { path = "crates/seekore" }
@@ -32,6 +33,15 @@ seekore = { path = "crates/seekore" }
 # so the interface stays smooth while compile times stay short.
 [profile.dev]
 opt-level = 1
+# Lines for error traces, without what only a debugger needs: linking takes a fraction of the time.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
+
+# The apps do little work of their own, and change most often.
+[profile.dev.package.umodo-apps]
+opt-level = 0
+[profile.dev.package.umodo-demo]
+opt-level = 0
