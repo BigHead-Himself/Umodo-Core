@@ -372,15 +372,17 @@ impl Reader {
             } else {
                 v.get("embed").and_then(Value::as_str).map_or(Holds::Nothing, |c| Holds::Content(c.into()))
             };
-            let slot = Slot { holds, tall: v["height"].as_f64().unwrap_or(0.0) as f32 };
+            let mut slot = Slot { holds, tall: v["height"].as_f64().unwrap_or(0.0) as f32, look: 0 };
             let named = v.get("slot").and_then(Value::as_str).and_then(|n| self.named.get(n)).copied();
             match named.filter(|id| self.s.slot[id].holds == Holds::Nothing) {
                 Some(id) => {
+                    slot.look = id;
                     self.s.slot.insert(id, slot);
                 }
                 // Past the panes, or their line is lost: a pane of its own.
                 None => {
                     let (id, p) = (self.id(), self.id());
+                    slot.look = id;
                     self.s.slot.insert(id, slot);
                     self.s.pane.insert(p, Pane { line: Tiling::single(id), sizing: Sizing::Even });
                     groups.push(Node::Leaf(p));
@@ -490,7 +492,7 @@ impl Reader {
         if let Some(name) = v.as_str() {
             self.named.insert(name.into(), id);
         }
-        self.s.slot.insert(id, Slot { holds, tall: v.get("height").and_then(Value::as_f64).unwrap_or(0.0) as f32 });
+        self.s.slot.insert(id, Slot { holds, tall: v.get("height").and_then(Value::as_f64).unwrap_or(0.0) as f32, look: id });
         Node::Leaf(id)
     }
 }

@@ -77,6 +77,34 @@ impl Desk {
         }
     }
 
+    /// Ctrl+C and Ctrl+X: the slot that the mouse is on, the pane at whose edge it is, or the box on whose heading.
+    fn copy(&mut self, cut: bool, k: f32) {
+        if self.hand.held.is_some() {
+            return;
+        }
+        if let Some(of) = Hand::pointed(&self.s, &self.s.place(), self.mouse.0, self.mouse.1, k).filter(|of| self.s.can_take(*of)) {
+            self.hand.menu = None;
+            if let Some(op) = self.hand.copy(&self.s, of, cut) {
+                self.act(&op);
+            }
+        }
+    }
+
+    /// Ctrl+V: what was copied goes where the mouse is, on its own level, whether or not something is there. Gives why it
+    /// doesn't, if it doesn't.
+    fn paste(&mut self, k: f32) -> Option<&'static str> {
+        let clip = self.hand.clip.clone()?;
+        let on = Hand::under(&self.s, &self.s.place(), self.mouse.0, self.mouse.1, k).filter(|_| self.hand.held.is_none() && self.s.kind.rules().lines)?;
+        let into = grips::same_level(&on, &clip);
+        self.hand.menu = None;
+        if let Some(why) = grips::refuses(&self.s, into, &clip, false) {
+            return Some(why);
+        }
+        self.act(&Op::Paste { into, clip });
+        self.hand.bullets = false;
+        None
+    }
+
     fn maximize(&mut self, w: f32, h: f32) {
         self.undo.push(self.s.clone());
         self.s.maximize(w, h);
@@ -184,9 +212,8 @@ fn a_page() -> Surface {
     let text = fill(&mut s, "text");
     slot(&mut s, text, Edge::Bottom);
     fill(&mut s, "file");
-    // Only beside that one, not along the page. The next one comes between the two, and all three are as wide.
-    s.apply(&Op::AddShort { by: Target::Group(costs), side: Edge::Right }).unwrap();
-    let food = newest(&s);
+    // In its row, not along the page. The next one comes between the two, and all three are as wide.
+    let food = add(&mut s, costs, Edge::Right);
     name(&mut s, food, "Food");
     fill(&mut s, "text");
     let tides = add(&mut s, costs, Edge::Right);
@@ -247,6 +274,8 @@ struct App {
     folder: std::path::PathBuf,
     /// Said at the bottom, until then.
     says: (String, f64),
+    /// What was copied last.
+    clip: Option<std::sync::Arc<tmec::Clip>>,
     /// Whether vkc0 is held, if there is a hook that sees it before any other program. Otherwise the window looks itself.
     vkc0: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
@@ -255,7 +284,8 @@ const NAMES: [(&str, &str); 3] = [("Standard menu", "One tower of panes. It grow
 
 const HELP: &str = "Tap Shift (quickly, without moving the mouse) for tiling mode, which shows the plus bullets. Blue: the box. Mint: the pane or app area. Purple: the slot or inner area under the mouse. Circles: one more in the same row or column.   B: mint for all panes.\n\
 Click to add one more on that side: with + nothing gets smaller, with ÷ what is there makes room. It goes along the longest edge there is, or with the key left of 1 held only along that side.   Drag inwards to split there, or in the middle while Ctrl is held.   M: maximize the window.\n\
-Drag an edge or an outer border to size it; right-click an edge (quickly, without moving) to split, join or swap.   \u{2039} \u{203a} in a heading: level of a box.   F, E: fit, even.   Delete: empty a slot.   Ctrl+Z: undo.   R: start again.   Ctrl+S, Ctrl+O: save, open.";
+Right-click in tiling mode, in the menu or on the page: copy, cut, paste or replace a slot, pane or box.   Ctrl+C, Ctrl+X: the slot under the mouse, the pane at its edge, the box at its heading.   Ctrl+V: there, also over what is there.\n\
+Drag an edge or an outer border to size it; right-click an edge (quickly, without moving) to split, join or swap.   \u{2039} \u{203a} in a heading: level of a box.   F, E: fit, even.   Delete: empty a slot, not in tiling mode.   Ctrl+Z: undo.   R: start again.   Ctrl+S, Ctrl+O: save, open.";
 
 /// The room beside the boxes of a page, left and right. At the right it holds the bullets of a box, and then the scroll
 /// bar.
@@ -286,7 +316,7 @@ fn page_tall(s: &Surface) -> f32 {
 impl App {
     fn new() -> App {
         let folder = std::env::var_os("LOCALAPPDATA").map_or(std::env::temp_dir(), std::path::PathBuf::from).join("Umodo").join("Tiling demo");
-        App { folder, desks: (0..3).map(|n| Desk::new(fresh(n))).collect(), active: 1, bullets: false, scope: Scope::Pane, tap: Tap::default(), scroll: 0.0, thumb: None, says: (String::new(), 0.0), vkc0: None }
+        App { folder, desks: (0..3).map(|n| Desk::new(fresh(n))).collect(), active: 1, bullets: false, scope: Scope::Pane, tap: Tap::default(), scroll: 0.0, thumb: None, says: (String::new(), 0.0), clip: None, vkc0: None }
     }
 
     fn step(&mut self, ctx: &egui::Context) {
@@ -309,6 +339,7 @@ impl App {
         }
         if self.tapped(ctx, time) {
             self.bullets = !self.bullets;
+            self.desks[self.active].hand.menu = None;
         }
         self.files(ctx, time);
         self.maximize(ctx, &places[2], at);
@@ -319,7 +350,9 @@ impl App {
             if n == 2 {
                 button(&p, *column, at, d.s.kind);
             }
-            (d.hand.bullets, d.hand.scope) = (self.bullets && n == self.active, self.scope);
+            (d.hand.bullets, d.hand.scope, d.hand.clip) = (self.bullets && n == self.active, self.scope, self.clip.clone());
+            let corner = v.back(area.min);
+            d.hand.room = Some(umodo_layout::Rect::new(corner.0, corner.1, area.width() / v.k, area.height() / v.k));
             let mut v = *v;
             if n == self.active {
                 // What has scrolled out of sight can't be reached. A border stays in the panel.
@@ -328,6 +361,17 @@ impl App {
                 let shift = d.hand.shift(&d.s);
                 d.step(Mouse { x, y, left, right, ctrl, vkc0, k: v.k, time });
                 keys(ctx, d, n);
+                if let Some(why) = clipboard(ctx, d, v.k) {
+                    self.says = (why.into(), time + 4.0);
+                }
+                let new = d.hand.clip.as_ref().filter(|c| self.clip.as_ref().is_none_or(|was| !std::sync::Arc::ptr_eq(was, c)));
+                if let Some(clip) = new {
+                    let says = format!("{} {}", grips::word(clip.of), if clip.cut { "cut" } else { "copied" });
+                    // Without a text there, the window doesn't hear of Ctrl+V. It is a clipboard of its own, not the system's.
+                    ctx.copy_text(format!("{} of the tiling demo", grips::word(clip.of)));
+                    self.says = (says, time + 4.0);
+                    self.clip = Some(clip.clone());
+                }
                 // After something is done with a bullet, they are gone.
                 self.bullets = d.hand.bullets;
                 ctx.set_cursor_icon(cursor(d));
@@ -361,7 +405,7 @@ impl App {
         }
         p.text(win.left_bottom() + vec2(24.0, -14.0), Align2::LEFT_BOTTOM, HELP, FontId::proportional((win.width() / 126.0).clamp(9.5, 13.0)), look::DIM);
         if time < self.says.1 {
-            p.text(win.right_bottom() + vec2(-24.0, -72.0), Align2::RIGHT_BOTTOM, &self.says.0, FontId::proportional(13.5), look::MINT);
+            p.text(win.right_bottom() + vec2(-24.0, -88.0), Align2::RIGHT_BOTTOM, &self.says.0, FontId::proportional(13.5), look::MINT);
         }
     }
 
@@ -450,7 +494,7 @@ impl App {
         let wide = win.width() - 24.0;
         let mut out = vec![];
         for (n, share) in [0.22, 0.39, 0.39].into_iter().enumerate() {
-            let column = egui::Rect::from_min_size(pos2(x, win.min.y + 12.0), vec2(wide * share - 10.0, win.height() - 84.0));
+            let column = egui::Rect::from_min_size(pos2(x, win.min.y + 12.0), vec2(wide * share - 10.0, win.height() - 100.0));
             x += wide * share;
             let pin = self.desks[n].pin.filter(|_| n != 1);
             let held = matches!(self.desks[n].hand.held, Some(Held::Border { .. }));
@@ -537,9 +581,24 @@ fn keys(ctx: &egui::Context, d: &mut Desk, n: usize) {
     if hit(egui::Key::E) {
         d.act(&Op::Size { pane: near.pane, sizing: Sizing::Even });
     }
-    if hit(egui::Key::Delete) {
+    // That is about what is in the slot, and tiling mode is only about slots, panes and boxes.
+    if hit(egui::Key::Delete) && !d.hand.bullets {
         d.act(&Op::Fill { slot: near.slot, with: None });
     }
+}
+
+/// Ctrl+C, Ctrl+X and Ctrl+V, which come as events of their own and not as keys. Gives why something can't be pasted.
+fn clipboard(ctx: &egui::Context, d: &mut Desk, k: f32) -> Option<&'static str> {
+    let mut why = None;
+    for e in ctx.input(|i| i.events.clone()) {
+        match e {
+            egui::Event::Copy => d.copy(false, k),
+            egui::Event::Cut => d.copy(true, k),
+            egui::Event::Paste(_) | egui::Event::PasteImage(_) => why = d.paste(k),
+            _ => {}
+        }
+    }
+    why
 }
 
 impl eframe::App for App {
@@ -658,11 +717,9 @@ fn build(q: &mut Script, mut keep: impl FnMut(&Script, &str)) {
     keep(q, "2. In its heading: under the box before it");
     q.press(left, |g| matches!(g, Grip::Level { deeper: true, .. }));
     let of = boxed(q, left);
-    q.vkc0 = true;
     q.find(left, |g| *g == Grip::Bullet { of, side: Edge::Right });
-    keep(q, "3. Key left of 1 held: only beside this box, not along the page");
+    keep(q, "3. The blue bullet at the right adds one in its row");
     q.add(of, Edge::Right);
-    q.vkc0 = false;
     // Another one between those two.
     q.add(of, Edge::Right);
     let middle = empty(&q.d.s);
@@ -835,6 +892,62 @@ fn shots(dir: &str) {
     q.show(slot, (0.3, 0.5));
     near.push(("In a low slot, the upper and the lower one give way".into(), q.d.clone(), vec2(60.0, 60.0)));
     panels(&mut Sheet::new([1886, 2632]), &dir.join("bullets.png"), 3, vec2(618.0, 516.0), &near);
+
+    // Copy, cut, paste and replace.
+    let mut all: Vec<(String, Desk, egui::Vec2)> = vec![];
+    let ask = |q: &mut Script, slot: Id, at: (f32, f32), name: &str| {
+        q.show(slot, at);
+        let (x, y) = q.d.mouse;
+        q.hover(x, y);
+        q.go(x, y, false, true);
+        q.go(x, y, false, false);
+        let menu = q.d.hand.menu.clone().expect("a menu");
+        let r = menu.rect(menu.entries.iter().position(|e| e.name == name).expect("that entry"));
+        q.hover(r.x + 100.0, r.y + 12.0);
+    };
+    let press = |q: &mut Script| { let (x, y) = q.d.mouse; q.click(x, y); };
+    let find = |s: &Surface, title: &str| *s.group.iter().find(|g| g.1.title == title).expect("that box").0;
+    let mut q = Script::new(a_page());
+    let picture = first(&q.d.s, "picture");
+    ask(&mut q, picture, (0.2, 0.3), "Copy Slot");
+    all.push(("Tiling mode: no center buttons, and a right click".into(), q.d.clone(), trip));
+    press(&mut q);
+    let text = first(&q.d.s, "text");
+    ask(&mut q, text, (0.2, 0.3), "Paste Slot");
+    all.push(("On another slot, which isn't empty".into(), q.d.clone(), trip));
+    let (x, y) = q.d.mouse;
+    q.hover(x, y + 26.0);
+    press(&mut q);
+    q.hover(-90.0, 0.0);
+    all.push(("Replaced, and tiling mode is off".into(), q.d.clone(), trip));
+    let tides = find(&page.d.s, "Tides");
+    for (title, says) in [("Tides", ["Cut Box: what is red goes", "... and only \"Boat\" gets larger"]), ("Costs", ["The same with \"Costs\"", "... and the two beside it take its room"])] {
+        let mut q = Script::new(a_page());
+        let g = find(&q.d.s, title);
+        let slot = q.slot_in(Target::Group(g));
+        let at = vec2(26.0, 62.0) - vec2(0.0, q.d.s.place().group(tides).y - 60.0);
+        ask(&mut q, slot, (0.3, 0.3), "Cut Box");
+        all.push((says[0].into(), q.d.clone(), at));
+        press(&mut q);
+        q.d.hand.bullets = false;
+        q.hover(-90.0, 0.0);
+        all.push((says[1].into(), q.d.clone(), at));
+    }
+    // A pane with a row of three, for a narrow pane.
+    let mut q = Script::new(a_menu());
+    let auto = first(&q.d.s, "automenu");
+    ask(&mut q, auto, (0.3, 0.5), "Copy Pane");
+    press(&mut q);
+    let item = first(&q.d.s, "category");
+    ask(&mut q, item, (0.4, 0.5), "Replace Pane");
+    all.push(("In a menu".into(), q.d.clone(), vec2(60.0, 60.0)));
+    let mut q = Script::new(a_page());
+    let costs = find(&q.d.s, "Costs");
+    let slot = q.slot_in(Target::Group(costs));
+    let (x, y) = q.find(slot, |g| *g == Grip::Bullet { of: Target::Group(costs), side: Edge::Left });
+    q.hover(x + 6.0, y + 6.0);
+    all.push(("At the side of the page: as tall as the row".into(), q.d.clone(), vec2(46.0, 122.0 - q.d.s.place().group(tides).y)));
+    panels(&mut Sheet::new([1886, 1586]), &dir.join("copy.png"), 3, vec2(618.0, 516.0), &all);
 
     // A page, step by step.
     let mut steps: Vec<(String, Desk, egui::Vec2)> = vec![];

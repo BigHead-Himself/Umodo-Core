@@ -2,9 +2,10 @@
 
 use crate::file;
 use crate::grips::{BULLET, Does, Focus, GAP, Grip, HIT, Hand, Handle, Mouse, Scope, aim, bullets, close, edge_menu, handles, offers, overlap, pick, press};
-use crate::tmec::{self, At, Groups, Holds, Id, KINDS, Kind, No, Op, Placed, Sizing, Surface, Target};
+use crate::tmec::{self, At, Clip, Groups, Holds, Id, KINDS, Kind, No, Op, Placed, Sizing, Surface, Target};
 use fastrand::Rng;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use umodo_layout::{Axis, Edge, Rect};
 
 fn start(kind: Kind) -> Surface {
@@ -20,11 +21,27 @@ fn some_focus(s: &Surface, rng: &mut Rng) -> Focus {
     Focus::on(s, *rng.choice(s.slot.keys()).unwrap()).unwrap()
 }
 
+fn some_target(s: &Surface, rng: &mut Rng) -> Target {
+    let on = some_focus(s, rng);
+    *rng.choice(&[Target::Slot(on.slot), Target::Pane(on.pane), Target::Group(on.group)]).unwrap()
+}
+
 /// Something a hand could do right now. None of it may be refused.
-fn any(s: &Surface, placed: &Placed, rng: &mut Rng) -> Op {
+fn any(s: &Surface, placed: &Placed, clip: Option<&Arc<Clip>>, rng: &mut Rng) -> Op {
     let size = |rng: &mut Rng| Op::Size { pane: *rng.choice(s.pane.keys()).unwrap(), sizing: if rng.bool() { Sizing::Fit } else { Sizing::Even } };
     // Kinds of grips are chosen first, so that the many of one kind don't crowd out the rest.
-    let kind = rng.u32(0..11);
+    let kind = rng.u32(0..13);
+    if kind > 10 {
+        let of = match clip {
+            Some(clip) if kind == 12 => crate::grips::same_level(&some_focus(s, rng), clip),
+            _ => some_target(s, rng),
+        };
+        return match clip {
+            _ if !s.can_take(of) => size(rng),
+            Some(clip) if kind == 12 => Op::Paste { into: of, clip: clip.clone() },
+            _ => Op::TakeOut { of },
+        };
+    }
     if kind < 5 {
         let on = some_focus(s, rng);
         let level = rng.u32(0..3);
@@ -58,10 +75,10 @@ fn any(s: &Surface, placed: &Placed, rng: &mut Rng) -> Op {
     match &h.grip {
         Grip::Line(l) if kind == 7 => Op::Move { at: l.at, path: l.path.clone(), index: l.index, by: (rng.f32() - 0.5) * 300.0 },
         Grip::Line(l) => {
-            let menu = edge_menu(s, placed, l, 0.0, 0.0);
+            let menu = edge_menu(s, placed, l, 0.0, 0.0, 1.0);
             match rng.choice(menu.entries).unwrap().does {
                 Does::Op(op) => op,
-                Does::Nothing => size(rng),
+                Does::Nothing | Does::Copy { .. } => size(rng),
                 Does::Cut(axis, at) => {
                     // A click somewhere on that level.
                     let on = some_focus(s, rng);
@@ -119,6 +136,16 @@ pub struct Count {
     /// The same edge taken from its other side gave the same.
     pub same_from_there: usize,
     pub resized: usize,
+    /// Cut, how often more than one got larger, and how often it stayed as an empty one. And the ways to fill the gap that
+    /// were compared with the one taken.
+    pub cuts: usize,
+    pub more_than_one: usize,
+    pub emptied: usize,
+    pub other_ways: usize,
+    /// Pasted, and how often that was refused, since it was too small. And pasted where it came from, which changes nothing.
+    pub pasted: usize,
+    pub too_small: usize,
+    pub pasted_back: usize,
     pub read_again: usize,
     pub older_files: usize,
     pub lines_lost: usize,
@@ -357,6 +384,71 @@ fn moved(op: &Op, before: &Surface, placed: &Placed, s: &Surface, after: &Placed
                 }
             }
         }
+        Op::TakeOut { of } => {
+            c.cuts += 1;
+            let its = |id: &Id| match of { Target::Slot(slot) => id == slot, Target::Pane(p) => before.pane_of(*id) == Some(*p), Target::Group(g) => before.group_of(*id) == Some(*g) };
+            let lost: Vec<Id> = before.slot.keys().filter(|id| its(id)).copied().collect();
+            if held(before, &lost) != held(s, &[]) {
+                return Err("something else is lost".into());
+            }
+            if s.w != before.w {
+                return Err("the surface has another width".into());
+            }
+            let left: Vec<Id> = lost.iter().filter(|id| s.slot.contains_key(id)).copied().collect();
+            if !left.is_empty() {
+                // It was the only one there.
+                c.emptied += 1;
+                let alone = match of { Target::Slot(slot) => before.group_of(*slot).is_some_and(|g| before.group[&g].panes.leaves().len() == 1) && before.pane[&before.pane_of(*slot).unwrap()].line.leaves().len() == 1, Target::Pane(p) => before.group[&before.home(*p).unwrap()].panes.leaves().len() == 1, Target::Group(_) => before.group.len() == 1 };
+                return if alone && left.len() == 1 { Ok(()) } else { Err(format!("{left:?} are still there")) };
+            }
+            if let Some((id, a)) = placed.slots.iter().find(|(id, a)| !lost.contains(id) && after.slot(*id).w < a.w - 2.51) {
+                return Err(format!("{id} was {} wide and is {}", a.w, after.slot(*id).w));
+            }
+            for (g, was) in before.groups.leaves().into_iter().map(|g| (g, before.parent(g))).filter(|(g, _)| s.group.contains_key(g)) {
+                if was.is_some_and(|p| s.group.contains_key(&p)) && s.parent(g) != was {
+                    return Err(format!("box {g} had the parent {was:?}, now {:?}", s.parent(g)));
+                }
+            }
+            // Any one beside it could have taken all of its room: then no fewer would have got larger.
+            let (at, id) = match of {
+                Target::Slot(slot) if before.pane[&before.pane_of(*slot).unwrap()].line.leaves().len() > 1 => (At::Line(before.pane_of(*slot).unwrap()), *slot),
+                Target::Slot(slot) => (At::Group(before.group_of(*slot).unwrap()), before.pane_of(*slot).unwrap()),
+                Target::Pane(p) => (At::Group(before.home(*p).unwrap()), *p),
+                Target::Group(g) => (At::Groups, *g),
+            };
+            let (larger, _) = before.differs(at, placed, s);
+            c.more_than_one += (larger > 1) as usize;
+            for grow in before.tree(at).leaves().into_iter().filter(|g| *g != id) {
+                let Some(other) = before.after(&Op::Join { at, grow, into: id }).filter(|o| !o.tree(at).contains(id)) else { continue };
+                // Boxes keep their order, since that is the order of the outline.
+                let rest = |s: &Surface| s.tree(at).leaves().into_iter().filter(|x| *x != id).collect::<Vec<_>>();
+                if at == At::Groups && rest(&other) != rest(before) {
+                    continue;
+                }
+                c.other_ways += 1;
+                let n = before.differs(at, placed, &other).0;
+                if n < larger {
+                    return Err(format!("{larger} got larger, and with {grow} in its place {n}: {}", file::write(&other)));
+                }
+            }
+        }
+        Op::Paste { into, clip } => {
+            c.pasted += 1;
+            let what = |s: &Surface, of: Target| { let mut all: Vec<(Rect, String)> = vec![]; let p = s.place(); for (id, r) in &p.slots { let on = Focus::on(s, *id).unwrap(); if [Target::Slot(on.slot), Target::Pane(on.pane), Target::Group(on.group)].contains(&of) { all.push((*r, format!("{:?} {}", s.slot[id].holds, if s.slot[id].holds == Holds::Nothing { 0 } else { s.slot[id].look }))); } } all.into_iter().map(|x| x.1).collect::<Vec<_>>() };
+            if what(s, *into) != what(&clip.from, clip.of) {
+                return Err(format!("{:?} was copied, and {:?} is there", what(&clip.from, clip.of), what(s, *into)));
+            }
+            if !close(into.rect(placed).w, into.rect(after).w) && !matches!(into, Target::Slot(_)) || s.w != before.w || file::outline(s).len() != file::outline(before).len() {
+                return Err(format!("{:?} has become {:?}", into.rect(placed), into.rect(after)));
+            }
+            let pane = if let Target::Slot(slot) = into { before.pane_of(*slot) } else { None };
+            for (id, a) in placed.slots.iter().filter(|(id, _)| s.slot.contains_key(id) && (pane.is_none() || before.pane_of(*id) != pane)) {
+                let b = after.slot(*id);
+                if !close(a.x, b.x) || !close(a.w, b.w) {
+                    return Err(format!("{id} was at {a:?} and is at {b:?}"));
+                }
+            }
+        }
         Op::Resize { w, h } => {
             c.resized += 1;
             let (a, b) = (s.w / before.w, s.h / before.h);
@@ -392,7 +484,7 @@ fn smaller(s: &Surface, before: &Placed, after: &Placed) -> Option<String> {
         let now = after.slot(*id);
         // A slot beside a taller one has room to spare, which a new pane may take. One pixel is rounding.
         // And a text that got wider may need fewer lines.
-        let least = s.need(*id, now.w).map_or(r.h, |need| need.min(r.h));
+        let least = s.need(*id, now.w).map_or(r.h, |need| need.floor().min(r.h));
         if now.w > 0.0 && (now.w < r.w - 1.01 || now.h < least - 1.01) {
             return Some(format!("slot {id}: {r:?} became {now:?}"));
         }
@@ -404,13 +496,18 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
     let mut rng = Rng::with_seed(seed);
     let mut c = Count::default();
     let mut s = start(kind);
+    let mut clip: Option<Arc<Clip>> = None;
     for n in 0..steps {
         if n % 60 == 0 || s.slot.len() > 60 {
             s = start(kind);
         }
         let placed = s.place();
         let silly = rng.u32(0..10) == 0;
-        let op = if silly { nonsense(&s, &mut rng) } else { any(&s, &placed, &mut rng) };
+        if clip.is_none() || rng.u32(0..8) == 0 {
+            let of = some_target(&s, &mut rng);
+            clip = s.can_take(of).then(|| Arc::new(Clip { of, from: s.clone(), cut: false })).or(clip);
+        }
+        let op = if silly { nonsense(&s, &mut rng) } else { any(&s, &placed, clip.as_ref(), &mut rng) };
         let before = s.clone();
         let fail = |what: String, s: &Surface| format!("{kind:?}, seed {seed}, step {n}, {op:?}: {what}\nbefore: {}\nafter: {}", file::write(&before), file::write(s));
         match s.apply(&op) {
@@ -418,7 +515,9 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
                 if s != before {
                     return Err(fail(format!("refused ({why:?}), and yet something changed"), &s));
                 }
-                if !silly && !matches!(op, Op::Size { .. }) {
+                let small = matches!(op, Op::Paste { .. }) && why == No::TooSmall;
+                c.too_small += small as usize;
+                if !silly && !small && !matches!(op, Op::Size { .. }) {
                     return Err(fail(format!("it could be clicked, and was refused: {why:?}"), &s));
                 }
                 *c.refused.entry(match why { No::NotHere => "not here", No::Crossed => "crossed", No::TooMuchWouldGo => "too much would go", No::TooSmall => "too small", No::NoParent => "no parent", No::Gone => "gone" }).or_default() += 1;
@@ -494,6 +593,8 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
             // Several in one that gets lower give up what they can spare, so afterwards they share it in another way.
             let its = |id: &Id| match of { Target::Slot(slot) => id == slot, Target::Pane(p) => before.pane_of(*id) == Some(*p), Target::Group(g) => before.group_of(*id) == Some(*g) };
             let several = before.slot.keys().filter(|id| its(id)).count() > 1;
+            // A text can need another line if it gets one pixel narrower.
+            let lower = lower + if placed.slots.iter().any(|(id, r)| [r.w - 1.0, r.w + 1.0].iter().any(|w| matches!(&before.slot[id].holds, Holds::Content(c) if c == "text") && before.need(*id, *w) != before.need(*id, r.w))) { 21.0 } else { 0.0 };
             let good = file::outline(&back) == file::outline(&before) && if grew {
                 true
             } else if several && kind.rules().tall_as_content && !side.is_side() {
@@ -511,6 +612,18 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
         if n % 9 == 0 {
             if let Some(e) = looks(&s, &after, &mut rng, &mut c) {
                 return Err(fail(e, &s));
+            }
+        }
+        if n % 11 == 0 {
+            let of = some_target(&s, &mut rng);
+            if s.can_take(of) {
+                c.pasted_back += 1;
+                let mut again = s.clone();
+                again.apply(&Op::Paste { into: of, clip: Arc::new(Clip { of, from: s.clone(), cut: false }) }).map_err(|e| fail(format!("{of:?} can't be pasted where it is: {e:?}"), &s))?;
+                again.check().map_err(|e| fail(format!("{of:?} pasted where it is: {e}"), &again))?;
+                if !near(&again, &s, 0.01, 0.01) {
+                    return Err(fail(format!("{of:?} pasted where it is, and it is {}", file::write(&again)), &s));
+                }
             }
         }
         if n % 7 == 0 {
@@ -627,6 +740,13 @@ pub fn all(steps: usize, seeds: std::ops::Range<u64>) -> bool {
                         sum.no_room += c.no_room;
                         sum.same_from_there += c.same_from_there;
                         sum.resized += c.resized;
+                        sum.cuts += c.cuts;
+                        sum.more_than_one += c.more_than_one;
+                        sum.emptied += c.emptied;
+                        sum.other_ways += c.other_ways;
+                        sum.pasted += c.pasted;
+                        sum.too_small += c.too_small;
+                        sum.pasted_back += c.pasted_back;
                         sum.read_again += c.read_again;
                         sum.older_files += c.older_files;
                         sum.lines_lost += c.lines_lost;
@@ -669,7 +789,7 @@ pub fn time() {
         let mut s = start(kind);
         while s.slot.len() < 30 {
             let placed = s.place();
-            let op = any(&s, &placed, &mut rng);
+            let op = any(&s, &placed, None, &mut rng);
             if !matches!(op, Op::Join { .. }) {
                 let _ = s.apply(&op);
             }
@@ -681,7 +801,7 @@ pub fn time() {
         }).collect();
         let mut change: Vec<f64> = (0..2000).filter_map(|_| {
             let placed = s.place();
-            let op = any(&s, &placed, &mut rng);
+            let op = any(&s, &placed, None, &mut rng);
             let mut next = s.clone();
             let t = std::time::Instant::now();
             let ok = next.apply(&op).is_ok();

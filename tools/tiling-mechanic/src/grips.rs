@@ -7,8 +7,12 @@
 //! the side itself, in the room of the one whose bullet it is. A line shows that edge while the mouse is on the bullet.
 //! The sign on it says who makes room: with a plus nobody does, the surface grows; with a ÷ something that is there gets
 //! smaller. A drag inwards always divides, so the bullet that is dragged has a ÷ too.
+//!
+//! In menus and boxes, a click with the right button opens a menu while bullets show: it copies or cuts the slot, pane or
+//! box that is active, and puts what was copied in the place of another one.
 
-use crate::tmec::{At, Groups, Holds, Id, Kind, Line, Op, Placed, Surface, Target, axis_of, span};
+use crate::tmec::{At, Clip, Groups, Holds, Id, Kind, Line, Op, Placed, Surface, Target, axis_of, span};
+use std::sync::Arc;
 use umodo_layout::{Axis, Edge, Rect};
 
 /// How large a bullet is, in pixels of the screen.
@@ -283,8 +287,8 @@ fn spread(kind: Kind, placed: &Placed, mut all: Vec<Handle>, gap: f32) -> Vec<Ha
         let (of, side) = of(&h);
         let r = of.rect(placed);
         // One pixel to one side, one to the other, two, and so on. In a tiny slot that can be past the ends of its edge, by
-        // two others at most.
-        let far = (if side.is_side() { r.h } else { r.w } + h.rect.w) / 2.0 + 2.0 * (h.rect.w + gap);
+        // three others at most.
+        let far = (if side.is_side() { r.h } else { r.w } + h.rect.w) / 2.0 + 3.0 * (h.rect.w + gap);
         let step = h.rect.w / BULLET;
         let free = (0..=(2.0 * far / step) as i32).map(|n| (n + 1) / 2 * if n % 2 == 0 { -1 } else { 1 }).find_map(|n| {
             let mut h = h.clone();
@@ -430,6 +434,8 @@ pub enum Does {
     Op(Op),
     /// The mouse now carries a cut for what is on that level, and a click sets it.
     Cut(Axis, At),
+    /// Copies something, and with `cut` takes it out too.
+    Copy { of: Target, cut: bool },
     /// Greyed out.
     Nothing,
 }
@@ -440,12 +446,25 @@ pub struct Entry {
     pub does: Does,
     /// What would be taken.
     pub goes: Option<Rect>,
+    /// What it is about, if that stays.
+    pub on: Option<(Rect, Level)>,
+    /// Why it is greyed out.
+    pub says: Option<&'static str>,
 }
 
+impl Entry {
+    fn new(name: &'static str, does: Does) -> Entry {
+        Entry { name, does, goes: None, on: None, says: None }
+    }
+}
+
+/// The menu of an edge, of an empty slot, or of what is active.
 #[derive(Clone, Debug)]
 pub struct EdgeMenu {
     pub x: f32,
     pub y: f32,
+    /// How many pixels of the screen one of the surface is: a menu has the same size on all.
+    pub k: f32,
     pub entries: Vec<Entry>,
 }
 
@@ -453,7 +472,16 @@ pub const ENTRY: (f32, f32) = (150.0, 26.0);
 
 impl EdgeMenu {
     pub fn rect(&self, n: usize) -> Rect {
-        Rect::new(self.x, self.y + n as f32 * ENTRY.1, ENTRY.0, ENTRY.1)
+        Rect::new(self.x, self.y + n as f32 * ENTRY.1 / self.k, ENTRY.0 / self.k, ENTRY.1 / self.k)
+    }
+    /// Moves it to where all of it can be seen.
+    fn keep_in(mut self, room: Option<Rect>) -> EdgeMenu {
+        if let Some(room) = room {
+            let (edge, size) = (6.0 / self.k, (ENTRY.0 / self.k, self.entries.len() as f32 * ENTRY.1 / self.k));
+            self.x = self.x.min(room.right() - size.0 - edge).max(room.x + edge);
+            self.y = self.y.min(room.bottom() - size.1 - edge).max(room.y + edge);
+        }
+        self
     }
     pub fn over(&self, x: f32, y: f32) -> Option<usize> {
         (0..self.entries.len()).find(|n| self.rect(*n).contains(x, y))
@@ -462,7 +490,7 @@ impl EdgeMenu {
 
 /// The menu of an edge, at the place where it was clicked. "Join Right" as in Blender: what is at the left grows to the
 /// right, over the part of the other one that is beside it.
-pub fn edge_menu(s: &Surface, placed: &Placed, l: &Line, x: f32, y: f32) -> EdgeMenu {
+pub fn edge_menu(s: &Surface, placed: &Placed, l: &Line, x: f32, y: f32, k: f32) -> EdgeMenu {
     let side_by_side = l.axis == Axis::Vertical;
     let (_, sides) = s.beside_seam(l.at, &l.path, l.index, placed).expect("an edge");
     let at = if side_by_side { y } else { x };
@@ -481,12 +509,77 @@ pub fn edge_menu(s: &Surface, placed: &Placed, l: &Line, x: f32, y: f32) -> Edge
         };
         let does = works(Op::Join { at: l.at, grow, into });
         let goes = if matches!(does, Does::Op(_)) { s.takes(l.at, grow, into, placed) } else { None };
-        Entry { name, does, goes }
+        Entry { goes, ..Entry::new(name, does) }
     };
-    let mut entries: Vec<Entry> = [("Vertical Split", Axis::Vertical), ("Horizontal Split", Axis::Horizontal)].map(|(name, axis)| Entry { name, does: Does::Cut(axis, l.at), goes: None }).into();
+    let mut entries: Vec<Entry> = [("Vertical Split", Axis::Vertical), ("Horizontal Split", Axis::Horizontal)].map(|(name, axis)| Entry::new(name, Does::Cut(axis, l.at))).into();
     entries.extend(if side_by_side { [join(true), join(false)] } else { [join(false), join(true)] });
-    entries.push(Entry { name: "Swap", does: works(Op::Swap { at: l.at, path: l.path.clone(), index: l.index }), goes: None });
-    EdgeMenu { x, y, entries }
+    entries.push(Entry::new("Swap", works(Op::Swap { at: l.at, path: l.path.clone(), index: l.index })));
+    EdgeMenu { x, y, k, entries }
+}
+
+/// What a level is called where the user reads it.
+pub fn word(of: Target) -> &'static str {
+    match of {
+        Target::Slot(_) => "Slot",
+        Target::Pane(_) => "Pane",
+        Target::Group(_) => "Box",
+    }
+}
+
+/// Why something that was copied can't go somewhere, if it can't. With `empty` only where nothing is lost.
+pub fn refuses(s: &Surface, into: Target, clip: &Arc<Clip>, empty: bool) -> Option<&'static str> {
+    if !s.suits(clip) {
+        return Some(if clip.from.kind == Kind::Menu { "This was copied from a menu." } else { "This was copied from a box." });
+    }
+    if empty && !s.is_empty(into) {
+        return Some(match into {
+            Target::Slot(_) => "The destination slot must be empty.",
+            Target::Pane(_) => "The destination pane must be empty.",
+            Target::Group(_) => "The destination box must be empty.",
+        });
+    }
+    (!s.can(&Op::Paste { into, clip: clip.clone() })).then_some("The destination is too small.")
+}
+
+/// The one of what is active that is on the level of what was copied.
+pub fn same_level(on: &Focus, clip: &Clip) -> Target {
+    match clip.of {
+        Target::Slot(_) => Target::Slot(on.slot),
+        Target::Pane(_) => Target::Pane(on.pane),
+        Target::Group(_) => Target::Group(on.group),
+    }
+}
+
+/// The menu of what is active, in menus and boxes: what was copied goes there, and each of the three can be copied or cut.
+pub fn place_menu(s: &Surface, placed: &Placed, on: &Focus, clip: Option<&Arc<Clip>>, x: f32, y: f32, k: f32) -> EdgeMenu {
+    let mut entries = vec![];
+    if let Some(clip) = clip {
+        let into = same_level(on, clip);
+        let names = match into {
+            Target::Slot(_) => ["Paste Slot", "Replace Slot"],
+            Target::Pane(_) => ["Paste Pane", "Replace Pane"],
+            Target::Group(_) => ["Paste Box", "Replace Box"],
+        };
+        for (name, empty) in names.into_iter().zip([true, false]) {
+            let says = refuses(s, into, clip, empty);
+            let does = if says.is_none() { Does::Op(Op::Paste { into, clip: clip.clone() }) } else { Does::Nothing };
+            entries.push(Entry { says, on: Some((into.rect(placed), level(s.kind, into))), ..Entry::new(name, does) });
+        }
+    }
+    let all = if s.kind == Kind::Menu { [["Copy Slot", "Copy Pane", "Copy Menu"], ["Cut Slot", "Cut Pane", "Cut Menu"]] } else { [["Copy Slot", "Copy Pane", "Copy Box"], ["Cut Slot", "Cut Pane", "Cut Box"]] };
+    for (names, cut) in all.into_iter().zip([false, true]) {
+        for (name, of) in names.into_iter().zip([Target::Slot(on.slot), Target::Pane(on.pane), Target::Group(on.group)]) {
+            let r = of.rect(placed);
+            entries.push(if !s.can_take(of) {
+                Entry { says: Some("Not in this demo."), ..Entry::new(name, Does::Nothing) }
+            } else if cut {
+                Entry { goes: Some(r), ..Entry::new(name, Does::Copy { of, cut }) }
+            } else {
+                Entry { on: Some((r, level(s.kind, of))), ..Entry::new(name, Does::Copy { of, cut }) }
+            });
+        }
+    }
+    EdgeMenu { x, y, k, entries }
 }
 
 /// What a bullet divides that is dragged to a point, and on which side the new part is. The bullet between two slots
@@ -516,6 +609,8 @@ pub enum Held {
     Line { line: Line, x: f32, y: f32, was: Surface },
     /// The right button is down on an edge, and nothing is decided yet.
     Right { line: Line, x: f32, y: f32, since: f64, moved: bool },
+    /// The right button is down on something in tiling mode, whose menu opens if it is let go quickly and in place.
+    Ask { x: f32, y: f32, since: f64, moved: bool },
     /// The button went down on something that acts when it is let go.
     Button { grip: Grip },
     /// From the menu of an edge: the next click divides what is under the mouse on the level of that edge.
@@ -533,6 +628,10 @@ pub struct Hand {
     /// Whether the bullets show: a tap on Shift turns that on and off, and what is done with a bullet turns it off.
     pub bullets: bool,
     pub scope: Scope,
+    /// What was copied last, on any surface.
+    pub clip: Option<Arc<Clip>>,
+    /// The part of the surface that can be seen, in which a menu has to be.
+    pub room: Option<Rect>,
     /// Whether vkc0 is held.
     pub vkc0: bool,
     was: Mouse,
@@ -541,11 +640,35 @@ pub struct Hand {
 impl Hand {
     /// A hand that holds nothing, with the bullets as they are.
     pub fn free(&self) -> Hand {
-        Hand { bullets: self.bullets, scope: self.scope, ..Hand::default() }
+        Hand { bullets: self.bullets, scope: self.scope, clip: self.clip.clone(), ..Hand::default() }
+    }
+
+    /// What Ctrl+C and Ctrl+X are about, in menus and boxes: a box if the mouse is on its heading, a pane if it is at its
+    /// edge, and else a slot.
+    pub fn pointed(s: &Surface, placed: &Placed, x: f32, y: f32, k: f32) -> Option<Target> {
+        let rules = s.kind.rules();
+        let on = Hand::under(s, placed, x, y, k).filter(|_| rules.lines)?;
+        let r = placed.group(on.group);
+        if Rect::new(r.x, r.y, r.w, rules.bar).contains(x, y) {
+            return Some(Target::Group(on.group));
+        }
+        let r = placed.pane(on.pane);
+        let near = BORDER / k;
+        if !r.expand(near).contains(x, y) {
+            return None;
+        }
+        let inside = r.expand(-near.min(r.w.min(r.h) / 4.0));
+        Some(if inside.contains(x, y) { Target::Slot(on.slot) } else { Target::Pane(on.pane) })
+    }
+
+    /// Copies something, and gives the change if it is cut too.
+    pub fn copy(&mut self, s: &Surface, of: Target, cut: bool) -> Option<Op> {
+        self.clip = Some(Arc::new(Clip { of, from: s.clone(), cut }));
+        cut.then_some(Op::TakeOut { of })
     }
 
     /// What the mouse is on, whatever was active before.
-    fn under(s: &Surface, placed: &Placed, x: f32, y: f32, k: f32) -> Option<Focus> {
+    pub fn under(s: &Surface, placed: &Placed, x: f32, y: f32, k: f32) -> Option<Focus> {
         let far = |r: &Rect| distance(*r, x, y);
         let closest = |all: &[(Id, Rect)]| all.iter().min_by(|a, b| far(&a.1).total_cmp(&far(&b.1))).copied();
         if s.kind.rules().groups == Groups::Apps && !Rect::new(0.0, 0.0, s.w, s.h).contains(x, y) {
@@ -596,7 +719,8 @@ impl Hand {
         if self.bullets { self.focus } else { self.near.map(|n| n.on) }
     }
 
-    /// All that shows now and can be taken hold of.
+    /// All that shows now and can be taken hold of. While bullets show, menus and boxes have no buttons at the middle of
+    /// their empty slots.
     pub fn shows(&self, s: &Surface, placed: &Placed, k: f32) -> Vec<Handle> {
         let mut out = match self.focus.filter(|f| self.bullets && f.there(s)) {
             Some(on) => bullets(s, placed, &on, self.scope, self.vkc0, k),
@@ -612,7 +736,8 @@ impl Hand {
         // The buttons at the middle of an empty slot go together, instead of leaving holes.
         let offer = |h: &Handle| matches!(h.grip, Grip::Offer { .. });
         let none = rest.iter().any(|h| offer(h) && under(h));
-        let mut stays: Vec<bool> = rest.iter().map(|h| !under(h) && !(none && offer(h))).collect();
+        let gone = |h: &Handle| self.bullets && s.kind.rules().lines && matches!(h.grip, Grip::Offer { .. } | Grip::More { .. });
+        let mut stays: Vec<bool> = rest.iter().map(|h| !under(h) && !(none && offer(h)) && !gone(h)).collect();
         stays.splice(0..0, vec![true; n]);
         let mut stays = stays.into_iter();
         out.retain(|_| stays.next().unwrap());
@@ -673,7 +798,12 @@ impl Hand {
             if let Some(menu) = self.menu.take() {
                 let does = menu.over(m.x, m.y).filter(|_| left_down).map(|n| menu.entries[n].does.clone());
                 return match does {
-                    Some(Does::Op(op)) => Some(op),
+                    Some(Does::Op(op)) => {
+                        // Tiling mode ends when something has got its place.
+                        self.bullets &= !matches!(op, Op::Paste { .. });
+                        Some(op)
+                    }
+                    Some(Does::Copy { of, cut }) => self.copy(s, of, cut),
                     Some(Does::Cut(axis, at)) => {
                         self.held = Some(Held::Cut { axis, at });
                         None
@@ -722,6 +852,23 @@ impl Hand {
             // An edge, also under a bullet.
             if let Some(line) = placed.lines.iter().rev().find(|l| l.rect.expand(3.0 / m.k).contains(m.x, m.y)) {
                 self.held = Some(Held::Right { line: line.clone(), x: m.x, y: m.y, since: m.time, moved: false });
+            } else if self.bullets && s.kind.rules().lines {
+                // On a bullet it is about what that belongs to, and else about what the mouse is on.
+                let on_one = self.over(s, &placed, &m).is_some_and(|h| h.is_bullet());
+                self.look(s, &placed, &m, !on_one);
+                if self.near.is_some() {
+                    self.held = Some(Held::Ask { x: m.x, y: m.y, since: m.time, moved: false });
+                }
+            }
+            return None;
+        }
+        if let Some(Held::Ask { x, y, since, moved }) = &mut self.held {
+            *moved |= (m.x - *x).hypot(m.y - *y) > STATIC / m.k;
+            if right_up {
+                if let (true, Some(on)) = (!*moved && m.time - *since <= QUICK, self.focus.filter(|f| f.there(s))) {
+                    self.menu = Some(place_menu(s, &placed, &on, self.clip.as_ref(), m.x, m.y, m.k).keep_in(self.room));
+                }
+                self.held = None;
             }
             return None;
         }
@@ -738,7 +885,7 @@ impl Hand {
             }
             if right_up {
                 if !*moved && m.time - *since <= QUICK {
-                    self.menu = Some(edge_menu(s, &placed, line, m.x, m.y));
+                    self.menu = Some(edge_menu(s, &placed, line, m.x, m.y, m.k).keep_in(self.room));
                 }
                 self.held = None;
             }
@@ -761,8 +908,8 @@ impl Hand {
                 return None;
             }
             if let Grip::More { slot } = grip {
-                let entries = offers(s.kind).iter().map(|with| Entry { name: with, does: Does::Op(Op::Fill { slot, with: Some(with.to_string()) }), goes: None }).collect();
-                self.menu = Some(EdgeMenu { x: m.x, y: m.y, entries });
+                let entries = offers(s.kind).iter().map(|with| Entry::new(with, Does::Op(Op::Fill { slot, with: Some(with.to_string()) }))).collect();
+                self.menu = Some(EdgeMenu { x: m.x, y: m.y, k: m.k, entries }.keep_in(self.room));
                 return None;
             }
             return press(grip);

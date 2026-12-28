@@ -466,7 +466,7 @@ pub fn surface(p: &Painter, v: View, s: &Surface, placed: &Placed, near: Option<
                 if rules.groups != Groups::Boxes {
                     pen.fill(r, round, rgb(24, 28, 36));
                 }
-                content(&Pen { p: &p.with_clip_rect(r.intersect(p.clip_rect())), k: v.k }, s.kind, r, c, *id as usize);
+                content(&Pen { p: &p.with_clip_rect(r.intersect(p.clip_rect())), k: v.k }, s.kind, r, c, s.slot[id].look as usize);
             }
         }
     }
@@ -558,6 +558,9 @@ pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mo
             p.rect_filled(v.r(r), 2.0, RED.gamma_multiply(0.25));
             p.rect_stroke(v.r(r), 2.0, Stroke::new(1.5, RED), StrokeKind::Inside);
         }
+        if let Some((r, l)) = hot.and_then(|n| menu.entries[n].on) {
+            p.rect_stroke(v.r(r), 2.0, Stroke::new(1.5, color(l).0), StrokeKind::Inside);
+        }
         let all = v.r(menu.rect(0)).union(v.r(menu.rect(menu.entries.len() - 1)));
         p.rect(all.expand(4.0), 5.0, rgb(32, 36, 47), Stroke::new(1.0, LINE), StrokeKind::Outside);
         for (n, e) in menu.entries.iter().enumerate() {
@@ -567,6 +570,13 @@ pub fn doing(p: &Painter, v: View, s: &Surface, placed: &Placed, hand: &Hand, mo
                 p.rect_filled(r, 3.0, PURPLE.gamma_multiply(0.35));
             }
             p.text(r.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, e.name, FontId::proportional(13.5), if works { TEXT } else { DIM.gamma_multiply(0.5) });
+        }
+        if let Some((n, says)) = hot.and_then(|n| Some((n, menu.entries[n].says?))) {
+            let r = v.r(menu.rect(n));
+            // Beside the menu, so that no other entry is under it.
+            let half = p.layout_no_wrap(says.into(), FontId::proportional(12.0), DIM).size().x / 2.0 + 14.0;
+            let right = r.max.x + half;
+            label(p, pos2(if right + half < p.clip_rect().max.x { right } else { r.min.x - half }, r.center().y), says);
         }
         return;
     }
@@ -633,6 +643,9 @@ pub fn new_level(s: &Surface, of: Target, side: Edge) -> Level {
 fn label(p: &Painter, at: Pos2, s: &str) {
     let g = p.layout_no_wrap(s.to_string(), FontId::proportional(12.0), BACK);
     let b = egui::Rect::from_center_size(at, g.size() + vec2(12.0, 4.0));
+    // All of it in sight, from left to right.
+    let room = p.clip_rect().shrink(4.0);
+    let b = b.translate(vec2((room.min.x - b.min.x).max(0.0) - (b.max.x - room.max.x).max(0.0), 0.0));
     p.rect_filled(b, 4.0, rgb(255, 214, 120));
     p.galley(b.min + vec2(6.0, 2.0), g, BACK);
 }

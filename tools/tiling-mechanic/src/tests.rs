@@ -349,11 +349,32 @@ fn above_tides_it_is_a_plus_and_with_vkc0_a_division() {
     assert!(new.bottom() < now.group(tides).y && now.group(tides).bottom() < now.group(boat).y);
     assert!([costs, food].iter().all(|g| now.group(*g).x == was.group(*g).x && now.group(*g).w == was.group(*g).w && now.group(*g).y == was.group(*g).y));
     assert_eq!(outline(&next), said(&[("1", 1), ("1.1", 2), ("1.2", 2), ("1.3", 2), ("1.4", 2), ("1.5", 2), ("2", 1)]));
-    // At the side of the page, along all of it, or beside the one.
-    let (next, now, new, _) = clicked(&s, Target::Group(trip), Edge::Right, false);
-    assert!(new.y == 0.0 && new.h == next.h && now.groups.iter().all(|g| g.1 == new || g.1.right() < new.x));
-    let (_, now, new, _) = clicked(&s, Target::Group(trip), Edge::Right, true);
+    // At the side of the page it is as tall as the largest box in that row, and not as the page. Beside a box that has a
+    // row to itself, that is this box, and there is no smaller edge.
+    let (_, now, new, _) = clicked(&s, Target::Group(trip), Edge::Right, false);
     assert!(new.y == 0.0 && new.bottom() == now.group(trip).bottom() && new.bottom() < now.group(costs).y);
+    assert_eq!(s.clone().apply(&Op::AddShort { by: Target::Group(trip), side: Edge::Right }), Err(tmec::No::NotHere));
+}
+
+#[test]
+fn at_the_side_of_a_page_a_new_box_is_as_tall_as_the_largest_one_in_the_row() {
+    // "Costs", "Food", and "Tides" over "Boat" in a row, between two boxes that have a row each.
+    let mut s = a_page();
+    s.set_size(1100.0, 0.0);
+    let find = |s: &Surface, title: &str| *s.group.iter().find(|g| g.1.title == title).unwrap().0;
+    let of = Target::Group(find(&s, "Boat"));
+    split(&mut s, of, Edge::Left);
+    let [trip, costs, tides, boat, pack] = ["Trip to the coast", "Costs", "Tides", "Boat", "Before we go"].map(|n| find(&s, n));
+    let row = |p: &tmec::Placed| (p.group(costs).y, p.group(costs).h);
+    for (by, side) in [(costs, Edge::Left), (tides, Edge::Right), (boat, Edge::Right)] {
+        let (next, now, new, sign) = clicked(&s, Target::Group(by), side, false);
+        assert_eq!(((new.y, new.h), sign), (row(&now), '÷'), "{by} {side:?}");
+        assert!(now.group(trip).w == s.w && now.group(pack).w == s.w && next.w == s.w);
+        assert_eq!(new.x == 0.0, side == Edge::Left);
+    }
+    // With vkc0, only as tall as the one.
+    let (_, now, new, _) = clicked(&s, Target::Group(tides), Edge::Right, true);
+    assert!((new.y, new.h) == (now.group(tides).y, now.group(tides).h) && new.h < row(&now).1 / 1.5);
 }
 
 /// Four in two rows of two, or in two columns of two, which looks the same.
@@ -434,7 +455,6 @@ fn in_a_maximized_window_the_existing_areas_make_room() {
 fn a_box_can_be_added_at_either_side_of_before_we_go() {
     for side in [Edge::Left, Edge::Right] {
         let mut q = Script::new(a_page());
-        q.vkc0 = true;
         let go = *q.d.s.groups.leaves().last().unwrap();
         q.add(Target::Group(go), side);
         assert_eq!(q.d.last, Some(Ok(())));
@@ -1092,7 +1112,7 @@ fn the_lower_border_of_the_last_boxes_scales_their_row() {
     let one = s.groups.leaves()[0];
     s.apply(&Op::Add { by: Target::Group(one), side: Edge::Bottom }).unwrap();
     let left = newest(&s);
-    s.apply(&Op::AddShort { by: Target::Group(left), side: Edge::Right }).unwrap();
+    s.apply(&Op::Add { by: Target::Group(left), side: Edge::Right }).unwrap();
     let right = newest(&s);
     split(&mut s, Target::Group(right), Edge::Bottom);
     let low = newest(&s);
@@ -1308,6 +1328,340 @@ fn joining_the_way_the_menu_says() {
 // ----- the boxes of a page ---------------------------------------------------------------------------------------------
 
 /// Number, title or what is in it, and level of each box, in reading order.
+// ----- copy, cut, paste and replace ----------------------------------------------------------------------------------
+
+/// Opens the menu of what the mouse is on, in tiling mode, and gives its entries: in brackets what is greyed out.
+fn asked(q: &mut Script, slot: Id) -> Vec<String> {
+    q.show(slot, (0.3, 0.5));
+    let (x, y) = q.d.mouse;
+    q.right_click(x, y);
+    q.d.hand.menu.as_ref().map_or(vec![], |m| m.entries.iter().map(|e| if matches!(e.does, Does::Nothing) { format!("({})", e.name) } else { e.name.to_string() }).collect())
+}
+
+/// Chooses an entry of the menu that is open, and gives what it says before the click.
+fn choose(q: &mut Script, name: &str) -> Option<&'static str> {
+    let menu = q.d.hand.menu.clone().expect("a menu");
+    let n = menu.entries.iter().position(|e| e.name == name).expect(name);
+    let (x, y) = menu.rect(n).center();
+    q.click(x, y);
+    menu.entries[n].says
+}
+
+fn centers(q: &Script) -> usize {
+    q.d.hand.shows(&q.d.s, &q.d.s.place(), 1.0).iter().filter(|h| matches!(h.grip, Grip::Offer { .. } | Grip::More { .. })).count()
+}
+
+#[test]
+fn in_tiling_mode_menus_and_boxes_have_no_center_buttons() {
+    for kind in ALL {
+        for (w, h) in [(700.0, 500.0), (90.0, 90.0)] {
+            let mut q = Script::new(Surface::new(kind, w, h));
+            let slot = empty(&q.d.s);
+            let r = q.d.s.place().slot(slot);
+            q.hover(r.center().0, r.center().1);
+            assert!(centers(&q) > 0, "{kind:?} {w}");
+            q.show(slot, (0.5, 0.5));
+            if kind.rules().lines {
+                assert_eq!(centers(&q), 0, "{kind:?} {w}");
+            } else if w > 100.0 {
+                assert!(centers(&q) > 0, "a window keeps them");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_right_click_in_tiling_mode_asks_what_to_copy_or_cut() {
+    let of = |last: &str| ["Copy Slot", "Copy Pane", "Copy *", "Cut Slot", "Cut Pane", "Cut *"].map(|n| n.replace('*', last)).to_vec();
+    let mut q = Script::new(a_page());
+    let picture = first(&q.d.s, "picture");
+    assert_eq!(asked(&mut q, picture), of("Box"));
+    // Not without tiling mode, not if it isn't quick and in place, and not in a window.
+    let mut q = Script::new(a_page());
+    let (x, y) = q.d.s.place().slot(picture).center();
+    q.right_click(x, y);
+    assert!(q.d.hand.menu.is_none());
+    for (seconds, moves) in [(QUICK + 0.1, 0.0), (0.1, STATIC + 2.0)] {
+        q.show(picture, (0.3, 0.5));
+        let (x, y) = q.d.mouse;
+        q.go(x, y, false, true);
+        q.time += seconds - 0.05;
+        q.go(x + moves, y, false, false);
+        assert!(q.d.hand.menu.is_none(), "{seconds} s, {moves} px");
+    }
+    let mut q = Script::new(a_window(Kind::Window));
+    let canvas = first(&q.d.s, "Canvas");
+    assert!(asked(&mut q, canvas).is_empty());
+    // A whole menu is left out here.
+    let mut q = Script::new(a_menu());
+    let item = first(&q.d.s, "hotkey");
+    assert_eq!(asked(&mut q, item), ["Copy Slot", "Copy Pane", "(Copy Menu)", "Cut Slot", "Cut Pane", "(Cut Menu)"]);
+    assert_eq!(choose(&mut q, "Copy Menu"), Some("Not in this demo."));
+    assert!(q.d.hand.clip.is_none() && q.d.hand.bullets);
+    // At an edge it is still the menu of that edge.
+    let mut q = Script::new(a_page());
+    q.show(picture, (0.5, 0.5));
+    let (x, y) = edge(&q.d.s, Axis::Vertical, |at| matches!(at, At::Line(_)));
+    q.right_click(x, y);
+    assert_eq!(q.d.hand.menu.unwrap().entries[0].name, "Vertical Split");
+}
+
+#[test]
+fn a_right_click_on_a_bullet_is_about_what_that_belongs_to() {
+    let mut q = Script::new(a_page());
+    let picture = first(&q.d.s, "picture");
+    let of = pane(&q.d.s, picture);
+    let (x, y) = q.find(picture, |g| *g == Grip::Bullet { of, side: Edge::Top });
+    assert!(q.d.s.place().slot_at(x, y) != Some(picture));
+    q.right_click(x, y);
+    assert!(q.d.hand.menu.as_ref().unwrap().entries.iter().any(|e| matches!(e.does, Does::Copy { of: Target::Slot(s), .. } if s == picture)));
+}
+
+#[test]
+fn what_was_copied_is_pasted_where_it_is_empty_and_replaces_elsewhere() {
+    let mut q = Script::new(a_page());
+    let [picture, text, table] = ["picture", "text", "table"].map(|w| first(&q.d.s, w));
+    asked(&mut q, picture);
+    choose(&mut q, "Copy Slot");
+    // Tiling mode goes on after that.
+    assert!(q.d.hand.bullets && q.d.undo.is_empty());
+    assert_eq!(asked(&mut q, text)[..3], ["(Paste Slot)", "Replace Slot", "Copy Slot"]);
+    assert_eq!(choose(&mut q, "Paste Slot"), Some("The destination slot must be empty."));
+    assert!(q.d.undo.is_empty() && q.d.hand.bullets);
+    asked(&mut q, text);
+    choose(&mut q, "Replace Slot");
+    assert_eq!(holds(&q.d.s, text), "picture");
+    // It is the same picture, and tiling mode is over.
+    assert_eq!(q.d.s.slot[&text].look, picture);
+    assert!(!q.d.hand.bullets);
+    // An empty one takes it either way.
+    let free = empty(&q.d.s);
+    assert_eq!(asked(&mut q, free)[..2], ["Paste Slot", "Replace Slot"]);
+    choose(&mut q, "Paste Slot");
+    assert!(holds(&q.d.s, free) == "picture" && !q.d.hand.bullets);
+    q.d.s.check().unwrap();
+
+    // A pane comes with its slots, and a box with its panes and its heading. Their places stay.
+    let mut q = Script::new(a_page());
+    let was = q.d.s.place();
+    asked(&mut q, table);
+    choose(&mut q, "Copy Pane");
+    let tides = *q.d.s.group.iter().find(|g| g.1.title == "Tides").unwrap().0;
+    let to = q.slot_in(Target::Group(tides));
+    let Target::Pane(p) = pane(&q.d.s, to) else { unreachable!() };
+    assert_eq!(asked(&mut q, to)[..2], ["(Paste Pane)", "Replace Pane"]);
+    choose(&mut q, "Replace Pane");
+    let line = &q.d.s.pane[&p].line;
+    assert_eq!(line.leaves().iter().map(|s| holds(&q.d.s, *s)).collect::<Vec<_>>(), ["picture", "table"]);
+    assert_eq!(axis_of(line), Some(Axis::Vertical));
+    let trip = q.d.s.groups.leaves()[0];
+    asked(&mut q, picture);
+    choose(&mut q, "Copy Box");
+    let (order, food) = (outline(&q.d.s), *q.d.s.group.iter().find(|g| g.1.title == "Food").unwrap().0);
+    let to = q.slot_in(Target::Group(food));
+    // Four panes, two of them beside each other: too much for a third of the page.
+    assert_eq!(asked(&mut q, to)[..2], ["(Paste Box)", "Replace Box"]);
+    choose(&mut q, "Replace Box");
+    let s = &q.d.s;
+    assert_eq!((s.group[&food].title.as_str(), s.group[&food].panes.leaves().len()), ("Trip to the coast", s.group[&trip].panes.leaves().len()));
+    assert_eq!(outline(s), order);
+    assert!(s.place().group(food).w == was.group(food).w && s.place().group(food).x == was.group(food).x);
+    s.check().unwrap();
+}
+
+#[test]
+fn where_a_slot_would_get_too_narrow_nothing_can_be_put() {
+    // A row of four slots, into a pane that is 90 px wide.
+    let mut s = Surface::new(Kind::Page, 620.0, 0.0);
+    let one = fill(&mut s, "text");
+    for _ in 0..3 {
+        s.apply(&Op::Add { by: Target::Slot(one), side: Edge::Right }).unwrap();
+    }
+    let of = pane(&s, one);
+    s.apply(&Op::Split { of, side: Edge::Right, new: 90.0 }).unwrap();
+    let small = empty(&s);
+    let mut q = Script::new(s);
+    asked(&mut q, one);
+    choose(&mut q, "Copy Pane");
+    assert_eq!(asked(&mut q, small)[..2], ["(Paste Pane)", "(Replace Pane)"]);
+    let says: Vec<_> = q.d.hand.menu.as_ref().unwrap().entries[..2].iter().map(|e| e.says).collect();
+    assert_eq!(says, [Some("The destination is too small."); 2]);
+    let was = q.d.s.clone();
+    choose(&mut q, "Replace Pane");
+    assert_eq!(q.d.s, was);
+    // Slots of a menu hold other things.
+    let mut menu = Script::new(a_menu());
+    menu.d.hand.clip = q.d.hand.clip.clone();
+    let item = first(&menu.d.s, "hotkey");
+    assert_eq!(asked(&mut menu, item)[..2], ["(Paste Pane)", "(Replace Pane)"]);
+    assert_eq!(choose(&mut menu, "Replace Pane"), Some("This was copied from a box."));
+}
+
+#[test]
+fn a_cut_changes_as_little_as_it_can() {
+    let take = |s: &Surface, of: Target| s.after(&Op::TakeOut { of }).unwrap();
+    // A, B, and C over D: A takes the room of B, and not the two on top of each other.
+    let mut s = Surface::new(Kind::Page, 816.0, 0.0);
+    let a = newest(&s);
+    s.apply(&Op::Add { by: Target::Group(a), side: Edge::Right }).unwrap();
+    let b = newest(&s);
+    s.apply(&Op::Add { by: Target::Group(b), side: Edge::Right }).unwrap();
+    let c = newest(&s);
+    split(&mut s, Target::Group(c), Edge::Bottom);
+    let d = newest(&s);
+    let (was, now) = (s.place(), take(&s, Target::Group(b)).place());
+    assert_eq!((now.group(a).x, now.group(a).right()), (0.0, was.group(b).right()));
+    assert_eq!([c, d].map(|g| now.group(g)), [c, d].map(|g| was.group(g)));
+    let s = a_page();
+    let find = |title: &str| *s.group.iter().find(|g| g.1.title == title).unwrap().0;
+    let [trip, costs, tides, boat, food, pack] = ["Trip to the coast", "Costs", "Tides", "Boat", "Food", "Before we go"].map(find);
+    let was = s.place();
+    // The upper one of two: the lower one takes its room. A box with a row to itself: what is below moves up.
+    let now = take(&s, Target::Group(tides)).place();
+    assert!([costs, food].iter().all(|g| now.group(*g).w == was.group(*g).w) && now.group(boat).w == was.group(tides).w && now.group(boat).y == was.group(tides).y);
+    let next = take(&s, Target::Group(costs));
+    assert_eq!(next.w, s.w);
+    let next = take(&s, Target::Group(trip));
+    let now = next.place();
+    assert!(now.group(costs).y == 0.0 && now.group(pack).h == was.group(pack).h && next.h < s.h);
+    // Its children have no parent any more.
+    assert!(next.groups.leaves().iter().all(|g| next.group[g].level == 1));
+
+    // Three over three, in two columns: beside the gap one gets wider, and the two below it stay as they are.
+    let mut s = Surface::new(Kind::Menu, 300.0, 0.0);
+    let left = fill(&mut s, "item");
+    let of = pane(&s, left);
+    split(&mut s, of, Edge::Right);
+    let right = fill(&mut s, "item");
+    for slot in [left, right] {
+        for _ in 0..2 {
+            let of = pane(&s, slot);
+            s.apply(&Op::AddShort { by: of, side: Edge::Bottom }).or_else(|_| s.apply(&Op::Add { by: of, side: Edge::Bottom })).unwrap();
+            fill(&mut s, "item");
+        }
+    }
+    s.check().unwrap();
+    let was = s.place();
+    let gap = pane(&s, right);
+    let next = take(&s, gap);
+    let now = next.place();
+    let changed: Vec<Id> = now.slots.iter().filter(|x| x.1 != was.slot(x.0)).map(|x| x.0).collect();
+    assert!(changed.len() <= 1, "{:?}\n{:?}", was.slots, now.slots);
+
+    // In a row that was sized by hand, one takes it, and the others stay. In one that is even, all share it.
+    let mut s = Surface::new(Kind::Page, 700.0, 0.0);
+    let one = fill(&mut s, "text");
+    for _ in 0..3 {
+        s.apply(&Op::Add { by: Target::Slot(one), side: Edge::Right }).unwrap();
+    }
+    let p = s.pane_of(one).unwrap();
+    let all = s.pane[&p].line.leaves();
+    let even = take(&s, Target::Slot(all[1])).place();
+    assert!(even.slots.iter().all(|x| (x.1.w - even.slots[0].1.w).abs() <= 1.0));
+    s.apply(&Op::Move { at: At::Line(p), path: vec![], index: 1, by: -60.0 }).unwrap();
+    let (was, now) = (s.place(), take(&s, Target::Slot(all[1])).place());
+    let grew: Vec<Id> = now.slots.iter().filter(|x| (x.1.w - was.slot(x.0).w).abs() > 1.0).map(|x| x.0).collect();
+    assert_eq!(grew, [all[2]], "the wider one of its two neighbors");
+}
+
+#[test]
+fn the_last_one_of_a_box_leaves_it_empty() {
+    let mut s = Surface::new(Kind::Page, 500.0, 0.0);
+    let one = fill(&mut s, "text");
+    let g = s.group_of(one).unwrap();
+    s.group.get_mut(&g).unwrap().title = "Costs".into();
+    for (of, title) in [(Target::Slot(one), "Costs"), (pane(&s, one), "Costs"), (Target::Group(g), "")] {
+        let next = s.after(&Op::TakeOut { of }).unwrap();
+        next.check().unwrap();
+        assert!(next.is_empty(Target::Group(g)) && next.slot.len() == 1 && next.group[&g].title == title);
+    }
+    // The only slot of a pane goes with it if the box has others.
+    let s = a_page();
+    let text = first(&s, "text");
+    let next = s.after(&Op::TakeOut { of: Target::Slot(text) }).unwrap();
+    assert_eq!((next.pane.len(), next.slot.len()), (s.pane.len() - 1, s.slot.len() - 1));
+    // Not a whole menu, and nothing in a window.
+    let menu = a_menu();
+    assert_eq!(menu.clone().apply(&Op::TakeOut { of: Target::Group(menu.groups.leaves()[0]) }), Err(tmec::No::NotHere));
+    let w = a_window(Kind::Window);
+    assert_eq!(w.clone().apply(&Op::TakeOut { of: Target::Slot(first(&w, "Canvas")) }), Err(tmec::No::NotHere));
+}
+
+#[test]
+fn the_menu_opens_where_all_of_it_can_be_seen() {
+    let mut q = Script::new(a_page());
+    let picture = first(&q.d.s, "picture");
+    let r = q.d.s.place().slot(picture);
+    let room = Rect::new(-20.0, r.y - 100.0, r.right() + 30.0, r.h + 120.0);
+    q.d.hand.room = Some(room);
+    asked(&mut q, picture);
+    let menu = q.d.hand.menu.clone().unwrap();
+    assert!((0..menu.entries.len()).all(|n| room.contains_rect(&menu.rect(n))));
+}
+
+#[test]
+fn ctrl_c_x_and_v_are_about_what_the_mouse_is_on() {
+    let mut h = window();
+    let v = |h: &mut Head| h.app.places(full())[1].v;
+    let slot = first(&h.app.desks[1].s, "picture");
+    let view = v(&mut h);
+    let to = |x: f32, y: f32| view.at + vec2(x, y) * view.k;
+    let was = h.app.desks[1].s.clone();
+    let on = Focus::on(&was, slot).unwrap();
+    let placed = was.place();
+    let (s, p, g) = (placed.slot(slot), placed.pane(on.pane), placed.group(on.group));
+    for (at, of, says) in [(to(s.center().0, s.center().1), Target::Slot(slot), "Slot copied"), (to(s.center().0, p.y + 2.0), Target::Pane(on.pane), "Pane copied"), (to(g.center().0, g.y + 12.0), Target::Group(on.group), "Box copied")] {
+        h.hover(at);
+        h.step(vec![egui::Event::Copy]);
+        assert_eq!((h.app.clip.as_ref().map(|c| c.of), h.app.says.0.as_str()), (Some(of), says));
+        assert!(h.app.desks[1].undo.is_empty());
+    }
+    // A slot goes into another one, whether or not that is empty, and also in tiling mode, which then ends.
+    h.hover(to(s.center().0, s.center().1));
+    h.step(vec![egui::Event::Copy]);
+    let text = first(&was, "text");
+    let at = h.middle(1, text);
+    h.hover(at);
+    h.tap();
+    assert!(h.bullets(1) > 0);
+    h.step(vec![egui::Event::Paste("anything".into())]);
+    assert_eq!(holds(&h.app.desks[1].s, text), "picture");
+    h.step(vec![]);
+    assert!(h.bullets(1) == 0 && !h.app.bullets);
+    // Cut, and pasted on a menu, where it doesn't belong.
+    h.step(vec![egui::Event::Cut]);
+    assert!(!h.app.desks[1].s.slot.contains_key(&text) && h.app.says.0 == "Slot cut");
+    let item = first(&h.app.desks[0].s, "hotkey");
+    let at = h.middle(0, item);
+    h.hover(at);
+    let menu = h.app.desks[0].s.clone();
+    h.step(vec![egui::Event::Paste("anything".into())]);
+    assert_eq!((h.app.says.0.as_str(), &h.app.desks[0].s), ("This was copied from a box.", &menu));
+    // Nothing of that in the window.
+    let canvas = first(&h.app.desks[2].s, "Canvas");
+    let at = h.middle(2, canvas);
+    let (w, clip) = (h.app.desks[2].s.clone(), h.app.clip.clone());
+    h.hover(at);
+    h.step(vec![egui::Event::Cut]);
+    h.step(vec![egui::Event::Paste("anything".into())]);
+    assert!(h.app.desks[2].s == w && h.app.clip == clip);
+}
+
+#[test]
+fn tiling_mode_leaves_what_is_in_a_slot_alone() {
+    let mut h = window();
+    let slot = first(&h.app.desks[1].s, "picture");
+    let at = h.middle(1, slot);
+    let delete = |h: &mut Head| h.step(vec![egui::Event::Key { key: egui::Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+    h.hover(at);
+    h.tap();
+    delete(&mut h);
+    assert_eq!(holds(&h.app.desks[1].s, slot), "picture");
+    h.tap();
+    delete(&mut h);
+    assert_eq!(holds(&h.app.desks[1].s, slot), "");
+}
+
 fn outline(s: &Surface) -> Vec<(String, usize)> {
     s.numbers().into_iter().map(|(g, n)| (n, s.group[&g].level)).collect()
 }
@@ -1463,13 +1817,7 @@ fn a_new_box_takes_no_children_from_another() {
         next.apply(&Op::Add { by: Target::Group(order[0]), side }).unwrap();
         assert_eq!(order.iter().map(|g| next.parent(*g)).collect::<Vec<_>>(), parents, "{side:?}");
         // Between a parent and its children there is only room for another child.
-        assert_eq!(next.group[&newest(&next)].level, if side == Edge::Bottom { 2 } else { 1 }, "{side:?}");
-        // At the right, along the whole page, it comes after all of them. Only beside the parent, before its children.
-        let mut next = s.clone();
-        if next.apply(&Op::AddShort { by: Target::Group(order[0]), side }).is_ok() {
-            assert_eq!(order.iter().map(|g| next.parent(*g)).collect::<Vec<_>>(), parents, "{side:?}");
-            assert_eq!(next.group[&newest(&next)].level, if side == Edge::Right { 2 } else { 1 }, "{side:?}");
-        }
+        assert_eq!(next.group[&newest(&next)].level, if matches!(side, Edge::Bottom | Edge::Right) { 2 } else { 1 }, "{side:?}");
     }
 }
 
