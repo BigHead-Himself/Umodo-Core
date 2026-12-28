@@ -21,6 +21,7 @@ umodo-explore = { path = "crates/umodo-explore" }
 metalcore = { path = "crates/metalcore" }
 umodo-sdk = { path = "crates/umodo-sdk" }
 umodo-shell = { path = "crates/umodo-shell" }
+umodo-core = { path = "crates/umodo-core" }
 umodo-desktop = { path = "crates/umodo-desktop" }
 umodex = { path = "crates/umodex" }
 umodo-formats = { path = "crates/umodo-formats" }

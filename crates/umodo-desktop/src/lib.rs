@@ -274,6 +274,7 @@ impl Desktop {
                 }
                 Ask::Quit if !self.options.stays => events.exit(),
                 Ask::Quit => (),
+                Ask::End => events.exit(),
             }
         }
         self.sync(events);

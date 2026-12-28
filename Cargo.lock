@@ -4314,6 +4314,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "umodo-core"
+version = "0.0.1"
+dependencies = [
+ "bindcore",
+ "egui",
+ "image",
+ "metalcore",
+ "serde",
+ "serde_json",
+ "umodo-formats",
+ "umodo-sdk",
+ "umodo-shell",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "umodo-daemon"
 version = "0.0.1"
 dependencies = [

@@ -228,6 +228,7 @@ impl Shell {
                 self.open(LAUNCHER, "", How::PopUp, None, serde_json::Value::Null);
             }
             "tell-hotkeys" => self.new_hotkeys(),
+            "quit" => self.asks.push(Ask::End),
             _ => {
                 if let Some((level, n)) = command.split_once("-saved-") {
                     let what = self.what(win, if level == "app" { Level::App(group) } else { Level::Inner(slot) });

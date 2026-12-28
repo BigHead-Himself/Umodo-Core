@@ -637,11 +637,7 @@ impl Explorer {
 }
 
 /// "made-by" is "Made by".
-pub fn pretty(name: &str) -> String {
-    let s = name.replace(['-', '_'], " ");
-    let mut c = s.chars();
-    c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
-}
+pub use metalcore::theme::pretty;
 
 /// The commands that come with it, for the areas that have it.
 pub fn commands(areas: &[&str]) -> Vec<Command> {

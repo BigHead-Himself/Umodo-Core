@@ -1,0 +1,142 @@
+//! Hotkeys: the sets that came with programs, those of apps, and somebody's own with all changes.
+
+use crate::home::{Home, files};
+use bindcore::{Code, Set, Table};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use umodo_formats::doc::File;
+use umodo_formats::types::common::{Head, Things};
+use umodo_formats::types::doo::{Change, Keys as KeySet};
+use umodo_formats::types::run::{Context, Does, Hotkey};
+use umodo_sdk::Manifest;
+use umodo_shell::keys::plain;
+
+/// Somebody's own hotkeys, and what they have changed about others.
+pub const MINE: &str = "Mine";
+
+#[derive(Default)]
+pub struct HotKeys {
+    /// Those that work in every program.
+    pub global: RwLock<Arc<Table>>,
+    /// Those and the ones of Umodo's own areas.
+    pub all: RwLock<Arc<Table>>,
+    apps: RwLock<Vec<Set>>,
+    mine: RwLock<PathBuf>,
+    pub mark: AtomicU64,
+}
+
+/// The commands of an app as a set of hotkeys: "drawdoo/pen".
+pub fn of_app(m: &Manifest) -> Set {
+    let mut keys = KeySet { head: Head { title: Some(m.title.clone()), icon: Some(m.icon.clone()), ..Head::new("keys", 1) }, ..Default::default() };
+    for c in &m.commands {
+        for (n, k) in c.keys.iter().enumerate() {
+            let mut when: Vec<Context> = vec![];
+            if !c.area.is_empty() {
+                when.push(Context::Is(Box::new(umodo_formats::types::run::Holds { area: Some(format!("{}/{}", m.name, c.area)), ..Default::default() })));
+            }
+            when.extend(c.when.iter().map(|w| Context::Name(w.clone())));
+            let id = format!("{}{}{}", c.name, if c.area.is_empty() { String::new() } else { format!("-{}", c.area) }, if n > 0 { format!("-{}", n + 1) } else { String::new() });
+            keys.keys.push(Hotkey { hotkey: Some(plain(k)), id: Some(id), does: Some(Does::Doo(format!("{}:{}", m.name, c.name))), when, title: Some(c.title.clone()), about: Some(c.about.clone()).filter(|a| !a.is_empty()), ..Default::default() });
+        }
+    }
+    Set { name: m.name.clone(), path: PathBuf::new(), user: false, keys }
+}
+
+impl HotKeys {
+    pub fn load(&self, h: &Home, apps: &[Manifest], layout: &dyn Fn(char) -> Option<Code>) {
+        *self.mine.write().unwrap() = h.assets("hotkeys").join(format!("{MINE}.ukeys"));
+        *self.apps.write().unwrap() = apps.iter().map(of_app).collect();
+        let mut sets: Vec<Set> = vec![];
+        let mut own: Vec<Set> = vec![];
+        for (root, from) in h.all("hotkeys") {
+            for p in files(&root, &["ukeys"], &[]) {
+                let Ok(f) = File::<KeySet>::load(&p) else { continue };
+                let rel = p.strip_prefix(&root).unwrap_or(&p).with_extension("").to_string_lossy().replace('\\', "/");
+                let user = from.is_empty();
+                let s = Set { name: if user || from == "umodo" { rel } else if rel == from { from.clone() } else { format!("{from}/{rel}") }, path: p, user, keys: f.data };
+                if user { own.push(s) } else { sets.push(s) }
+            }
+        }
+        *self.global.write().unwrap() = Arc::new(Table::new(sets.iter().chain(&own).cloned().collect(), layout));
+        let all: Vec<Set> = sets.into_iter().chain(self.apps.read().unwrap().iter().cloned()).chain(own).collect();
+        *self.all.write().unwrap() = Arc::new(Table::new(all, layout));
+        self.mark.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn all(&self) -> Arc<Table> {
+        self.all.read().unwrap().clone()
+    }
+    pub fn global(&self) -> Arc<Table> {
+        self.global.read().unwrap().clone()
+    }
+    pub fn mark(&self) -> u64 {
+        self.mark.load(Ordering::Relaxed)
+    }
+
+    /// Whether a hotkey is a command of one of Umodo's own areas.
+    pub fn is_of_app(&self, id: &str) -> bool {
+        id.split_once('/').is_some_and(|(s, _)| self.apps.read().unwrap().iter().any(|a| a.name == s))
+    }
+
+    fn edit(&self, f: impl FnOnce(&mut KeySet)) -> Result<(), String> {
+        let p = self.mine.read().unwrap().clone();
+        let mut d = File::<KeySet>::load(&p).unwrap_or_else(|_| File::new(KeySet { head: Head::new("keys", 1), ..Default::default() }));
+        f(&mut d.data);
+        d.save(&p).map(|_| ())
+    }
+
+    /// Changes a hotkey: its own file isn't touched if a program brought it.
+    pub fn change(&self, id: &str, to: Hotkey) -> Result<(), String> {
+        let t = self.all();
+        if let Some(b) = t.get(id).filter(|b| b.user) {
+            let s = &t.sets[b.set];
+            let mut d = File::<KeySet>::load(&s.path).map_err(|e| format!("{e:?}"))?;
+            if let Some(h) = d.data.keys.good_mut().nth(b.n) {
+                let id = h.id.clone();
+                *h = to;
+                h.id = id;
+            }
+            return d.save(&s.path).map(|_| ());
+        }
+        self.edit(|k| {
+            let rest: Vec<Change> = k.changes.good().filter(|c| c.of != id).cloned().collect();
+            k.changes = Things::from(rest);
+            k.changes.push(Change { of: id.into(), to });
+        })
+    }
+
+    /// As the program brought it.
+    pub fn back(&self, id: &str) -> Result<(), String> {
+        self.edit(|k| {
+            let rest: Vec<Change> = k.changes.good().filter(|c| c.of != id).cloned().collect();
+            k.changes = Things::from(rest);
+        })
+    }
+
+    pub fn is_changed(&self, id: &str) -> bool {
+        self.all().sets.iter().filter(|s| s.user).any(|s| s.keys.changes.good().any(|c| c.of == id))
+    }
+
+    /// A new one: its id.
+    pub fn add(&self, mut h: Hotkey) -> Result<String, String> {
+        let id = h.id.clone().unwrap_or_else(|| umodo_formats::ids::short(5, |_| false));
+        h.id = Some(id.clone());
+        self.edit(|k| k.keys.push(h))?;
+        Ok(format!("{MINE}/{id}"))
+    }
+
+    /// Deletes one's own; those of programs are only switched off.
+    pub fn remove(&self, id: &str) -> Result<(), String> {
+        let t = self.all();
+        let Some(b) = t.get(id) else { return Err("It isn't there any more".into()) };
+        if !b.user {
+            return self.change(id, Hotkey { off: true, ..Default::default() });
+        }
+        let s = &t.sets[b.set];
+        let mut d = File::<KeySet>::load(&s.path).map_err(|e| format!("{e:?}"))?;
+        let rest: Vec<Hotkey> = d.data.keys.good().enumerate().filter(|(n, _)| *n != b.n).map(|x| x.1.clone()).collect();
+        d.data.keys = Things::from(rest);
+        d.save(&s.path).map(|_| ())
+    }
+}

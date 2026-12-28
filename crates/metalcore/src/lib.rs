@@ -6,6 +6,7 @@
 //! - [`tiles`]: what tiling shows: bullets, edges, cuts.
 //! - [`render`]: draws without a GPU.
 
+pub mod files;
 pub mod fonts;
 pub mod icons;
 pub mod render;

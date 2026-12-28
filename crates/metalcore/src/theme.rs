@@ -591,3 +591,10 @@ mod tests {
         assert_eq!(t.said_color("explorer/contents", "active-icon"), Some(Color32::from_rgb(255, 0, 0)));
     }
 }
+
+/// "last-opened" as people read it: "Last opened".
+pub fn pretty(name: &str) -> String {
+    let s = name.replace(['-', '_'], " ");
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
+}

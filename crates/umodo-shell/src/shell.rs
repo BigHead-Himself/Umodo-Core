@@ -77,6 +77,8 @@ pub enum Ask {
     Front(Win),
     /// All windows are closed.
     Quit,
+    /// The program ends, whatever is open.
+    End,
 }
 
 /// A key that leads others and does its own job when it is let go.
@@ -379,6 +381,35 @@ impl Shell {
                 }
             }
         }
+    }
+
+    /// Goes to a window that has the app, or opens one: "window" is a new window with just the app, as it first looks.
+    pub fn open_or_focus(&mut self, app: &str, kind: &str, how: &str) {
+        let has = |t: &InnerTab| t.app == app && (kind.is_empty() || t.kind == kind);
+        let at = |k: &Work| k.tabs().find(|t| has(t)).map(|t| t.area).or_else(|| k.apps.values().flat_map(|a| &a.tabs).filter_map(|t| t.stash.as_ref()).flat_map(|s| s.inner.values()).flat_map(|i| &i.tabs).find(|t| has(t)).map(|t| t.area));
+        // The window that was used last comes first.
+        let mut all: Vec<&Window> = self.windows.iter().collect();
+        all.sort_by_key(|w| w.id != self.front);
+        if let Some(a) = all.iter().find_map(|w| w.works.iter().find_map(at)) {
+            return self.focus(a);
+        }
+        if how == "window" || self.windows.is_empty() {
+            let w = self.open_window(app);
+            if !kind.is_empty() {
+                self.open(app, kind, How::Best, None, Value::Null);
+            }
+            self.asks.push(Ask::Front(w));
+        } else {
+            self.open(app, kind, How::Best, None, Value::Null);
+        }
+    }
+
+    /// The apps that have an area in some window.
+    pub fn open_apps(&self) -> Vec<String> {
+        let mut l: Vec<String> = self.windows.iter().flat_map(|w| &w.works).flat_map(|k| k.tabs().map(|t| t.app.clone()).chain(k.apps.values().flat_map(|a| a.tabs.iter().map(|t| t.app.clone()))).collect::<Vec<_>>()).collect();
+        l.sort();
+        l.dedup();
+        l
     }
 
     /// Whether an app lets an area of another one into its own area.

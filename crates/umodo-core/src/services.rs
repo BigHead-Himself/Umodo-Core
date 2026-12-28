@@ -1,0 +1,149 @@
+//! What apps can ask for with `cx.call`, and the settings of Umodo itself.
+
+use crate::core::Core;
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use umodo_formats::types::run::Does;
+use umodo_sdk::{Look, Services, SetBy, Setting};
+
+pub fn settings() -> Vec<Setting> {
+    let c = |l: &[&str]| SetBy::Choice(l.iter().map(|s| s.to_string()).collect());
+    let n = |min, max, step, unit: &str| SetBy::Number { min, max, step, unit: unit.into() };
+    vec![
+        Setting::new("Look", "mode", "Light or dark", "The look of all windows and menus.", c(&["dark", "light", "system"]), "dark"),
+        Setting::new("Look", "theme", "Theme", "The theme that everything follows. The app Themes has more of them.", SetBy::Text, "Umodo"),
+        Setting::new("Look", "zoom", "Size of everything", "Text, buttons and the space between them.", n(60.0, 200.0, 5.0, "%"), 100),
+        Setting::new("Look", "tips", "Tips", "What a tooltip shows: only the name, or also what it is for and its hotkey.", c(&["full", "short", "off"]), "full"),
+        Setting::new("Windows", "start-with-system", "Start with the computer", "Umodo is there as soon as somebody logs in.", SetBy::Switch, true),
+        Setting::new("Windows", "restore", "Open as it was", "Windows, tabs and what was in them come back.", SetBy::Switch, true),
+        Setting::new("Windows", "stay", "Keep running without windows", "Hotkeys, menus and triggers go on. An icon beside the clock ends it.", SetBy::Switch, true),
+        Setting::new("Windows", "tips-bar", "Tips bar", "The line at the bottom that says what the mouse and the keys do here.", SetBy::Switch, true),
+        Setting::new("Hotkeys", "hotkeys-on", "Hotkeys in all programs", "Without them, only those in Umodo's own windows work.", SetBy::Switch, true),
+        Setting::new("Hotkeys", "hold-time", "Longest press", "A key that is held longer than this isn't tapped.", n(150.0, 800.0, 10.0, "ms"), 250),
+        Setting::new("Menus", "menu-screenshot", "See through menus", "What is behind a menu shines through, blurred and darkened.", SetBy::Switch, true),
+        Setting::new("Menus", "menu-moves-mouse", "Move the mouse to the menu", "When there is no room at the mouse, the mouse goes where the menu fits.", SetBy::Switch, true),
+        Setting::new("Clipboard", "clipboard-history", "Keep what was copied", "The last things that were copied, for menus. Passwords that programs mark as such are left out.", SetBy::Switch, true),
+        Setting::new("Clipboard", "clipboard-most", "How many", "Older ones are forgotten, except those that are pinned.", n(10.0, 2000.0, 10.0, ""), 200),
+        Setting::new("Doos", "doos-without", "Folders that are left out", "Files and folders whose names have one of these in them, separated by commas.", SetBy::Text, "!,node_modules,__pycache__"),
+        Setting::new("Doos", "editor", "Editor for code", "The program that opens a doo's code. Empty: Umodo's own.", SetBy::Text, ""),
+        Setting::new("Privacy", "ask-permissions", "Ask before a package may do more", "Packages say what they need; new needs are asked for once.", SetBy::Switch, true),
+        Setting::new("Privacy", "catalog", "Look for updates", "Once a day, the catalogue is asked for newer versions.", SetBy::Switch, true),
+    ]
+}
+
+/// The theme that is chosen, as the files that it is made of.
+pub fn look(core: &Core) -> Look {
+    let name = core.settings.text("umodo", "theme");
+    let mut l = Look { files: vec![], light: core.settings.text("umodo", "mode") == "light" };
+    if name.is_empty() || name == "Umodo" {
+        return l;
+    }
+    if let Some(t) = themes(core).into_iter().find(|t| t.0 == name) {
+        // What it is based on comes first.
+        let mut chain = vec![t.1.clone()];
+        let mut at = t.1;
+        for _ in 0..8 {
+            let Some(b) = serde_json::from_str::<Value>(&at).ok().and_then(|v| v["base"].as_str().map(str::to_string)) else { break };
+            let Some(t) = themes(core).into_iter().find(|t| t.0 == b) else { break };
+            chain.insert(0, t.1.clone());
+            at = t.1;
+        }
+        l.files = chain;
+    }
+    l
+}
+
+/// Names, texts and paths of the themes that are there.
+pub fn themes(core: &Core) -> Vec<(String, String, PathBuf)> {
+    let mut roots = vec![core.home.stuff().join("setup/theme"), core.home.shipped_folder().join("themes")];
+    roots.extend(core.home.each_package().into_iter().map(|p| p.join("assets/themes")));
+    let mut out: Vec<(String, String, PathBuf)> = vec![];
+    for r in roots {
+        for p in crate::home::files(&r, &["ulook"], &[]) {
+            let n = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            if let Ok(s) = std::fs::read_to_string(&p) && !out.iter().any(|o| o.0 == n) {
+                out.push((n, s, p));
+            }
+        }
+    }
+    out
+}
+
+/// What the apps of this process and those in processes of their own are given.
+pub struct For(pub Arc<Core>, pub String);
+
+impl Services for For {
+    fn call(&self, what: &str, with: Value) -> Result<Value, String> {
+        call(&self.0, &self.1, what, with)
+    }
+}
+
+pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Value, String> {
+    let t = |k: &str| with[k].as_str().unwrap_or("").to_string();
+    let app = || if with["app"].is_string() { t("app") } else { who.to_string() };
+    let path = || -> PathBuf { let p = t("path"); if Path::new(&p).is_absolute() { p.into() } else { core.home.stuff().join(p) } };
+    Ok(match what {
+        "setting" => core.settings.get(&app(), &t("name")),
+        "set" => {
+            core.settings.set(&app(), &t("name"), Some(with["value"].clone()).filter(|v| !v.is_null()))?;
+            Value::Null
+        }
+        "settings" => core.settings.json(&app()),
+        "run" => {
+            let d: Does = serde_json::from_value(with["does"].clone()).map_err(|e| e.to_string())?;
+            let m = with["with"].as_object().cloned().unwrap_or_default();
+            if with["wait"] == true {
+                return core.run_now(&d, &m).map(Value::Object);
+            }
+            core.run(&d, m);
+            Value::Null
+        }
+        "doos" => json!(core.doos.all.read().unwrap().iter().filter(|d| !d.twice).map(|d| json!({"name": d.name, "title": d.title, "icon": d.icon, "about": d.about, "at": d.at, "inputs": d.inputs, "outputs": d.outputs})).collect::<Vec<_>>()),
+        "open" => {
+            core.open_any(&t("path"))?;
+            Value::Null
+        }
+        "contexts" => json!(core.contexts().into_iter().map(|c| json!({"name": c.0, "title": c.1, "about": c.2})).collect::<Vec<_>>()),
+        "say-contexts" => {
+            core.say(who, with["contexts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect());
+            Value::Null
+        }
+        "event" => {
+            core.triggers.heard(core, &t("event"), with["with"].as_object().unwrap_or(&Map::new()));
+            Value::Null
+        }
+        "folder" => json!(match t("of").as_str() { "spaces" => core.home.spaces(), "drawdoos" => core.home.drawdoos(), "stuff" | "" => core.home.stuff(), "local" => core.home.local(who), k => core.home.assets(k) }.to_string_lossy()),
+        "read" => json!(std::fs::read_to_string(path()).map_err(|e| e.to_string())?),
+        "write" => {
+            let p = path();
+            if !p.starts_with(&core.home.root) {
+                return Err("Only files in the main folder can be written this way".into());
+            }
+            std::fs::create_dir_all(p.parent().unwrap_or(&p)).and_then(|_| std::fs::write(&p, t("text"))).map_err(|e| e.to_string())?;
+            Value::Null
+        }
+        "trash" => {
+            core.sys.trash(&path())?;
+            Value::Null
+        }
+        "copy" => {
+            core.sys.copy(&crate::sys::Clip::text(t("text")))?;
+            Value::Null
+        }
+        "clip" => json!(core.sys.clip().and_then(|c| c.text)),
+        "toast" => {
+            core.toast(&t("icon"), t("text"));
+            Value::Null
+        }
+        "installed" => json!(core.installed().iter().map(|i| json!({"name": i.name, "kind": i.kind, "version": i.version, "off": i.off})).collect::<Vec<_>>()),
+        o => {
+            // Tracks, boxes and searches answer for themselves.
+            let l = core.more.read().unwrap();
+            let Some(f) = l.iter().find(|f| o.split_once('.').is_some_and(|x| x.0 == f.0)) else { return Err(format!("There is no service \"{o}\"")) };
+            let f = f.1.clone();
+            drop(l);
+            return f(core, who, o, with);
+        }
+    })
+}

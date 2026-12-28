@@ -1,0 +1,39 @@
+[package]
+name = "umodo-core"
+description = "What is behind all apps of Umodo: the main folder, settings, doos, hotkeys, menus, automenus, triggers, bridges, the clipboard's history"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+bindcore.workspace = true
+umodo-formats.workspace = true
+umodo-sdk.workspace = true
+umodo-shell.workspace = true
+metalcore.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json = { version = "1", features = ["preserve_order"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[lib]
+doctest = false
