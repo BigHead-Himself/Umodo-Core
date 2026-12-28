@@ -2,7 +2,9 @@
 //!
 //! Plus bullets add and divide. They only show after a tap on Shift, and belong to what is active. A click on one adds
 //! something on its side, and dragging it inwards divides what it belongs to. A circle instead of a bullet says that what
-//! comes stays in the row or column that is there; with Ctrl, that it comes between two and takes its room from both.
+//! comes stays in the row or column that is there.
+//! What is added goes along the longest edge that this side is a part of. With vkc0 held (the key left of 1), only along
+//! the side itself, in the room of the one whose bullet it is. A line shows that edge while the mouse is on the bullet.
 //! The sign on it says who makes room: with a plus nobody does, the surface grows; with a ÷ something that is there gets
 //! smaller. A drag inwards always divides, so the bullet that is dragged has a ÷ too.
 
@@ -91,18 +93,25 @@ pub struct Handle {
     pub points: Edge,
     /// A circle instead of a bullet.
     pub round: bool,
-    /// A click takes the room from both sides of the edge.
-    pub both: bool,
+    /// A click only goes along its own side, since vkc0 is held and the edge is longer.
+    pub short: bool,
+    /// From where to where the edge goes at which a click adds something.
+    pub edge: (f32, f32),
     /// A click makes something smaller that is there: a ÷ instead of a plus.
     pub squeezes: bool,
 }
 
 impl Handle {
     fn new(grip: Grip, rect: Rect) -> Handle {
-        Handle { grip, rect, hit: rect, points: Edge::Top, round: false, both: false, squeezes: false }
+        Handle { grip, rect, hit: rect, points: Edge::Top, round: false, short: false, edge: (0.0, 0.0), squeezes: false }
     }
     pub fn is_bullet(&self) -> bool {
         matches!(self.grip, Grip::Bullet { .. })
+    }
+    /// What a click on a bullet does.
+    pub fn click(&self) -> Option<Op> {
+        let Grip::Bullet { of: by, side } = self.grip else { return None };
+        Some(if self.short { Op::AddShort { by, side } } else { Op::Add { by, side } })
     }
 }
 
@@ -162,11 +171,6 @@ pub fn on_side(r: Rect, side: Edge, out: f32) -> (f32, f32) {
     }
 }
 
-/// The part of the page beyond whose side a box goes that is added there.
-pub fn beyond(s: &Surface, placed: &Placed, by: Id, side: Edge) -> Rect {
-    crate::tmec::around(s.beyond_boxes(by, side).into_iter().map(|g| placed.group(g)))
-}
-
 /// The slot beside this one in its row or column, on that side.
 fn next_in_line(s: &Surface, slot: Id, side: Edge) -> Option<Id> {
     let line = &s.pane[&s.pane_of(slot)?].line;
@@ -178,9 +182,9 @@ fn next_in_line(s: &Surface, slot: Id, side: Edge) -> Option<Id> {
     if side.comes_first() { n.checked_sub(1).map(|n| all[n]) } else { all.get(n + 1).copied() }
 }
 
-/// The bullets that show while something is active. Only those that would do something when they are clicked. With `ctrl`,
-/// those of panes, app areas and boxes that lie between two take the room from both.
-pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, ctrl: bool, k: f32) -> Vec<Handle> {
+/// The bullets that show while something is active. Only those that would do something when they are clicked. With `short`
+/// (vkc0 held), what they add goes along their own side only.
+pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, short: bool, k: f32) -> Vec<Handle> {
     let rules = s.kind.rules();
     let px = 1.0 / k;
     let size = BULLET * px;
@@ -201,8 +205,6 @@ pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, ctrl: boo
         let r = of.rect(placed);
         for side in Edge::ALL {
             let mut points = side;
-            let between = if ctrl && !matches!(of, Target::Slot(_)) { s.after(&Op::Between { by: of, side }) } else { None };
-            let both = between.is_some();
             let at = if let Target::Slot(slot) = of {
                 points = side.opposite();
                 match next_in_line(s, slot, side) {
@@ -210,8 +212,6 @@ pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, ctrl: boo
                     Some(next) => on_side(r, side, gap_to(r, placed.slot(next), side) / 2.0),
                     None => on_side(r, side, -inside(r, size, px)),
                 }
-            } else if both {
-                on_side(r, side, s.gap(if matches!(of, Target::Group(_)) { At::Groups } else { At::Group(0) }) / 2.0)
             } else if s.kind == Kind::FullWindow && s.at_edge(r, side) {
                 // A maximized window has no room outside of it.
                 points = side.opposite();
@@ -219,9 +219,9 @@ pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, ctrl: boo
             } else {
                 on_side(r, side, size / 2.0 + px)
             };
-            if let Some(next) = between.or_else(|| s.after(&Op::Add { by: of, side })) {
-                let squeezes = s.squeezed_in(placed, &next);
-                out.push(Handle { grip: Grip::Bullet { of, side }, rect: square(at, size), hit: square(at, HIT * px), points, round: both || stays_in_line(s, of, side), both, squeezes });
+            if let Some((op, next, edge)) = s.click(of, side, short) {
+                let (short, squeezes) = (matches!(op, Op::AddShort { .. }), s.squeezed_in(placed, &next));
+                out.push(Handle { grip: Grip::Bullet { of, side }, rect: square(at, size), hit: square(at, HIT * px), points, round: stays_in_line(s, of, side), short, edge, squeezes });
             }
         }
     }
@@ -377,6 +377,8 @@ pub struct Mouse {
     pub left: bool,
     pub right: bool,
     pub ctrl: bool,
+    /// The key left of 1.
+    pub vkc0: bool,
     /// How many pixels of the screen one of the surface is.
     pub k: f32,
     pub time: f64,
@@ -384,7 +386,7 @@ pub struct Mouse {
 
 impl Default for Mouse {
     fn default() -> Mouse {
-        Mouse { x: -999.0, y: -999.0, left: false, right: false, ctrl: false, k: 1.0, time: 0.0 }
+        Mouse { x: -999.0, y: -999.0, left: false, right: false, ctrl: false, vkc0: false, k: 1.0, time: 0.0 }
     }
 }
 
@@ -526,8 +528,8 @@ pub struct Hand {
     /// Whether the bullets show: a tap on Shift turns that on and off, and what is done with a bullet turns it off.
     pub bullets: bool,
     pub scope: Scope,
-    /// Whether Ctrl is held.
-    pub ctrl: bool,
+    /// Whether vkc0 is held.
+    pub vkc0: bool,
     was: Mouse,
 }
 
@@ -556,7 +558,7 @@ impl Hand {
     /// of it, unless `now` is set.
     fn look(&mut self, s: &Surface, placed: &Placed, m: &Mouse, now: bool) {
         let (x, y, k) = (m.x, m.y, m.k);
-        self.ctrl = m.ctrl;
+        self.vkc0 = m.vkc0;
         let under = Hand::under(s, placed, x, y, k);
         let old = self.focus.filter(|f| f.there(s));
         let first = || placed.slots.first().and_then(|s1| Focus::on(s, s1.0));
@@ -566,7 +568,7 @@ impl Hand {
                 return false;
             }
             // Those between two slots reach into the other one.
-            if pick(&bullets(s, placed, old, self.scope, self.ctrl, k), x, y).is_some() {
+            if pick(&bullets(s, placed, old, self.scope, self.vkc0, k), x, y).is_some() {
                 return true;
             }
             if new.pane == old.pane || (!s.kind.rules().lines && new.group == old.group) {
@@ -592,7 +594,7 @@ impl Hand {
     /// All that shows now and can be taken hold of.
     pub fn shows(&self, s: &Surface, placed: &Placed, k: f32) -> Vec<Handle> {
         let mut out = match self.focus.filter(|f| self.bullets && f.there(s)) {
-            Some(on) => bullets(s, placed, &on, self.scope, self.ctrl, k),
+            Some(on) => bullets(s, placed, &on, self.scope, self.vkc0, k),
             None => vec![],
         };
         let n = out.len();
@@ -689,8 +691,8 @@ impl Hand {
                 return None;
             }
             let cut = self.cut(s, &placed, m.x, m.y, m.ctrl);
-            let Some(Held::Bullet { of, side, handle, moved, .. }) = self.held.take() else { unreachable!() };
-            let op = if moved { cut?.to?.0 } else if handle.both { Op::Between { by: of, side } } else { Op::Add { by: of, side } };
+            let Some(Held::Bullet { handle, moved, .. }) = self.held.take() else { unreachable!() };
+            let op = if moved { cut?.to?.0 } else { handle.click()? };
             self.bullets = false;
             return Some(op);
         }

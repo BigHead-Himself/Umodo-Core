@@ -2298,6 +2298,7 @@ dependencies = [
  "serde_json",
  "umodo-layout",
  "wgpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

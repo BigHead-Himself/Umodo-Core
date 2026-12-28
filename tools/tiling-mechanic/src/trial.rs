@@ -29,15 +29,12 @@ fn any(s: &Surface, placed: &Placed, rng: &mut Rng) -> Op {
         let on = some_focus(s, rng);
         let level = rng.u32(0..3);
         let of = |t: &Target| match t { Target::Slot(_) => 0, Target::Pane(_) => 1, Target::Group(_) => 2 };
-        let all = bullets(s, placed, &on, if rng.u32(0..6) > 0 { Scope::Pane } else { Scope::Box }, rng.u32(0..4) == 0, 1.0);
-        let some: Vec<(Target, Edge, bool)> = all.iter().filter_map(|h| if let Grip::Bullet { of, side } = &h.grip { Some((*of, *side, h.both)) } else { None }).collect();
-        let mine: Vec<_> = some.iter().filter(|(t, ..)| of(t) == level).copied().collect();
-        let Some((of, side, both)) = rng.choice(if mine.is_empty() { some } else { mine }) else { return size(rng) };
-        if kind < 2 && both {
-            return Op::Between { by: of, side };
-        }
+        let all = bullets(s, placed, &on, if rng.u32(0..6) > 0 { Scope::Pane } else { Scope::Box }, rng.u32(0..5) < 2, 1.0);
+        let some: Vec<(Target, Edge, Op)> = all.iter().filter_map(|h| if let Grip::Bullet { of, side } = &h.grip { Some((*of, *side, h.click()?)) } else { None }).collect();
+        let mine: Vec<_> = some.iter().filter(|(t, ..)| of(t) == level).cloned().collect();
+        let Some((of, side, op)) = rng.choice(if mine.is_empty() { some } else { mine }) else { return size(rng) };
         if kind < 2 {
-            return Op::Add { by: of, side };
+            return op;
         }
         // Dragged to a point in it, or for one between two slots in either.
         let r = of.rect(placed);
@@ -92,7 +89,7 @@ fn nonsense(s: &Surface, rng: &mut Rng) -> Op {
     let of = *rng.choice(&[Target::Slot(slot), Target::Pane(pane), Target::Group(group), Target::Slot(9999)]).unwrap();
     match rng.u32(0..6) {
         0 | 1 => Op::Add { by: of, side },
-        5 => Op::Between { by: of, side },
+        5 => Op::AddShort { by: of, side },
         2 => Op::Join { at: *rng.choice(&[At::Line(pane), At::Groups, At::Group(group)]).unwrap(), grow: rng.u64(0..12), into: rng.u64(0..12) },
         3 => Op::Level { group, deeper: rng.bool() },
         _ => Op::Fill { slot, with: Some(rng.choice(offers(s.kind)).unwrap().to_string()) },
@@ -114,8 +111,13 @@ pub struct Count {
     /// One took a piece of another, which kept the rest; or all of it.
     pub joined_a_piece: usize,
     pub joined_all: usize,
-    /// Added between two, and both sides gave the same.
-    pub squeezed_both: usize,
+    /// Added along the longest edge, and how often that was longer than the side; and with vkc0 along the side alone.
+    pub at_an_edge: usize,
+    pub longer: usize,
+    pub short: usize,
+    pub no_room: usize,
+    /// The same edge taken from its other side gave the same.
+    pub same_from_there: usize,
     pub resized: usize,
     pub read_again: usize,
     pub older_files: usize,
@@ -162,7 +164,7 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
     if let Some(h) = rng.choice(&all) {
         let Grip::Bullet { of, side } = h.grip else { unreachable!() };
         let mut next = s.clone();
-        if let Err(e) = next.apply(&if h.both { Op::Between { by: of, side } } else { Op::Add { by: of, side } }) {
+        if let Err(e) = next.apply(&h.click().unwrap()) {
             return Some(format!("{:?} shows, and is refused: {e:?}", h.grip));
         }
         let now = next.place();
@@ -180,7 +182,7 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
         } else {
             c.most_rounded = c.most_rounded.max(less);
         }
-        if h.squeezes && s.kind.rules().grows.contains(&side) && !matches!(of, Target::Slot(_)) && !h.both {
+        if h.squeezes && s.kind.rules().grows.contains(&side) && !matches!(of, Target::Slot(_)) && !h.short {
             c.spare_taken += 1;
         }
     }
@@ -216,10 +218,15 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
                     return Some(format!("{:?} is {off} off the middle for nothing, {scope:?}, {k}", h.grip));
                 }
             }
+            // Its edge is the side, or a longer one that goes on from there.
+            let (own, edge) = (tmec::span(r, tmec::turned(side.split_axis())), h.edge);
+            if if h.short { edge != own } else { edge.0 > own.0 + 1.51 || edge.1 < own.1 - 1.51 } {
+                return Some(format!("{:?} is at {own:?}, and its edge is {edge:?}, short: {}", h.grip, h.short));
+            }
             // On the right side of the edge: that of a slot inside, others outside.
             let out = match side { Edge::Left => r.x - x, Edge::Right => x - r.right(), Edge::Top => r.y - y, Edge::Bottom => y - r.bottom() };
             let inside = matches!(of, Target::Slot(_)) || (s.kind == Kind::FullWindow && s.at_edge(r, side));
-            if if inside { out > s.gap(At::Line(0)) } else if h.both { out < 0.0 } else { out < size / 2.0 } {
+            if if inside { out > s.gap(At::Line(0)) } else { out < size / 2.0 } {
                 return Some(format!("{:?} is {out} beyond its edge", h.grip));
             }
         }
@@ -232,7 +239,7 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
     None
 }
 
-/// What has to be true after two were joined, something was squeezed between two, or an outer border was dragged. `Err`
+/// What has to be true after two were joined, something was added at an edge, or an outer border was dragged. `Err`
 /// says what isn't.
 fn moved(op: &Op, before: &Surface, placed: &Placed, s: &Surface, after: &Placed, c: &mut Count) -> Result<(), String> {
     let by_content = s.kind.rules().tall_as_content;
@@ -279,32 +286,54 @@ fn moved(op: &Op, before: &Surface, placed: &Placed, s: &Surface, after: &Placed
                 c.joined_all += 1;
             }
         }
-        Op::Between { by, side } => {
-            c.squeezed_both += 1;
-            let (at, id) = match by { Target::Group(g) => (At::Groups, *g), Target::Pane(p) => (At::Group(before.home(*p).unwrap()), *p), _ => return Err("a slot".into()) };
+        Op::AddShort { .. } => c.short += 1, // it is a split, and looked at as one
+        Op::Add { by, side } if !(before.kind.rules().lines && matches!(by, Target::Slot(_))) => {
+            c.at_an_edge += 1;
+            let (at, id) = match by {
+                Target::Group(g) => (At::Groups, *g),
+                Target::Pane(p) => (At::Group(before.home(*p).unwrap()), *p),
+                Target::Slot(slot) => (At::Group(before.group_of(*slot).unwrap()), before.pane_of(*slot).unwrap()),
+            };
             let new = *s.tree(at).leaves().iter().find(|id| !before.tree(at).contains(**id)).ok_or("nothing new")?;
-            if (s.w, by_content || s.h == before.h) != (before.w, true) {
+            let (axis, across) = (side.split_axis(), tmec::turned(side.split_axis()));
+            let edge = before.added(*by, *side).map_err(|e| format!("{e:?}"))?.1;
+            let own = tmec::span(placed.leaf(at, id), across);
+            if edge.1 - edge.0 > own.1 - own.0 + 1.51 {
+                c.longer += 1;
+            }
+            // It is beside the one whose bullet it is, on that side, and as long as the line that shows.
+            let (a, n) = (tmec::span(after.leaf(at, id), axis), tmec::span(after.leaf(at, new), axis));
+            let apart = if side.comes_first() { a.0 - n.1 } else { n.0 - a.1 };
+            if !close(apart, s.gap(at)) {
+                return Err(format!("it is {apart} away"));
+            }
+            let along = tmec::span(after.leaf(at, new), across);
+            if (!by_content || !side.is_side()) && !(close(along.0, edge.0) && close(along.1, edge.1)) {
+                return Err(format!("the edge is {edge:?}, and it goes {along:?}"));
+            }
+            let grows = before.kind.rules().grows.contains(side) && (by_content || at == At::Groups);
+            if !grows && (s.w, by_content || s.h == before.h) != (before.w, true) {
                 return Err("the surface has another size".into());
             }
-            if by_content && !side.is_side() {
-                return Ok(()); // the heights are looked at in a test
-            }
-            let across = if side.is_side() { Axis::Horizontal } else { Axis::Vertical };
-            let n = tmec::span(after.leaf(at, new), across);
-            let size = |r: Rect| tmec::along(r, side.split_axis());
-            let mut gives = vec![];
-            for other in before.tree(at).leaves() {
-                let (a, b) = (placed.leaf(at, other), after.leaf(at, other));
-                let gave = size(a) - size(b);
-                if gave > 1.51 {
-                    gives.push(gave);
-                } else if !still(a, b) || other == id {
-                    return Err(format!("{other} was at {a:?} and is at {b:?}"));
+            let most = before.longest(*by, *side, placed).ok_or("no edge")?;
+            let whole = |e: (f32, f32)| close(e.0, most.0) && close(e.1, most.1);
+            if !whole(edge) {
+                c.no_room += 1; // a shorter one had to do
+            } else if !by_content {
+                // Taken from the other side, it is the same edge, and gives the same.
+                let there = |r: Rect| { let (p, q) = (tmec::span(r, axis), tmec::span(placed.leaf(at, id), axis)); close(if side.comes_first() { q.0 - p.1 } else { p.0 - q.1 }, before.gap(at)) && { let e = tmec::span(r, across); e.1.min(own.1) - e.0.max(own.0) > 1.51 } };
+                for other in before.tree(at).leaves().into_iter().filter(|x| there(placed.leaf(at, *x))) {
+                    let by = if at == At::Groups { Target::Group(other) } else { Target::Slot(before.pane[&other].line.leaves()[0]) };
+                    let (again, from) = before.added(by, side.opposite()).map_err(|e| format!("not from {other}: {e:?}"))?;
+                    let q = again.place();
+                    if !(close(from.0, edge.0) && close(from.1, edge.1)) {
+                        return Err(format!("the edge is {edge:?}, and from {other} it is {from:?}"));
+                    }
+                    if let Some((id, r)) = after.slots.iter().find(|(id, r)| !same(*r, q.slot(*id), 2.51)) {
+                        return Err(format!("from {other}, {id} is at {:?} and not at {r:?}", q.slot(*id)));
+                    }
+                    c.same_from_there += 1;
                 }
-            }
-            let (most, least) = (gives.iter().copied().fold(0.0, f32::max), gives.iter().copied().fold(f32::MAX, f32::min));
-            if gives.len() < 2 || most - least > 3.01 || n.1 <= n.0 {
-                return Err(format!("they gave {gives:?}"));
             }
         }
         Op::Resize { w, h } => {
@@ -394,13 +423,13 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
             }
         }
         moved(&op, &before, &placed, &s, &after, &mut c).map_err(|e| fail(e, &s))?;
-        if matches!(op, Op::Add { by: Target::Group(_), .. } | Op::Between { by: Target::Group(_), .. } | Op::Split { of: Target::Group(_), .. }) && kind.rules().groups == Groups::Boxes {
+        if matches!(op, Op::Add { by: Target::Group(_), .. } | Op::AddShort { by: Target::Group(_), .. } | Op::Split { of: Target::Group(_), .. }) && kind.rules().groups == Groups::Boxes {
             c.parents_kept += 1;
             if let Some(g) = before.group.keys().find(|g| s.parent(**g) != before.parent(**g)) {
                 return Err(fail(format!("box {g} had the parent {:?}, now {:?}", before.parent(*g), s.parent(*g)), &s));
             }
         }
-        if let Op::Split { of, side, .. } = &op {
+        if let Op::Split { of, side, .. } | Op::AddShort { by: of, side } = &op {
             // Nothing outside of it moves, up to where the surface had to grow, and to the wider gaps between the panes of a
             // menu.
             let slot_alone = matches!(of, Target::Slot(slot) if before.pane_of(*slot) != s.pane_of(*slot) || s.pane.len() > before.pane.len() && before.pane[&before.pane_of(*slot).unwrap()].line.leaves().len() > 1);
@@ -419,8 +448,9 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
             let other = side.is_side() && (both.h - r.h).abs() > 1.01;
             // It only grows where it is too low for two.
             let grew = !side.is_side() && kind.rules().tall_as_content && before.heights(&placed, *of).is_none();
-            // A picture that gets one pixel wider gets taller too, and moves what is below it, by two pixels at most.
-            let lower = if side.is_side() && kind.rules().tall_as_content { 2.01 } else { 1.01 };
+            // A picture that gets one pixel wider gets taller too, and moves what is below it, by two pixels at most. And of
+            // several heights by content on top of each other, each can lose a part of a pixel.
+            let lower = if kind.rules().tall_as_content { 2.01 } else { 1.01 };
             if grew {
                 c.grew += 1;
             } else if !other && (both.h - r.h).abs() > 1.01 + gaps {
@@ -447,12 +477,14 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
                 true
             } else if several && kind.rules().tall_as_content && !side.is_side() {
                 let q = back.place();
-                same(of.rect(&q), r, 1.01) && placed.slots.iter().all(|(id, was)| its(id) || same(q.slot(*id), *was, 1.01))
+                like(of.rect(&q), r, 1.01, lower) && placed.slots.iter().all(|(id, was)| its(id) || like(q.slot(*id), *was, 1.01, lower))
             } else {
                 near(&back, &before, 1.01 + gaps, lower + gaps)
             };
             if !good {
-                return Err(fail(format!("joined again it is not what it was: {}", file::write(&back)), &s));
+                let q = back.place();
+                let off: Vec<_> = placed.slots.iter().map(|(id, was)| (id, *was, q.slot(*id))).filter(|(_, a, b)| !same(*a, *b, 1.01)).collect();
+                return Err(fail(format!("joined again it is not what it was, {r:?} is now {:?}, and of the others {off:?}: {}", of.rect(&q), file::write(&back)), &s));
             }
         }
         if n % 9 == 0 {
@@ -568,7 +600,11 @@ pub fn all(steps: usize, seeds: std::ops::Range<u64>) -> bool {
                         sum.grew += c.grew;
                         sum.joined_a_piece += c.joined_a_piece;
                         sum.joined_all += c.joined_all;
-                        sum.squeezed_both += c.squeezed_both;
+                        sum.at_an_edge += c.at_an_edge;
+                        sum.longer += c.longer;
+                        sum.short += c.short;
+                        sum.no_room += c.no_room;
+                        sum.same_from_there += c.same_from_there;
                         sum.resized += c.resized;
                         sum.read_again += c.read_again;
                         sum.older_files += c.older_files;

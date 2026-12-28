@@ -214,12 +214,12 @@ pub enum Op {
     /// slot that is divided along its row or column, or alone in its pane, gives another slot in that pane. Across it, two
     /// panes: then its pane is divided too, as a pane only holds slots.
     Split { of: Target, side: Edge, new: f32 },
-    /// A bullet is clicked: another one on that side. For a slot of a row or column, across it, that is a split in the
-    /// middle.
+    /// A bullet is clicked: another one on that side, along the longest edge that this side is a part of. For a slot of a
+    /// row or column, across it, that is a split in the middle.
     Add { by: Target, side: Edge },
-    /// A bullet between two panes, app areas or boxes is clicked with Ctrl: another one between them, for which both sides
-    /// give the same.
-    Between { by: Target, side: Edge },
+    /// The same with vkc0 held, where that edge is longer than the side: only along the side, so in the room of the one
+    /// whose bullet it is, which is divided in the middle.
+    AddShort { by: Target, side: Edge },
     /// From the menu of an edge: one grows over the other as far as it is long itself. The other keeps the rest, and goes
     /// if there is none.
     Join { at: At, grow: Id, into: Id },
@@ -233,6 +233,17 @@ pub enum Op {
     Fill { slot: Id, with: Option<String> },
     /// A box becomes a child of the one before it, or leaves its parent, together with all boxes under it.
     Level { group: Id, deeper: bool },
+}
+
+/// An edge at which something new can go.
+struct Spot {
+    /// The tree, and whether it was made anew for this edge.
+    root: Node,
+    anew: bool,
+    /// The part of it beside which that goes.
+    path: Vec<usize>,
+    /// From where to where the edge goes.
+    span: (f32, f32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -461,29 +472,6 @@ impl Surface {
             *level = (*level).clamp(1, before + 1);
             before = *level;
         }
-    }
-
-    /// Beyond which part of the page a new box goes, as a path in the tree. At the left and right, that is the box
-    /// itself. Above and below, it is the whole row that the box stands in, because the others in it share that side
-    /// too, and dividing it already adds one for a single box.
-    fn beyond(&self, group: Id, side: Edge) -> Vec<usize> {
-        let mut path = self.groups.path_to(group).unwrap_or_default();
-        while !side.is_side() && !path.is_empty() {
-            let (n, up) = path.split_last().unwrap();
-            let Some(Node::Split { axis, children }) = node_at(&self.groups.root, up) else { break };
-            let last = if side.comes_first() { *n == 0 } else { n + 1 == children.len() };
-            // A column that isn't the page itself stands in a row.
-            if *axis == Axis::Horizontal && (!last || up.is_empty()) {
-                break;
-            }
-            path.pop();
-        }
-        path
-    }
-
-    /// The boxes of that part.
-    pub fn beyond_boxes(&self, group: Id, side: Edge) -> Vec<Id> {
-        node_at(&self.groups.root, &self.beyond(group, side)).map_or(vec![], leaves)
     }
 
     // ----- where everything is ------------------------------------------------------------------------
@@ -839,21 +827,91 @@ impl Surface {
     // ----- what the user does -------------------------------------------------------------------------------
 
     pub fn apply(&mut self, op: &Op) -> Result<(), No> {
+        match op {
+            Op::Add { by, side } => {
+                *self = self.added(*by, *side)?.0;
+                return Ok(());
+            }
+            Op::AddShort { by, side } => {
+                let (at, id) = self.level(*by)?;
+                let placed = self.place();
+                if self.spots(at, id, *side, &placed).len() < 2 {
+                    return Err(No::NotHere); // its side is all of the edge
+                }
+                return self.apply(&self.cut(&placed, *by, *side, None).ok_or(No::TooSmall)?.0);
+            }
+            _ => {}
+        }
         let mut next = self.clone();
         next.change(op)?;
-        if let Op::Split { of, side, .. } | Op::Add { by: of, side } = op {
-            next.as_low(self, *of, *side, matches!(op, Op::Add { .. }));
+        self.settled(next, op).map(|next| *self = next)
+    }
+
+    /// What is worked out after a change, and whether it fits.
+    fn settled(&self, mut next: Surface, op: &Op) -> Result<Surface, No> {
+        if let Op::Split { of, side, .. } | Op::Add { by: of @ Target::Slot(_), side } = op {
+            next.as_low(self, *of, *side);
         }
         next.freshen();
         if !matches!(op, Op::Fill { .. }) {
             next.fits(self, op)?;
         }
-        *self = next;
-        Ok(())
+        Ok(next)
+    }
+
+    /// In which tree something is beside which something new can go. Not for the slots of a row or column: they have that
+    /// row or column, and what is across it is a matter of their pane.
+    fn level(&self, by: Target) -> Result<(At, Id), No> {
+        let r = self.kind.rules();
+        match by {
+            _ if !self.has(by) => Err(No::Gone),
+            Target::Group(g) if r.groups != Groups::One => Ok((At::Groups, g)),
+            Target::Pane(p) if r.lines => Ok((At::Group(self.home(p).unwrap()), p)),
+            Target::Slot(s) if !r.lines => self.pane_of(s).map(|p| (At::Group(self.home(p).unwrap()), p)).ok_or(No::Gone),
+            _ => Err(No::NotHere),
+        }
+    }
+
+    /// Another one on that side: what that would make of it, and from where to where the edge goes at which it comes. That
+    /// is the longest one at which there is room.
+    pub fn added(&self, by: Target, side: Edge) -> Result<(Surface, (f32, f32)), No> {
+        let (op, placed) = (Op::Add { by, side }, self.place());
+        if matches!(by, Target::Slot(_)) && self.kind.rules().lines {
+            let mut next = self.clone();
+            next.change(&op)?;
+            return Ok((self.settled(next, &op)?, span(by.rect(&placed), turned(side.split_axis()))));
+        }
+        let (at, id) = self.level(by)?;
+        let mut why = No::TooSmall;
+        for (n, spot) in self.spots(at, id, side, &placed).into_iter().enumerate() {
+            let mut next = self.clone();
+            next.add_at(at, side, &spot, n == 0, &placed);
+            match self.settled(next, &op) {
+                Ok(next) => return Ok((next, spot.span)),
+                Err(no) => why = no,
+            }
+        }
+        Err(why)
+    }
+
+    /// From where to where the longest edge goes that a side is a part of, whether or not there is room at it.
+    pub fn longest(&self, by: Target, side: Edge, placed: &Placed) -> Option<(f32, f32)> {
+        let (at, id) = self.level(by).ok()?;
+        self.spots(at, id, side, placed).first().map(|s| s.span)
+    }
+
+    /// What a click on a bullet does: the change, what comes out of it, and from where to where its edge goes. With `short`
+    /// (vkc0 held) the edge is no longer than the side, and otherwise as long as it can be. Where there is only one of the
+    /// two, or no room for the other, it is the same with and without.
+    pub fn click(&self, by: Target, side: Edge, short: bool) -> Option<(Op, Surface, (f32, f32))> {
+        let long = || self.added(by, side).ok().map(|(next, edge)| (Op::Add { by, side }, next, edge));
+        let op = Op::AddShort { by, side };
+        let near = || self.after(&op).map(|next| (op.clone(), next, span(by.rect(&self.place()), turned(side.split_axis()))));
+        if short { near().or_else(long) } else { long().or_else(near) }
     }
 
     /// Something new beside something low is as low, instead of making all of it taller.
-    fn as_low(&mut self, before: &Surface, of: Target, side: Edge, add: bool) {
+    fn as_low(&mut self, before: &Surface, of: Target, side: Edge) {
         let r = self.kind.rules();
         if !r.tall_as_content || !side.is_side() {
             return;
@@ -864,10 +922,7 @@ impl Surface {
         let h = match of {
             Target::Slot(s) => natural.tall_slot(s, r.w),
             Target::Group(g) => natural.tall(At::Group(g), r.x, r.w),
-            Target::Pane(p) => {
-                let home = At::Group(before.home(p).unwrap());
-                if add && before.along_side(home, r, side, &placed) != r { natural.tall(home, r.x, before.region(home, &placed).w) } else { natural.tall(At::Line(p), r.x, r.w) }
-            }
+            Target::Pane(p) => natural.tall(At::Line(p), r.x, r.w),
         };
         if h < needs(self.kind, "", r.w).1 {
             self.slot.iter_mut().filter(|s| !before.slot.contains_key(s.0)).for_each(|(_, s)| s.tall = h.max(LOWEST));
@@ -884,7 +939,7 @@ impl Surface {
             _ => vec![],
         };
         // Divided into upper and lower parts, something narrow gives two that are just as narrow.
-        let sideways = !matches!(op, Op::Split { side, .. } | Op::Add { side, .. } | Op::Between { side, .. } if !side.is_side());
+        let sideways = !matches!(op, Op::Split { side, .. } | Op::Add { side, .. } if !side.is_side());
         // Where one slot of a row becomes a pane, wider gaps take their room from all.
         let gaps = if matches!(op, Op::Split { of: Target::Slot(_), .. } | Op::Add { by: Target::Slot(_), .. }) { 2.0 * (r.gaps[1] - r.gaps[2]).max(0.0) } else { 0.0 };
         for (s, q) in &now.slots {
@@ -897,7 +952,7 @@ impl Surface {
             }
         }
         for (g, q) in &now.groups {
-            if q.w < r.narrowest && (!before.group.contains_key(g) && sideways || before.group.contains_key(g) && q.w < was.group(*g).w) {
+            if q.w < r.narrowest - 1.01 && (!before.group.contains_key(g) && sideways || before.group.contains_key(g) && q.w < was.group(*g).w) {
                 return Err(No::TooSmall);
             }
         }
@@ -907,16 +962,11 @@ impl Surface {
     fn change(&mut self, op: &Op) -> Result<(), No> {
         let r = self.kind.rules();
         match op {
-            Op::Split { of, .. } | Op::Add { by: of, .. } | Op::Between { by: of, .. } if !self.has(*of) => return Err(No::Gone),
-            Op::Split { of: Target::Group(_), .. } | Op::Add { by: Target::Group(_), .. } | Op::Between { by: Target::Group(_), .. } if r.groups == Groups::One => return Err(No::NotHere),
-            Op::Split { of: Target::Pane(_), .. } | Op::Add { by: Target::Pane(_), .. } | Op::Between { by: Target::Pane(_), .. } if !r.lines => return Err(No::NotHere),
+            Op::Split { of, .. } | Op::Add { by: of, .. } if !self.has(*of) => return Err(No::Gone),
+            Op::Split { of: Target::Group(_), .. } if r.groups == Groups::One => return Err(No::NotHere),
+            Op::Split { of: Target::Pane(_), .. } if !r.lines => return Err(No::NotHere),
             Op::Split { of, side, new } => self.divide(*of, *side, *new),
             Op::Add { by: Target::Slot(slot), side } => {
-                if !r.lines {
-                    // Inner areas share the room of the one that was clicked.
-                    let half = self.cut(&self.place(), Target::Slot(*slot), *side, None).ok_or(No::TooSmall)?.0;
-                    return self.change(&half);
-                }
                 let pane = self.pane_of(*slot).unwrap();
                 let axis = axis_of(&self.pane[&pane].line);
                 if axis.is_some_and(|a| a != side.split_axis()) {
@@ -933,22 +983,8 @@ impl Surface {
                 p.line.split(*slot, side.split_axis(), new, side.comes_first(), 0.5).unwrap();
                 self.even_out(pane, Some(new));
             }
-            Op::Add { by: Target::Pane(pane), side } => {
-                let home = self.home(*pane).unwrap();
-                let new = self.new_pane();
-                self.add_beside(At::Group(home), *pane, new, *side);
-            }
-            Op::Add { by: Target::Group(group), side } if r.groups == Groups::Apps => {
-                let new = self.new_group();
-                self.add_beside(At::Groups, *group, new, *side);
-            }
-            Op::Add { by: Target::Group(by), side } => {
-                let like = self.beyond_boxes(*by, *side).iter().map(|g| self.group[g].level).min().unwrap_or(1);
-                let path = self.beyond(*by, *side);
-                let new = self.new_group();
-                insert(&mut self.groups.root, &path, side.split_axis(), new, side.comes_first());
-                self.take_level(new, like);
-            }
+            // Those go at an edge, see `added`.
+            Op::Add { .. } | Op::AddShort { .. } => return Err(No::NotHere),
             Op::Level { group, deeper } => {
                 if r.groups != Groups::Boxes {
                     return Err(No::NotHere);
@@ -961,7 +997,6 @@ impl Surface {
                     *level = if *deeper { *level + 1 } else { *level - 1 };
                 }
             }
-            Op::Between { by, side } => self.between(*by, *side)?,
             Op::Join { at, grow, into } => self.join(*at, *grow, *into)?,
             Op::Resize { w, h } => self.resize(*w, *h)?,
             Op::Swap { at, path, index } => {
@@ -1100,32 +1135,143 @@ impl Surface {
         pane
     }
 
-    /// Something new beside a pane or an app area. At an outer side, along that whole side; between two, only as long as
-    /// the one it was added to. Where the surface can grow, nothing gives up room.
-    fn add_beside(&mut self, at: At, by: Id, new: Id, side: Edge) {
+    /// The edges that a side of something is a part of, the longest first and the side itself last: what lies beside it in
+    /// its row or column can have its side on the same line. At each of them, something new can go from end to end.
+    fn spots(&self, at: At, id: Id, side: Edge, placed: &Placed) -> Vec<Spot> {
+        let axis = side.split_axis();
+        let root = &self.tree(at).root;
+        let spot = |path: &[usize]| Spot { root: root.clone(), anew: false, path: path.to_vec(), span: span(placed.part(at, node_at(root, path).unwrap()), turned(axis)) };
+        let mut path = self.tree(at).path_to(id).unwrap_or_default();
+        let mut all = vec![spot(&path)];
+        let mut outer = true;
+        while let Some((n, up)) = path.split_last() {
+            let Some(Node::Split { axis: a, children }) = node_at(root, up) else { break };
+            let across = *a != axis;
+            if !across && *n != if side.comes_first() { 0 } else { children.len() - 1 } {
+                outer = false; // it lies between two here
+                break;
+            }
+            path.pop();
+            if across {
+                all.push(spot(&path));
+            }
+        }
+        if !outer {
+            all.extend(self.aligned(at, id, side, all.last().unwrap().span, placed));
+        }
+        all.reverse();
+        all
+    }
+
+    /// Edges that are longer still, since others lie on the same line by chance: in two rows of two, the edge between the
+    /// left and the right ones can go through both rows. How the surface came about doesn't show, so it makes no difference
+    /// either. The tree is made anew for each, with everything at its place. The shortest first.
+    fn aligned(&self, at: At, id: Id, side: Edge, most: (f32, f32), placed: &Placed) -> Vec<Spot> {
+        const OFF: f32 = 1.51;
+        let (axis, gap, first) = (side.split_axis(), self.gap(at), side.comes_first());
+        let along = turned(axis);
+        let list: Vec<(Id, Rect)> = self.tree(at).leaves().into_iter().map(|id| (id, placed.leaf(at, id))).collect();
+        let own = placed.leaf(at, id);
+        // Where those before the line end. Those after it begin a gap later.
+        let end = if first { span(own, axis).0 - gap } else { span(own, axis).1 };
+        let close = |a: f32, b: f32| (a - b).abs() < OFF;
+        let before: Vec<(f32, f32)> = list.iter().filter(|x| close(span(x.1, axis).1, end)).map(|x| span(x.1, along)).collect();
+        let after: Vec<(f32, f32)> = list.iter().filter(|x| close(span(x.1, axis).0, end + gap)).map(|x| span(x.1, along)).collect();
+        let (near, far) = if first { (&after, &before) } else { (&before, &after) };
+        let mut run = span(own, along);
+        while let Some(e) = near.iter().find(|e| close(e.1 + gap, run.0) || close(run.1 + gap, e.0)) {
+            run = (run.0.min(e.0), run.1.max(e.1));
+        }
+        // It can only begin and end where something does on both sides.
+        let starts: Vec<f32> = near.iter().map(|e| e.0).filter(|a| *a > run.0 - OFF && *a < most.0 + OFF && far.iter().any(|f| close(f.0, *a))).collect();
+        let ends: Vec<f32> = near.iter().map(|e| e.1).filter(|b| *b < run.1 + OFF && *b > most.1 - OFF && far.iter().any(|f| close(f.1, *b))).collect();
+        let mut all: Vec<(f32, f32)> = starts.iter().flat_map(|a| ends.iter().map(|b| (*a, *b))).filter(|e| e.0 < most.0 - OFF || e.1 > most.1 + OFF).collect();
+        all.sort_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+        all.into_iter().filter_map(|part| self.with_edge(at, side, (end, part), &list, placed)).collect()
+    }
+
+    /// The same surface with a tree in which an edge is one of its cuts. Nothing if there is none.
+    fn with_edge(&self, at: At, side: Edge, (end, part): (f32, (f32, f32)), list: &[(Id, Rect)], placed: &Placed) -> Option<Spot> {
+        const OFF: f32 = 1.51;
+        const NEW: Id = Id::MAX;
+        let (axis, gap, first) = (side.split_axis(), self.gap(at), side.comes_first());
+        let along = turned(axis);
+        // Opened along that edge, so that there is room for something wide. All beyond it moves on, and what goes across
+        // its line elsewhere gets longer.
+        let wide = 100.0;
+        let mut open: Vec<(Id, Rect)> = list.iter().map(|(id, r)| {
+            let ((from, to), e) = (span(*r, axis), span(*r, along));
+            let at_it = (to - end).abs() < OFF && e.0 > part.0 - OFF && e.1 < part.1 + OFF;
+            let more = if from > end + gap - OFF { (wide + gap, wide + gap) } else if to > end - OFF && !at_it { (0.0, wide + gap) } else { (0.0, 0.0) };
+            (*id, with_span(*r, axis, (from + more.0, to + more.1)))
+        }).collect();
+        open.push((NEW, with_span(with_span(Rect::ZERO, along, part), axis, (end + gap, end + gap + wide))));
+        let mut root = tree_for(&open, axis, gap - 1.01).or_else(|| tree_for(&open, axis, -0.01))?;
+        // Taken out again, it leaves the edge.
+        let mut path = Tiling { root: root.clone() }.path_to(NEW)?;
+        let n = path.pop()?;
+        let Some(Node::Split { axis: a, .. }) = node_at(&root, &path) else { return None };
+        if *a != axis {
+            return None;
+        }
+        let children = line_at(&mut root, &path)?;
+        children.remove(n);
+        if n == 0 || n == children.len() {
+            return None;
+        }
+        path.push(if first { n } else { n - 1 });
+        let rects: BTreeMap<Id, Rect> = list.iter().copied().collect();
+        measure(&mut root, &rects, &list.iter().map(|x| x.0).collect::<Vec<_>>());
+        // Boxes are read in the order of the tree, and nothing may have moved.
+        let tree = Tiling { root };
+        if self.kind.rules().groups == Groups::Boxes && at == At::Groups && tree.leaves() != self.groups.leaves() {
+            return None;
+        }
+        let same = |a: Rect, b: Rect| [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() < 2.01);
+        let there = tree.layout(self.region(at, placed), gap).0.into_iter().all(|l| same(l.rect, rects[&l.leaf]));
+        there.then_some(Spot { root: tree.root, anew: true, path, span: part })
+    }
+
+    /// Something new at an edge. If that is as long as it can be, the surface grows where it can, and nothing gives up
+    /// room; where it can't, all that is in that row or column gives the same share of its own. At a shorter one, only what
+    /// is beside it gives.
+    fn add_at(&mut self, at: At, side: Edge, spot: &Spot, longest: bool, placed: &Placed) {
         let r = self.kind.rules();
-        let placed = self.place();
-        let (all, rect, axis, gap) = (self.region(at, &placed), placed.leaf(at, by), side.split_axis(), self.gap(at));
-        let (extent, size, own) = (along(all, axis), r.new[if side.is_side() { 0 } else { 1 }], along(rect, axis));
-        let grows = r.grows.contains(&side);
+        let (axis, gap) = (side.split_axis(), self.gap(at));
+        let node = node_at(&spot.root, &spot.path).expect("a part of that tree").clone();
+        let part = placed.part(at, &node);
+        // Something new beside something low is as low, instead of making all of it taller.
+        let low = if r.tall_as_content && side.is_side() { Some(self.clone().tall_node(at, &mut node.clone(), part.x, part.w) - if at == At::Groups { r.bar } else { 0.0 }) } else { None };
+        let low = low.filter(|h| *h < needs(self.kind, "", part.w).1);
+        self.tree_mut(at).root = spot.root.clone();
+        if spot.anew {
+            let all: Vec<(Id, Rect)> = leaves(&spot.root).into_iter().map(|id| (id, placed.leaf(at, id))).collect();
+            self.keep_heights(at, &all, Id::MAX, placed);
+        }
+        let old: Vec<Id> = self.slot.keys().copied().collect();
+        let new = if at == At::Groups { self.new_group() } else { self.new_pane() };
+        // Inner areas share the room of their app area.
+        let grows = longest && r.grows.contains(&side) && (r.lines || at == At::Groups);
+        let extent = along(self.region(at, placed), axis);
+        let size = r.new[if side.is_side() { 0 } else { 1 }];
         let root = &mut self.tree_mut(at).root;
-        let more = if touches(all, rect, side) {
-            if grows {
-                beside_all(root, axis, new, side.comes_first(), extent, size, gap);
-                size + gap
-            } else {
-                insert(root, &[], axis, new, side.comes_first());
-                0.0
+        if grows {
+            let more = open(root, &spot.path, axis, extent, new, side.comes_first(), size, gap);
+            // Heights that follow from the content are worked out later.
+            match axis {
+                Axis::Vertical => self.w = (self.w + more).round(),
+                Axis::Horizontal if !r.tall_as_content => self.h = (self.h + more).round(),
+                _ => {}
             }
         } else {
-            let two = if grows { [(by, own), (new, size)] } else { [(by, (own - gap) / 2.0), (new, (own - gap) / 2.0)] };
-            put(root, by, axis, extent, &if side.comes_first() { [two[1], two[0]] } else { two }, gap)
-        };
-        // Heights that follow from the content are worked out later.
-        match axis {
-            Axis::Vertical => self.w = (self.w + more).round(),
-            Axis::Horizontal if !r.tall_as_content => self.h = (self.h + more).round(),
-            _ => {}
+            insert(root, &spot.path, axis, new, side.comes_first());
+        }
+        if let Some(h) = low {
+            self.slot.iter_mut().filter(|s| !old.contains(s.0)).for_each(|(_, s)| s.tall = h.max(LOWEST));
+        }
+        if at == At::Groups {
+            let like = leaves(&node).iter().map(|g| self.group[g].level).min().unwrap_or(1);
+            self.take_level(new, like);
         }
     }
 
@@ -1310,134 +1456,6 @@ impl Surface {
                 self.make_tall(at, &leaf, r.h, &|s| if placed.slots.iter().any(|p| p.0 == s) { slot(s) } else { 1.0 }, placed);
             }
         }
-    }
-
-    /// Something new between two, for which all at both sides of the edge give the same. It is as long as the shortest part
-    /// of the edge at which something ends on both sides, from the middle of the one that was clicked.
-    fn between(&mut self, of: Target, side: Edge) -> Result<(), No> {
-        let (at, id) = match of {
-            Target::Group(g) => (At::Groups, g),
-            Target::Pane(p) => (At::Group(self.home(p).unwrap()), p),
-            Target::Slot(_) => return Err(No::NotHere),
-        };
-        let placed = self.place();
-        let (path, index) = self.seam(at, id, side).ok_or(No::NotHere)?;
-        let (axis, sides) = self.beside_seam(at, &path, index, &placed).unwrap();
-        let along = turned(axis);
-        let every: Vec<(f32, f32)> = sides.iter().flatten().map(|a| span(a.1, along)).collect();
-        let mut part = span(placed.leaf(at, id), along);
-        loop {
-            while let Some(more) = every.iter().find(|e| e.1.min(part.1) - e.0.max(part.0) > 1.01 && (e.0 < part.0 - 1.01 || e.1 > part.1 + 1.01)) {
-                part = (part.0.min(more.0), part.1.max(more.1));
-            }
-            let mut next = self.clone();
-            match next.squeeze(at, id, (&path, index), &sides, part, &placed) {
-                Ok(()) => {
-                    *self = next;
-                    return Ok(());
-                }
-                Err(No::Crossed) => {}
-                Err(no) => return Err(no),
-            }
-            // Something behind crosses the ends of that part, so it gets longer, up to all of the edge.
-            let far = |e: &(f32, f32)| (part.0 - e.1).max(e.0 - part.1);
-            let more = every.iter().filter(|e| e.0 < part.0 - 1.01 || e.1 > part.1 + 1.01).min_by(|a, b| far(a).total_cmp(&far(b))).ok_or(No::Crossed)?;
-            part = (part.0.min(more.0), part.1.max(more.1));
-        }
-    }
-
-    /// The side of something along which a new one would go between it and what is there.
-    pub fn between_at(&self, of: Target, side: Edge, placed: &Placed) -> Rect {
-        let (r, mut next) = (of.rect(placed), self.clone());
-        if next.apply(&Op::Between { by: of, side }).is_err() {
-            return r;
-        }
-        let now = next.place();
-        let new = match of {
-            Target::Group(_) => now.groups.iter().find(|g| !self.group.contains_key(&g.0)),
-            _ => now.panes.iter().find(|p| !self.pane.contains_key(&p.0)),
-        };
-        let along = turned(side.split_axis());
-        new.map_or(r, |n| with_span(r, along, span(n.1, along)))
-    }
-
-    fn squeeze(&mut self, at: At, of: Id, (path, index): (&[usize], usize), sides: &[Vec<(Id, Rect)>; 2], part: (f32, f32), placed: &Placed) -> Result<(), No> {
-        let r = self.kind.rules();
-        let gap = self.gap(at);
-        let Some(Node::Split { axis, children }) = node_at(&self.tree(at).root, path) else { return Err(No::Gone) };
-        let (axis, pair) = (*axis, [children[index].node.clone(), children[index + 1].node.clone()]);
-        let by_content = r.tall_as_content && axis == Axis::Horizontal;
-        let bar = if at == At::Groups { r.bar } else { 0.0 };
-        let within = |a: &(Id, Rect)| { let e = span(a.1, turned(axis)); e.1.min(part.1) - e.0.max(part.0) > 1.01 };
-        let give: Vec<Vec<(Id, Rect)>> = sides.iter().map(|s| s.iter().filter(|a| within(a)).copied().collect()).collect();
-        // How much each of them could give.
-        let spare = give.iter().flatten().map(|(id, q)| {
-            let least = if by_content { self.lowest_of(at, &Node::Leaf(*id), q.x, q.w) } else { self.least(at, &Node::Leaf(*id), axis, r.floor) };
-            (along(*q, axis) - least).max(0.0)
-        }).fold(f32::MAX, f32::min).floor();
-        let least = if by_content { LOWEST + bar } else if axis == Axis::Horizontal { r.least + bar } else if at == At::Groups { r.least.max(r.narrowest) } else { r.least };
-        // A third for each, if both sides are equal.
-        let depth = |n: usize| give[n].iter().map(|a| along(a.1, axis)).fold(f32::MAX, f32::min);
-        let third = ((depth(0) + depth(1)) / 3.0).round().max(least);
-        let (new, room) = if third + gap <= 2.0 * spare {
-            (third, third + gap)
-        } else if by_content {
-            // They have no room to give, so the surface grows by what is missing.
-            let new = r.new[1] + bar;
-            (new, (new + gap).min(2.0 * spare))
-        } else {
-            (2.0 * spare - gap, 2.0 * spare)
-        };
-        if new < least {
-            return Err(No::TooSmall);
-        }
-        let more = new + gap - room;
-        let gives = [(room / 2.0).floor(), room - (room / 2.0).floor()];
-        let edge = span(placed.part(at, &pair[0]), axis).1;
-        let mut all: Vec<(Id, Rect)> = vec![];
-        for (n, node) in pair.iter().enumerate() {
-            for id in leaves(node) {
-                let q = placed.leaf(at, id);
-                let (mut from, mut to) = span(q, axis);
-                if n == 1 {
-                    (from, to) = (from + more, to + more);
-                }
-                if give[n].iter().any(|g| g.0 == id) {
-                    if n == 0 { to -= gives[0] } else { from += gives[1] }
-                } else if n == 0 && sides[0].iter().any(|s| s.0 == id) {
-                    to += more;
-                }
-                all.push((id, with_span(q, axis, (from, to))));
-            }
-        }
-        let old = self.groups.leaves();
-        let id = if at == At::Groups { self.new_group() } else { self.new_pane() };
-        let from = edge - gives[0] + gap;
-        let place = with_span(with_span(Rect::ZERO, turned(axis), part), axis, (from, from + new));
-        all.push((id, place));
-        self.relay(at, path, index, &all, placed)?;
-        if at == At::Groups && self.groups.leaves().into_iter().filter(|g| *g != id).ne(old) {
-            return Err(No::Crossed); // the boxes would be read in another order
-        }
-        if by_content {
-            for (n, list) in give.iter().enumerate() {
-                for (id, q) in list {
-                    self.pin(if at == At::Groups { Target::Group(*id) } else { Target::Pane(*id) }, placed);
-                    if gives[n] > 0.0 {
-                        self.make_tall(at, &Node::Leaf(*id), q.h - gives[n], &|s| placed.slot(s).h.max(1.0), placed);
-                    }
-                }
-            }
-            self.make_tall(at, &Node::Leaf(id), new, &|_| 1.0, placed);
-        } else if r.tall_as_content && place.h < needs(self.kind, "", place.w).1 + bar {
-            // Beside something low it is as low.
-            self.make_tall(at, &Node::Leaf(id), place.h, &|_| 1.0, placed);
-        }
-        if at == At::Groups {
-            let like = self.group[&of].level;
-            self.take_level(id, like);
-        }
-        Ok(())
     }
 
     /// The part of the surface that follows when its lower border is dragged: on a page, its last row of boxes.
@@ -1644,13 +1662,6 @@ impl Surface {
         Ok(())
     }
 
-    /// What a side of a pane or app area belongs to when something is added there: all of the tree at an outer side, and
-    /// only itself between two.
-    pub fn along_side(&self, at: At, r: Rect, side: Edge, placed: &Placed) -> Rect {
-        let all = self.region(at, placed);
-        if touches(all, r, side) { all } else { r }
-    }
-
     /// Whether something has nothing beyond that side.
     pub fn at_edge(&self, r: Rect, side: Edge) -> bool {
         touches(Rect::new(0.0, 0.0, self.w, self.h), r, side)
@@ -1755,19 +1766,21 @@ pub fn span(r: Rect, axis: Axis) -> (f32, f32) {
 }
 
 /// The same with another beginning and end.
-fn with_span(r: Rect, axis: Axis, (from, to): (f32, f32)) -> Rect {
+pub fn with_span(r: Rect, axis: Axis, (from, to): (f32, f32)) -> Rect {
     if axis == Axis::Vertical { Rect::new(from, r.y, to - from, r.h) } else { Rect::new(r.x, from, r.w, to - from) }
 }
 
-fn turned(axis: Axis) -> Axis {
+pub fn turned(axis: Axis) -> Axis {
     if axis == Axis::Vertical { Axis::Horizontal } else { Axis::Vertical }
 }
 
 /// The three functions that the tree of the layout crate lacks. The first two work with pixels, so that nothing else moves.
 ///
-/// First: several, of these sizes, where one leaf was. Gives by how much all of it has to grow for that.
+/// First: several, of these sizes, where one leaf was. Gives by how much all of it has to grow for that. The sizes are
+/// whole pixels and the leaf's is not, so what is off by less than one is no growth, and nothing else moves for it.
 fn put(node: &mut Node, leaf: Id, axis: Axis, extent: f32, parts: &[(Id, f32)], gap: f32) -> f32 {
     let total = parts.iter().map(|p| p.1).sum::<f32>() + gap * (parts.len() as f32 - 1.0);
+    let grows = |own: f32| if (total - own).abs() < 1.01 { 0.0 } else { total - own };
     let new = || parts.iter().map(|p| Child { frac: 0.0, node: Node::Leaf(p.0) });
     match node {
         Node::Leaf(_) => {
@@ -1776,7 +1789,7 @@ fn put(node: &mut Node, leaf: Id, axis: Axis, extent: f32, parts: &[(Id, f32)], 
                 share(&mut children, &parts.iter().map(|p| p.1).collect::<Vec<_>>());
                 *node = Node::Split { axis, children };
             }
-            total - extent
+            grows(extent)
         }
         Node::Split { axis: a, children } => {
             let i = children.iter().position(|c| has(&c.node, leaf)).expect("the leaf is in here");
@@ -1788,8 +1801,10 @@ fn put(node: &mut Node, leaf: Id, axis: Axis, extent: f32, parts: &[(Id, f32)], 
             let more = if children[i].node == Node::Leaf(leaf) {
                 let own = sizes[i];
                 children.splice(i..=i, new());
-                sizes.splice(i..=i, parts.iter().map(|p| p.1));
-                total - own
+                let more = grows(own);
+                let off = (own + more - total) / parts.len() as f32;
+                sizes.splice(i..=i, parts.iter().map(|p| p.1 + off));
+                more
             } else {
                 let more = put(&mut children[i].node, leaf, axis, sizes[i], parts, gap);
                 sizes[i] += more;
@@ -1801,16 +1816,35 @@ fn put(node: &mut Node, leaf: Id, axis: Axis, extent: f32, parts: &[(Id, f32)], 
     }
 }
 
-/// Second: `new` gets `size` pixels beside all that is in a tree.
-fn beside_all(node: &mut Node, axis: Axis, new: Id, first: bool, extent: f32, size: f32, gap: f32) {
-    let mut children = match node {
-        Node::Split { axis: a, children } if *a == axis => std::mem::take(children),
-        _ => vec![Child { frac: 1.0, node: node.clone() }],
+/// Second: `id` gets `size` pixels beside a part of a tree, and all else keeps its size. Gives by how much all of it grows.
+#[allow(clippy::too_many_arguments)]
+fn open(node: &mut Node, path: &[usize], axis: Axis, extent: f32, id: Id, first: bool, size: f32, gap: f32) -> f32 {
+    let new = Child { frac: 0.0, node: Node::Leaf(id) };
+    let Some((n, rest)) = path.split_first() else {
+        let was = Child { frac: 0.0, node: node.clone() };
+        let (mut children, sizes) = if first { (vec![new, was], [size, extent]) } else { (vec![was, new], [extent, size]) };
+        share(&mut children, &sizes);
+        *node = Node::Split { axis, children };
+        return size + gap;
     };
+    let Node::Split { axis: a, children } = node else { unreachable!("the path is one of this tree") };
+    if *a != axis {
+        return open(&mut children[*n].node, rest, axis, extent, id, first, size, gap);
+    }
     let room = extent - gap * (children.len() as f32 - 1.0);
-    children.iter_mut().for_each(|c| c.frac *= room / (room + size));
-    children.insert(if first { 0 } else { children.len() }, Child { frac: size / (room + size), node: Node::Leaf(new) });
-    *node = Node::Split { axis, children };
+    let mut sizes: Vec<f32> = children.iter().map(|c| c.frac * room).collect();
+    let more = if rest.is_empty() {
+        let n = if first { *n } else { n + 1 };
+        children.insert(n, new);
+        sizes.insert(n, size);
+        size + gap
+    } else {
+        let more = open(&mut children[*n].node, rest, axis, sizes[*n], id, first, size, gap);
+        sizes[*n] += more;
+        more
+    };
+    share(children, &sizes);
+    more
 }
 
 /// Third: `new` beside a part of a tree, where the room is shared. Those in its row or column give up the same part

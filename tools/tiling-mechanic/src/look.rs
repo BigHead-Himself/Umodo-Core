@@ -2,8 +2,8 @@
 //! Three levels, three colors, on every surface: blue for boxes, mint for panes and app areas, purple for slots and inner
 //! areas. Nothing is bright all around: borders light up near the cursor only, and the active pane's is a little lighter.
 
-use crate::grips::{Cut, Does, Focus, Grip, Hand, Handle, Held, Level, Near, beyond, divides_pane, level, on_side, pick};
-use crate::tmec::{At, BAR, Groups, Holds, Kind, Line, Placed, Surface, Target};
+use crate::grips::{Cut, Does, Focus, Grip, Hand, Handle, Held, Level, Near, divides_pane, level, pick};
+use crate::tmec::{At, BAR, Groups, Holds, Kind, Line, Placed, Surface, Target, turned, with_span};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Shape, Stroke, StrokeKind, pos2, vec2};
 use umodo_layout::{Axis, Edge, Rect};
 
@@ -310,9 +310,10 @@ fn bullet_shape(r: egui::Rect, points: Edge) -> Vec<Pos2> {
 pub const SIGN: f32 = 1.6;
 pub const DOT: f32 = 0.95;
 
-/// A bullet, or a circle if that is what it is. On it a plus, or a ÷ if it divides or squeezes.
+/// A bullet, or a circle if that is what it is. On it a plus, or a ÷ if it divides or squeezes: at the left and right with
+/// its line upright, as the edge there is.
 fn bullet(p: &Painter, v: View, s: &Surface, h: &Handle, hot: bool, divides: bool) {
-    let Grip::Bullet { of, .. } = h.grip else { return };
+    let Grip::Bullet { of, side } = h.grip else { return };
     let (r, points, c) = (v.r(h.rect), (!h.round).then_some(h.points), color(level(s.kind, of)).0);
     // A dark rim, so that it stands out from whatever it covers. The one under the mouse has a white one. None gets larger,
     // since others can be right beside it.
@@ -323,14 +324,16 @@ fn bullet(p: &Painter, v: View, s: &Surface, h: &Handle, hot: bool, divides: boo
         };
     }
     let d = r.width() * 0.27;
-    let line = Stroke::new(SIGN, BACK);
-    p.line_segment([r.center() - vec2(d, 0.0), r.center() + vec2(d, 0.0)], line);
+    // Along the edge, and across it.
+    let (along, across) = if side.is_side() { (vec2(0.0, 1.0), vec2(1.0, 0.0)) } else { (vec2(1.0, 0.0), vec2(0.0, 1.0)) };
+    let line = |to: egui::Vec2| p.line_segment([r.center() - to * d, r.center() + to * d], Stroke::new(SIGN, BACK));
+    line(along);
     if divides {
-        for y in [-1.1 * d, 1.1 * d] {
-            p.circle_filled(r.center() + vec2(0.0, y), DOT, BACK);
+        for far in [-1.1 * d, 1.1 * d] {
+            p.circle_filled(r.center() + across * far, DOT, BACK);
         }
     } else {
-        p.line_segment([r.center() - vec2(0.0, d), r.center() + vec2(0.0, d)], line);
+        line(across);
     }
 }
 
@@ -623,20 +626,13 @@ fn label(p: &Painter, at: Pos2, s: &str) {
     p.galley(b.min + vec2(6.0, 2.0), g, BACK);
 }
 
-/// Where the new slot, pane or box will be, before the click: a line along all of the edge at which it comes.
+/// Where the new slot, pane or box will be, before the click: a line along all of the edge at which it comes. With vkc0
+/// held it is as long as the side that the bullet is at, and otherwise as long as it can be.
 fn preview(p: &Painter, v: View, s: &Surface, placed: &Placed, h: &Handle) {
     let under = v.r(h.rect).center_bottom() + vec2(0.0, 13.0);
     match &h.grip {
         Grip::Bullet { of, side } => {
-            let rules = s.kind.rules();
-            let r = match of {
-                Target::Slot(_) => of.rect(placed),
-                _ if h.both => s.between_at(*of, *side, placed),
-                Target::Group(g) if rules.groups == Groups::Boxes => beyond(s, placed, *g, *side),
-                // At an outer side, along all of it.
-                Target::Group(_) => s.along_side(At::Groups, of.rect(placed), *side, placed),
-                Target::Pane(pane) => s.along_side(At::Group(s.home(*pane).unwrap()), of.rect(placed), *side, placed),
-            };
+            let r = with_span(of.rect(placed), turned(side.split_axis()), h.edge);
             let q = v.r(r);
             let bar = match side {
                 Edge::Left => egui::Rect::from_min_max(q.min - vec2(1.5, 0.0), q.left_bottom() + vec2(1.5, 0.0)),
@@ -644,7 +640,6 @@ fn preview(p: &Painter, v: View, s: &Surface, placed: &Placed, h: &Handle) {
                 Edge::Top => egui::Rect::from_min_max(q.min - vec2(0.0, 1.5), q.right_top() + vec2(0.0, 1.5)),
                 Edge::Bottom => egui::Rect::from_min_max(q.left_bottom() - vec2(0.0, 1.5), q.max + vec2(0.0, 1.5)),
             };
-            let bar = if h.both { bar.translate(v.r(h.rect).center() - v.to(on_side(of.rect(placed), *side, 0.0))) } else { bar };
             p.rect_filled(bar, 1.0, color(new_level(s, *of, *side)).0);
         }
         Grip::Offer { with, .. } => label(p, under, with),

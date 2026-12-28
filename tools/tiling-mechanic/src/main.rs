@@ -11,6 +11,8 @@ mod file;
 #[path = "../../infinite-loop/src/gpu.rs"]
 mod gpu;
 mod grips;
+#[cfg(windows)]
+mod hook;
 mod look;
 #[cfg(test)]
 mod tests;
@@ -182,11 +184,13 @@ fn a_page() -> Surface {
     let text = fill(&mut s, "text");
     slot(&mut s, text, Edge::Bottom);
     fill(&mut s, "file");
-    let tides = add(&mut s, costs, Edge::Right);
-    name(&mut s, tides, "Tides");
-    let food = add(&mut s, tides, Edge::Right);
+    // Only beside that one, not along the page. The next one comes between the two, and all three are as wide.
+    s.apply(&Op::AddShort { by: Target::Group(costs), side: Edge::Right }).unwrap();
+    let food = newest(&s);
     name(&mut s, food, "Food");
     fill(&mut s, "text");
+    let tides = add(&mut s, costs, Edge::Right);
+    name(&mut s, tides, "Tides");
     fill(&mut s, "file");
     split(&mut s, Target::Group(tides), Edge::Bottom);
     let boat = newest(&s);
@@ -243,12 +247,14 @@ struct App {
     folder: std::path::PathBuf,
     /// Said at the bottom, until then.
     says: (String, f64),
+    /// Whether vkc0 is held, if there is a hook that sees it before any other program. Otherwise the window looks itself.
+    vkc0: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 const NAMES: [(&str, &str); 3] = [("Standard menu", "One tower of panes. It grows on all four sides"), ("Page of Stax", "Boxes with headings; in them, panes of slots. It grows down, and the boxes share its width"), ("Umodo window", "App areas, and in them inner areas. It grows on all four sides, unless it is maximized")];
 
 const HELP: &str = "Tap Shift (quickly, without moving the mouse) to show or hide the plus bullets. Blue: the box. Mint: the pane or app area. Purple: the slot or inner area under the mouse. Circles: one more in the same row or column.   B: mint for all panes.\n\
-Click to add one more on that side: with + nothing gets smaller, with ÷ what is there makes room. Drag inwards to split there, or in the middle while Ctrl is held. Ctrl+click on a circle between two: both make room.   M: maximize the window.\n\
+Click to add one more on that side: with + nothing gets smaller, with ÷ what is there makes room. It goes along the longest edge there is, or with the key left of 1 held only along that side.   Drag inwards to split there, or in the middle while Ctrl is held.   M: maximize the window.\n\
 Drag an edge or an outer border to size it; right-click an edge (quickly, without moving) to split, join or swap.   \u{2039} \u{203a} in a heading: level of a box.   F, E: fit, even.   Delete: empty a slot.   Ctrl+Z: undo.   R: start again.   Ctrl+S, Ctrl+O: save, open.";
 
 /// The room beside the boxes of a page, left and right. At the right it holds the bullets of a box, and then the scroll
@@ -280,7 +286,7 @@ fn page_tall(s: &Surface) -> f32 {
 impl App {
     fn new() -> App {
         let folder = std::env::var_os("LOCALAPPDATA").map_or(std::env::temp_dir(), std::path::PathBuf::from).join("Umodo").join("Tiling demo");
-        App { folder, desks: (0..3).map(|n| Desk::new(fresh(n))).collect(), active: 1, bullets: false, scope: Scope::Pane, tap: Tap::default(), scroll: 0.0, thumb: None, says: (String::new(), 0.0) }
+        App { folder, desks: (0..3).map(|n| Desk::new(fresh(n))).collect(), active: 1, bullets: false, scope: Scope::Pane, tap: Tap::default(), scroll: 0.0, thumb: None, says: (String::new(), 0.0), vkc0: None }
     }
 
     fn step(&mut self, ctx: &egui::Context) {
@@ -288,6 +294,10 @@ impl App {
         let p = ctx.layer_painter(egui::LayerId::background());
         p.rect_filled(win, 0.0, look::BACK);
         let (at, mut left, right, ctrl, time) = ctx.input(|i| (i.pointer.latest_pos().filter(|_| i.pointer.has_pointer()).unwrap_or(pos2(-999.0, -999.0)), i.pointer.primary_down(), i.pointer.secondary_down(), i.modifiers.ctrl, i.time));
+        let vkc0 = match &self.vkc0 {
+            Some(held) => held.load(std::sync::atomic::Ordering::Relaxed),
+            None => ctx.input(|i| i.key_down(egui::Key::Backtick)),
+        };
         let places = self.places(win);
         self.turn(ctx, &places[1], at, &mut left);
         let places = self.places(win);
@@ -316,7 +326,7 @@ impl App {
                 let at = if matches!(d.hand.held, Some(Held::Border { .. })) && n != 1 { at.clamp(area.min + vec2(8.0, 8.0), area.max - vec2(8.0, 8.0)) } else { at };
                 let (x, y) = if area.contains(at) || busy { v.back(at) } else { (-999.0, -999.0) };
                 let shift = d.hand.shift(&d.s);
-                d.step(Mouse { x, y, left, right, ctrl, k: v.k, time });
+                d.step(Mouse { x, y, left, right, ctrl, vkc0, k: v.k, time });
                 keys(ctx, d, n);
                 // After something is done with a bullet, they are gone.
                 self.bullets = d.hand.bullets;
@@ -546,15 +556,16 @@ struct Script {
     d: Desk,
     time: f64,
     ctrl: bool,
+    vkc0: bool,
 }
 
 impl Script {
     fn new(s: Surface) -> Script {
-        Script { d: Desk::new(s), time: 0.0, ctrl: false }
+        Script { d: Desk::new(s), time: 0.0, ctrl: false, vkc0: false }
     }
     fn go(&mut self, x: f32, y: f32, left: bool, right: bool) {
         self.time += 0.05;
-        self.d.step(Mouse { x, y, left, right, ctrl: self.ctrl, k: 1.0, time: self.time });
+        self.d.step(Mouse { x, y, left, right, ctrl: self.ctrl, vkc0: self.vkc0, k: 1.0, time: self.time });
     }
     fn hover(&mut self, x: f32, y: f32) {
         self.go(x, y, false, false);
@@ -588,7 +599,7 @@ impl Script {
             Grip::Line(_) | Grip::Border { .. } => false,
         };
         let placed = s.place();
-        let mut all = grips::bullets(s, &placed, &on, self.d.hand.scope, self.ctrl, 1.0);
+        let mut all = grips::bullets(s, &placed, &on, self.d.hand.scope, self.vkc0, 1.0);
         all.extend(grips::handles(s, &placed, None));
         let h = all.into_iter().find(|h| its(&h.grip) && f(&h.grip)).expect("that handle");
         let (x, y) = placed.slot(slot).center();
@@ -647,12 +658,15 @@ fn build(q: &mut Script, mut keep: impl FnMut(&Script, &str)) {
     keep(q, "2. In its heading: under the box before it");
     q.press(left, |g| matches!(g, Grip::Level { deeper: true, .. }));
     let of = boxed(q, left);
+    q.vkc0 = true;
     q.find(left, |g| *g == Grip::Bullet { of, side: Edge::Right });
-    keep(q, "3. The blue one at its right adds one beside it");
+    keep(q, "3. Key left of 1 held: only beside this box, not along the page");
+    q.add(of, Edge::Right);
+    q.vkc0 = false;
+    // Another one between those two.
     q.add(of, Edge::Right);
     let middle = empty(&q.d.s);
     let of = boxed(q, middle);
-    q.add(of, Edge::Right);
     q.pull(of, Edge::Bottom, (0.5, 0.62));
     keep(q, "4. Dragged inwards, a blue one splits the box");
     q.drop();
@@ -756,7 +770,6 @@ fn shots(dir: &str) {
     let last = |s: &Surface| *s.groups.leaves().last().unwrap();
     let low = |s: &Surface| vec2(26.0, 62.0) - vec2(0.0, s.place().group(last(s)).y - 20.0);
     let slot = first(&page.d.s, "picture");
-    let of = pane(&page.d.s, slot);
     let mut q = Script::new(a_page());
     q.show(slot, (0.6, 0.6));
     near.push(("With ÷ something there gets smaller, with + nothing".into(), q.d.clone(), trip));
@@ -765,18 +778,28 @@ fn shots(dir: &str) {
     q.drop();
     q.hover(-90.0, 0.0);
     near.push(("... and the pane has become three".into(), q.d.clone(), trip));
-    let mut q = Script::new(a_page());
-    q.pull(of, Edge::Left, (0.35, 0.5));
-    near.push(("Mint, dragged: splits the pane".into(), q.d.clone(), trip));
-    let mut q = Script::new(a_page());
-    let area = first(&q.d.s, "inner area");
-    let of = pane(&q.d.s, area);
-    q.ctrl = true;
-    q.find(area, |g| *g == Grip::Bullet { of, side: Edge::Right });
-    near.push(("Ctrl held: a circle between two panes".into(), q.d.clone(), low(&q.d.s)));
-    q.add(of, Edge::Right);
-    q.hover(-90.0, 0.0);
-    near.push(("... and both sides have made room".into(), q.d.clone(), low(&q.d.s)));
+    // The same bullet without and with vkc0: that of the lower pane at the right of the last box, and that above "Tides".
+    let lower = empty(&page.d.s);
+    let tides = *page.d.s.group.iter().find(|g| g.1.title == "Tides").expect("that box").0;
+    let row = |s: &Surface| vec2(26.0, 62.0) - vec2(0.0, s.place().group(tides).y - 60.0);
+    for (of, slot, side, says) in [
+        (pane(&page.d.s, lower), lower, Edge::Left, ["A click goes along the longest edge", "Key left of 1 held: only along its own side", "... and it has made room alone"]),
+        (Target::Group(tides), page.d.s.pane[&page.d.s.group[&tides].panes.leaves()[0]].line.leaves()[0], Edge::Top, ["Above \"1.2 Tides\": along the row, and the page grows", "Key left of 1 held: only above \"1.2 Tides\"", "... in its column"]),
+    ] {
+        let mut q = Script::new(a_page());
+        let at = |s: &Surface| if side == Edge::Top { row(s) } else { low(s) };
+        for (vkc0, says) in [(false, says[0]), (true, says[1])] {
+            q.vkc0 = vkc0;
+            let (x, y) = q.find(slot, |g| *g == Grip::Bullet { of, side });
+            q.hover(x + 6.0, y + 6.0); // still on it, and its sign can be seen
+            near.push((says.into(), q.d.clone(), at(&q.d.s)));
+        }
+        let was = at(&q.d.s);
+        q.add(of, side);
+        q.hover(-90.0, 0.0);
+        near.push((says[2].into(), q.d.clone(), if side == Edge::Top { was } else { at(&q.d.s) }));
+    }
+    let area = first(&page.d.s, "inner area");
     // The menu of the edge between the area at the left and the picture beside its upper part.
     let mut q = Script::new(a_page());
     let placed = q.d.s.place();
@@ -798,7 +821,7 @@ fn shots(dir: &str) {
     q.go(x, y, true, false);
     q.go(x - 90.0, y - 70.0, true, false);
     near.push(("A border or corner sizes all of it".into(), q.d.clone(), vec2(24.0, 60.0)));
-    panels(&mut Sheet::new([1886, 1590]), &dir.join("bullets.png"), 3, vec2(618.0, 516.0), &near);
+    panels(&mut Sheet::new([1886, 2116]), &dir.join("bullets.png"), 3, vec2(618.0, 516.0), &near);
 
     // A page, step by step.
     let mut steps: Vec<(String, Desk, egui::Vec2)> = vec![];
@@ -811,6 +834,15 @@ fn shots(dir: &str) {
     std::fs::write(dir.join("files.txt"), format!("menu\n{}\n\nwindow\n{}\n\npage\n{}\n\nsteps\n{}\n", file::write(&menu.d.s), file::write(&w.d.s), lines(&page.d.s), lines(&q.d.s))).unwrap();
 }
 
+/// The app with the hook for vkc0, which a hotkey program may keep from the window.
+#[allow(unused_variables)]
+fn watched(ctx: &egui::Context) -> App {
+    let app = App::new();
+    #[cfg(windows)]
+    let app = App { vkc0: hook::vkc0(ctx.clone()), ..app };
+    app
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -821,7 +853,7 @@ fn main() {
         _ => {
             let viewport = egui::ViewportBuilder::default().with_title("One tiling mechanic").with_inner_size([1500.0, 860.0]).with_active(!args.iter().any(|a| a == "--no-focus"));
             let options = eframe::NativeOptions { viewport, ..Default::default() };
-            eframe::run_native("One tiling mechanic", options, Box::new(|_| Ok(Box::new(App::new())))).expect("a window");
+            eframe::run_native("One tiling mechanic", options, Box::new(|c| Ok(Box::new(watched(&c.egui_ctx))))).expect("a window");
         }
     }
 }
