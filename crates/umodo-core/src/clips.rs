@@ -79,7 +79,7 @@ impl Clips {
 
     /// Newest first.
     pub fn add(&self, c: &Clip, from: &str, at: i64) {
-        if self.rest.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() || c.is_empty() {
+        if self.rest.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok() || c.is_empty() || c.secret {
             return;
         }
         let mut e = Entry { id: umodo_formats::ids::short(6, |_| false), at, text: c.text.clone().unwrap_or_default(), files: c.files.clone(), from: from.into(), ..Default::default() };
@@ -124,7 +124,7 @@ impl Clips {
         let l = self.all.read().unwrap();
         let e = l.iter().find(|e| e.id == id).or_else(|| id.parse::<usize>().ok().and_then(|n| l.get(n)))?;
         let picture = (!e.picture.is_empty()).then(|| crate::pictures::read(&self.path(e))).flatten().map(std::sync::Arc::new);
-        Some(Clip { text: Some(e.text.clone()).filter(|t| !t.is_empty()), files: e.files.clone(), picture, html: None })
+        Some(Clip { text: Some(e.text.clone()).filter(|t| !t.is_empty()), files: e.files.clone(), picture, ..Default::default() })
     }
 
     pub fn change(&self, id: &str, f: impl FnOnce(&mut Entry)) {

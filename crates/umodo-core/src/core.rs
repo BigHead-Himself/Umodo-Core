@@ -177,6 +177,9 @@ impl Core {
     pub fn reload_keys(&self) {
         let sys = self.sys.clone();
         self.keys.load(&self.home, &self.apps.read().unwrap(), &move |c| sys.layout(c));
+        #[cfg(windows)]
+        crate::os::win::again();
+        self.window(|s| s.new_hotkeys());
     }
 
     pub fn now(&self) -> Now {

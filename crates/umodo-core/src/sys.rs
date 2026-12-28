@@ -27,6 +27,8 @@ pub struct Clip {
     pub picture: Option<Arc<ColorImage>>,
     /// The text with its looks, as HTML.
     pub html: Option<String>,
+    /// A password: it isn't kept anywhere.
+    pub secret: bool,
 }
 
 impl Clip {

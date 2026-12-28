@@ -1,0 +1,971 @@
+//! Windows: open windows, icons, the clipboard, sending keys, catching hotkeys, and menus in front of everything.
+
+use crate::core::Core;
+use crate::menus::Ask;
+use crate::menus::front::{Front, Happened, Overlay, Stand};
+use crate::sys::{Clip, Screen, Sys, Window};
+use bindcore::{Code, Fire, Input, Matcher, Phase, Verdict};
+use egui::{Color32, ColorImage, PointerButton};
+use serde_json::Map;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::ptr::{null, null_mut};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+use umodo_formats::types::run::Does;
+use windows_sys::Win32::Foundation as F;
+use windows_sys::Win32::Graphics::{Dwm, Gdi as G};
+use windows_sys::Win32::Storage::FileSystem as Fs;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::{Com, DataExchange as Cb, Memory as M, Threading as T};
+use windows_sys::Win32::UI::Accessibility as A;
+use windows_sys::Win32::UI::HiDpi as D;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse as K;
+use windows_sys::Win32::UI::Shell as S;
+use windows_sys::Win32::UI::WindowsAndMessaging as W;
+
+/// Marks the keys that Umodo sends itself, so that its hook lets them pass.
+const OURS: usize = 0x554D_4F44;
+const WAKE: u32 = W::WM_APP + 5;
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn error(what: &str) -> String {
+    format!("{what} (error {})", unsafe { F::GetLastError() })
+}
+
+pub struct Win;
+
+fn info(h: F::HWND) -> Window {
+    unsafe {
+        let mut buf = [0u16; 512];
+        let n = W::GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32);
+        let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        let n = W::GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32);
+        let class = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        let mut pid = 0;
+        W::GetWindowThreadProcessId(h, &mut pid);
+        let mut path = process(pid).unwrap_or_default();
+        if path.ends_with("ApplicationFrameHost.exe") {
+            // The program of the store is in a window inside of this one.
+            struct Look(u32, u32);
+            unsafe extern "system" fn each(h: F::HWND, l: F::LPARAM) -> i32 {
+                let l = unsafe { &mut *(l as *mut Look) };
+                let mut p = 0;
+                unsafe { W::GetWindowThreadProcessId(h, &mut p) };
+                if p != l.0 {
+                    l.1 = p;
+                    return 0;
+                }
+                1
+            }
+            let mut l = Look(pid, 0);
+            W::EnumChildWindows(h, Some(each), &mut l as *mut Look as F::LPARAM);
+            if let Some(p) = Some(l.1).filter(|p| *p != 0).and_then(process) {
+                path = p;
+            }
+        }
+        let mut r: F::RECT = std::mem::zeroed();
+        // Without the shadow that is part of the window for the system.
+        if Dwm::DwmGetWindowAttribute(h, Dwm::DWMWA_EXTENDED_FRAME_BOUNDS as u32, &mut r as *mut _ as *mut _, size_of::<F::RECT>() as u32) != 0 {
+            W::GetWindowRect(h, &mut r);
+        }
+        let app = Path::new(&path).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        Window { id: h as i64, title, app, path, class, rect: [r.left, r.top, r.right, r.bottom], minimized: W::IsIconic(h) != 0, pid }
+    }
+}
+
+fn process(pid: u32) -> Option<String> {
+    unsafe {
+        let p = T::OpenProcess(T::PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if p.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let ok = T::QueryFullProcessImageNameW(p, T::PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut n);
+        F::CloseHandle(p);
+        (ok != 0).then(|| String::from_utf16_lossy(&buf[..n as usize]))
+    }
+}
+
+/// Whether people see it as a window: not a tool, not hidden by the system, with a title.
+fn is_window(h: F::HWND) -> bool {
+    unsafe {
+        if W::IsWindowVisible(h) == 0 || W::GetWindowTextLengthW(h) == 0 {
+            return false;
+        }
+        let ex = W::GetWindowLongPtrW(h, W::GWL_EXSTYLE) as u32;
+        let owner = W::GetWindow(h, W::GW_OWNER);
+        if ex & W::WS_EX_TOOLWINDOW != 0 || (ex & W::WS_EX_NOACTIVATE != 0 && ex & W::WS_EX_APPWINDOW == 0) || (!owner.is_null() && ex & W::WS_EX_APPWINDOW == 0) {
+            return false;
+        }
+        let mut cloaked = 0u32;
+        Dwm::DwmGetWindowAttribute(h, Dwm::DWMWA_CLOAKED as u32, &mut cloaked as *mut _ as *mut _, 4);
+        cloaked == 0
+    }
+}
+
+fn to_picture(icon: W::HICON) -> Option<ColorImage> {
+    unsafe {
+        let mut i: W::ICONINFO = std::mem::zeroed();
+        if W::GetIconInfo(icon, &mut i) == 0 {
+            return None;
+        }
+        let img = bitmap(i.hbmColor, i.hbmMask);
+        G::DeleteObject(i.hbmColor);
+        G::DeleteObject(i.hbmMask);
+        img
+    }
+}
+
+unsafe fn pixels(b: G::HBITMAP, w: i32, h: i32) -> Option<Vec<u8>> {
+    unsafe {
+        let dc = G::GetDC(null_mut());
+        let mut info: G::BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader = G::BITMAPINFOHEADER { biSize: size_of::<G::BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: G::BI_RGB, ..std::mem::zeroed() };
+        let mut v = vec![0u8; (w * h * 4) as usize];
+        let n = G::GetDIBits(dc, b, 0, h as u32, v.as_mut_ptr() as *mut _, &mut info, G::DIB_RGB_COLORS);
+        G::ReleaseDC(null_mut(), dc);
+        (n != 0).then_some(v)
+    }
+}
+
+unsafe fn bitmap(color: G::HBITMAP, mask: G::HBITMAP) -> Option<ColorImage> {
+    unsafe {
+        let mut b: G::BITMAP = std::mem::zeroed();
+        if G::GetObjectW(color, size_of::<G::BITMAP>() as i32, &mut b as *mut _ as *mut _) == 0 {
+            return None;
+        }
+        let (w, h) = (b.bmWidth, b.bmHeight);
+        let mut v = pixels(color, w, h)?;
+        if v.chunks(4).all(|p| p[3] == 0) {
+            // An old icon: what is see-through is in its mask.
+            let m = if mask.is_null() { None } else { pixels(mask, w, h) };
+            for (i, p) in v.chunks_mut(4).enumerate() {
+                p[3] = if m.as_ref().is_some_and(|m| m[i * 4] != 0) { 0 } else { 255 };
+            }
+        }
+        Some(ColorImage::new([w as usize, h as usize], v.chunks(4).map(|p| Color32::from_rgba_unmultiplied(p[2], p[1], p[0], p[3])).collect()))
+    }
+}
+
+fn send(l: &[K::INPUT]) {
+    if !l.is_empty() {
+        unsafe { K::SendInput(l.len() as u32, l.as_ptr(), size_of::<K::INPUT>() as i32) };
+    }
+}
+
+fn key(vk: u16, scan: u16, flags: u32) -> K::INPUT {
+    K::INPUT { r#type: K::INPUT_KEYBOARD, Anonymous: K::INPUT_0 { ki: K::KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: OURS } } }
+}
+
+fn mouse(flags: u32, data: i32) -> K::INPUT {
+    K::INPUT { r#type: K::INPUT_MOUSE, Anonymous: K::INPUT_0 { mi: K::MOUSEINPUT { dx: 0, dy: 0, mouseData: data as u32, dwFlags: flags, time: 0, dwExtraInfo: OURS } } }
+}
+
+fn stroke(c: Code, down: bool) -> Option<K::INPUT> {
+    let up = if down { 0 } else { K::KEYEVENTF_KEYUP };
+    Some(match c.0 {
+        1 => mouse(if down { K::MOUSEEVENTF_LEFTDOWN } else { K::MOUSEEVENTF_LEFTUP }, 0),
+        2 => mouse(if down { K::MOUSEEVENTF_RIGHTDOWN } else { K::MOUSEEVENTF_RIGHTUP }, 0),
+        4 => mouse(if down { K::MOUSEEVENTF_MIDDLEDOWN } else { K::MOUSEEVENTF_MIDDLEUP }, 0),
+        n @ (5 | 6) => mouse(if down { K::MOUSEEVENTF_XDOWN } else { K::MOUSEEVENTF_XUP }, n as i32 - 4),
+        0x0F10 | 0x0F11 if down => mouse(K::MOUSEEVENTF_WHEEL, if c.0 == 0x0F10 { 120 } else { -120 }),
+        0x0F12 | 0x0F13 if down => mouse(K::MOUSEEVENTF_HWHEEL, if c.0 == 0x0F13 { 120 } else { -120 }),
+        0x0F00 => key(0x5B, 0, up | K::KEYEVENTF_EXTENDEDKEY),
+        0x0F02 => key(0x0D, 0x1C, up | K::KEYEVENTF_EXTENDEDKEY),
+        n if n >= 0x1000 => key(0, n - 0x1000, up | K::KEYEVENTF_SCANCODE),
+        n if n < 0x100 => {
+            let scan = unsafe { K::MapVirtualKeyW(n as u32, K::MAPVK_VK_TO_VSC) } as u16;
+            let far = matches!(n, 0x21..=0x28 | 0x2D | 0x2E | 0x5B | 0x5C | 0x5D | 0xA3 | 0xA5);
+            key(n, scan, up | if far { K::KEYEVENTF_EXTENDEDKEY } else { 0 })
+        }
+        _ => return None,
+    })
+}
+
+/// Opens the clipboard, which another program may be using right now.
+fn clipboard<R>(f: impl FnOnce() -> R) -> Option<R> {
+    for _ in 0..12 {
+        if unsafe { Cb::OpenClipboard(null_mut()) } != 0 {
+            let r = f();
+            unsafe { Cb::CloseClipboard() };
+            return Some(r);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    None
+}
+
+fn format(name: &str) -> u32 {
+    unsafe { Cb::RegisterClipboardFormatW(wide(name).as_ptr()) }
+}
+
+unsafe fn taken(f: u32) -> Option<Vec<u8>> {
+    unsafe {
+        let h = Cb::GetClipboardData(f);
+        if h.is_null() {
+            return None;
+        }
+        let p = M::GlobalLock(h);
+        if p.is_null() {
+            return None;
+        }
+        let v = std::slice::from_raw_parts(p as *const u8, M::GlobalSize(h)).to_vec();
+        M::GlobalUnlock(h);
+        Some(v)
+    }
+}
+
+unsafe fn put(f: u32, data: &[u8]) {
+    unsafe {
+        let h = M::GlobalAlloc(M::GMEM_MOVEABLE, data.len());
+        if h.is_null() {
+            return;
+        }
+        let p = M::GlobalLock(h);
+        std::ptr::copy_nonoverlapping(data.as_ptr(), p as *mut u8, data.len());
+        M::GlobalUnlock(h);
+        Cb::SetClipboardData(f, h);
+    }
+}
+
+const TEXT: u32 = 13;
+const FILES: u32 = 15;
+const DIB: u32 = 8;
+const DIB5: u32 = 17;
+
+/// A picture as programs put it on the clipboard: a header, and rows from the bottom.
+fn read_dib(v: &[u8]) -> Option<ColorImage> {
+    let n = |i: usize| v.get(i..i + 4).map(|b| i32::from_le_bytes(b.try_into().unwrap()));
+    let (head, w, h) = (n(0)? as usize, n(4)?, n(8)?);
+    let bits = u16::from_le_bytes(v.get(14..16)?.try_into().ok()?) as usize;
+    let how = n(16)?;
+    let mut at = head;
+    if how == 3 && head == 40 {
+        at += 12;
+    }
+    if !(bits == 24 || bits == 32) || w <= 0 || h == 0 || w > 30000 || h.abs() > 30000 {
+        return None;
+    }
+    let (w, high) = (w as usize, h.unsigned_abs() as usize);
+    let row = (w * bits / 8).next_multiple_of(4);
+    let d = v.get(at..at + row * high)?;
+    let clear = bits == 32 && d.chunks(4).all(|p| p[3] == 0);
+    let mut px = Vec::with_capacity(w * high);
+    for y in 0..high {
+        let r = if h > 0 { high - 1 - y } else { y };
+        for p in d[r * row..r * row + w * bits / 8].chunks(bits / 8) {
+            px.push(if bits == 32 && !clear { Color32::from_rgba_unmultiplied(p[2], p[1], p[0], p[3]) } else { Color32::from_rgb(p[2], p[1], p[0]) });
+        }
+    }
+    Some(ColorImage::new([w, high], px))
+}
+
+impl Sys for Win {
+    fn windows(&self) -> Vec<Window> {
+        unsafe extern "system" fn each(h: F::HWND, l: F::LPARAM) -> i32 {
+            if is_window(h) {
+                unsafe { &mut *(l as *mut Vec<Window>) }.push(info(h));
+            }
+            1
+        }
+        let mut l: Vec<Window> = vec![];
+        unsafe { W::EnumWindows(Some(each), &mut l as *mut _ as F::LPARAM) };
+        l
+    }
+
+    fn front(&self) -> Option<Window> {
+        let h = unsafe { W::GetForegroundWindow() };
+        (!h.is_null()).then(|| info(h))
+    }
+
+    fn focus(&self, id: i64) -> Result<(), String> {
+        let h = id as F::HWND;
+        unsafe {
+            if W::IsWindow(h) == 0 {
+                return Err("The window isn't there any more".into());
+            }
+            if W::IsIconic(h) != 0 {
+                W::ShowWindow(h, W::SW_RESTORE);
+            }
+            W::SetForegroundWindow(h);
+            if W::GetForegroundWindow() != h {
+                // The system only lets a program do this that had the last key: one that does nothing.
+                send(&[key(0xE8, 0, 0), key(0xE8, 0, K::KEYEVENTF_KEYUP)]);
+                let other = W::GetWindowThreadProcessId(W::GetForegroundWindow(), null_mut());
+                let own = T::GetCurrentThreadId();
+                T::AttachThreadInput(own, other, 1);
+                W::BringWindowToTop(h);
+                W::SetForegroundWindow(h);
+                T::AttachThreadInput(own, other, 0);
+            }
+        }
+        Ok(())
+    }
+
+    fn close(&self, id: i64) -> Result<(), String> {
+        unsafe { W::PostMessageW(id as F::HWND, W::WM_CLOSE, 0, 0) };
+        Ok(())
+    }
+
+    fn arrange(&self, id: i64, how: &str) -> Result<(), String> {
+        let h = id as F::HWND;
+        unsafe {
+            match how {
+                "minimize" => W::ShowWindow(h, W::SW_MINIMIZE),
+                "maximize" => W::ShowWindow(h, W::SW_MAXIMIZE),
+                "restore" => W::ShowWindow(h, W::SW_RESTORE),
+                "top" => {
+                    let on = W::GetWindowLongPtrW(h, W::GWL_EXSTYLE) as u32 & W::WS_EX_TOPMOST != 0;
+                    W::SetWindowPos(h, if on { W::HWND_NOTOPMOST } else { W::HWND_TOPMOST }, 0, 0, 0, 0, W::SWP_NOMOVE | W::SWP_NOSIZE | W::SWP_NOACTIVATE)
+                }
+                o => return Err(format!("A window can't be \"{o}\"")),
+            };
+        }
+        Ok(())
+    }
+
+    fn icon(&self, path: &Path, size: u32) -> Option<ColorImage> {
+        unsafe {
+            Com::CoInitializeEx(null(), Com::COINIT_APARTMENTTHREADED as u32);
+            let own = |file: &[u16], n: i32| {
+                let mut h: W::HICON = null_mut();
+                let got = W::PrivateExtractIconsW(file.as_ptr(), n, size as i32, size as i32, &mut h, null_mut(), 1, 0);
+                (got > 0 && got != u32::MAX && !h.is_null()).then_some(h)
+            };
+            let w = wide(&path.to_string_lossy());
+            let ends = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            let mut icon = None;
+            if ["exe", "dll", "ico"].contains(&ends.as_str()) && w.len() < 260 {
+                let mut f = w.clone();
+                f.resize(260, 0);
+                icon = own(&f, 0);
+            }
+            let mut i: S::SHFILEINFOW = std::mem::zeroed();
+            if icon.is_none() && size > 32 && S::SHGetFileInfoW(w.as_ptr(), 0, &mut i, size_of::<S::SHFILEINFOW>() as u32, S::SHGFI_ICONLOCATION) != 0 && i.szDisplayName[0] != 0 && i.szDisplayName[0] != b'*' as u16 {
+                icon = own(&i.szDisplayName, i.iIcon);
+            }
+            if icon.is_none() && S::SHGetFileInfoW(w.as_ptr(), 0, &mut i, size_of::<S::SHFILEINFOW>() as u32, S::SHGFI_ICON | if size <= 16 { S::SHGFI_SMALLICON } else { S::SHGFI_LARGEICON }) != 0 {
+                icon = Some(i.hIcon).filter(|h| !h.is_null());
+            }
+            let h = icon?;
+            let img = to_picture(h);
+            W::DestroyIcon(h);
+            img
+        }
+    }
+
+    fn open(&self, path: &str) -> Result<(), String> {
+        let folder = Path::new(path).parent().filter(|p| p.is_dir()).map(|p| wide(&p.to_string_lossy()));
+        let r = unsafe { S::ShellExecuteW(null_mut(), null(), wide(path).as_ptr(), null(), folder.as_ref().map_or(null(), |f| f.as_ptr()), W::SW_SHOWNORMAL) } as isize;
+        if r > 32 { Ok(()) } else if r == 2 || r == 3 { Err(format!("{path} isn't there")) } else if r == 31 { Err(format!("No program opens {path}")) } else { Err(format!("{path} can't be opened (error {r})")) }
+    }
+
+    fn show(&self, path: &Path) -> Result<(), String> {
+        let a = format!("/select,\"{}\"", path.to_string_lossy().replace('/', "\\"));
+        let r = unsafe { S::ShellExecuteW(null_mut(), null(), wide("explorer.exe").as_ptr(), wide(&a).as_ptr(), null(), W::SW_SHOWNORMAL) } as isize;
+        if r > 32 { Ok(()) } else { Err(error("The folder can't be shown")) }
+    }
+
+    fn trash(&self, path: &Path) -> Result<(), String> {
+        let mut from: Vec<u16> = path.to_string_lossy().replace('/', "\\").encode_utf16().collect();
+        from.extend([0, 0]);
+        let mut o: S::SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+        o.wFunc = S::FO_DELETE;
+        o.pFrom = from.as_ptr();
+        o.fFlags = (S::FOF_ALLOWUNDO | S::FOF_NOCONFIRMATION | S::FOF_SILENT | S::FOF_NOERRORUI) as u16;
+        let r = unsafe { S::SHFileOperationW(&mut o) };
+        if r == 0 && !path.exists() { Ok(()) } else { Err(format!("{} can't be deleted (error {r})", path.display())) }
+    }
+
+    fn keys(&self, l: &[(Code, bool)]) {
+        // What is held by hand would change what the keys mean.
+        let held: Vec<u16> = [0xA0u16, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C].into_iter().filter(|v| unsafe { K::GetAsyncKeyState(*v as i32) } < 0).collect();
+        let mut all: Vec<K::INPUT> = held.iter().filter_map(|v| stroke(Code(*v), false)).collect();
+        all.extend(l.iter().filter_map(|(c, d)| stroke(*c, *d)));
+        all.extend(held.iter().filter_map(|v| stroke(Code(*v), true)));
+        send(&all);
+    }
+
+    fn types(&self, text: &str) {
+        let l: Vec<K::INPUT> = text.replace("\r\n", "\n").encode_utf16().flat_map(|u| if u == 10 { [key(0x0D, 0x1C, 0), key(0x0D, 0x1C, K::KEYEVENTF_KEYUP)] } else { [key(0, u, K::KEYEVENTF_UNICODE), key(0, u, K::KEYEVENTF_UNICODE | K::KEYEVENTF_KEYUP)] }).collect();
+        send(&l);
+    }
+
+    fn clip(&self) -> Option<Clip> {
+        clipboard(|| unsafe {
+            let mut c = Clip::default();
+            let has = |f: u32| Cb::IsClipboardFormatAvailable(f) != 0;
+            // Password managers say that nobody should keep it.
+            c.secret = has(format("ExcludeClipboardContentFromMonitorProcessing")) || has(format("Clipboard Viewer Ignore")) || taken(format("CanIncludeInClipboardHistory")).is_some_and(|v| v.iter().all(|b| *b == 0));
+            if has(FILES) && let Some(v) = taken(FILES) && v.len() > 20 {
+                let at = u32::from_le_bytes(v[0..4].try_into().unwrap()) as usize;
+                let w: Vec<u16> = v[at.min(v.len())..].chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect();
+                c.files = w.split(|c| *c == 0).take_while(|s| !s.is_empty()).map(|s| PathBuf::from(String::from_utf16_lossy(s))).collect();
+            }
+            if has(TEXT) && let Some(v) = taken(TEXT) {
+                let w: Vec<u16> = v.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).take_while(|c| *c != 0).collect();
+                c.text = Some(String::from_utf16_lossy(&w));
+            }
+            if c.text.is_none() && c.files.is_empty() {
+                let v = if has(DIB) { taken(DIB) } else if has(DIB5) { taken(DIB5) } else { None };
+                c.picture = v.and_then(|v| read_dib(&v)).map(Arc::new);
+            }
+            c
+        })
+    }
+
+    fn copy(&self, c: &Clip) -> Result<(), String> {
+        clipboard(|| unsafe {
+            Cb::EmptyClipboard();
+            if let Some(t) = &c.text {
+                let v: Vec<u8> = wide(&t.replace("\r\n", "\n").replace('\n', "\r\n")).iter().flat_map(|u| u.to_le_bytes()).collect();
+                put(TEXT, &v);
+            }
+            if !c.files.is_empty() {
+                let mut v = vec![20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+                for f in &c.files {
+                    v.extend(wide(&f.to_string_lossy().replace('/', "\\")).iter().flat_map(|u| u.to_le_bytes()));
+                }
+                v.extend([0, 0]);
+                put(FILES, &v);
+            }
+            if let Some(p) = &c.picture {
+                let [w, h] = p.size;
+                let mut v: Vec<u8> = vec![];
+                for x in [40i32, w as i32, h as i32] {
+                    v.extend(x.to_le_bytes());
+                }
+                v.extend([1, 0, 32, 0]);
+                v.extend([0; 24]);
+                for y in (0..h).rev() {
+                    for q in &p.pixels[y * w..(y + 1) * w] {
+                        let [r, g, b, a] = q.to_srgba_unmultiplied();
+                        v.extend([b, g, r, a]);
+                    }
+                }
+                put(DIB, &v);
+            }
+        })
+        .ok_or("Another program is using the clipboard".into())
+    }
+
+    fn copied(&self) -> u64 {
+        unsafe { Cb::GetClipboardSequenceNumber() as u64 }
+    }
+
+    fn mouse(&self) -> (i32, i32) {
+        let mut p = F::POINT { x: 0, y: 0 };
+        unsafe { W::GetCursorPos(&mut p) };
+        (p.x, p.y)
+    }
+
+    fn move_mouse(&self, x: i32, y: i32) {
+        unsafe { W::SetCursorPos(x, y) };
+    }
+
+    fn screen(&self, at: (i32, i32)) -> Screen {
+        unsafe {
+            let m = G::MonitorFromPoint(F::POINT { x: at.0, y: at.1 }, G::MONITOR_DEFAULTTONEAREST);
+            let mut i: G::MONITORINFO = std::mem::zeroed();
+            i.cbSize = size_of::<G::MONITORINFO>() as u32;
+            G::GetMonitorInfoW(m, &mut i);
+            let (mut x, mut y) = (96u32, 96u32);
+            D::GetDpiForMonitor(m, D::MDT_EFFECTIVE_DPI, &mut x, &mut y);
+            let r = |r: F::RECT| [r.left, r.top, r.right, r.bottom];
+            Screen { work: r(i.rcWork), whole: r(i.rcMonitor), scale: x as f32 / 96.0 }
+        }
+    }
+
+    fn layout(&self, c: char) -> Option<Code> {
+        let v = unsafe { K::VkKeyScanW(c.to_ascii_lowercase() as u16) };
+        (v != -1).then(|| Code(v as u16 & 0xFF))
+    }
+}
+
+// ----- hotkeys --------------------------------------------------------------------------------------------------------
+
+struct Hooked {
+    core: Arc<Core>,
+    m: Matcher,
+    /// The number of the hotkeys that it has.
+    mark: u64,
+    out: Sender<Heard>,
+    since: Instant,
+    alone: bool,
+}
+
+/// What the hook hands to the thread that runs things.
+enum Heard {
+    Fire(Fire, Arc<bindcore::Table>),
+    Send(Vec<(Code, bool)>),
+}
+
+thread_local! {
+    static HOOK: RefCell<Option<Hooked>> = const { RefCell::new(None) };
+}
+
+static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
+static MENU_THREAD: AtomicU32 = AtomicU32::new(0);
+
+impl Hooked {
+    fn now(&self) -> f64 {
+        self.since.elapsed().as_secs_f64() * 1000.0
+    }
+
+    fn give(&mut self, v: &Verdict) {
+        if !v.send.is_empty() {
+            let _ = self.out.send(Heard::Send(v.send.clone()));
+        }
+        for f in &v.fires {
+            let _ = self.out.send(Heard::Fire(f.clone(), self.core.keys.global()));
+        }
+    }
+
+    /// Whether the key goes no further.
+    fn feed(&mut self, code: Code, place: Option<Code>, down: bool, at: (i32, i32), types: Option<char>) -> bool {
+        let core = self.core.clone();
+        if code.any_side() == Code::SHIFT {
+            core.menus.shift.store(down, Ordering::Relaxed);
+        }
+        if !core.menus.open.read().unwrap().is_empty() && !code.is_mouse() {
+            let bare = ![0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C].iter().any(|v| self.m.is_down(Code(*v)));
+            if bare && core.menus.taken.read().unwrap().contains(&code) {
+                if down {
+                    core.menus.ask(Ask::Key(code));
+                }
+                return true;
+            }
+        }
+        let i = Input { code: Some(code), place, down, time: self.now(), mouse: (at.0 as f64, at.1 as f64), types };
+        let now = core.now();
+        let v = {
+            let w = core.world.read().unwrap();
+            self.m.feed(i, |b| b.when.iter().all(|c| w.holds(c, &now)))
+        };
+        self.give(&v);
+        self.clock();
+        !v.pass
+    }
+
+    /// Wakes the thread when a hotkey waits for something not to happen.
+    fn clock(&mut self) {
+        let next = self.m.next();
+        unsafe {
+            match next {
+                Some(n) => { W::SetTimer(null_mut(), 0, (n - self.now()).clamp(1.0, 1000.0) as u32, None); }
+                None => {}
+            }
+        }
+    }
+}
+
+fn hooked(f: impl FnOnce(&mut Hooked) -> bool) -> bool {
+    // Should it be busy (it never is), the key passes.
+    HOOK.with(|h| h.try_borrow_mut().ok().and_then(|mut h| h.as_mut().map(f)).unwrap_or(false))
+}
+
+unsafe extern "system" fn on_key(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::LRESULT {
+    if code == W::HC_ACTION as i32 {
+        let k = unsafe { &*(l as *const W::KBDLLHOOKSTRUCT) };
+        let down = matches!(w as u32, W::WM_KEYDOWN | W::WM_SYSKEYDOWN);
+        if k.dwExtraInfo != OURS && k.vkCode != 0xE7 {
+            let far = k.flags & W::LLKHF_EXTENDED != 0;
+            let c = Code(if k.vkCode == 0x0D && far { 0x0F02 } else { k.vkCode as u16 });
+            let place = (!far && k.scanCode < 0x80).then(|| Code(0x1000 + k.scanCode as u16));
+            let types = down.then(|| typed(k)).flatten();
+            if hooked(|h| h.feed(c, place, down, (0, 0), types)) {
+                return 1;
+            }
+        }
+    }
+    unsafe { W::CallNextHookEx(null_mut(), code, w, l) }
+}
+
+/// The letter that a key types now, for hotstrings.
+fn typed(k: &W::KBDLLHOOKSTRUCT) -> Option<char> {
+    unsafe {
+        let down = |v: i32| K::GetAsyncKeyState(v) < 0;
+        if (down(0x11) && !down(0xA5)) || (down(0x12) && !down(0xA5)) || down(0x5B) || down(0x5C) {
+            return None;
+        }
+        if k.vkCode == 0x0D {
+            return Some('\n');
+        }
+        let mut s = [0u8; 256];
+        if down(0x10) {
+            s[0x10] = 0x80;
+        }
+        if down(0xA5) {
+            s[0x11] = 0x80;
+            s[0x12] = 0x80;
+        }
+        s[0x14] = K::GetKeyState(0x14) as u8 & 1;
+        let layout = K::GetKeyboardLayout(W::GetWindowThreadProcessId(W::GetForegroundWindow(), null_mut()));
+        let mut b = [0u16; 4];
+        // 4: without changing what an accent that was typed before does.
+        let n = K::ToUnicodeEx(k.vkCode, k.scanCode, s.as_ptr(), b.as_mut_ptr(), 4, 4, layout);
+        (n == 1).then(|| char::from_u32(b[0] as u32)).flatten().filter(|c| !c.is_control() || *c == '\t')
+    }
+}
+
+unsafe extern "system" fn on_mouse(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::LRESULT {
+    if code == W::HC_ACTION as i32 {
+        let m = unsafe { &*(l as *const W::MSLLHOOKSTRUCT) };
+        let at = (m.pt.x, m.pt.y);
+        let high = (m.mouseData >> 16) as i16;
+        let c = match w as u32 {
+            W::WM_LBUTTONDOWN => Some((1, true)),
+            W::WM_LBUTTONUP => Some((1, false)),
+            W::WM_RBUTTONDOWN => Some((2, true)),
+            W::WM_RBUTTONUP => Some((2, false)),
+            W::WM_MBUTTONDOWN => Some((4, true)),
+            W::WM_MBUTTONUP => Some((4, false)),
+            W::WM_XBUTTONDOWN => Some((4 + high as u16, true)),
+            W::WM_XBUTTONUP => Some((4 + high as u16, false)),
+            W::WM_MOUSEWHEEL => Some((if high > 0 { 0x0F10 } else { 0x0F11 }, true)),
+            W::WM_MOUSEHWHEEL => Some((if high > 0 { 0x0F13 } else { 0x0F12 }, true)),
+            _ => None,
+        };
+        if m.dwExtraInfo != OURS {
+            match c {
+                Some((c, down)) => {
+                    // The keyboard's owner notices clicks beside a menu.
+                    if down && c < 0x0F00 && !on_menu(at) {
+                        hooked(|h| {
+                            if !h.core.menus.open.read().unwrap().is_empty() {
+                                h.core.menus.ask(Ask::Outside);
+                            }
+                            false
+                        });
+                    }
+                    if !on_menu(at) && hooked(|h| h.feed(Code(c), None, down, at, None)) {
+                        return 1;
+                    }
+                }
+                None => {
+                    hooked(|h| {
+                        let v = h.m.moved(at.0 as f64, at.1 as f64);
+                        h.give(&v);
+                        false
+                    });
+                }
+            }
+        }
+    }
+    unsafe { W::CallNextHookEx(null_mut(), code, w, l) }
+}
+
+fn on_menu(at: (i32, i32)) -> bool {
+    unsafe {
+        let h = W::WindowFromPoint(F::POINT { x: at.0, y: at.1 });
+        let mut b = [0u16; 16];
+        let n = W::GetClassNameW(h, b.as_mut_ptr(), 16);
+        String::from_utf16_lossy(&b[..n.max(0) as usize]) == CLASS
+    }
+}
+
+unsafe extern "system" fn on_front(_: A::HWINEVENTHOOK, event: u32, h: F::HWND, object: i32, _: i32, _: u32, _: u32) {
+    if event == W::EVENT_OBJECT_NAMECHANGE && (object != 0 || h != unsafe { W::GetForegroundWindow() }) {
+        return;
+    }
+    HOOK.with(|k| {
+        if let Ok(k) = k.try_borrow()
+            && let Some(k) = k.as_ref()
+        {
+            front(&k.core);
+        }
+    });
+}
+
+/// The window in front is another one, or has another title.
+fn front(core: &Arc<Core>) {
+    let Some(w) = Win.front() else { return };
+    let mut world = core.world.write().unwrap();
+    let new = world.app != w.app;
+    (world.app, world.window) = (w.app, w.title);
+    drop(world);
+    if new {
+        core.triggers.look(core);
+    }
+}
+
+/// Catches keys and the mouse, runs what hotkeys do, and shows menus.
+pub fn start(core: &Arc<Core>) -> Result<(), String> {
+    let (tx, rx) = channel();
+    let (ok, done) = channel();
+    let c = core.clone();
+    std::thread::Builder::new().name("hotkeys".into()).spawn(move || catch(c, tx, ok)).map_err(|e| e.to_string())?;
+    done.recv().map_err(|e| e.to_string())??;
+    let c = core.clone();
+    std::thread::Builder::new().name("runs hotkeys".into()).spawn(move || run(c, rx)).map_err(|e| e.to_string())?;
+    let (tx, rx) = channel();
+    core.menus.listen(tx, || unsafe {
+        W::PostThreadMessageW(MENU_THREAD.load(Ordering::Relaxed), WAKE, 0, 0);
+    });
+    let c = core.clone();
+    std::thread::Builder::new().name("menus".into()).spawn(move || menus(c, rx)).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The hotkeys have changed.
+pub fn again() {
+    unsafe { W::PostThreadMessageW(HOOK_THREAD.load(Ordering::Relaxed), WAKE, 0, 0) };
+}
+
+fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
+    unsafe {
+        D::SetThreadDpiAwarenessContext(D::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        T::SetThreadPriority(T::GetCurrentThread(), T::THREAD_PRIORITY_TIME_CRITICAL);
+        HOOK_THREAD.store(T::GetCurrentThreadId(), Ordering::Relaxed);
+        front(&core);
+        let mark = core.keys.mark();
+        let alone = std::env::var_os("UMODO_HOOK_TESTS").is_some();
+        HOOK.with(|h| *h.borrow_mut() = Some(Hooked { m: Matcher::new(core.keys.global()), mark, core: core.clone(), out, since: Instant::now(), alone }));
+        let m = GetModuleHandleW(null());
+        let a = W::SetWindowsHookExW(W::WH_KEYBOARD_LL, Some(on_key), m, 0);
+        let b = W::SetWindowsHookExW(W::WH_MOUSE_LL, Some(on_mouse), m, 0);
+        if a.is_null() || b.is_null() {
+            let _ = ok.send(Err(error("Keys can't be caught")));
+            return;
+        }
+        let e1 = A::SetWinEventHook(W::EVENT_SYSTEM_FOREGROUND, W::EVENT_SYSTEM_FOREGROUND, null_mut(), Some(on_front), 0, 0, W::WINEVENT_OUTOFCONTEXT);
+        let e2 = A::SetWinEventHook(W::EVENT_OBJECT_NAMECHANGE, W::EVENT_OBJECT_NAMECHANGE, null_mut(), Some(on_front), 0, 0, W::WINEVENT_OUTOFCONTEXT);
+        let _ = ok.send(Ok(()));
+        let mut msg: W::MSG = std::mem::zeroed();
+        while W::GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == W::WM_TIMER {
+                W::KillTimer(null_mut(), msg.wParam);
+                hooked(|h| {
+                    if h.m.next().is_some_and(|n| n <= h.now() + 1.0) {
+                        let v = h.m.tick(h.now() + 1.0);
+                        h.give(&v);
+                    }
+                    h.clock();
+                    false
+                });
+            } else if msg.message == WAKE {
+                hooked(|h| {
+                    if h.mark != h.core.keys.mark() {
+                        h.mark = h.core.keys.mark();
+                        h.m.set(h.core.keys.global());
+                    }
+                    let _ = h.alone;
+                    false
+                });
+            } else {
+                W::TranslateMessage(&msg);
+                W::DispatchMessageW(&msg);
+            }
+        }
+        W::UnhookWindowsHookEx(a);
+        W::UnhookWindowsHookEx(b);
+        A::UnhookWinEvent(e1);
+        A::UnhookWinEvent(e2);
+        HOOK.with(|h| *h.borrow_mut() = None);
+    }
+}
+
+fn run(core: Arc<Core>, rx: Receiver<Heard>) {
+    for h in rx {
+        match h {
+            Heard::Send(l) => {
+                let l: Vec<K::INPUT> = l.iter().filter_map(|(c, d)| stroke(*c, *d)).collect();
+                send(&l);
+            }
+            Heard::Fire(f, t) => {
+                let Some(b) = t.all.get(f.n) else { continue };
+                if f.erase > 0 {
+                    let l: Vec<K::INPUT> = (0..f.erase).flat_map(|_| [key(8, 0x0E, 0), key(8, 0x0E, K::KEYEVENTF_KEYUP)]).collect();
+                    send(&l);
+                }
+                let does: Option<Does> = match f.phase { Phase::Twice => b.hotkey.does_twice.clone(), Phase::End => None, _ => b.hotkey.does.clone() };
+                let mut with = Map::new();
+                with.insert("round".into(), serde_json::json!(match f.phase { Phase::Again(n) => n, _ => 0 }));
+                if let Some(d) = does {
+                    match &d {
+                        // What is typed or shown goes in order with what is typed by hand.
+                        Does::With(c) if c.types.is_some() || c.menu.is_some() || c.send.is_some() => {
+                            if let Err(e) = core.run_now(&d, &with) {
+                                core.toast("circle-alert", e);
+                            }
+                        }
+                        Does::Doo(n) if n.ends_with(".umenu") => {
+                            let _ = core.run_now(&d, &with);
+                        }
+                        _ => core.run(&d, with),
+                    }
+                }
+                if let Some(c) = f.after {
+                    Win.types(&c.to_string());
+                }
+            }
+        }
+    }
+}
+
+// ----- menus ----------------------------------------------------------------------------------------------------------
+
+const CLASS: &str = "UmodoMenu";
+
+thread_local! {
+    static EVENTS: RefCell<Vec<(isize, Happened)>> = const { RefCell::new(vec![]) };
+}
+
+struct Popup(F::HWND);
+
+unsafe extern "system" fn on_popup(h: F::HWND, msg: u32, w: F::WPARAM, l: F::LPARAM) -> F::LRESULT {
+    let say = |e: Happened| EVENTS.with(|q| q.borrow_mut().push((h as isize, e)));
+    let p = || ((l & 0xFFFF) as i16 as f32, ((l >> 16) & 0xFFFF) as i16 as f32);
+    match msg {
+        // Clicked, the program below keeps the keyboard.
+        W::WM_MOUSEACTIVATE => return W::MA_NOACTIVATE as F::LRESULT,
+        W::WM_MOUSEMOVE => {
+            let mut t = K::TRACKMOUSEEVENT { cbSize: size_of::<K::TRACKMOUSEEVENT>() as u32, dwFlags: K::TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+            unsafe { K::TrackMouseEvent(&mut t) };
+            say(Happened::Move(p().0, p().1));
+        }
+        0x02A3 => say(Happened::Leave),
+        W::WM_LBUTTONDOWN | W::WM_LBUTTONUP | W::WM_RBUTTONDOWN | W::WM_RBUTTONUP | W::WM_MBUTTONDOWN | W::WM_MBUTTONUP => {
+            say(Happened::Move(p().0, p().1));
+            let b = match msg { W::WM_LBUTTONDOWN | W::WM_LBUTTONUP => PointerButton::Primary, W::WM_RBUTTONDOWN | W::WM_RBUTTONUP => PointerButton::Secondary, _ => PointerButton::Middle };
+            let down = matches!(msg, W::WM_LBUTTONDOWN | W::WM_RBUTTONDOWN | W::WM_MBUTTONDOWN);
+            unsafe { if down { K::SetCapture(h); } else { K::ReleaseCapture(); } }
+            say(Happened::Button(b, down));
+        }
+        W::WM_MOUSEWHEEL => say(Happened::Wheel(((w >> 16) & 0xFFFF) as i16 as f32 / 120.0)),
+        _ => return unsafe { W::DefWindowProcW(h, msg, w, l) },
+    }
+    0
+}
+
+impl Popup {
+    fn new() -> Result<Popup, String> {
+        unsafe {
+            let class = wide(CLASS);
+            let m = GetModuleHandleW(null());
+            let c = W::WNDCLASSEXW { cbSize: size_of::<W::WNDCLASSEXW>() as u32, lpfnWndProc: Some(on_popup), hInstance: m, hCursor: W::LoadCursorW(null_mut(), W::IDC_ARROW), lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
+            W::RegisterClassExW(&c);
+            let h = W::CreateWindowExW(W::WS_EX_LAYERED | W::WS_EX_NOACTIVATE | W::WS_EX_TOPMOST | W::WS_EX_TOOLWINDOW, class.as_ptr(), wide("Umodo menu").as_ptr(), W::WS_POPUP, 0, 0, 1, 1, null_mut(), null_mut(), m, null());
+            if h.is_null() { Err(error("The window of the menu can't be made")) } else { Ok(Popup(h)) }
+        }
+    }
+}
+
+impl Drop for Popup {
+    fn drop(&mut self) {
+        unsafe { W::DestroyWindow(self.0) };
+    }
+}
+
+impl Overlay for Popup {
+    fn id(&self) -> isize {
+        self.0 as isize
+    }
+
+    fn show(&mut self, img: &ColorImage, at: (i32, i32)) {
+        unsafe {
+            let [w, h] = img.size.map(|v| v as i32);
+            let screen = G::GetDC(null_mut());
+            let mem = G::CreateCompatibleDC(screen);
+            let mut i: G::BITMAPINFO = std::mem::zeroed();
+            i.bmiHeader = G::BITMAPINFOHEADER { biSize: size_of::<G::BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: G::BI_RGB, ..std::mem::zeroed() };
+            let mut bits = null_mut();
+            let dib = G::CreateDIBSection(mem, &i, G::DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if !dib.is_null() && !bits.is_null() {
+                let to = std::slice::from_raw_parts_mut(bits as *mut u8, img.pixels.len() * 4);
+                for (o, p) in to.chunks_exact_mut(4).zip(&img.pixels) {
+                    o.copy_from_slice(&[p.b(), p.g(), p.r(), p.a()]);
+                }
+                let old = G::SelectObject(mem, dib);
+                let blend = G::BLENDFUNCTION { BlendOp: G::AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: G::AC_SRC_ALPHA as u8 };
+                W::UpdateLayeredWindow(self.0, screen, &F::POINT { x: at.0, y: at.1 }, &F::SIZE { cx: w, cy: h }, mem, &F::POINT { x: 0, y: 0 }, 0, &blend, W::ULW_ALPHA);
+                G::SelectObject(mem, old);
+                G::DeleteObject(dib);
+            }
+            G::DeleteDC(mem);
+            G::ReleaseDC(null_mut(), screen);
+            if W::IsWindowVisible(self.0) == 0 {
+                W::SetWindowPos(self.0, W::HWND_TOPMOST, 0, 0, 0, 0, W::SWP_NOMOVE | W::SWP_NOSIZE | W::SWP_NOACTIVATE | W::SWP_SHOWWINDOW);
+            }
+        }
+    }
+
+    fn hide(&mut self) {
+        unsafe { W::ShowWindow(self.0, W::SW_HIDE) };
+    }
+}
+
+struct Desktop;
+
+impl Stand for Desktop {
+    fn overlay(&mut self) -> Result<Box<dyn Overlay>, String> {
+        Ok(Box::new(Popup::new()?))
+    }
+
+    fn behind(&mut self, r: [i32; 4]) -> Option<ColorImage> {
+        let (w, h) = (r[2] - r[0], r[3] - r[1]);
+        if w <= 0 || h <= 0 || w > 6000 || h > 4000 {
+            return None;
+        }
+        unsafe {
+            let screen = G::GetDC(null_mut());
+            let mem = G::CreateCompatibleDC(screen);
+            let b = G::CreateCompatibleBitmap(screen, w, h);
+            let old = G::SelectObject(mem, b);
+            G::BitBlt(mem, 0, 0, w, h, screen, r[0], r[1], G::SRCCOPY);
+            G::SelectObject(mem, old);
+            let v = pixels(b, w, h);
+            G::DeleteObject(b);
+            G::DeleteDC(mem);
+            G::ReleaseDC(null_mut(), screen);
+            Some(ColorImage::new([w as usize, h as usize], v?.chunks(4).map(|p| Color32::from_rgb(p[2], p[1], p[0])).collect()))
+        }
+    }
+}
+
+fn menus(core: Arc<Core>, rx: Receiver<Ask>) {
+    unsafe {
+        D::SetThreadDpiAwarenessContext(D::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        MENU_THREAD.store(T::GetCurrentThreadId(), Ordering::Relaxed);
+        Com::CoInitializeEx(null(), Com::COINIT_APARTMENTTHREADED as u32);
+        let mut msg: W::MSG = std::mem::zeroed();
+        W::PeekMessageW(&mut msg, null_mut(), 0, 0, W::PM_NOREMOVE);
+        let mut f = Front::new(core, Box::new(Desktop));
+        let mut wait = None;
+        loop {
+            let ms = wait.map_or(T::INFINITE, |d: Duration| d.as_millis().clamp(1, 60_000) as u32);
+            W::MsgWaitForMultipleObjectsEx(0, null(), ms, W::QS_ALLINPUT, W::MWMO_INPUTAVAILABLE);
+            while W::PeekMessageW(&mut msg, null_mut(), 0, 0, W::PM_REMOVE) != 0 {
+                if msg.message == W::WM_QUIT {
+                    return;
+                }
+                W::TranslateMessage(&msg);
+                W::DispatchMessageW(&msg);
+            }
+            while let Ok(a) = rx.try_recv() {
+                let end = matches!(a, Ask::End);
+                f.ask(a);
+                if end {
+                    return;
+                }
+            }
+            for (id, e) in EVENTS.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+                f.happened(id, e);
+            }
+            wait = f.draw_due();
+        }
+    }
+}
+
+/// Whether a file is only a link, and where it goes.
+pub fn is_offline(p: &Path) -> bool {
+    let a = unsafe { Fs::GetFileAttributesW(wide(&p.to_string_lossy()).as_ptr()) };
+    a != Fs::INVALID_FILE_ATTRIBUTES && a & Fs::FILE_ATTRIBUTE_OFFLINE != 0
+}

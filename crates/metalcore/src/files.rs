@@ -329,9 +329,17 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
         Control::Button | Control::Plus | Control::MenuButton | Control::Delete | Control::AskAi => {
             let icon = match c { Control::Plus if icon.is_empty() => "plus", Control::Delete if icon.is_empty() => "x", Control::AskAi if icon.is_empty() => "sparkles", _ => icon };
             let hot = m.keys.first().and_then(|k| k.hotkey.clone()).unwrap_or_default();
+            if m.lines.is_some_and(|n| n > 1) {
+                let r = card(ui, &t, p, &text, icon, b, with);
+                if tip.is_empty() { r } else { r.tip(tip) }
+            } else {
             // Pictures of files stand where an icon would.
-            let pic = icon.contains(['/', '\\', '.']).then(|| b.picture(ui.ctx(), icon, 20.0)).flatten();
-            let mut btn = Btn::new(text.as_str()).icon(if pic.is_some() { "square" } else { icon }).tip(tip).hot(hot).left().wide(w).most(w).drag();
+            let is_path = icon.contains(['/', '\\', '.']);
+            let pic = is_path.then(|| b.picture(ui.ctx(), icon, 20.0)).flatten();
+            let mut btn = Btn::new(text.as_str()).icon(if pic.is_some() { "square" } else if is_path { "file" } else { icon }).tip(tip).hot(hot).wide(w).most(w).drag();
+            if !text.is_empty() {
+                btn = btn.left();
+            }
             if m.big {
                 btn = btn.big();
             }
@@ -346,20 +354,17 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
             }
             let r = ui.add(btn);
             if let Some(tx) = pic {
-                // The text again, since the ink of the icon is that of the text too.
                 let s = (r.rect.height() - 6.0).min(22.0);
                 let at = Rect::from_center_size(pos2(r.rect.min.x + 5.0 + s / 2.0, r.rect.center().y), Vec2::splat(s));
                 let ts = tx.size_vec2();
                 let k = (s / ts.x).min(s / ts.y);
                 ui.painter().image(tx.id(), Rect::from_center_size(at.center(), ts * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-                let tr = r.rect.with_min_x(at.max.x + 6.0);
-                put(ui.painter(), tr, line(ui, &text, t.font(), t.c.text, tr.width() - 4.0), t.c.text);
             }
             if let Some(s) = &m.badge {
                 tip::badge(ui, r.rect.right_top() + vec2(-8.0, 4.0), s, t.c.accent, t.c.on_accent);
             }
-            run = r.clicked();
             r
+            }
         }
         Control::Checkbox | Control::Switch | Control::Toggle | Control::Padlock | Control::Eye => {
             let mut on = now.as_bool().unwrap_or(false);
@@ -618,6 +623,9 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
             return;
         }
     };
+    if matches!(c, Control::Button | Control::Plus | Control::MenuButton | Control::Delete | Control::AskAi) {
+        run = resp.clicked();
+    }
     mark(ui, b, path, p, resp.clone());
     if let Some(v) = new {
         b.set(&name, v.clone());
@@ -641,6 +649,51 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
     if let Some(i) = &m.inside {
         tiles(ui, i, &format!("{path}/inside"), b);
     }
+}
+
+/// A button that is a small pane: a picture or some lines of text, and a note below.
+fn card(ui: &mut Ui, t: &Theme, p: &Part, text: &str, icon: &str, b: &mut dyn Behind, with: &Map<String, Value>) -> Response {
+    let w = ui.available_width();
+    let get = |k: &str| with.get(k).and_then(Value::as_str).unwrap_or("");
+    let pic = Some(get("picture")).filter(|p| !p.is_empty()).map(|p| b.picture(ui.ctx(), p, w));
+    let inner = w - 16.0;
+    let mut job = egui::text::LayoutJob::simple(text.to_string(), t.font(), t.c.text, inner);
+    job.wrap.max_rows = p.more.lines.unwrap_or(3) as usize;
+    let g = ui.ctx().fonts_mut(|f| f.layout_job(job));
+    let note = get("note");
+    let color = theme::parse(text.trim()).filter(|_| get("kind") == "color");
+    let shown = if pic.is_some() { pic.as_ref().and_then(|p| p.as_ref()).map_or(60.0, |tx| { let s = tx.size_vec2(); (inner * s.y / s.x).min(96.0) }) } else { g.size().y };
+    let high = shown + 12.0 + if note.is_empty() { 0.0 } else { t.size.small + 5.0 };
+    let (r, resp) = ui.allocate_exact_size(vec2(w, high), Sense::click_and_drag());
+    let round = t.round_small();
+    let over = resp.hovered();
+    ui.painter().rect_filled(r, round, if resp.is_pointer_button_down_on() { t.c.inset } else if over { t.c.hover } else { t.c.raised });
+    ui.painter().rect_stroke(r, round, egui::Stroke::new(1.0, if over { t.c.border_strong } else { t.c.border }), egui::StrokeKind::Inside);
+    let q = r.shrink2(vec2(8.0, 6.0));
+    match pic {
+        Some(Some(tx)) => {
+            let s = tx.size_vec2();
+            let k = (q.width() / s.x).min(shown / s.y);
+            ui.painter().image(tx.id(), Rect::from_min_size(q.min, s * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        Some(None) => {}
+        None => {
+            if let Some(c) = color {
+                ui.painter().rect_filled(Rect::from_min_size(pos2(q.max.x - 44.0, q.min.y), vec2(44.0, shown)), round, c);
+            }
+            ui.painter().galley(q.min, g, t.c.text);
+        }
+    }
+    if !note.is_empty() {
+        let y = r.max.y - 6.0 - t.size.small / 2.0;
+        let mut x = q.min.x;
+        if !icon.is_empty() {
+            icons::paint(ui.painter(), pos2(x + 5.0, y), icon, t.size.small * 1.05, t.c.muted);
+            x += 15.0;
+        }
+        ui.painter().text(pos2(x, y), egui::Align2::LEFT_CENTER, note, t.small(), t.c.muted);
+    }
+    resp
 }
 
 fn mark(ui: &Ui, b: &mut dyn Behind, path: &str, p: &Part, r: Response) {

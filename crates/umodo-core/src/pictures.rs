@@ -2,8 +2,9 @@
 
 use crate::sys::Sys;
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::{Arc, LazyLock, Mutex};
 
 pub fn read(p: &Path) -> Option<ColorImage> {
     let i = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.decode().ok()?.to_rgba8();
@@ -21,22 +22,59 @@ pub fn is_picture(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"].contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Textures by path; what a file looks like, or its icon.
+type Key = (String, u32);
+type Loaded = Arc<Mutex<Vec<(Key, Option<ColorImage>)>>>;
+
+/// What was read from disk already, for all menus and windows.
+static KNOWN: LazyLock<Mutex<HashMap<Key, Option<Arc<ColorImage>>>>> = LazyLock::new(Default::default);
+
+/// Textures by path: what a picture shows, or the icon that the system has for a file. They are read by another thread,
+/// so that nothing waits for them.
 #[derive(Default)]
 pub struct Icons {
-    all: HashMap<(String, u32), Option<TextureHandle>>,
+    all: HashMap<Key, Option<TextureHandle>>,
+    asked: HashSet<Key>,
+    new: Loaded,
+    n: usize,
 }
 
 impl Icons {
-    pub fn get(&mut self, ctx: &Context, sys: &dyn Sys, path: &str, size: f32) -> Option<TextureHandle> {
+    /// None while it isn't there yet.
+    pub fn get(&mut self, ctx: &Context, sys: &Arc<dyn Sys>, path: &str, size: f32) -> Option<TextureHandle> {
         let px = ((size * ctx.pixels_per_point()).ceil() as u32).next_multiple_of(16).max(16);
-        self.all
-            .entry((path.to_string(), px))
-            .or_insert_with(|| {
-                let p = Path::new(path);
-                let i = if is_picture(p) { thumb(p, px) } else { sys.icon(p, px) }?;
-                Some(ctx.load_texture(path, i, TextureOptions::LINEAR))
-            })
-            .clone()
+        let key = (path.to_string(), px);
+        if let Some(t) = self.all.get(&key) {
+            return t.clone();
+        }
+        let known = KNOWN.lock().unwrap().get(&key).cloned();
+        if let Some(k) = known {
+            let t = k.map(|i| ctx.load_texture(path, i, TextureOptions::LINEAR));
+            self.all.insert(key, t.clone());
+            return t;
+        }
+        for (k, i) in std::mem::take(&mut *self.new.lock().unwrap()) {
+            let i = i.map(Arc::new);
+            KNOWN.lock().unwrap().insert(k.clone(), i.clone());
+            self.asked.remove(&k);
+            self.all.insert(k.clone(), i.map(|i| ctx.load_texture(&k.0, i, TextureOptions::LINEAR)));
+        }
+        if let Some(t) = self.all.get(&key) {
+            return t.clone();
+        }
+        if self.asked.insert(key.clone()) {
+            self.n += 1;
+            let (sys, to, ctx) = (sys.clone(), self.new.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let p = Path::new(&key.0);
+                let i = if is_picture(p) { thumb(p, px) } else { sys.icon(p, px) };
+                to.lock().unwrap().push((key, i));
+                ctx.request_repaint();
+            });
+        }
+        None
+    }
+
+    pub fn waits(&self) -> bool {
+        !self.asked.is_empty()
     }
 }

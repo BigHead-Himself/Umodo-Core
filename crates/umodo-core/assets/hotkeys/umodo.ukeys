@@ -1,0 +1,17 @@
+{
+  "umodo": "keys/1",
+  "title": "Umodo",
+  "about": "Hotkeys that work in every program.",
+  "icon": "layout-grid",
+  "keys": [
+    {"hotkey": "CapsLock+A", "id": "launcher", "title": "Launcher", "does": "umodo:launcher"},
+    {"hotkey": "CapsLock+E", "id": "palette", "title": "Search everything", "does": "umodo:palette"},
+    {"hotkey": "CapsLock+Q", "id": "umodo-menu", "title": "Umodo's menu", "does": {"menu": "Umodo"}},
+    {"hotkey": "CapsLock+W", "id": "windows", "title": "Open windows", "does": {"menu": "Windows"}},
+    {"hotkey": "CapsLock+V", "id": "clipboard", "title": "Clipboard history", "does": {"menu": "Clipboard"}},
+    {"hotkey": "CapsLock+G", "id": "go", "title": "Go", "does": {"menu": "Go"}},
+    {"hotkey": "CapsLock+T", "id": "text", "title": "Text", "does": {"menu": "Text"}},
+    {"hotkey": "CapsLock+M", "id": "media", "title": "Media", "does": {"menu": "Media"}},
+    {"hotkey": "CapsLock+S", "id": "excel-sheets", "title": "Excel's sheets", "does": {"menu": "Excel sheets"}, "when": [{"app": "excel.exe"}]}
+  ]
+}

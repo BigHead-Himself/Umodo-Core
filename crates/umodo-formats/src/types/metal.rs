@@ -513,6 +513,8 @@ form! {
         big: bool,
         /// Drawn around a circle instead of along a line.
         round: bool,
+        /// In a radial menu, if it is the outermost of its band: the whole screen in its direction is its target.
+        far: bool,
         /// Its color, where it has one of its own.
         tint: Option<Color>,
         /// What runs when it is clicked, or when its value changes.

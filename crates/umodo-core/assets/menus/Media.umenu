@@ -1,0 +1,28 @@
+{
+  "umodo": "menu/1",
+  "title": "Media",
+  "about": "Sound and music, in a circle around the mouse.",
+  "icon": "music",
+  "type": "rings",
+  "center": {"button": "", "icon": "play", "does": {"send": "PlayPause"}, "tip": "Play or pause"},
+  "center-size": 64,
+  "rings": [
+    {
+      "curves": [
+        {"button": "Louder", "icon": "volume-2", "does": {"send": "VolumeUp"}},
+        {"button": "Next", "icon": "skip-forward", "does": {"send": "NextTrack"}},
+        {"button": "Quieter", "icon": "volume-1", "does": {"send": "VolumeDown"}},
+        {"button": "Previous", "icon": "skip-back", "does": {"send": "PreviousTrack"}}
+      ],
+      "height": 62
+    },
+    {
+      "curves": [
+        {"row": [{"button": "Mute", "icon": "volume-x", "does": {"send": "Mute"}}], "arc": [0.875, 1.125]}
+      ],
+      "height": 46
+    }
+  ],
+  "turn": -45,
+  "stays": true
+}

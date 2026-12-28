@@ -1,5 +1,8 @@
 //! Menus: `.umenu` files, and showing them in front of all programs.
 
+pub mod draw;
+pub mod front;
+
 use crate::core::Core;
 use crate::home::{Home, files};
 use serde_json::{Map, Value};
@@ -28,6 +31,10 @@ pub enum Ask {
     Show { name: String, with: Map<String, Value> },
     /// The last menu that is open goes.
     Close,
+    /// The mouse was pressed beside all menus.
+    Outside,
+    /// A key that one of them takes.
+    Key(bindcore::Code),
     /// An automenu found something else, a setting changed.
     Again,
     End,
@@ -40,6 +47,9 @@ pub struct Menus {
     pub mark: AtomicU64,
     /// Names of the menus that are open.
     pub open: RwLock<Vec<String>>,
+    /// The keys that they take.
+    pub taken: RwLock<Vec<bindcore::Code>>,
+    pub shift: std::sync::atomic::AtomicBool,
 }
 
 impl Menus {

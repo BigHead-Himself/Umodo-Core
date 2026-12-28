@@ -1,0 +1,9 @@
+{
+  "umodo": "menu/1",
+  "title": "Downloads",
+  "about": "What is in a folder. Change the folder in the app Menus.",
+  "icon": "folder-down",
+  "layout": {"stacked": [{"category": "Downloads", "icon": "folder-down"}, {"auto": "files", "lines": 20}]},
+  "width": 320,
+  "autos": [{"auto": "files", "runs": {"doo": "umodo:folder", "with": {"path": "~/Downloads", "sort": "changed"}}}]
+}

@@ -1,0 +1,19 @@
+{
+  "umodo": "menu/1",
+  "title": "Excel sheets",
+  "about": "The sheets of the workbook in front.",
+  "icon": "sheet",
+  "layout": {
+    "stacked": [
+      {"category": "Sheets", "icon": "sheet"},
+      {"auto": "sheets", "lines": 20},
+      {"category": "Hidden", "icon": "eye-off"},
+      {"auto": "hidden", "lines": 8, "faint": "No sheet is hidden"}
+    ]
+  },
+  "width": 260,
+  "autos": [
+    {"auto": "sheets", "runs": {"doo": "umodo:excel-sheets", "with": {"show": "visible"}}},
+    {"auto": "hidden", "runs": {"doo": "umodo:excel-sheets", "with": {"show": "hidden"}}}
+  ]
+}
