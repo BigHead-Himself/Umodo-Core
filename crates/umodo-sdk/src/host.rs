@@ -1,0 +1,195 @@
+//! Runs an app: gets the shell's messages, and draws what they ask for.
+
+use crate::app::{App, Cx, Services, Waker};
+use crate::say::*;
+use egui::{Color32, Context, Event, Id, Key, LayerId, Modifiers, Order, RawInput, Rect, Shape, UiBuilder, Vec2, ViewportId};
+use metalcore::Theme;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use umodo_formats::doc::File;
+use umodo_formats::types::look;
+
+pub struct Host {
+    app: Box<dyn App>,
+    pub cx: Cx,
+    ctx: Context,
+    say: Arc<dyn Fn(FromApp) + Send + Sync>,
+    busy: Arc<AtomicBool>,
+    /// The contexts that held in the last frame.
+    held: BTreeSet<String>,
+    drawn: bool,
+}
+
+/// The theme that the files of a look make, each on top of the one before.
+pub fn theme(l: &Look) -> Theme {
+    let mut t = if l.light { Theme::light() } else { Theme::dark() };
+    for f in &l.files {
+        if let Ok(f) = File::<look::Theme>::read(f) {
+            let below = t.clone();
+            let mut data = f.data.clone();
+            data.base = Some("below".into());
+            t = Theme::from_file(&data, &move |_| Some(below.clone()));
+        }
+    }
+    t
+}
+
+impl Host {
+    pub fn new(app: Box<dyn App>, services: Arc<dyn Services>, say: Arc<dyn Fn(FromApp) + Send + Sync>) -> Host {
+        let ctx = Context::default();
+        let busy = Arc::new(AtomicBool::new(false));
+        let (thread, b, s) = (std::thread::current().id(), busy.clone(), say.clone());
+        ctx.set_request_repaint_callback(move |_| {
+            // What asks for the next frame while one is drawn is told with that one.
+            if std::thread::current().id() != thread || !b.load(SeqCst) {
+                s(FromApp::Wake);
+            }
+        });
+        let m = app.manifest();
+        let s = say.clone();
+        let cx = Cx::new(&m.name, services, Waker(Arc::new(move || s(FromApp::Wake))));
+        Host { app, cx, ctx, say, busy, held: Default::default(), drawn: false }
+    }
+
+    /// Does what a message says. False: it was the last one.
+    pub fn take(&mut self, m: ToApp) -> bool {
+        match m {
+            ToApp::Hello(h) => {
+                self.look(&h.look);
+                self.cx.greet(h);
+                self.app.start(&mut self.cx);
+                (self.say)(FromApp::Ready(Box::new(self.app.manifest())));
+            }
+            ToApp::Look(l) => {
+                self.look(&l);
+                self.cx.hello.look = l;
+            }
+            ToApp::Open(o) => self.app.open(&mut self.cx, o.area, &o.kind, &o.state),
+            ToApp::Close(a) => self.app.close(&mut self.cx, a),
+            ToApp::Frame(f) => {
+                let d = self.frame(f);
+                (self.say)(FromApp::Drawn(Box::new(d)));
+                return true;
+            }
+            ToApp::Run(r) => {
+                self.app.run(&mut self.cx, &r);
+                (self.say)(FromApp::Wake);
+            }
+            ToApp::Event { name, with } => self.app.event(&mut self.cx, &name, &with),
+            ToApp::Answer { .. } => (),
+            ToApp::Save(area) => (self.say)(FromApp::Saved { area, state: self.app.save(area) }),
+            ToApp::Stop => return false,
+        }
+        // Outside of a frame, what the app says goes at once.
+        for s in std::mem::take(&mut self.cx.says) {
+            (self.say)(FromApp::Say(s));
+        }
+        true
+    }
+
+    fn look(&self, l: &Look) {
+        self.busy.store(true, SeqCst);
+        Arc::new(theme(l)).apply(&self.ctx);
+        self.busy.store(false, SeqCst);
+    }
+
+    pub fn frame(&mut self, f: Frame) -> Drawn {
+        self.busy.store(true, SeqCst);
+        let viewport = ViewportId(Id::unique(("window", f.window)));
+        let mut raw = RawInput {
+            viewport_id: viewport,
+            screen_rect: Some(Rect::from_min_size(Default::default(), f.size)),
+            time: Some(f.time),
+            predicted_dt: 1.0 / 60.0,
+            events: f.events,
+            focused: f.focused,
+            max_texture_side: Some(f.max_texture),
+            ..Default::default()
+        };
+        raw.viewports.clear();
+        let v = raw.viewports.entry(viewport).or_default();
+        v.native_pixels_per_point = Some(f.ppp);
+        v.focused = Some(f.focused);
+        self.cx.drag = f.drag;
+        self.cx.contexts.clear();
+        self.app.tick(&mut self.cx);
+        let mut used: BTreeMap<(Area, Part), Vec2> = Default::default();
+        let (app, cx) = (&mut self.app, &mut self.cx);
+        let between = LayerId::new(Order::Middle, Id::unique("between what is drawn and what pops up"));
+        let mut out = self.ctx.run_ui(raw, |ui| {
+            for p in &f.places {
+                let id = Id::unique(("view", p.area, &p.part));
+                let mut one = ui.new_child(UiBuilder::new().scope_id(id).max_rect(p.rect).layout(egui::Layout::top_down(egui::Align::Min)));
+                one.set_clip_rect(p.clip);
+                let v = crate::app::View { area: p.area, kind: &p.kind, part: &p.part, focus: p.focus };
+                app.view(&mut one, cx, &v);
+                used.insert((p.area, p.part.clone()), one.min_rect().size());
+            }
+            ui.ctx().layer_painter(between).with_clip_rect(Rect::NOTHING).add(Shape::Noop);
+        });
+        let shapes = std::mem::take(&mut out.shapes);
+        let n = shapes.iter().position(|s| s.clip_rect == Rect::NOTHING && matches!(s.shape, Shape::Noop)).unwrap_or(shapes.len());
+        let mut base = shapes;
+        let over = base.split_off(n);
+        let ppp = out.pixels_per_point;
+        let mut d = Drawn { window: f.window, n: f.n, ..Default::default() };
+        if f.texts {
+            d.texts = metalcore::render::texts(&base);
+            d.texts.extend(metalcore::render::texts(&over));
+        }
+        let cuts = |shapes| self.ctx.tessellate(shapes, ppp).into_iter().filter_map(|p| match p.primitive {
+            epaint::Primitive::Mesh(mesh) if !mesh.is_empty() => Some(Cut { clip: Some(p.clip_rect), mesh }),
+            _ => None,
+        });
+        d.base = cuts(base).collect();
+        d.over = cuts(over).collect();
+        d.over_at = self.ctx.memory(|m| {
+            let mut all: Vec<_> = m.areas().visible_layer_ids().into_iter().filter(|l| l.order > Order::Background && l.order != Order::Tooltip).collect();
+            all.sort_by_key(|l| (l.order, l.id.value()));
+            all.into_iter().filter_map(|l| m.area_rect(l.id)).collect()
+        });
+        d.set = out.textures_delta.set.iter().flat_map(|(id, all)| all.iter().map(|x| (*id, x.clone()))).collect();
+        d.free = out.textures_delta.free.iter().copied().collect();
+        out.textures_delta.clear();
+        d.used = used.into_iter().map(|((a, p), s)| (a, p, s)).collect();
+        d.next = out.viewport_output.get(&viewport).map_or(f64::MAX, |v| v.repaint_delay.as_secs_f64());
+        d.cursor = out.platform_output.cursor_icon;
+        d.ime = out.platform_output.ime.as_ref().map(|i| (i.rect, i.cursor_rect));
+        d.commands = std::mem::take(&mut out.platform_output.commands);
+        d.typing = self.ctx.text_edit_focused();
+        let busy = self.ctx.egui_wants_keyboard_input();
+        self.ctx.input_for(viewport, |i| {
+            d.wheel = i.smooth_scroll_delta;
+            for e in &i.events {
+                if let Event::Key { key, pressed: true, modifiers, .. } = e {
+                    if !busy || !typed(*key, *modifiers) {
+                        d.keys.push((*key, *modifiers));
+                    }
+                }
+            }
+        });
+        d.says = std::mem::take(&mut self.cx.says);
+        if self.cx.contexts != self.held || !self.drawn {
+            self.held = self.cx.contexts.clone();
+            d.says.push(Say::Contexts(self.held.iter().cloned().collect()));
+        }
+        self.drawn = true;
+        self.busy.store(false, SeqCst);
+        d
+    }
+}
+
+/// What a text field does something with.
+pub fn typed(k: Key, m: Modifiers) -> bool {
+    if m.alt && !m.command {
+        return false;
+    }
+    if m.command {
+        return matches!(k, Key::A | Key::C | Key::V | Key::X | Key::Z | Key::Y | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::Backspace | Key::Delete | Key::W | Key::K | Key::U);
+    }
+    !matches!(k, Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5 | Key::F6 | Key::F7 | Key::F8 | Key::F9 | Key::F10 | Key::F11 | Key::F12)
+}
+
+/// A color that says that something isn't there.
+pub const LOST: Color32 = Color32::from_rgb(255, 0, 255);

@@ -1,0 +1,262 @@
+//! The way between the shell and an app: a channel to a thread, or the standard streams of a process.
+
+use crate::app::{App, Services};
+use crate::host::Host;
+use crate::say::*;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::{self, Read, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// What the shell holds of an app that runs.
+pub struct Link {
+    to: Box<dyn Fn(ToApp) -> bool + Send>,
+    pub from: Receiver<FromApp>,
+    child: Option<Child>,
+}
+
+impl Link {
+    /// False: it is gone.
+    pub fn say(&self, m: ToApp) -> bool {
+        (self.to)(m)
+    }
+}
+
+impl std::ops::Drop for Link {
+    fn drop(&mut self) {
+        self.say(ToApp::Stop);
+        if let Some(c) = &mut self.child {
+            // It gets a moment to save.
+            for _ in 0..40 {
+                if matches!(c.try_wait(), Ok(Some(_))) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+/// Told that an app has said something.
+pub type Bell = Arc<dyn Fn() + Send + Sync>;
+
+/// Runs an app on a thread of its own.
+pub fn start(name: &str, make: impl FnOnce() -> Box<dyn App> + Send + 'static, services: Arc<dyn Services>, bell: Bell) -> Link {
+    let (to, get) = channel::<ToApp>();
+    let (tell, from) = channel::<FromApp>();
+    let tell = Mutex::new(tell);
+    let say: Arc<dyn Fn(FromApp) + Send + Sync> = Arc::new(move |m| {
+        let _ = tell.lock().unwrap().send(m);
+        bell();
+    });
+    let thread = std::thread::Builder::new().name(format!("umodo-{name}")).stack_size(8 << 20);
+    thread
+        .spawn(move || {
+            let gone = say.clone();
+            let run = catch_unwind(AssertUnwindSafe(move || {
+                let mut h = Host::new(make(), services, say);
+                while let Ok(m) = get.recv() {
+                    if !h.take(m) {
+                        break;
+                    }
+                }
+            }));
+            let why = run.err().map(|e| e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or("It stopped".into()));
+            gone(FromApp::Gone(why.unwrap_or_default()));
+        })
+        .expect("a thread");
+    Link { to: Box::new(move |m| to.send(m).is_ok()), from, child: None }
+}
+
+fn write<T: Serialize>(w: &mut impl Write, m: &T) -> io::Result<()> {
+    let b = postcard::to_stdvec(m).map_err(io::Error::other)?;
+    w.write_all(&(b.len() as u32).to_le_bytes())?;
+    w.write_all(&b)?;
+    w.flush()
+}
+
+fn read<T: DeserializeOwned>(r: &mut impl Read) -> io::Result<T> {
+    let mut n = [0; 4];
+    r.read_exact(&mut n)?;
+    let n = u32::from_le_bytes(n) as usize;
+    if n > 512 << 20 {
+        return Err(io::Error::other("a message that long can't be one"));
+    }
+    let mut b = vec![0; n];
+    r.read_exact(&mut b)?;
+    postcard::from_bytes(&b).map_err(io::Error::other)
+}
+
+type Answer = Result<Value, String>;
+
+/// The services of the core, asked for over the link.
+struct Far {
+    say: Arc<dyn Fn(FromApp) + Send + Sync>,
+    next: AtomicU64,
+    waits: Arc<Mutex<HashMap<u64, SyncSender<Answer>>>>,
+}
+
+impl Services for Far {
+    fn call(&self, what: &str, with: Value) -> Answer {
+        let call = self.next.fetch_add(1, SeqCst);
+        let (tell, get) = sync_channel(1);
+        self.waits.lock().unwrap().insert(call, tell);
+        (self.say)(FromApp::Call { call, what: what.into(), with });
+        let a = get.recv_timeout(Duration::from_secs(5));
+        self.waits.lock().unwrap().remove(&call);
+        a.unwrap_or_else(|_| Err(format!("No answer to \"{what}\"")))
+    }
+}
+
+/// The main function of an app that is a program of its own.
+pub fn serve(make: impl FnOnce() -> Box<dyn App>) {
+    if std::env::args().any(|a| a == "--manifest") {
+        println!("{}", serde_json::to_string_pretty(&make().manifest()).unwrap());
+        return;
+    }
+    let out = Mutex::new(io::BufWriter::with_capacity(1 << 20, io::stdout()));
+    let say: Arc<dyn Fn(FromApp) + Send + Sync> = Arc::new(move |m| {
+        if write(&mut *out.lock().unwrap(), &m).is_err() {
+            // Nobody is there any more.
+            std::process::exit(0);
+        }
+    });
+    let waits: Arc<Mutex<HashMap<u64, SyncSender<Answer>>>> = Default::default();
+    let far = Far { say: say.clone(), next: AtomicU64::new(1), waits: waits.clone() };
+    let (to, get): (Sender<ToApp>, _) = channel();
+    std::thread::spawn(move || {
+        let mut r = io::BufReader::with_capacity(1 << 20, io::stdin());
+        // An answer goes to the thread that waits for it, past everything else.
+        while let Ok(m) = read::<ToApp>(&mut r) {
+            if let ToApp::Answer { call, with, error } = m {
+                if let Some(w) = waits.lock().unwrap().remove(&call) {
+                    let _ = w.send(error.map_or(Ok(with), Err));
+                }
+            } else if to.send(m).is_err() {
+                return;
+            }
+        }
+    });
+    let mut h = Host::new(make(), Arc::new(far), say);
+    while let Ok(m) = get.recv() {
+        if !h.take(m) {
+            break;
+        }
+    }
+}
+
+/// Starts an app that is a program of its own. `services` answers what it asks for.
+pub fn spawn(mut program: Command, services: Arc<dyn Services>, bell: Bell) -> io::Result<Link> {
+    program.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        program.creation_flags(0x0800_0000); // no console
+    }
+    let mut child = program.spawn()?;
+    let mut stdin = io::BufWriter::with_capacity(1 << 20, child.stdin.take().expect("its input"));
+    let mut stdout = io::BufReader::with_capacity(1 << 20, child.stdout.take().expect("its output"));
+    let (to, get) = channel::<ToApp>();
+    let (tell, from) = channel();
+    // Writing has a thread of its own: an app that doesn't read can't stop the shell.
+    std::thread::spawn(move || {
+        while let Ok(m) = get.recv() {
+            if write(&mut stdin, &m).is_err() {
+                return;
+            }
+        }
+    });
+    let back = to.clone();
+    std::thread::spawn(move || {
+        loop {
+            match read::<FromApp>(&mut stdout) {
+                Ok(FromApp::Call { call, what, with }) => {
+                    let (services, back) = (services.clone(), back.clone());
+                    // One that takes its time doesn't hold up the pictures.
+                    std::thread::spawn(move || {
+                        let a = services.call(&what, with);
+                        let error = a.as_ref().err().cloned();
+                        let _ = back.send(ToApp::Answer { call, with: a.unwrap_or(Value::Null), error });
+                    });
+                    continue;
+                }
+                Ok(m) => {
+                    if tell.send(m).is_err() {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    let _ = tell.send(FromApp::Gone(e.to_string()));
+                    bell();
+                    return;
+                }
+            }
+            bell();
+        }
+    });
+    Ok(Link { to: Box::new(move |m| to.send(m).is_ok()), from, child: Some(child) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{Cx, View};
+    use crate::manifest::Manifest;
+    use egui::{Event, Rect, Ui, pos2, vec2};
+    use serde_json::json;
+
+    struct Double;
+    impl Services for Double {
+        fn call(&self, what: &str, with: Value) -> Answer {
+            if what == "double" { Ok(json!(with.as_i64().unwrap_or(0) * 2)) } else { Err("no".into()) }
+        }
+    }
+
+    fn frame(n: u64, events: Vec<Event>) -> ToApp {
+        let r = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 100.0));
+        ToApp::Frame(Frame { window: 1, n, size: vec2(400.0, 300.0), ppp: 1.0, time: n as f64 / 60.0, focused: true, max_texture: 4096, events, places: vec![Place { area: 7, kind: "main".into(), part: Part::Main, rect: r, clip: r, focus: true }], drag: None, texts: true })
+    }
+
+    #[test]
+    fn messages_survive_the_way() {
+        let mut b = vec![];
+        let m = frame(3, vec![Event::Text("ß".into()), Event::PointerGone]);
+        write(&mut b, &m).unwrap();
+        let ToApp::Frame(f) = read::<ToApp>(&mut &b[..]).unwrap() else { panic!() };
+        assert_eq!((f.n, f.events.len(), f.places.len()), (3, 2, 1));
+        let mut b = vec![];
+        write(&mut b, &FromApp::Say(Say::Open { app: "idex".into(), kind: "page".into(), how: How::Tab, from: None, state: json!({ "a": [1, null] }) })).unwrap();
+        let FromApp::Say(Say::Open { state, .. }) = read(&mut &b[..]).unwrap() else { panic!() };
+        assert_eq!(state["a"][0], 1);
+    }
+
+    #[test]
+    fn a_crash_is_told() {
+        struct Bad;
+        impl App for Bad {
+            fn manifest(&self) -> Manifest {
+                Manifest::default()
+            }
+            fn view(&mut self, _: &mut Ui, _: &mut Cx, _: &View) {
+                panic!("on purpose");
+            }
+        }
+        let l = start("bad", || Box::new(Bad), Arc::new(Double), Arc::new(|| ()));
+        l.say(ToApp::Hello(Hello::default()));
+        l.say(frame(1, vec![]));
+        let why = loop {
+            if let FromApp::Gone(why) = l.from.recv_timeout(Duration::from_secs(20)).unwrap() {
+                break why;
+            }
+        };
+        assert_eq!(why, "on purpose");
+    }
+}
