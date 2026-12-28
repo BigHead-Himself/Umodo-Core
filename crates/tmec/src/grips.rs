@@ -12,9 +12,9 @@
 //! In menus and boxes, a click with the right button opens a menu while bullets show: it copies or cuts the slot, pane or
 //! box that is active, and puts what was copied in the place of another one.
 
-use crate::tmec::{At, Clip, Groups, Holds, Id, Kind, Line, Op, Placed, Surface, Target, axis_of, span};
+use crate::surface::{At, Clip, Groups, Holds, Id, Kind, Line, Op, Placed, Surface, Target, axis_of, span};
 use std::sync::Arc;
-use umodo_layout::{Axis, Edge, Rect};
+use crate::geom::{Axis, Edge, Rect};
 
 /// How large a bullet is, in pixels of the screen.
 pub const BULLET: f32 = 20.0;

@@ -14,11 +14,11 @@
 //! box or a page, where every block has a line of its own, the slots of the tree have names, and each line says its slot.
 //! A page has its boxes in reading order, and its first line says how they lie if they aren't just stacked.
 
-use crate::tmec::{At, Group, Groups, Holds, Id, Kind, Pane, Sizing, Slot, Surface};
+use crate::surface::{At, Group, Groups, Holds, Id, Kind, Pane, Sizing, Slot, Surface};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use umodo_layout::tiling::{Child, Node, Tiling};
-use umodo_layout::{Axis, Rect};
+use crate::tiling::{Child, Node, Tiling};
+use crate::geom::{Axis, Rect};
 
 /// Shares are kept with five digits, in memory too (`Surface::round`), so that a file gives back the same pixels.
 /// Otherwise a slot could come back one pixel narrower, and a text in it one line longer.

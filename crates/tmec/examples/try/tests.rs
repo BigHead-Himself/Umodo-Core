@@ -1,9 +1,9 @@
 //! A pretend mouse on the three kinds of surface.
 
 use super::*;
-use crate::grips::{BULLET, Does, GAP, HIT, Level, QUICK, STATIC, TAP, bullets, close, level};
-use crate::tmec::{At, Groups, axis_of};
-use umodo_layout::Rect;
+use tmec::grips::{BULLET, Does, GAP, HIT, Level, QUICK, STATIC, TAP, bullets, close, level};
+use tmec::{At, Groups, axis_of};
+use tmec::Rect;
 
 fn slots(s: &Surface) -> usize {
     s.slot.len()
@@ -844,7 +844,8 @@ fn every_pane_of_the_box_can_show_its_bullets_too() {
 fn drawn(d: &Desk) -> (usize, Vec<(Pos2, bool)>) {
     let ctx = egui::Context::default();
     let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1500.0, 1500.0))), ..Default::default() };
-    let out = ctx.run_ui(raw, |ui| draw(&ui.ctx().layer_painter(egui::LayerId::background()), View { at: pos2(100.0, 100.0), k: 1.0 }, d, false));
+    let mut out = ctx.run_ui(raw, |ui| draw(&ui.ctx().layer_painter(egui::LayerId::background()), View { at: pos2(100.0, 100.0), k: 1.0 }, d, false));
+    out.textures_delta.clear();
     let mut lines = 0;
     let mut dots: Vec<Pos2> = vec![];
     let mut middles: Vec<(Pos2, bool)> = vec![];
@@ -883,8 +884,9 @@ fn a_sign_is_the_same_to_all_sides_on_every_screen() {
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(scale);
             let run = || ctx.run_ui(egui::RawInput::default(), |ui| draw(&ui.ctx().layer_painter(egui::LayerId::background()), View { at: pos2(100.0 + off, 100.0 + off), k: 1.0 }, &q.d, false));
-            run();
-            let out = run();
+            run().textures_delta.clear();
+            let mut out = run();
+            out.textures_delta.clear();
             assert_eq!(ctx.pixels_per_point(), scale);
             let parts: Vec<egui::Rect> = out.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { (r.fill == look::BACK && r.rect.width().max(r.rect.height()) < 14.0).then_some(r.rect) } else { None }).collect();
             assert!(parts.len() > 16);
@@ -1967,7 +1969,7 @@ impl Head {
         }
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(1500.0, 860.0))), time: Some(self.time), events, focused: true, ..Default::default() };
         let app = &mut self.app;
-        let _ = self.ctx.run_ui(raw, |ui| app.step(ui.ctx()));
+        self.ctx.run_ui(raw, |ui| app.step(ui.ctx())).textures_delta.clear();
     }
     fn hover(&mut self, at: Pos2) {
         self.step(vec![egui::Event::PointerMoved(at)]);

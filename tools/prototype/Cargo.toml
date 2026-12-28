@@ -1,0 +1,26 @@
+# The first prototype of the shell (November 2026), kept because the research tests in this folder's neighbours are built
+# on it. Umodo itself is in `crates`.
+[workspace]
+resolver = "3"
+members = ["*"]
+exclude = ["target"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_norway = "0.9"
+serde_bytes = "0.11"
+bytemuck = "1"
+postcard = { version = "1", features = ["use-std"] }
+fastrand = "2"
+dirs = "7"
+egui = "0.37"
+eframe = "0.37"
+egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
+umodo-layout = { path = "umodo-layout" }
+umodo-sdk = { path = "umodo-sdk" }
+umodo-mock-app = { path = "umodo-mock-app" }

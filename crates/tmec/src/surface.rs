@@ -1,12 +1,12 @@
 //! One tiling mechanic: a surface is divided into groups (the boxes of a page, the app areas of a window), these into
 //! panes, and panes into slots. A pane holds one slot, or a row or column of them, and never another pane. Groups, panes
-//! and slots each lie in the same kind of tree, `umodo_layout::Tiling`, which the prototype shell already uses for app
+//! and slots each lie in the same kind of tree, `crate::tiling::Tiling`, which the prototype shell already uses for app
 //! areas and inner areas. What differs between a menu, a page and a window is in `Rules`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use umodo_layout::tiling::{Child, Node, Tiling};
-use umodo_layout::{Axis, Edge, Rect};
+use crate::tiling::{Child, Node, Tiling};
+use crate::geom::{Axis, Edge, Rect};
 
 pub type Id = u64;
 
@@ -144,6 +144,7 @@ pub struct Surface {
     pub group: BTreeMap<Id, Group>,
     pub pane: BTreeMap<Id, Pane>,
     pub slot: BTreeMap<Id, Slot>,
+    pub measure: Measure,
     next: Id,
 }
 
@@ -315,8 +316,43 @@ fn touches(all: Rect, r: Rect, side: Edge) -> bool {
     far < 0.5
 }
 
-/// How wide something would like to be, and how tall it must be at a width.
-fn needs(kind: Kind, with: &str, width: f32) -> (f32, f32) {
+type Asks = dyn Fn(Kind, &str, f32) -> (f32, f32) + Send + Sync;
+
+/// Tells how wide something would like to be, and how tall it must be at a width. Whoever shows a surface knows what is in
+/// its slots, so it brings its own; `""` asks for an empty slot. All are equal, since a surface is compared by what it is
+/// made of.
+#[derive(Clone)]
+pub struct Measure(pub Arc<Asks>);
+
+impl Measure {
+    pub fn new(f: impl Fn(Kind, &str, f32) -> (f32, f32) + Send + Sync + 'static) -> Measure {
+        Measure(Arc::new(f))
+    }
+    fn needs(&self, kind: Kind, with: &str, width: f32) -> (f32, f32) {
+        (self.0)(kind, with, width)
+    }
+}
+
+impl Default for Measure {
+    fn default() -> Measure {
+        Measure::new(samples)
+    }
+}
+
+impl PartialEq for Measure {
+    fn eq(&self, _: &Measure) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Measure {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Measure")
+    }
+}
+
+/// The sizes of the sample contents that the demo and the tests fill slots with.
+pub fn samples(kind: Kind, with: &str, width: f32) -> (f32, f32) {
     let menu = kind == Kind::Menu;
     let lines = |chars: f32| ((chars * 7.4 / (width - 20.0).max(40.0)).ceil().max(1.0) * 21.0 + 18.0).round();
     match with {
@@ -341,7 +377,7 @@ const LOWEST: f32 = 30.0;
 
 impl Surface {
     pub fn new(kind: Kind, w: f32, h: f32) -> Surface {
-        let mut s = Surface { kind, w, h, normal: [w, h], groups: Tiling::single(1), group: BTreeMap::new(), pane: BTreeMap::new(), slot: BTreeMap::new(), next: 1 };
+        let mut s = Surface { kind, w, h, normal: [w, h], groups: Tiling::single(1), group: BTreeMap::new(), pane: BTreeMap::new(), slot: BTreeMap::new(), measure: Measure::default(), next: 1 };
         s.new_group();
         s.settle();
         s
@@ -593,8 +629,8 @@ impl Surface {
         let s = &self.slot[&slot];
         match &s.holds {
             Holds::Nothing if s.tall > 0.0 => s.tall.max(LOWEST),
-            Holds::Nothing => needs(self.kind, "", width).1,
-            Holds::Content(c) => needs(self.kind, c, width).1.max(s.tall),
+            Holds::Nothing => self.measure.needs(self.kind, "", width).1,
+            Holds::Content(c) => self.measure.needs(self.kind, c, width).1.max(s.tall),
         }
     }
 
@@ -630,7 +666,7 @@ impl Surface {
     fn lowest(&self, slot: Id, placed: &Placed) -> f32 {
         match &self.slot[&slot].holds {
             Holds::Nothing => LOWEST,
-            Holds::Content(c) => needs(self.kind, c, placed.slot(slot).w).1,
+            Holds::Content(c) => self.measure.needs(self.kind, c, placed.slot(slot).w).1,
         }
     }
 
@@ -955,7 +991,7 @@ impl Surface {
             Target::Group(g) => natural.tall(At::Group(g), r.x, r.w),
             Target::Pane(p) => natural.tall(At::Line(p), r.x, r.w),
         };
-        if h < needs(self.kind, "", r.w).1 {
+        if h < self.measure.needs(self.kind, "", r.w).1 {
             self.slot.iter_mut().filter(|s| !before.slot.contains_key(s.0)).for_each(|(_, s)| s.tall = h.max(LOWEST));
         }
     }
@@ -1284,7 +1320,7 @@ impl Surface {
         let part = placed.part(at, &node);
         // Something new beside something low is as low, instead of making all of it taller.
         let low = if r.tall_as_content && side.is_side() { Some(self.clone().tall_node(at, &mut node.clone(), part.x, part.w) - if at == At::Groups { r.bar } else { 0.0 }) } else { None };
-        let low = low.filter(|h| *h < needs(self.kind, "", part.w).1);
+        let low = low.filter(|h| *h < self.measure.needs(self.kind, "", part.w).1);
         self.tree_mut(at).root = spot.root.clone();
         if spot.anew {
             let all: Vec<(Id, Rect)> = leaves(&spot.root).into_iter().map(|id| (id, placed.leaf(at, id))).collect();
@@ -1420,7 +1456,7 @@ impl Surface {
             // From the middle, two parts are left. The other one keeps the larger, and the smaller becomes an empty one.
             let along = turned(axis);
             let mut rest: Vec<Rect> = left.into_iter().flatten().collect();
-            rest.sort_by(|a, b| crate::tmec::along(*b, along).total_cmp(&crate::tmec::along(*a, along)));
+            rest.sort_by(|a, b| crate::surface::along(*b, along).total_cmp(&crate::surface::along(*a, along)));
             let mut new = None;
             for (n, r) in rest.into_iter().enumerate() {
                 let id = if n == 0 { into } else { *new.insert(if at == At::Groups { self.new_group() } else { self.new_pane() }) };
@@ -1585,8 +1621,8 @@ impl Surface {
     /// Fit and even, along the line. After a change by hand, a new slot just gets the size of an average one.
     fn even_out(&mut self, pane: Id, new: Option<Id>) {
         let want = |s: Id| match &self.slot[&s].holds {
-            Holds::Nothing => needs(self.kind, "", 300.0).0,
-            Holds::Content(c) => needs(self.kind, c, 300.0).0,
+            Holds::Nothing => self.measure.needs(self.kind, "", 300.0).0,
+            Holds::Content(c) => self.measure.needs(self.kind, c, 300.0).0,
         };
         let like: BTreeMap<Id, f32> = self.pane[&pane].line.leaves().into_iter().map(|s| (s, want(s))).collect();
         let Pane { line, sizing } = self.pane.get_mut(&pane).unwrap();

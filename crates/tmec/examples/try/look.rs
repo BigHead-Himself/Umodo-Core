@@ -2,10 +2,10 @@
 //! Three levels, three colors, on every surface: blue for boxes, mint for panes and app areas, purple for slots and inner
 //! areas. Nothing is bright all around: borders light up near the cursor only, and the active pane's is a little lighter.
 
-use crate::grips::{BULLET, Cut, Does, Focus, Grip, Hand, Handle, Held, Level, Near, divides_pane, level, pick};
-use crate::tmec::{At, BAR, Groups, Holds, Kind, Line, Placed, Surface, Target, turned, with_span};
+use tmec::grips::{BULLET, Cut, Does, Focus, Grip, Hand, Handle, Held, Level, Near, divides_pane, level, pick};
+use tmec::{At, BAR, Groups, Holds, Kind, Line, Placed, Surface, Target, turned, with_span};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Shape, Stroke, StrokeKind, pos2, vec2};
-use umodo_layout::{Axis, Edge, Rect};
+use tmec::{Axis, Edge, Rect};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
@@ -445,7 +445,7 @@ pub fn surface(p: &Painter, v: View, s: &Surface, placed: &Placed, near: Option<
                 pen.fill(b, 0.0, rgb(15, 58, 48));
                 let title = &s.group[g].title;
                 let t = egui::Rect::from_min_size(b.min + vec2(24.0, 3.0) * v.k, vec2(86.0, BAR - 3.0) * v.k);
-                let n = crate::tmec::APPS.iter().position(|a| a == title).unwrap_or(0);
+                let n = tmec::APPS.iter().position(|a| a == title).unwrap_or(0);
                 pen.fill(t, 4.0, [rgb(116, 86, 50), rgb(92, 70, 140), rgb(52, 100, 130), rgb(60, 110, 70)][n]);
                 pen.text(t.center(), Align2::CENTER_CENTER, 12.0, TEXT, title);
             }

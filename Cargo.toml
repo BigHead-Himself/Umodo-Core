@@ -18,9 +18,7 @@ dirs = "7"
 egui = "0.37"
 eframe = "0.37"
 egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
-umodo-layout = { path = "crates/umodo-layout" }
-umodo-sdk = { path = "crates/umodo-sdk" }
-umodo-mock-app = { path = "crates/umodo-mock-app" }
+tmec = { path = "crates/tmec" }
 umodo-formats = { path = "crates/umodo-formats" }
 seekore = { path = "crates/seekore" }
 

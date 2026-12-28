@@ -2,11 +2,11 @@
 
 use crate::file;
 use crate::grips::{BULLET, Does, Focus, GAP, Grip, HIT, Hand, Handle, Mouse, Scope, aim, bullets, close, edge_menu, handles, offers, overlap, pick, press};
-use crate::tmec::{self, At, Clip, Groups, Holds, Id, KINDS, Kind, No, Op, Placed, Sizing, Surface, Target};
+use crate::surface::{At, Clip, Groups, Holds, Id, KINDS, Kind, No, Op, Placed, Sizing, Surface, Target};
 use fastrand::Rng;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use umodo_layout::{Axis, Edge, Rect};
+use crate::geom::{Axis, Edge, Rect};
 
 fn start(kind: Kind) -> Surface {
     match kind {
@@ -201,9 +201,9 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
         let whole = |x: &&(Id, Rect)| s.pane[&x.0].line.leaves().iter().all(|slot| next.pane_of(*slot) == Some(x.0));
         let all = placed.slots.iter().map(|x| (x.1, now.slot(x.0))).chain(placed.panes.iter().filter(whole).map(|x| (x.1, now.pane(x.0)))).chain(placed.groups.iter().map(|x| (x.1, now.group(x.0))));
         // What gets wider can need fewer lines, and then it is lower without having been squeezed.
-        let less = all.map(|(a, b)| if b.w > a.w + tmec::ROUNDING { 0.0 } else { (a.w - b.w).max(a.h - b.h) }).fold(0.0, f32::max);
+        let less = all.map(|(a, b)| if b.w > a.w + crate::surface::ROUNDING { 0.0 } else { (a.w - b.w).max(a.h - b.h) }).fold(0.0, f32::max);
         if h.squeezes { c.divisions += 1 } else { c.pluses += 1 }
-        if (less > tmec::ROUNDING) != h.squeezes {
+        if (less > crate::surface::ROUNDING) != h.squeezes {
             return Some(format!("{:?} says that it squeezes: {}, and something gets smaller by {less}", h.grip, h.squeezes));
         }
         if h.squeezes {
@@ -261,7 +261,7 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
                 }
             }
             // Its edge is the side, or a longer one that goes on from there.
-            let (own, edge) = (tmec::span(r, tmec::turned(side.split_axis())), h.edge);
+            let (own, edge) = (crate::surface::span(r, crate::surface::turned(side.split_axis())), h.edge);
             if if h.short { edge != own } else { edge.0 > own.0 + 1.51 || edge.1 < own.1 - 1.51 } {
                 return Some(format!("{:?} is at {own:?}, and its edge is {edge:?}, short: {}", h.grip, h.short));
             }
@@ -304,7 +304,7 @@ fn moved(op: &Op, before: &Surface, placed: &Placed, s: &Surface, after: &Placed
         Op::Join { at, grow, into } => {
             let taken = before.takes(*at, *grow, *into, placed).ok_or("nothing to take")?;
             let (was, now) = (placed.leaf(*at, *grow), after.leaf(*at, *grow));
-            let want = tmec::around([was, taken].into_iter());
+            let want = crate::surface::around([was, taken].into_iter());
             // A row that is even or fit shares its width anew.
             let shared = matches!(at, At::Line(p) if before.pane[p].sizing != Sizing::Hand);
             if !shared && !still(want, now) {
@@ -345,19 +345,19 @@ fn moved(op: &Op, before: &Surface, placed: &Placed, s: &Surface, after: &Placed
                 Target::Slot(slot) => (At::Group(before.group_of(*slot).unwrap()), before.pane_of(*slot).unwrap()),
             };
             let new = *s.tree(at).leaves().iter().find(|id| !before.tree(at).contains(**id)).ok_or("nothing new")?;
-            let (axis, across) = (side.split_axis(), tmec::turned(side.split_axis()));
+            let (axis, across) = (side.split_axis(), crate::surface::turned(side.split_axis()));
             let edge = before.added(*by, *side).map_err(|e| format!("{e:?}"))?.1;
-            let own = tmec::span(placed.leaf(at, id), across);
+            let own = crate::surface::span(placed.leaf(at, id), across);
             if edge.1 - edge.0 > own.1 - own.0 + 1.51 {
                 c.longer += 1;
             }
             // It is beside the one whose bullet it is, on that side, and as long as the line that shows.
-            let (a, n) = (tmec::span(after.leaf(at, id), axis), tmec::span(after.leaf(at, new), axis));
+            let (a, n) = (crate::surface::span(after.leaf(at, id), axis), crate::surface::span(after.leaf(at, new), axis));
             let apart = if side.comes_first() { a.0 - n.1 } else { n.0 - a.1 };
             if !close(apart, s.gap(at)) {
                 return Err(format!("it is {apart} away"));
             }
-            let along = tmec::span(after.leaf(at, new), across);
+            let along = crate::surface::span(after.leaf(at, new), across);
             if (!by_content || !side.is_side()) && !(close(along.0, edge.0) && close(along.1, edge.1)) {
                 return Err(format!("the edge is {edge:?}, and it goes {along:?}"));
             }
@@ -371,7 +371,7 @@ fn moved(op: &Op, before: &Surface, placed: &Placed, s: &Surface, after: &Placed
                 c.no_room += 1; // a shorter one had to do
             } else if !by_content {
                 // Taken from the other side, it is the same edge, and gives the same.
-                let there = |r: Rect| { let (p, q) = (tmec::span(r, axis), tmec::span(placed.leaf(at, id), axis)); close(if side.comes_first() { q.0 - p.1 } else { p.0 - q.1 }, before.gap(at)) && { let e = tmec::span(r, across); e.1.min(own.1) - e.0.max(own.0) > 1.51 } };
+                let there = |r: Rect| { let (p, q) = (crate::surface::span(r, axis), crate::surface::span(placed.leaf(at, id), axis)); close(if side.comes_first() { q.0 - p.1 } else { p.0 - q.1 }, before.gap(at)) && { let e = crate::surface::span(r, across); e.1.min(own.1) - e.0.max(own.0) > 1.51 } };
                 for other in before.tree(at).leaves().into_iter().filter(|x| there(placed.leaf(at, *x))) {
                     let by = if at == At::Groups { Target::Group(other) } else { Target::Slot(before.pane[&other].line.leaves()[0]) };
                     let (again, from) = before.added(by, side.opposite()).map_err(|e| format!("not from {other}: {e:?}"))?;
@@ -470,7 +470,7 @@ fn moved(op: &Op, before: &Surface, placed: &Placed, s: &Surface, after: &Placed
             }
             if s.kind == Kind::Page {
                 // Only the last row follows.
-                let row = tmec::leaves(before.last_row());
+                let row = crate::surface::leaves(before.last_row());
                 if let Some((g, r)) = placed.groups.iter().find(|(g, r)| !row.contains(g) && !same(after.group(*g), *r, 1.01)) {
                     return Err(format!("box {g} was at {r:?} and is at {:?}", after.group(*g)));
                 }
@@ -571,9 +571,9 @@ pub fn run(kind: Kind, steps: usize, seed: u64) -> Result<Count, String> {
             let r = of.rect(&placed);
             let new_slot = *s.slot.keys().find(|id| !before.slot.contains_key(id)).unwrap();
             let both = match of {
-                Target::Slot(slot) => tmec::around([after.slot(*slot), after.slot(new_slot)].into_iter()),
-                Target::Pane(p) => tmec::around([after.pane(*p), after.pane(s.pane_of(new_slot).unwrap())].into_iter()),
-                Target::Group(g) => tmec::around([after.group(*g), after.group(s.group_of(new_slot).unwrap())].into_iter()),
+                Target::Slot(slot) => crate::surface::around([after.slot(*slot), after.slot(new_slot)].into_iter()),
+                Target::Pane(p) => crate::surface::around([after.pane(*p), after.pane(s.pane_of(new_slot).unwrap())].into_iter()),
+                Target::Group(g) => crate::surface::around([after.group(*g), after.group(s.group_of(new_slot).unwrap())].into_iter()),
             };
             // Side by side, a text can get taller and a picture lower, and the surface follows.
             let other = side.is_side() && (both.h - r.h).abs() > 1.01;

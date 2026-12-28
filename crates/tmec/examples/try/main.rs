@@ -1,29 +1,25 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-//! tiling-mechanic: one mechanic for menus, boxes and windows.
+//! try: one mechanic for menus, boxes and windows.
 //!
-//!   tiling-mechanic                a window to try it
-//!   tiling-mechanic --trial        random hands, and checks after each step
-//!   tiling-mechanic --trial STEPS FROM TO    the same with fewer steps, or with other seeds
-//!   tiling-mechanic --time         how long it takes to work out where everything is
-//!   tiling-mechanic --shots DIR    pictures: the three kinds, what the bullets do, and a page being built
+//!   try                a window to try it
+//!   try --trial        random hands, and checks after each step
+//!   try --trial STEPS FROM TO    the same with fewer steps, or with other seeds
+//!   try --time         how long it takes to work out where everything is
+//!   try --shots DIR    pictures: the three kinds, what the bullets do, and a page being built
 
-mod file;
-#[path = "../../infinite-loop/src/gpu.rs"]
 mod gpu;
-mod grips;
 #[cfg(windows)]
 mod hook;
 mod look;
 #[cfg(test)]
 mod tests;
-mod tmec;
-mod trial;
 
 use egui::{Align2, FontId, Painter, Pos2, pos2, vec2};
-use grips::{Focus, Grip, Hand, Handle, Held, Key, Mouse, Scope, Tap};
+use tmec::grips::{self, Focus, Grip, Hand, Handle, Held, Key, Mouse, Scope, Tap};
 use look::View;
 use tmec::{Holds, Id, Kind, Op, Sizing, Surface, Target};
-use umodo_layout::{Axis, Edge};
+use tmec::{file, trial};
+use tmec::{Axis, Edge};
 
 /// One surface with the hand on it.
 #[derive(Clone)]
@@ -352,7 +348,7 @@ impl App {
             }
             (d.hand.bullets, d.hand.scope, d.hand.clip) = (self.bullets && n == self.active, self.scope, self.clip.clone());
             let corner = v.back(area.min);
-            d.hand.room = Some(umodo_layout::Rect::new(corner.0, corner.1, area.width() / v.k, area.height() / v.k));
+            d.hand.room = Some(tmec::Rect::new(corner.0, corner.1, area.width() / v.k, area.height() / v.k));
             let mut v = *v;
             if n == self.active {
                 // What has scrolled out of sight can't be reached. A border stays in the panel.
