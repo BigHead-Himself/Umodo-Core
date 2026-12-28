@@ -4314,6 +4314,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "umodo-apps"
+version = "0.0.1"
+dependencies = [
+ "bindcore",
+ "egui",
+ "metalcore",
+ "serde",
+ "serde_json",
+ "tmec",
+ "umodo-core",
+ "umodo-explore",
+ "umodo-formats",
+ "umodo-sdk",
+ "umodo-shell",
+]
+
+[[package]]
 name = "umodo-core"
 version = "0.0.1"
 dependencies = [

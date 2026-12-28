@@ -1,0 +1,434 @@
+//! What several of the core apps use.
+
+use egui::{Color32, Rect, Response, Sense, Ui, Vec2, pos2, vec2};
+use metalcore::widgets::draw::{line, put};
+use metalcore::*;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use umodo_core::core;
+use umodo_core::pictures::Icons;
+use umodo_formats::types::run::{Call, Does, Holds, Input};
+use umodo_formats::types::run::Context as When;
+use umodo_formats::value::Kind;
+use umodo_sdk::SetBy;
+
+thread_local! {
+    static ICONS: RefCell<Icons> = RefCell::default();
+}
+
+/// An icon by its name, or what the system or a picture shows for a path.
+pub fn icon(ui: &Ui, r: Rect, name: &str, c: Color32) {
+    if name.contains(['/', '\\']) || name.contains('.') {
+        let t = ICONS.with(|i| i.borrow_mut().get(ui.ctx(), &core().sys, name, r.height()));
+        if let Some(t) = t {
+            let s = t.size_vec2();
+            let k = (r.width() / s.x).min(r.height() / s.y);
+            ui.painter().image(t.id(), Rect::from_center_size(r.center(), s * k), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            return;
+        }
+        icons::paint(ui.painter(), r.center(), "file", r.height() * 0.9, th(ui).c.faint);
+        return;
+    }
+    icons::paint(ui.painter(), r.center(), name, r.height(), c);
+}
+
+pub fn texture(ui: &Ui, path: &str, size: f32) -> Option<egui::TextureHandle> {
+    ICONS.with(|i| i.borrow_mut().get(ui.ctx(), &core().sys, path, size))
+}
+
+/// A page of text and controls: scrolled, not wider than people can read, in the middle.
+pub fn page<R>(ui: &mut Ui, id: &str, wide: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
+    flow::scroll_y(ui, id, |ui| {
+        let all = ui.available_width();
+        let w = wide.min(all - 8.0);
+        let side = ((all - w) / 2.0).max(4.0);
+        let top = ui.cursor().min;
+        let r = Rect::from_min_size(pos2(top.x + side, top.y + 6.0), vec2(w, f32::INFINITY));
+        let o = ui.scope_builder(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+            ui.set_width(w);
+            f(ui)
+        });
+        ui.advance_cursor_after_rect(Rect::from_min_max(top, pos2(top.x + all, o.response.rect.max.y + 24.0)));
+        o.inner
+    })
+}
+
+/// A row of a page: what it is and what it is for at the left, its control at the right.
+pub fn row(ui: &mut Ui, title: &str, about: &str, changed: bool, control: impl FnOnce(&mut Ui)) -> Response {
+    let t = th(ui);
+    let w = ui.available_width();
+    let narrow = w < 420.0;
+    let right = if narrow { w } else { (w * 0.42).clamp(170.0, 300.0) };
+    let left = if narrow { w } else { w - right - 16.0 };
+    let top = ui.cursor().min + vec2(0.0, 3.0);
+    let mut job = egui::text::LayoutJob::simple(about.to_string(), t.small(), t.c.muted, left);
+    job.wrap.max_rows = 4;
+    let g = ui.ctx().fonts_mut(|f| f.layout_job(job));
+    let g0 = line(ui, title, t.font(), t.c.text, left - 12.0);
+    let h = g0.size().y + if about.is_empty() { 0.0 } else { g.size().y + 1.0 };
+    let r = Rect::from_min_size(top, vec2(left, h));
+    let resp = ui.interact(r, ui.scope_id().with(("row", title)), Sense::click());
+    ui.painter().galley(top, g0.clone(), t.c.text);
+    if changed {
+        ui.painter().circle_filled(top + vec2(g0.size().x + 8.0, g0.size().y / 2.0), 2.5, t.c.accent);
+    }
+    if !about.is_empty() {
+        ui.painter().galley(top + vec2(0.0, g0.size().y + 1.0), g, t.c.muted);
+    }
+    let at = if narrow { Rect::from_min_size(pos2(top.x, r.max.y + 3.0), vec2(w, 400.0)) } else { Rect::from_min_size(pos2(top.x + w - right, top.y), vec2(right, 400.0)) };
+    let c = ui.scope_builder(egui::UiBuilder::new().id_salt(("control", title)).max_rect(at).layout(if narrow { egui::Layout::left_to_right(egui::Align::Min) } else { egui::Layout::right_to_left(egui::Align::Min) }), control);
+    let low = r.max.y.max(c.response.rect.max.y);
+    ui.advance_cursor_after_rect(Rect::from_min_max(top, pos2(top.x + w, low + 5.0)));
+    resp
+}
+
+/// The control for a setting or an input. True: it was changed.
+pub fn control(ui: &mut Ui, by: &SetBy, v: &mut Value, wide: f32) -> bool {
+    let was = v.clone();
+    match by {
+        SetBy::Switch => {
+            let mut on = v.as_bool().unwrap_or(false);
+            toggle::switch(ui, &mut on, "");
+            *v = json!(on);
+        }
+        SetBy::Number { min, max, step, unit } => {
+            let mut n = v.as_f64().unwrap_or(*min);
+            ui.add(Num::new(&mut n).range(*min, *max).step(*step).unit(unit).wide(wide.min(130.0)));
+            if Some(n) != v.as_f64() {
+                *v = json!(n);
+            }
+        }
+        SetBy::Choice(l) => {
+            let words: Vec<String> = l.iter().map(|s| theme::pretty(s)).collect();
+            let total: f32 = words.iter().map(|w| w.len() as f32 * 7.0 + 22.0).sum();
+            if total < wide {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (k, w) in l.iter().zip(&words) {
+                        if ui.hbtn(v.as_str() == Some(k), "", w, "").clicked() {
+                            *v = json!(k);
+                        }
+                    }
+                });
+            } else {
+                let mut n = l.iter().position(|k| v.as_str() == Some(k));
+                Drop::new(words.iter().map(|w| Choice::new("", w.as_str()))).wide(wide.min(200.0)).show(ui, &mut n);
+                if let Some(n) = n {
+                    *v = json!(l[n]);
+                }
+            }
+        }
+        SetBy::Text => {
+            let mut s = v.as_str().unwrap_or("").to_string();
+            Field::new(&mut s).wide(wide).show(ui);
+            if Some(s.as_str()) != v.as_str() && !(s.is_empty() && v.is_null()) {
+                *v = json!(s);
+            }
+        }
+        SetBy::Color => {
+            let mut c = v.as_str().and_then(theme::parse).unwrap_or(th(ui).c.accent);
+            let b = c;
+            color_button(ui, &mut c, false, "");
+            if b != c {
+                *v = json!(theme::write(c));
+            }
+        }
+        SetBy::Hotkey => {
+            let mut s = v.as_str().unwrap_or("").to_string();
+            if hotkey_button(ui, &mut s, "Press keys") {
+                *v = json!(s);
+            }
+        }
+    }
+    *v != was
+}
+
+/// How an input of a doo is set.
+pub fn set_by(i: &Input) -> SetBy {
+    let s = &i.value;
+    if !s.choices.is_empty() {
+        return SetBy::Choice(s.choices.iter().map(|c| { let c = files::pick(c); c.0.as_str().map_or(c.1, str::to_string) }).collect());
+    }
+    match s.r#type {
+        Some(Kind::Number | Kind::Size) => SetBy::Number { min: s.min.unwrap_or(f64::MIN), max: s.max.unwrap_or(f64::MAX), step: s.step.unwrap_or(0.0), unit: s.unit.clone().unwrap_or_default() },
+        Some(Kind::YesNo) => SetBy::Switch,
+        Some(Kind::Color) => SetBy::Color,
+        _ => SetBy::Text,
+    }
+}
+
+/// Something that can be picked in a long list: value, title, icon, and a word for its group.
+pub type Pick = (String, String, String, String);
+
+/// A button that shows what is chosen, and a list with a search when it is clicked.
+pub fn picker(ui: &mut Ui, id: &str, chosen: &str, faint: &str, wide: f32, all: impl FnOnce() -> Vec<Pick>) -> Option<String> {
+    let t = th(ui);
+    let (title, ic) = if chosen.is_empty() { (faint.to_string(), "plus".to_string()) } else { let (a, b) = core().say_doo(chosen); if b == "circle-help" { (theme::pretty(chosen.trim_end_matches(".umenu")), "square-menu".into()) } else { (a, b) } };
+    let r = ui.add(Btn::new(title).icon(ic).left().wide(wide).arrow().tip(chosen));
+    let key = ui.scope_id().with(("picker", id));
+    let mut out = None;
+    pop::panel(&r, |ui| {
+        ui.set_width(300.0f32.max(wide));
+        let mut find: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        let f = Field::new(&mut find).icon("search").faint("Search").wide(ui.available_width()).focus(true).show(ui);
+        let l = all();
+        let words: Vec<String> = find.to_lowercase().split_whitespace().map(str::to_string).collect();
+        let l: Vec<&Pick> = l.iter().filter(|p| { let s = format!("{} {} {}", p.0, p.1, p.3).to_lowercase(); words.iter().all(|w| s.contains(w)) }).take(200).collect();
+        egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+            let mut group = "";
+            for p in &l {
+                if p.3 != group {
+                    group = &p.3;
+                    pop::menu_title(ui, group);
+                }
+                if pop::menu_item(ui, &p.2, &p.1, "").clicked() {
+                    out = Some(p.0.clone());
+                }
+            }
+            if l.is_empty() {
+                ui.faint("Nothing is called that");
+            }
+        });
+        if f.entered && let Some(p) = l.first() {
+            out = Some(p.0.clone());
+        }
+        ui.data_mut(|d| {
+            if out.is_some() {
+                d.remove::<String>(key);
+            } else {
+                d.insert_temp(key, find);
+            }
+        });
+        if out.is_some() {
+            pop::close(ui.ctx());
+        }
+    });
+    let _ = t;
+    out
+}
+
+/// Every doo that there is: built in, of apps and bridges, and files.
+pub fn all_doos(hotkeys: bool) -> Vec<Pick> {
+    let c = core();
+    let mut l: Vec<Pick> = c.doos.all.read().unwrap().iter().filter(|d| !d.twice).map(|d| (d.name.clone(), d.title.clone(), d.icon.clone(), "Doos".to_string())).collect();
+    l.extend(c.menus.all.read().unwrap().iter().map(|m| (format!("{}.umenu", m.name), m.title.clone(), m.icon.clone(), "Menus".to_string())));
+    l.extend(umodo_core::BUILT.iter().map(|b| (format!("umodo:{}", b.name), b.title.to_string(), b.icon.to_string(), "Umodo".to_string())));
+    for b in c.bridges.all.read().unwrap().iter() {
+        l.extend(b.manifest.doos.iter().map(|d| (d.name.clone(), d.title.clone().unwrap_or(d.name.clone()), d.icon.clone().unwrap_or(b.icon.clone()), b.title.clone())));
+    }
+    if hotkeys {
+        for m in c.apps.read().unwrap().iter() {
+            l.extend(m.commands.iter().filter(|c| !c.quiet).map(|c| (format!("{}:{}", m.name, c.name), c.title.clone(), if c.icon.is_empty() { m.icon.clone() } else { c.icon.clone() }, m.title.clone())));
+        }
+    }
+    l
+}
+
+/// The name of what is called, and the values for it.
+pub fn call_of(d: &Does) -> (String, serde_json::Map<String, Value>) {
+    match d {
+        Does::Doo(n) => (n.clone(), Default::default()),
+        Does::With(c) => {
+            let (n, k): (&str, &str) = if let Some(s) = &c.doo { (s, "") } else if let Some(s) = &c.doos { (s, "") } else if let Some(s) = &c.menu { (s, "menu") } else if let Some(s) = &c.send { (s, "send") } else if let Some(s) = &c.types { (s, "type") } else if let Some(s) = &c.open { (s, "open") } else { ("", "") };
+            match k {
+                "" => (n.into(), c.with.clone()),
+                "menu" => (format!("{}.umenu", n.trim_end_matches(".umenu")), c.with.clone()),
+                "send" => ("umodo:send".into(), [("keys".to_string(), json!(n))].into_iter().collect()),
+                "type" => ("umodo:type".into(), [("text".to_string(), json!(n))].into_iter().collect()),
+                _ => ("umodo:open".into(), [("path".to_string(), json!(n))].into_iter().collect()),
+            }
+        }
+        Does::Several(l) => l.first().map(call_of).unwrap_or_default(),
+    }
+}
+
+/// As short as it can be written.
+pub fn does_of(name: &str, with: serde_json::Map<String, Value>) -> Does {
+    let t = |k: &str| with.get(k).and_then(Value::as_str).map(str::to_string);
+    let c = match name {
+        "umodo:send" => Call { send: Some(t("keys").unwrap_or_default()), ..Default::default() },
+        "umodo:type" => Call { types: Some(t("text").unwrap_or_default()), ..Default::default() },
+        "umodo:open" if with.len() < 2 => Call { open: Some(t("path").unwrap_or_default()), ..Default::default() },
+        n if n.ends_with(".umenu") => Call { menu: Some(n.trim_end_matches(".umenu").into()), with, ..Default::default() },
+        n if with.is_empty() => return Does::Doo(n.into()),
+        n => Call { doo: Some(n.into()), with, ..Default::default() },
+    };
+    Does::With(Box::new(c))
+}
+
+/// Which doo runs, and with which values. True: something was changed.
+pub fn does_editor(ui: &mut Ui, id: &str, d: &mut Option<Does>) -> bool {
+    let mut changed = false;
+    let mut l: Vec<Does> = match d.clone() { Some(Does::Several(l)) => l, Some(x) => vec![x], None => vec![] };
+    let mut gone = None;
+    for (n, x) in l.iter_mut().enumerate() {
+        let (name, mut with) = call_of(x);
+        let w = ui.available_width();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if let Some(p) = picker(ui, &format!("{id}{n}"), &name, "What it runs", w - 30.0, || all_doos(true)) {
+                *x = does_of(&p, Default::default());
+                changed = true;
+            }
+            if ui.ico("x", "Take it out").clicked() {
+                gone = Some(n);
+            }
+        });
+        let mut new = false;
+        for i in core().inputs(&name) {
+            let mut v = with.get(&i.input).or(i.value.default.as_ref()).cloned().unwrap_or(Value::Null);
+            let title = i.value.title.clone().unwrap_or(theme::pretty(&i.input));
+            let w = ui.available_width();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let t = th(ui);
+                let (r, l) = ui.allocate_exact_size(vec2((w * 0.36).min(110.0), t.row()), Sense::hover());
+                put(ui.painter(), r.with_min_x(r.min.x + 6.0), line(ui, &title, t.font(), t.c.text_2, r.width() - 6.0), t.c.text_2);
+                if let Some(a) = &i.value.about {
+                    l.tip(a);
+                }
+                let left = ui.available_width();
+                if control(ui, &set_by(&i), &mut v, left) {
+                    with.insert(i.input.clone(), v);
+                    new = true;
+                }
+            });
+        }
+        if new {
+            *x = does_of(&name, with);
+            changed = true;
+        }
+    }
+    if let Some(n) = gone {
+        l.remove(n);
+        changed = true;
+    }
+    if let Some(p) = picker(ui, &format!("{id}+"), "", if l.is_empty() { "What it runs" } else { "And then" }, ui.available_width(), || all_doos(true)) {
+        l.push(does_of(&p, Default::default()));
+        changed = true;
+    }
+    if changed {
+        *d = match l.len() { 0 => None, 1 => l.pop(), _ => Some(Does::Several(l)) };
+    }
+    changed
+}
+
+/// What a context is called: "In Blender", "Over an item", "Not: In Excel".
+pub fn say_when(w: &When) -> String {
+    match w {
+        When::Name(n) => {
+            let (not, n) = n.strip_prefix('!').map_or((false, n.as_str()), |n| (true, n));
+            let t = core().contexts().into_iter().find(|c| c.0 == n).map_or_else(|| theme::pretty(n.rsplit(':').next().unwrap_or(n)), |c| c.1);
+            if not { format!("Not: {t}") } else { t }
+        }
+        When::Is(h) => {
+            let mut l = vec![];
+            if let Some(a) = &h.app {
+                l.push(format!("In {}", a.all().iter().map(|a| theme::pretty(a.trim_end_matches(".exe"))).collect::<Vec<_>>().join(" or ")));
+            }
+            if let Some(w) = &h.window {
+                l.push(format!("Title has \"{w}\""));
+            }
+            if let Some(a) = &h.area {
+                l.push(match a.split_once('/') { Some((x, y)) => format!("{}: {}", core().app(x).map_or(theme::pretty(x), |m| m.title), core().app(x).and_then(|m| m.area(y).map(|a| a.title.clone())).unwrap_or(theme::pretty(y))), None => a.clone() });
+            }
+            if let Some(v) = &h.variable {
+                l.push(format!("{v} is {}", h.is.as_ref().map_or("on".into(), |v| v.to_string())));
+            }
+            if let Some(v) = &h.track {
+                l.push(format!("{v} is {}", h.is.as_ref().map_or("on".into(), |v| v.to_string())));
+            }
+            if let Some([a, b]) = &h.hours {
+                l.push(format!("{a} to {b}"));
+            }
+            if !h.days.is_empty() {
+                l.push(h.days.iter().map(|d| format!("{d:?}")).collect::<Vec<_>>().join(", "));
+            }
+            if let Some(t) = h.text_field {
+                l.push(if t { "Typing".into() } else { "Not typing".into() });
+            }
+            if let Some(f) = &h.r#if {
+                l.push(f.clone());
+            }
+            if let Some(n) = &h.not {
+                l.push(format!("Not: {}", say_when(n)));
+            }
+            l.join(", ")
+        }
+    }
+}
+
+/// The contexts that something needs, as chips; more can be added. True: changed.
+pub fn when_editor(ui: &mut Ui, id: &str, l: &mut Vec<When>) -> bool {
+    let mut gone = None;
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
+        for (n, w) in l.iter().enumerate() {
+            let holds = core().holds(std::slice::from_ref(w));
+            if ui.add(Btn::new(say_when(w)).icon(if holds { "circle-dot" } else { "circle" }).small().tip(if holds { "It holds now. A click takes it out." } else { "It doesn't hold now. A click takes it out." })).clicked() {
+                gone = Some(n);
+            }
+        }
+    });
+    if let Some(n) = gone {
+        l.remove(n);
+        changed = true;
+    }
+    let all = || {
+        let c = core();
+        let mut l: Vec<Pick> = c.contexts().into_iter().map(|x| { let g = x.0.split(':').next().unwrap_or("").to_string(); (x.0, x.1, "scan-search".to_string(), c.app(&g).map_or(theme::pretty(&g), |m| m.title)) }).collect();
+        let mut apps: Vec<String> = c.sys.windows().into_iter().map(|w| w.app).filter(|a| !a.is_empty()).collect();
+        apps.sort();
+        apps.dedup();
+        l.extend(apps.into_iter().map(|a| (format!("app:{a}"), format!("In {}", theme::pretty(a.trim_end_matches(".exe"))), "app-window".to_string(), "Open programs".to_string())));
+        l.push(("core:text-field".into(), "While typing".into(), "text-cursor".into(), "Keyboard".into()));
+        l.push(("!core:text-field".into(), "Not while typing".into(), "text-cursor".into(), "Keyboard".into()));
+        l
+    };
+    if let Some(p) = picker(ui, id, "", if l.is_empty() { "Everywhere: add a context" } else { "And in" }, ui.available_width(), all) {
+        l.push(match p.strip_prefix("app:") {
+            Some(a) => When::Is(Box::new(Holds { app: Some(serde_json::from_value(json!(a)).unwrap()), ..Default::default() })),
+            None => When::Name(p),
+        });
+        changed = true;
+    }
+    changed
+}
+
+/// The addresses of what has these contexts, for trees: "Programs/Blender".
+pub fn places(l: &[When]) -> Vec<String> {
+    l.iter().map(|w| match w {
+        When::Name(n) => { let n = n.trim_start_matches('!'); let (a, b) = n.split_once(':').unwrap_or(("umodo", n)); format!("{}/{}", core().app(a).map_or(theme::pretty(a), |m| m.title), theme::pretty(b)) }
+        When::Is(h) => match (&h.app, &h.area) {
+            (Some(a), _) => format!("Programs/{}", theme::pretty(a.all().first().map_or("", |a| a.trim_end_matches(".exe")))),
+            (_, Some(a)) => { let (x, y) = a.split_once('/').unwrap_or((a, "")); format!("{}/{}", core().app(x).map_or(theme::pretty(x), |m| m.title), theme::pretty(y)) }
+            _ => say_when(w),
+        },
+    }).collect()
+}
+
+/// A big button of an app: its icon, and its name below.
+pub fn tile(ui: &mut Ui, ic: &str, text: &str, tip: &str, hue: f32, dot: bool, size: Vec2) -> Response {
+    let t = th(ui);
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let round = t.round();
+    let over = resp.hovered();
+    if over || resp.is_pointer_button_down_on() {
+        ui.painter().rect_filled(r, round, if resp.is_pointer_button_down_on() { t.c.inset } else { t.c.hover });
+    }
+    let s = (size.y * 0.5).min(44.0);
+    let at = Rect::from_center_size(pos2(r.center().x, r.min.y + 8.0 + s / 2.0), Vec2::splat(s));
+    let c = t.hue(hue);
+    ui.painter().rect_filled(at, s * 0.26, theme::mix(t.c.raised_2, c, if over { 0.34 } else { 0.24 }));
+    icon(ui, Rect::from_center_size(at.center(), Vec2::splat(s * 0.56)), ic, theme::mix(c, t.c.text_strong, 0.35));
+    if dot {
+        ui.painter().circle_filled(pos2(r.center().x, at.max.y + 4.0), 1.8, t.c.accent);
+    }
+    let mut j = egui::text::LayoutJob::simple(text.into(), t.font(), t.c.text, r.width() - 4.0);
+    j.halign = egui::Align::Center;
+    j.wrap.max_rows = 2;
+    let g = ui.ctx().fonts_mut(|f| f.layout_job(j));
+    ui.painter().galley(pos2(r.center().x, at.max.y + 7.0), g, t.c.text);
+    if tip.is_empty() { resp } else { resp.tip(tip) }
+}

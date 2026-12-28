@@ -709,6 +709,10 @@
         "arrows": {"description": "Little arrows beside it, to go up and down.", "$ref": "#/$defs/Arrows"},
         "big": {"type": "boolean", "description": "A larger, round button with only an icon."},
         "round": {"type": "boolean", "description": "Drawn around a circle instead of along a line."},
+        "far": {
+          "type": "boolean",
+          "description": "In a radial menu, if it is the outermost of its band: the whole screen in its direction is its target."
+        },
         "tint": {"description": "Its color, where it has one of its own.", "$ref": "#/$defs/Color"},
         "does": {
           "description": "What runs when it is clicked, or when its value changes.",

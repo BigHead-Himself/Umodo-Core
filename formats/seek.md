@@ -229,6 +229,7 @@ What a slot holds: one control, a text, a picture. The first key says which, and
 | `arrows` | [Arrows](#arrows) | Little arrows beside it, to go up and down. |
 | `big` | yes or no | A larger, round button with only an icon. |
 | `round` | yes or no | Drawn around a circle instead of along a line. |
+| `far` | yes or no | In a radial menu, if it is the outermost of its band: the whole screen in its direction is its target. |
 | `tint` | [Color](#color) | Its color, where it has one of its own. |
 | `does` | [Does](#does) | What runs when it is clicked, or when its value changes. |
 | `keys` | list of [Hotkey](#hotkey) | More hotkeys that hold while the mouse is over it, like {"hotkey": "Ctrl+LMouse", "does": "umodo:select"}. |
