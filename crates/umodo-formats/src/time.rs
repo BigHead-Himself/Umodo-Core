@@ -56,7 +56,7 @@ impl Now {
         Now { at, zone: TimeZone::UTC, week_starts: Weekday::Monday }
     }
 
-    fn local(&self) -> DateTime {
+    pub fn local(&self) -> DateTime {
         self.zone.to_datetime(stamp(self.at))
     }
 

@@ -1,0 +1,13 @@
+[package]
+name = "bindcore"
+description = "Hotkeys: what keys mean, in which contexts, and which of them runs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+umodo-formats.workspace = true
+serde_json = "1"
+
+[lib]
+doctest = false

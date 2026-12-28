@@ -1,0 +1,397 @@
+//! What each key that goes down or up does. A key that leads hotkeys is held back when it goes down, and does its own job
+//! when it is let go without having led anything. Everything here is quick and never waits: the keyboard hook calls it.
+
+use crate::code::Code;
+use crate::table::{Bound, Table};
+use std::sync::Arc;
+use umodo_formats::types::run::HotkeyType;
+
+/// A key or a button of the mouse that went down or up. Times are in milliseconds, places in pixels.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Input {
+    pub code: Option<Code>,
+    /// Where the key is on the keyboard.
+    pub place: Option<Code>,
+    pub down: bool,
+    pub time: f64,
+    pub mouse: (f64, f64),
+    /// What it types, if it goes to a program: for hotstrings.
+    pub types: Option<char>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// The one time that it runs.
+    Once,
+    /// The second press of "twice".
+    Twice,
+    /// It lasts: from now on, until `End`.
+    Start,
+    End,
+    /// Another round of "loop".
+    Again(u32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fire {
+    /// Its number in the table.
+    pub n: usize,
+    pub phase: Phase,
+    /// So many letters that were typed have to go: a hotstring takes their place.
+    pub erase: usize,
+    /// What was typed to finish a hotstring.
+    pub after: Option<char>,
+}
+
+/// What becomes of a key.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Verdict {
+    /// It goes to the program that has the keyboard.
+    pub pass: bool,
+    /// To be sent before that: keys that were held back.
+    pub send: Vec<(Code, bool)>,
+    pub fires: Vec<Fire>,
+}
+
+/// How long a key that leads others may be held and still do its own job when it is let go.
+pub const OWN: f64 = 400.0;
+const TWICE: f64 = 300.0;
+const LOOP: f64 = 60.0;
+
+#[derive(Clone, Debug)]
+struct Held {
+    code: Code,
+    place: Option<Code>,
+    since: f64,
+    /// Held back: no program knows that it is down.
+    back: bool,
+    /// It has led something, so its own job is not wanted any more.
+    led: bool,
+    /// What it runs while it is held, and at its end.
+    runs: Option<usize>,
+    releases: Option<usize>,
+}
+
+/// A quick press that isn't decided yet.
+#[derive(Clone, Copy, Debug)]
+struct Quick {
+    n: usize,
+    code: Code,
+    until: f64,
+    at: (f64, f64),
+    still: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Twice {
+    n: usize,
+    code: Code,
+    until: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Loop {
+    n: usize,
+    code: Code,
+    next: f64,
+    every: f64,
+    times: u32,
+    left: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Matcher {
+    table: Arc<Table>,
+    held: Vec<Held>,
+    quick: Option<Quick>,
+    twice: Option<Twice>,
+    loops: Option<Loop>,
+    typed: String,
+}
+
+impl Matcher {
+    pub fn new(table: Arc<Table>) -> Matcher {
+        Matcher { table, ..Default::default() }
+    }
+
+    pub fn table(&self) -> &Arc<Table> {
+        &self.table
+    }
+
+    /// Other hotkeys from now on. Keys that are down stay known.
+    pub fn set(&mut self, table: Arc<Table>) {
+        self.table = table;
+        (self.quick, self.twice, self.loops) = (None, None, None);
+        self.held.iter_mut().for_each(|h| (h.runs, h.releases) = (None, None));
+    }
+
+    /// Forgets which keys are down: after the screen was locked, or another desktop was shown.
+    pub fn reset(&mut self) {
+        *self = Matcher::new(self.table.clone());
+    }
+
+    pub fn is_down(&self, c: Code) -> bool {
+        self.held.iter().any(|h| h.code.is(c, h.place))
+    }
+
+    /// When `tick` has something to do.
+    pub fn next(&self) -> Option<f64> {
+        [self.quick.map(|q| q.until), self.twice.map(|t| t.until), self.loops.map(|l| l.next)].into_iter().flatten().min_by(f64::total_cmp)
+    }
+
+    /// Time went by.
+    pub fn tick(&mut self, now: f64) -> Verdict {
+        let mut v = Verdict::default();
+        if self.quick.is_some_and(|q| now >= q.until) {
+            self.give_up(&mut v);
+        }
+        if let Some(t) = self.twice.filter(|t| now >= t.until) {
+            self.twice = None;
+            v.fires.push(once(t.n, Phase::Once));
+        }
+        if let Some(l) = self.loops.as_mut().filter(|l| now >= l.next) {
+            l.times += 1;
+            l.next = (l.next + l.every).max(now);
+            v.fires.push(once(l.n, Phase::Again(l.times)));
+            if let Some(left) = &mut l.left {
+                *left -= 1;
+                if *left == 0 {
+                    self.loops = None;
+                }
+            }
+        }
+        v
+    }
+
+    /// The mouse moved. A quick press that goes too far is none: the button goes down after all.
+    pub fn moved(&mut self, x: f64, y: f64) -> Verdict {
+        let mut v = Verdict { pass: true, ..Default::default() };
+        if self.quick.is_some_and(|q| (q.at.0 - x).hypot(q.at.1 - y) > q.still) {
+            self.give_up(&mut v);
+        }
+        v
+    }
+
+    fn give_up(&mut self, v: &mut Verdict) {
+        let Some(q) = self.quick.take() else { return };
+        v.send.push((q.code, true));
+        if let Some(h) = self.held.iter_mut().find(|h| h.code == q.code) {
+            h.back = false;
+        }
+    }
+
+    /// The hotkeys that fit the keys that are down with this one, the one that goes first first.
+    fn fitting(&self, i: &Input, typed: bool, holds: &mut dyn FnMut(&Bound) -> bool) -> Vec<usize> {
+        let Some(code) = i.code else { return vec![] };
+        let held = |c: &Code| self.held.iter().any(|h| h.code != code && h.code.is(*c, h.place));
+        // No other Ctrl, Shift, Alt or Win may be down.
+        let exact = |b: &Bound| self.held.iter().filter(|h| h.code.is_modifier() && h.code != code).all(|h| b.held.iter().any(|c| h.code.is(*c, h.place)));
+        let mut l: Vec<usize> = (0..self.table.all.len())
+            .filter(|n| {
+                let b = &self.table.all[*n];
+                !b.off && b.key.is_some_and(|k| code.is(k, i.place)) && b.held.iter().all(held) && exact(b) && !(typed && b.key.is_none())
+            })
+            .collect();
+        l.retain(|n| holds(&self.table.all[*n]));
+        l.sort_by_key(|n| {
+            let b = &self.table.all[*n];
+            std::cmp::Reverse((b.held.len(), b.weight, b.user))
+        });
+        l
+    }
+
+    /// Whether a key leads hotkeys that hold now, together with what is down already.
+    fn leads(&self, i: &Input, holds: &mut dyn FnMut(&Bound) -> bool) -> bool {
+        let Some(code) = i.code else { return false };
+        // Ctrl and the like do nothing by themselves, so programs may know of them.
+        !code.is_modifier() && !code.is_wheel() && self.table.all.iter().any(|b| !b.off && b.held.iter().any(|h| code.is(*h, i.place)) && holds(b))
+    }
+
+    /// A key went down or up. `holds` says whether the contexts of a hotkey hold.
+    pub fn feed(&mut self, i: Input, mut holds: impl FnMut(&Bound) -> bool) -> Verdict {
+        let Some(code) = i.code else { return Verdict { pass: true, ..Default::default() } };
+        let mut v = if self.next().is_some_and(|n| n <= i.time) { self.tick(i.time) } else { Verdict::default() };
+        if i.down { self.down(code, i, &mut holds, &mut v) } else { self.up(code, i, &mut v) }
+        v
+    }
+
+    fn down(&mut self, code: Code, i: Input, holds: &mut dyn FnMut(&Bound) -> bool, v: &mut Verdict) {
+        if let Some(h) = self.held.iter().find(|h| h.code == code) {
+            // The keyboard repeats a key that is held.
+            v.pass = !h.back;
+            return;
+        }
+        // Another key decides that a quick press is none.
+        if self.quick.is_some() {
+            let q = self.quick.unwrap();
+            // Unless that key leads this one.
+            let led = !self.fitting(&i, false, holds).is_empty();
+            if led { self.quick = None } else { self.give_up(v) }
+            if led {
+                if let Some(h) = self.held.iter_mut().find(|h| h.code == q.code) {
+                    h.led = true;
+                }
+            }
+        }
+        if let Some(t) = self.twice.filter(|t| t.code != code) {
+            self.twice = None;
+            v.fires.push(once(t.n, Phase::Once));
+        }
+        let fits = self.fitting(&i, false, holds);
+        let first = fits.iter().copied().find(|n| self.table.all[*n].kind != HotkeyType::Release);
+        let release = fits.iter().copied().find(|n| self.table.all[*n].kind == HotkeyType::Release);
+        let leads = self.leads(&i, holds);
+        let mut h = Held { code, place: i.place, since: i.time, back: leads, led: false, runs: None, releases: release };
+        if first.is_some() || release.is_some() {
+            // Whoever is held has led something now.
+            for x in &mut self.held {
+                x.led = true;
+            }
+            self.typed.clear();
+        }
+        let passes = |n: Option<usize>| n.is_none_or(|n| self.table.all[n].hotkey.passes);
+        h.back |= !(passes(first) && passes(release));
+        if let Some(n) = first {
+            let b = &self.table.all[n];
+            let within = |or: f64| b.hotkey.within.as_ref().and_then(|d| d.micros()).map_or(or, |m| m as f64 / 1000.0);
+            match b.kind {
+                HotkeyType::Press if leads && b.held.is_empty() => {
+                    // It leads others too, so it runs when it is let go alone.
+                    h.releases = Some(n);
+                    h.runs = None;
+                    self.held.push(Held { led: false, ..h });
+                    v.pass = false;
+                    return;
+                }
+                HotkeyType::Press | HotkeyType::Release => v.fires.push(once(n, Phase::Once)),
+                HotkeyType::Drag => {
+                    v.fires.push(once(n, Phase::Start));
+                    h.runs = Some(n);
+                }
+                HotkeyType::Twice => match self.twice.take() {
+                    Some(t) if t.n == n => v.fires.push(once(n, Phase::Twice)),
+                    _ => self.twice = Some(Twice { n, code, until: i.time + within(TWICE) }),
+                },
+                HotkeyType::Loop => {
+                    v.fires.push(once(n, Phase::Again(1)));
+                    let left = b.hotkey.times.map(|t| t.saturating_sub(1));
+                    if left != Some(0) {
+                        let every = b.hotkey.every.as_ref().and_then(|d| d.micros()).map_or(LOOP, |m| (m as f64 / 1000.0).max(5.0));
+                        self.loops = Some(Loop { n, code, next: i.time + every, every, times: 1, left });
+                    }
+                }
+                HotkeyType::Quick => {
+                    let mouse = code.is_mouse();
+                    self.quick = Some(Quick { n, code, until: i.time + within(if mouse { 250.0 } else { 350.0 }), at: i.mouse, still: b.hotkey.still.unwrap_or(12.0) });
+                    h.back = true;
+                }
+            }
+            if !matches!(b.kind, HotkeyType::Quick) {
+                h.led = true;
+            }
+        }
+        v.pass = !h.back;
+        if code.is_wheel() {
+            return;
+        }
+        if v.pass && first.is_none() {
+            self.write(code, &i, holds, v);
+            if !v.pass {
+                (h.back, h.led) = (true, true);
+            }
+        }
+        self.held.push(h);
+    }
+
+    fn up(&mut self, code: Code, i: Input, v: &mut Verdict) {
+        let Some(at) = self.held.iter().position(|h| h.code == code) else {
+            // It went down before anybody listened.
+            v.pass = true;
+            return;
+        };
+        let h = self.held.remove(at);
+        v.pass = !h.back;
+        if self.loops.is_some_and(|l| l.code == code) {
+            self.loops = None;
+        }
+        if let Some(n) = h.runs {
+            v.fires.push(once(n, Phase::End));
+        }
+        if let Some(q) = self.quick.filter(|q| q.code == code) {
+            self.quick = None;
+            if i.time <= q.until && (q.at.0 - i.mouse.0).hypot(q.at.1 - i.mouse.1) <= q.still {
+                v.fires.push(once(q.n, Phase::Once));
+            } else {
+                v.send.extend([(code, true), (code, false)]);
+            }
+            return;
+        }
+        if let Some(n) = h.releases {
+            // One that leads others runs only if it led nothing.
+            if self.table.all[n].kind == HotkeyType::Release || !h.led {
+                v.fires.push(once(n, Phase::Once));
+            }
+            return;
+        }
+        if h.back && !h.led && i.time - h.since <= OWN {
+            // Its own job, now that it has led nothing.
+            v.send.extend([(code, true), (code, false)]);
+        }
+    }
+
+    /// Follows what is typed, for hotstrings.
+    fn write(&mut self, code: Code, i: &Input, holds: &mut dyn FnMut(&Bound) -> bool, v: &mut Verdict) {
+        if self.held.iter().any(|h| matches!(h.code.any_side(), Code::CTRL | Code::ALT | Code::WIN)) && i.types.is_none() {
+            self.typed.clear();
+            return;
+        }
+        let Some(c) = i.types else {
+            if code == Code::BACKSPACE {
+                self.typed.pop();
+            } else if !code.is_modifier() {
+                // An arrow key or a click: the caret is somewhere else now.
+                self.typed.clear();
+            }
+            return;
+        };
+        self.typed.push(c);
+        let long = self.typed.chars().count();
+        if long > 60 {
+            self.typed = self.typed.chars().skip(long - 40).collect();
+        }
+        let mut best: Option<(usize, usize, usize)> = None;
+        for (n, b) in self.table.all.iter().enumerate().filter(|(_, b)| !b.off && !b.text.is_empty()) {
+            let at_once = b.hotkey.then.as_deref() == Some("nothing");
+            let typed = if at_once {
+                self.typed.as_str()
+            } else {
+                let ends = match b.hotkey.then.as_deref() {
+                    Some(t) => t.contains(c) || (t.eq_ignore_ascii_case("space") && c == ' ') || (t.eq_ignore_ascii_case("enter") && c == '\n'),
+                    None => c.is_whitespace() || c.is_ascii_punctuation(),
+                };
+                if !ends {
+                    continue;
+                }
+                &self.typed[..self.typed.len() - c.len_utf8()]
+            };
+            let Some(before) = typed.strip_suffix(b.text.as_str()) else { continue };
+            // A word of its own: "btw" isn't in "subtweet".
+            let own = !b.text.starts_with(char::is_alphanumeric) || !before.ends_with(char::is_alphanumeric);
+            let long = b.text.chars().count();
+            if own && best.is_none_or(|x| (long, b.weight) > (x.1, x.2)) && holds(b) {
+                best = Some((n, long, b.weight));
+            }
+        }
+        if let Some((n, long, _)) = best {
+            // The letter that finished it never arrives.
+            v.pass = false;
+            self.typed.clear();
+            let at_once = self.table.all[n].hotkey.then.as_deref() == Some("nothing");
+            v.fires.push(Fire { n, phase: Phase::Once, erase: if at_once { long - 1 } else { long }, after: (!at_once).then_some(c) });
+        }
+    }
+}
+
+fn once(n: usize, phase: Phase) -> Fire {
+    Fire { n, phase, erase: 0, after: None }
+}
