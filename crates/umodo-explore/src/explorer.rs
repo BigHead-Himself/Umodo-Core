@@ -106,6 +106,8 @@ pub struct Explorer {
     pub folders: bool,
     /// Going to a folder shows only what is right in it.
     pub one_level: bool,
+    /// What is searched is searched only right here too, not in what is below.
+    pub only_here: bool,
     /// Draws what a thing looks like, in the room that there is. False: its picture or its icon will do.
     pub look: Option<Look>,
     pub(crate) found: Option<Arc<dyn Found>>,
@@ -154,6 +156,7 @@ impl Explorer {
             nothing: ("Nothing here yet".into(), String::new()),
             folders: false,
             one_level: false,
+            only_here: false,
             look: None,
             found: None,
             asked: None,
@@ -212,8 +215,24 @@ impl Explorer {
         self.shelf.borrow().seeks.iter().find(|s| self.is(s)).map(|s| s.name.clone())
     }
 
+    /// Whether only what is right in a place is shown. A search in a folder looks at everything below it, unless
+    /// somebody wants it otherwise.
+    pub fn is_here_only(&self) -> bool {
+        self.ask.levels == Some(0) && (!self.one_level || self.only_here || self.ask.find.trim().is_empty())
+    }
+
+    pub fn turn_here_only(&mut self) {
+        let on = !self.is_here_only();
+        self.ask.levels = on.then_some(0);
+        self.only_here = on && !self.ask.find.trim().is_empty();
+        self.did.push(Did::Changed);
+    }
+
     pub(crate) fn full_ask(&self) -> Ask {
         let mut a = self.ask.clone();
+        if !self.is_here_only() {
+            a.levels = a.levels.filter(|l| *l > 0);
+        }
         let more = self.shelf.borrow().text();
         if !more.is_empty() {
             a.find = if a.find.trim().is_empty() { more } else { format!("{} {more}", a.find) };
@@ -354,7 +373,7 @@ impl Explorer {
         let all = self.source.infos(&self.ask.kind);
         if self.seek.show.is_empty() {
             // In a folder, everything has the same one.
-            let here = self.one_level && self.ask.tree == Tree::Folders && !self.ask.at.is_empty() && self.ask.levels == Some(0);
+            let here = self.one_level && self.ask.tree == Tree::Folders && !self.ask.at.is_empty() && self.is_here_only();
             return all.into_iter().filter(|k| k.seen && !(here && k.name == "folder")).map(|k| { let w = k.wide; (k, w) }).collect();
         }
         self.seek

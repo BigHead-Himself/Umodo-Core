@@ -250,11 +250,10 @@ impl Explorer {
                 self.focus_at = true;
             }
         }
-        let mut here = self.ask.levels == Some(0);
+        let mut here = self.is_here_only();
         let tip = if here { "Only what is right here. A click shows what is below it too" } else { "What is here and everything below it. A click shows only what is right here" };
         if (!self.ask.at.is_empty() || here) && ui.lit(&mut here, "corner-down-right", "", tip).clicked() {
-            self.ask.levels = here.then_some(0);
-            self.did.push(Did::Changed);
+            self.turn_here_only();
         }
     }
 

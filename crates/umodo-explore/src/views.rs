@@ -1141,7 +1141,7 @@ impl Explorer {
         match did {
             Some(0) => self.go_in(tree, &path),
             Some(1) => self.did.push(Did::NewFolder(tree, path)),
-            Some(2) => self.did.push(Did::Act("delete-folder".into(), vec![Item::new("folder", path.clone(), f.title.clone(), "folder")])),
+            Some(2) => self.did.push(Did::Act("delete".into(), vec![Item::new("folder", path.clone(), f.title.clone(), "folder")])),
             Some(3) => self.did.push(Did::Act("copy-text".into(), vec![Item { title: path, ..Default::default() }])),
             _ => {}
         }
@@ -1151,6 +1151,7 @@ impl Explorer {
     pub fn go_in(&mut self, tree: Tree, path: &str) {
         self.ask.tree = tree;
         self.ask.at = path.into();
+        self.only_here = false;
         if self.one_level && tree == Tree::Folders {
             self.ask.levels = (!path.is_empty()).then_some(0);
         }

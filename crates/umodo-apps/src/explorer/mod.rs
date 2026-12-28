@@ -579,7 +579,7 @@ impl App for ExplorerApp {
                 let Some(a) = r.area.or(self.ex.last) else { return false };
                 if let Some(e) = self.ex.get(a) {
                     if r.command == "here-only" {
-                        e.ask.levels = if e.ask.levels.is_none() { Some(0) } else { None };
+                        e.turn_here_only();
                     } else if !e.ask.at.is_empty() {
                         let was = e.ask.at.clone();
                         let to = index::split(&was).0.to_string();

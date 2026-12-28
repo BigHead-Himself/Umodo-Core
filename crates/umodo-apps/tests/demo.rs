@@ -4,10 +4,20 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use umodo_core::sys::{Nothing, Sys};
+use umodo_core::sys::Sys;
 use umodo_core::{Core, Home, desk, services};
 use umodo_sdk::{Args, Hello, How};
 use umodo_shell::quiet::Quiet;
+
+/// A system without windows, whose trash is really empty.
+struct Bare;
+
+impl Sys for Bare {
+    fn trash(&self, p: &Path) -> Result<(), String> {
+        assert!(p.starts_with(std::env::temp_dir()), "{} isn't part of the test", p.display());
+        if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }.map_err(|e| e.to_string())
+    }
+}
 
 struct World {
     home: std::path::PathBuf,
@@ -51,7 +61,7 @@ fn run(q: &mut Quiet, app: &str, c: &str, with: serde_json::Value) {
 fn the_apps_do_what_they_say() {
     let home = std::env::temp_dir().join(format!("umodo-apps-test-{}", std::process::id()));
     umodo_demo::make(&home).unwrap();
-    let core = Core::open(Home::open(&home).unwrap(), Arc::new(Nothing) as Arc<dyn Sys>, umodo_apps::all().iter().map(|m| m().manifest()).collect()).share();
+    let core = Core::open(Home::open(&home).unwrap(), Arc::new(Bare) as Arc<dyn Sys>, umodo_apps::all().iter().map(|m| m().manifest()).collect()).share();
     let w = World { home: home.clone(), core: core.clone() };
 
     // All files of the made-up world are right.
@@ -97,8 +107,49 @@ fn the_apps_do_what_they_say() {
     assert!(v["pies"][0].get("heads").is_none(), "{v}");
     assert!(core.menus.get("Go").unwrap().from.is_empty());
 
+    // The Explorer: files are found while one types, work on them can be taken back, and what is said about them stays.
+    let studio = home.join("studio");
+    let at = |p: &str| studio.join(p).to_string_lossy().replace('\\', "/");
+    let mut q = w.window("explorer", "contents", serde_json::json!({"path": at("Kiln & Co")}));
+    until(&mut q, "the folder", |q| q.says("Invoices") && q.says("glazes.csv"));
+    q.click("glazes.csv");
+    run(&mut q, "explorer", "item-duplicate", serde_json::Value::Null);
+    until(&mut q, "the second one", |q| q.says("glazes (2).csv"));
+    run(&mut q, "explorer", "undo", serde_json::Value::Null);
+    until(&mut q, "it is gone", |q| !q.says("glazes (2).csv"));
+    core.say_about(&[at("Kiln & Co/glazes.csv")], "tag", Some(serde_json::json!(["cone 9"]))).unwrap();
+    until(&mut q, "the tag", |q| q.says("cone 9"));
+    q.hot("Ctrl+F");
+    q.write("#shop vase");
+    until(&mut q, "what is searched in it", |q| q.says("iron vase.png") && !q.says("Invoices"));
+    // One name for a file and for what Umodo has: both are found.
+    let mut q = w.window("explorer", "contents", serde_json::json!({"seek": "All files"}));
+    q.hot("Ctrl+F");
+    q.write("harbor");
+    until(&mut q, "files and menus", |q| q.says("Harbor Lights.umenu") || q.says("Harbor Lights") && q.says("harbor mix 2.wav"));
+
+    // Omni: an arrangement puts areas of several apps side by side, and one of the sections alone.
+    let mut q = w.window("omni", "empty", serde_json::Value::Null);
+    q.click("1 Cutting room");
+    until(&mut q, "three areas", |q| q.says("B001 rain.mp4") && q.says("Back up the book"));
+    q.click("3 Files and folders");
+    until(&mut q, "a section and two areas", |q| q.says("iris.png") && q.says("plants.csv") && q.says("studio"));
+    q.shell.run("", "save-workspace", Args(serde_json::json!({"what": "app", "name": "Again", "bare": true})), None);
+    rest(&mut q);
+    let f = w.file("assets/workspaces/app-omni/Again.uwork");
+    assert!(f.contains(r#""part": "folders""#) && !f.contains("\"state\""), "{f}");
+
     drop(q);
     let _ = std::fs::remove_dir_all(home);
+}
+
+/// Waits for what other threads do.
+fn until(q: &mut Quiet, what: &str, f: impl Fn(&Quiet) -> bool) {
+    let start = std::time::Instant::now();
+    while !f(q) {
+        assert!(start.elapsed() < Duration::from_secs(8), "never came true: {what}. There is {:?}", q.stage.texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+        rest(q);
+    }
 }
 
 fn look(p: &Path, f: &mut dyn FnMut(&Path)) {
