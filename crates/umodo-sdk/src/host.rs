@@ -122,7 +122,7 @@ impl Host {
                 let id = Id::unique(("view", p.area, &p.part));
                 let mut one = ui.new_child(UiBuilder::new().scope_id(id).max_rect(p.rect).layout(egui::Layout::top_down(egui::Align::Min)));
                 one.set_clip_rect(p.clip);
-                let v = crate::app::View { area: p.area, kind: &p.kind, part: &p.part, focus: p.focus };
+                let v = crate::app::View { area: p.area, kind: &p.kind, part: &p.part, focus: p.focus, room: p.room };
                 app.view(&mut one, cx, &v);
                 used.insert((p.area, p.part.clone()), one.min_rect().size());
             }

@@ -2,7 +2,7 @@
 
 use crate::manifest::Manifest;
 use crate::say::*;
-use egui::{Response, Ui};
+use egui::{Rect, Response, Ui, pos2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -48,6 +48,8 @@ pub struct View<'a> {
     pub part: &'a Part,
     /// It has the keyboard.
     pub focus: bool,
+    /// How much of its first row belongs to the icons in the corners, at the left and at the right.
+    pub room: [f32; 2],
 }
 
 impl View<'_> {
@@ -57,6 +59,19 @@ impl View<'_> {
     }
     pub fn is_main(&self) -> bool {
         *self.part == Part::Main
+    }
+
+    /// The first row of a part that goes up to the top of its area: between the icons in the corners.
+    pub fn first_row<R>(&self, ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
+        let [l, r] = self.room;
+        let all = ui.available_rect_before_wrap();
+        let at = Rect::from_min_max(pos2(all.min.x + l, all.min.y), pos2((all.max.x - r).max(all.min.x + l), all.max.y));
+        let mut one = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(*ui.layout()));
+        let out = f(&mut one);
+        let used = one.min_rect();
+        // As wide as all of it, so that what comes below isn't moved in.
+        ui.advance_cursor_after_rect(Rect::from_min_max(pos2(all.min.x, used.min.y), pos2(used.max.x.max(all.min.x), used.max.y)));
+        out
     }
 }
 

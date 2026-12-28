@@ -1,0 +1,207 @@
+//! Hotkeys in Umodo's own windows: which one a key is, and which of them holds.
+
+use egui::{Key, Modifiers};
+use umodo_formats::keys::{Key as Named, Keys};
+use umodo_sdk::{Args, Manifest};
+
+/// A hotkey, and the command that it runs.
+#[derive(Clone, Debug)]
+pub struct Hot {
+    pub keys: Keys,
+    /// The contexts that all have to hold.
+    pub when: Vec<String>,
+    /// The app whose command it is; empty: the shell.
+    pub app: String,
+    /// Only in this kind of area.
+    pub area: String,
+    /// It works in every app.
+    pub anywhere: bool,
+    pub command: String,
+    pub args: Args,
+}
+
+/// The hotkeys that the commands of an app come with.
+pub fn of(m: &Manifest) -> Vec<Hot> {
+    let mut out = vec![];
+    for c in &m.commands {
+        for k in &c.keys {
+            match Keys::read(&plain(k)) {
+                Ok(keys) => out.push(Hot { keys, when: c.when.clone(), app: m.name.clone(), area: c.area.clone(), anywhere: false, command: c.name.clone(), args: Args::default() }),
+                Err(e) => eprintln!("{}: {}: {e}", m.name, c.name),
+            }
+        }
+    }
+    out
+}
+
+/// The short names that are used here: vkc0 is the key left of 1, Rm the right mouse button.
+pub fn plain(k: &str) -> String {
+    k.split('+').map(|p| match p { "vkc0" => "[Backquote]", "Rm" => "RMouse", "Lm" => "LMouse", "Mm" => "MMouse", "Comma" => ",", p => p }).collect::<Vec<_>>().join("+")
+}
+
+/// How the keys of a hotkey are shown.
+pub fn shown(k: &Keys) -> String {
+    let one = |k: &Named| match k {
+        Named::Place(p) if p == "Backquote" => "`".to_string(),
+        Named::Place(p) => p.trim_start_matches("Key").trim_start_matches("Digit").to_string(),
+        Named::Named("RMouse") => "Right-click".into(),
+        Named::Named("LMouse") => "Click".into(),
+        k => k.to_string(),
+    };
+    k.held.iter().chain([&k.key]).map(one).collect::<Vec<_>>().join("+")
+}
+
+/// Keys and buttons that are held besides Ctrl and the like, in the order of [`LEADS`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Leads {
+    pub esc: bool,
+    pub vkc0: bool,
+    pub right: bool,
+}
+
+impl Leads {
+    pub fn any(self) -> bool {
+        self != Leads::default()
+    }
+}
+
+fn letter(k: Key) -> Option<char> {
+    use Key::*;
+    let n = k.name();
+    if n.len() == 1 && n.as_bytes()[0].is_ascii_alphanumeric() {
+        return n.chars().next();
+    }
+    Some(match k {
+        Comma => ',',
+        Period => '.',
+        Slash => '/',
+        Backslash => '\\',
+        Semicolon => ';',
+        Quote => '\'',
+        Backtick => '`',
+        Minus => '-',
+        Equals => '=',
+        OpenBracket => '[',
+        CloseBracket => ']',
+        Colon => ':',
+        Pipe => '|',
+        Questionmark => '?',
+        Exclamationmark => '!',
+        _ => return None,
+    })
+}
+
+fn named(k: Key) -> Option<&'static str> {
+    use Key::*;
+    Some(match k {
+        ArrowUp => "Up",
+        ArrowDown => "Down",
+        ArrowLeft => "Left",
+        ArrowRight => "Right",
+        Escape => "Esc",
+        Tab => "Tab",
+        Backspace => "Backspace",
+        Enter => "Enter",
+        Space => "Space",
+        Insert => "Insert",
+        Delete => "Delete",
+        Home => "Home",
+        End => "End",
+        PageUp => "PageUp",
+        PageDown => "PageDown",
+        Plus => "Plus",
+        k => {
+            let n = k.name();
+            let number: u32 = n.strip_prefix('F')?.parse().ok()?;
+            umodo_formats::keys::NAMES.iter().map(|n| n.0).find(|x| x.strip_prefix('F').and_then(|x| x.parse::<u32>().ok()) == Some(number))?
+        }
+    })
+}
+
+fn place(k: Key) -> Option<String> {
+    use Key::*;
+    let n = k.name();
+    if n.len() == 1 {
+        let c = n.chars().next()?;
+        return Some(if c.is_ascii_digit() { format!("Digit{c}") } else { format!("Key{c}") });
+    }
+    let s = match k {
+        Backtick => "Backquote",
+        Minus => "Minus",
+        Equals => "Equal",
+        OpenBracket => "BracketLeft",
+        CloseBracket => "BracketRight",
+        Backslash => "Backslash",
+        Semicolon => "Semicolon",
+        Quote => "Quote",
+        Comma => "Comma",
+        Period => "Period",
+        Slash => "Slash",
+        _ => return None,
+    };
+    Some(s.into())
+}
+
+/// Whether a key is the one that is named.
+pub fn is(k: &Named, key: Key, physical: Option<Key>) -> bool {
+    match k {
+        Named::Char(c) => letter(key).is_some_and(|x| x.eq_ignore_ascii_case(c)),
+        Named::Named(n) => named(key) == Some(*n) || (*n == "Plus" && key == Key::Equals),
+        Named::Place(p) => place(physical.unwrap_or(key)).as_deref() == Some(p),
+    }
+}
+
+impl Hot {
+    /// Whether this is what was pressed, with what was held.
+    pub fn is(&self, key: Key, physical: Option<Key>, m: Modifiers, leads: Leads) -> bool {
+        if !is(&self.keys.key, key, physical) {
+            return false;
+        }
+        let has = |names: &[&str]| self.keys.held.iter().any(|h| matches!(h, Named::Named(n) if names.contains(n)));
+        let place = |p: &str| self.keys.held.iter().any(|h| matches!(h, Named::Place(x) if x == p));
+        // Signs that need Shift on some keyboards are the same with it.
+        let shifted = matches!(self.keys.key, Named::Named("Plus")) || matches!(self.keys.key, Named::Char(c) if !c.is_alphanumeric());
+        let shift = has(&["Shift", "LShift", "RShift"]);
+        has(&["Ctrl", "LCtrl", "RCtrl"]) == (m.ctrl || m.command)
+            && (shift == m.shift || (shifted && !shift))
+            && has(&["Alt", "LAlt", "RAlt"]) == m.alt
+            && has(&["Win", "LWin", "RWin"]) == (m.mac_cmd && !m.command)
+            && (Leads { esc: has(&["Esc"]), vkc0: place("Backquote"), right: has(&["RMouse"]) }) == leads
+    }
+}
+
+/// The one that runs: the most specific of those that hold, and of equals the first.
+pub fn best<'a>(all: impl Iterator<Item = &'a Hot>, holds: &dyn Fn(&Hot) -> bool) -> Option<&'a Hot> {
+    let mut out: Option<&Hot> = None;
+    for h in all.filter(|h| holds(h)) {
+        let rank = |h: &Hot| (h.when.len() + usize::from(!h.area.is_empty()) + usize::from(!h.app.is_empty()) * 2, h.keys.held.len());
+        if out.is_none_or(|o| rank(h) > rank(o)) {
+            out = Some(h);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_is_the_hotkey_that_it_is_written_as() {
+        let hot = |s: &str| Hot { keys: Keys::read(&plain(s)).unwrap(), when: vec![], app: String::new(), area: String::new(), anywhere: true, command: String::new(), args: Args::default() };
+        let none = Leads::default();
+        let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
+        assert!(hot("Ctrl+N").is(Key::N, None, ctrl, none));
+        assert!(!hot("Ctrl+N").is(Key::N, None, ctrl | Modifiers::SHIFT, none));
+        assert!(!hot("Ctrl+N").is(Key::N, None, Modifiers::NONE, none));
+        assert!(hot("Ctrl+Plus").is(Key::Plus, None, ctrl | Modifiers::SHIFT, none));
+        assert!(hot("Ctrl+Comma").is(Key::Comma, None, ctrl, none));
+        assert!(hot("vkc0+W").is(Key::W, None, Modifiers::NONE, Leads { vkc0: true, ..none }));
+        assert!(!hot("W").is(Key::W, None, Modifiers::NONE, Leads { vkc0: true, ..none }));
+        assert!(hot("Rm+N").is(Key::N, None, Modifiers::NONE, Leads { right: true, ..none }));
+        assert!(hot("Esc+F1").is(Key::F1, None, Modifiers::NONE, Leads { esc: true, ..none }));
+        assert!(hot("[KeyQ]").is(Key::A, Some(Key::Q), Modifiers::NONE, none));
+        assert!(hot("F11").is(Key::F11, None, Modifiers::NONE, none));
+        assert_eq!(shown(&hot("vkc0+W").keys), "`+W");
+    }
+}

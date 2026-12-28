@@ -18,6 +18,8 @@ dirs = "7"
 egui = "0.37"
 tmec = { path = "crates/tmec" }
 metalcore = { path = "crates/metalcore" }
+umodo-sdk = { path = "crates/umodo-sdk" }
+umodo-shell = { path = "crates/umodo-shell" }
 umodex = { path = "crates/umodex" }
 umodo-formats = { path = "crates/umodo-formats" }
 seekore = { path = "crates/seekore" }

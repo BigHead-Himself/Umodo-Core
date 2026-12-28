@@ -1,0 +1,1543 @@
+//! How a window looks: its header, tab bars, panels, the icons in the corners, and what the apps have drawn.
+
+use crate::commands::Level;
+use crate::keys;
+use crate::layout::*;
+use crate::menus;
+use crate::model::*;
+use crate::shell::{Ask, Carry, Shell};
+use egui::{Align2, Area as Layer, Color32, CornerRadius, CursorIcon, Id as Eid, LayerId, Order, Painter, PointerButton, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use metalcore::theme::mix;
+use metalcore::widgets::{draw, nest, pop};
+use metalcore::{Btn, Theme, Tips, icons, tiles};
+use tmec::Id;
+use umodo_sdk::{Args, Edge, How, Shown, Win};
+
+/// The colors of a level: its details, its bars, and the surface behind the tabs of its panels.
+#[derive(Clone, Copy)]
+pub struct Hue {
+    pub main: Color32,
+    pub line: Color32,
+    pub bar: Color32,
+    pub back: Color32,
+}
+
+pub fn hue(t: &Theme, app: bool) -> Hue {
+    if app { Hue { main: t.c.app, line: t.c.app_line, bar: t.c.app_bar, back: t.c.app_panel } } else { Hue { main: t.c.inner, line: t.c.inner_line, bar: t.c.inner_bar, back: t.c.inner_panel } }
+}
+
+fn id(what: impl std::hash::Hash + std::fmt::Debug) -> Eid {
+    Eid::unique(("shell", what))
+}
+
+/// An icon that lights up under the mouse.
+fn ico(ui: &Ui, r: Rect, id: Eid, icon: &str, c: Color32, on: bool, tip: &str) -> Response {
+    let resp = ui.interact(r, id, Sense::click());
+    let over = resp.hovered();
+    let p = ui.painter();
+    if over || on {
+        p.rect_filled(r.shrink(1.0), 4.0, c.gamma_multiply(if over { 0.26 } else { 0.16 }));
+    }
+    let t = Theme::of(ui.ctx());
+    icons::paint(p, r.center(), icon, 14.0, if over || on { mix(c, t.c.text_strong, 0.35) } else { mix(t.c.muted, c, 0.35) });
+    resp.tip(tip)
+}
+
+/// What a tab shows.
+struct TabView<'a> {
+    icon: &'a str,
+    title: &'a str,
+    /// The hue of the app, behind the icon and the title.
+    hue: f32,
+    look: &'a TabLook,
+    active: bool,
+    /// Mint, purple, or neither for the tabs of the window.
+    level: Option<bool>,
+    upright: bool,
+}
+
+/// Draws a tab. Says whether its X was clicked.
+fn tab(ui: &Ui, t: &Theme, r: Rect, resp: &Response, v: &TabView) -> bool {
+    let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+    let over = resp.hovered();
+    let base = match v.level {
+        Some(app) => {
+            let h = hue(t, app);
+            mix(h.bar, h.main, if v.active { 0.36 } else if over { 0.2 } else { 0.1 })
+        }
+        None => if v.active { t.c.raised_2 } else if over { t.c.raised } else { t.c.panel },
+    };
+    let round = CornerRadius::same(4);
+    p.rect_filled(r, round, base);
+    if v.active {
+        p.rect_stroke(r, round, Stroke::new(1.0, v.level.map_or(t.c.border_strong, |a| hue(t, a).main.gamma_multiply(0.8))), StrokeKind::Inside);
+    }
+    let sub = t.hue(v.hue);
+    let inner = mix(t.tinted(t.c.raised_2, v.hue), sub, if v.active { 0.3 } else { 0.08 });
+    let ink = if v.active { t.c.text_strong } else { mix(t.c.text, base, 0.22) };
+    let badge = v.look.badge.map_or(mix(sub, Color32::WHITE, 0.15), |h| t.hue(h));
+    if v.upright {
+        // Upwards, as the tabs beside a panel are.
+        let mut y = r.max.y - 5.0;
+        if !v.look.no_badge && v.level.is_some() {
+            p.rect_filled(Rect::from_center_size(pos2(r.center().x, y - 4.0), vec2(8.0, 8.0)), 2.0, badge);
+            y -= 13.0;
+        }
+        let body = Rect::from_min_max(pos2(r.min.x + 3.0, r.min.y + 16.0), pos2(r.max.x - 3.0, y));
+        p.rect_filled(body, 3.0, inner);
+        if !v.look.no_icon {
+            icons::paint(&p, pos2(r.center().x, y - 10.0), v.icon, 13.0, ink);
+            y -= 18.0;
+        }
+        if !v.look.no_title {
+            let room = (y - body.min.y - 4.0).max(8.0);
+            let long = wide(ui, t.font(), v.title).min(room);
+            nest::upwards(ui, pos2(r.center().x, y - long / 2.0 - 1.0), v.title, t.font(), ink, room);
+        }
+    } else {
+        let mut x = r.min.x + 5.0;
+        if !v.look.no_badge && v.level.is_some() {
+            p.rect_filled(Rect::from_center_size(pos2(x + 4.0, r.center().y), vec2(8.0, 8.0)), 2.0, badge);
+            x += 12.0;
+        }
+        let end = if v.look.pinned && v.look.no_title { r.max.x - 4.0 } else { r.max.x - 17.0 };
+        let body = Rect::from_min_max(pos2(x, r.min.y + 3.0), pos2(end, r.max.y - 3.0));
+        if v.level.is_some() {
+            p.rect_filled(body, 3.0, inner);
+        }
+        if !v.look.no_icon {
+            icons::paint(&p, pos2(x + 10.0, r.center().y), v.icon, 13.0, ink);
+            x += 18.0;
+        }
+        if !v.look.no_title {
+            let g = draw::line(ui, v.title, t.font(), ink, (end - x - 4.0).max(6.0));
+            p.galley(pos2(x + if v.look.no_icon { 4.0 } else { 1.0 }, r.center().y - g.size().y / 2.0), g, ink);
+        }
+    }
+    let close = if v.upright { Rect::from_center_size(pos2(r.center().x, r.min.y + 9.0), vec2(14.0, 14.0)) } else { Rect::from_center_size(pos2(r.max.x - 9.0, r.center().y), vec2(14.0, 14.0)) };
+    if v.look.pinned {
+        icons::paint(&p, close.center(), "pin", 10.0, t.c.muted);
+        return false;
+    }
+    if !(over || v.active) {
+        return false;
+    }
+    let x = ui.interact(close, resp.id.with("x"), Sense::click());
+    if x.hovered() {
+        p.rect_filled(close, 3.0, t.c.danger.gamma_multiply(0.55));
+    }
+    icons::paint(&p, close.center(), "x", 11.0, if x.hovered() { t.c.text_strong } else { ink.gamma_multiply(0.75) });
+    x.clicked()
+}
+
+/// What a click with a mouse button that has no own meaning does on tabs.
+fn middle(r: &Response) -> bool {
+    r.clicked_by(PointerButton::Middle)
+}
+
+/// What is under a place, that could take the whole window.
+pub fn under(geo: &Geo, at: Pos2) -> Option<Full> {
+    for g in &geo.groups {
+        for s in &g.sides {
+            if let Some(d) = s.divisions.iter().find(|d| d.rect.contains(at)) {
+                return Some(Full::Division { group: g.id, slot: None, edge: s.edge, n: d.n });
+            }
+        }
+        if g.bar.as_ref().is_some_and(|b| b.rect.contains(at)) || g.tips.is_some_and(|r| r.contains(at)) {
+            return Some(Full::App(g.id));
+        }
+    }
+    for i in &geo.inner {
+        for s in &i.sides {
+            if let Some(d) = s.divisions.iter().find(|d| d.rect.contains(at)) {
+                return Some(Full::Division { group: i.group, slot: Some(i.slot), edge: s.edge, n: d.n });
+            }
+        }
+        if i.rect.contains(at) {
+            return Some(Full::Inner(i.slot));
+        }
+    }
+    None
+}
+
+/// Draws the whole window.
+pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
+    let t = Theme::of(ui.ctx());
+    let win = geo.win;
+    ui.painter().rect_filled(*geo.all, 0.0, t.c.bg);
+    let mut covers: Vec<Rect> = vec![];
+    header(s, ui, &t, geo);
+    for g in &geo.groups {
+        if let Some(b) = &g.bar {
+            app_bar(s, ui, &t, geo, g, b);
+        }
+        sides(s, ui, &t, geo, &g.sides, g.id, None);
+        if let Some(r) = g.tips {
+            tips(s, ui, &t, geo, g, r);
+        }
+    }
+    for i in &geo.inner {
+        ui.painter().rect_filled(i.rect, 0.0, t.c.panel);
+        if let Some(b) = &i.bar {
+            inner_bar(s, ui, &t, geo, i, b);
+        }
+        sides(s, ui, &t, geo, &i.sides, i.group, Some(i.slot));
+        if i.kind.is_empty() {
+            areas(s, ui, &t, geo, i);
+        } else if s.apps.gone.contains_key(&i.app) || !s.apps.known.contains_key(&i.app) {
+            stopped(s, ui, &t, i);
+        }
+    }
+    // What the apps have drawn goes over the surfaces, and under what the shell has on top.
+    for r in s.apps.running.values() {
+        if let Some(p) = r.pictures.get(&win) {
+            for (clip, mesh) in &p.base {
+                ui.painter().with_clip_rect(*clip).add(Shape::Mesh(mesh.clone()));
+            }
+        }
+    }
+    let quiet = s.live.get(&win).is_some_and(|l| l.palette.is_some());
+    for g in &geo.groups {
+        for x in &g.sides {
+            covers.extend(over_panel(s, ui, &t, geo, x, g.id, None));
+        }
+    }
+    for i in &geo.inner {
+        for x in &i.sides {
+            covers.extend(over_panel(s, ui, &t, geo, x, i.group, Some(i.slot)));
+        }
+    }
+    covers.extend(corners(s, ui, &t, geo));
+    tiling(s, ui, &t, geo);
+    carried(s, ui, &t, geo);
+    // What pops up from the apps is over all that, and under what pops up from the shell.
+    let over = ui.ctx().layer_painter(LayerId::new(Order::Middle, id("what apps pop up")));
+    for r in s.apps.running.values() {
+        if let Some(p) = r.pictures.get(&win) {
+            for (clip, mesh) in &p.over {
+                over.with_clip_rect(*clip).add(Shape::Mesh(mesh.clone()));
+            }
+        }
+    }
+    if quiet {
+        ui.ctx().layer_painter(LayerId::new(Order::Middle, id("shade"))).rect_filled(*geo.all, 0.0, t.c.backdrop.gamma_multiply(0.45));
+    }
+    crate::palette::show(s, ui, win, *geo.all);
+    toasts(s, ui, &t, geo);
+    pass_on(s, ui, geo);
+    s.live.get_mut(&win).unwrap().covers = covers;
+}
+
+/// The mouse pointer and the place for typing that the apps want.
+fn pass_on(s: &Shell, ui: &Ui, geo: &Geo) {
+    let ctx = ui.ctx();
+    let Some(w) = s.window(geo.win) else { return };
+    let l = &s.live[&geo.win];
+    // Whoever the mouse is over says how it looks.
+    if let Some(at) = l.at.filter(|p| !l.covers.iter().any(|c| c.contains(*p)) && !ctx.layer_id_at(*p).is_some_and(|l| l.order > Order::Middle)) {
+        let app = geo.sections().find(|(_, _, x, _, _)| x.clip.contains(at)).and_then(|(_, _, _, slot, g)| s.about(geo, slot, g)).map(|a| a.0).or_else(|| geo.inner.iter().find(|i| i.main.contains(at)).map(|i| i.app.clone()));
+        let over = s.apps.running.iter().find(|(_, r)| r.pictures.get(&geo.win).is_some_and(|p| p.over_at.iter().any(|o| o.contains(at)))).map(|x| x.0.clone());
+        if let Some(p) = over.or(app).and_then(|a| s.apps.running.get(&a)).and_then(|r| r.pictures.get(&geo.win)) {
+            if p.cursor != CursorIcon::Default && s.carry.is_none() {
+                ctx.set_cursor_icon(p.cursor);
+            }
+        }
+    }
+    let k = w.now();
+    if let Some(p) = k.focus.and_then(|f| k.inner.get(&f)).and_then(|i| s.apps.running.get(&i.now().app)).and_then(|r| r.pictures.get(&geo.win)) {
+        if let Some((rect, cursor_rect)) = p.ime.filter(|_| !ctx.text_edit_focused()) {
+            ctx.output_mut(|o| o.ime = Some(egui::output::IMEOutput { purpose: Default::default(), rect, cursor_rect, should_interrupt_composition: false }));
+        }
+    }
+}
+
+// ----- the header of the window ------------------------------------------------------------------------------
+
+fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
+    let (win, r) = (geo.win, *geo.head);
+    let Some(w) = s.window(win) else { return };
+    let p = ui.painter().clone();
+    p.rect_filled(r, 0.0, t.c.panel);
+    p.hline(r.x_range(), r.max.y - 0.5, Stroke::new(1.0, t.c.border));
+    // All of it moves the window, except for what is on it.
+    let grab = ui.interact(r, id(("head", win)), Sense::click_and_drag());
+    if grab.drag_started_by(PointerButton::Primary) {
+        s.later(move |s| s.asks.push(Ask::Drag(win)));
+    }
+    if grab.double_clicked() {
+        s.later(move |s| s.asks.push(Ask::Maximize(win)));
+    }
+    let cell = |x: f32, w: f32| Rect::from_min_max(pos2(x, r.min.y + 4.0), pos2(x + w, r.max.y - 5.0));
+    let mut right = r.max.x - 4.0;
+    for (icon, tip, ask) in [("x", "Close", None), (if w.maximized { "minimize-2" } else { "square" }, if w.maximized { "Smaller" } else { "As large as the screen" }, Some(Ask::Maximize(win))), ("minus", "Put away", Some(Ask::Minimize(win)))] {
+        let b = cell(right - 28.0, 28.0);
+        if ico(ui, b, id(("control", win, icon)), icon, if icon == "x" { t.c.danger } else { t.c.text_2 }, false, tip).clicked() {
+            s.later(move |s| match ask { None => s.close_window(win), Some(a) => s.asks.push(a) });
+        }
+        right -= 30.0;
+    }
+    if w.popup {
+        let i = w.now().inner.values().next().map(|i| i.now());
+        let (icon, title) = i.map_or(("app-window".into(), "Umodo".into()), |i| (i.icon.clone(), i.title.clone()));
+        for n in 0..3 {
+            p.circle_filled(pos2(r.min.x + 10.0, r.center().y - 5.0 + n as f32 * 5.0), 1.3, t.c.faint);
+        }
+        icons::paint(&p, pos2(r.min.x + 26.0, r.center().y), &icon, 15.0, t.c.accent_light);
+        p.text(pos2(r.min.x + 40.0, r.center().y), Align2::LEFT_CENTER, title, t.strong(), t.c.text_strong);
+        let b = cell(right - 26.0, 26.0);
+        if ico(ui, b, id(("dock", win)), "panel-top-close", t.c.accent, false, "Put it into the main window, as a tab").clicked() {
+            s.later(move |s| dock(s, win));
+        }
+        return;
+    }
+    let logo = pos2(r.min.x + 17.0, r.center().y);
+    p.rect_filled(Rect::from_center_size(logo, vec2(17.0, 17.0)), 5.0, t.c.app);
+    p.rect_filled(Rect::from_center_size(logo + vec2(2.5, 2.5), vec2(8.0, 8.0)), 2.5, t.c.inner);
+    p.text(pos2(r.min.x + 31.0, r.center().y), Align2::LEFT_CENTER, "Umodo", t.title(), t.c.text_strong);
+    let mut x = r.min.x + 31.0 + wide(ui, t.title(), "Umodo") + 10.0;
+    let mut next = |ui: &Ui, icon: &str, c: Color32, tip: &str| {
+        let b = cell(x, 24.0);
+        x += 25.0;
+        ico(ui, b, id(("top", win, icon)), icon, c, false, tip)
+    };
+    let saved = next(ui, "bookmark", t.c.text_2, "Saved workspaces");
+    pop::panel(&saved, |ui| menus::saved(s, ui, win, Level::Window));
+    if next(ui, "copy-plus", t.c.text_2, "New window").clicked() {
+        s.later(|s| s.run("", "new-window", Args::default(), None));
+    }
+    if next(ui, "bug", t.c.text_2, "Report a bug").clicked() {
+        s.later(|s| s.run("", "report-bug", Args::default(), None));
+    }
+    if next(ui, "heart", t.c.support, "Support the creators of Umodo").clicked() {
+        s.later(|s| s.run("", "support", Args::default(), None));
+    }
+    if next(ui, "settings", t.c.text_2, "Settings").clicked() {
+        s.later(|s| {
+            s.open("settings", "", How::PopUp, None, serde_json::Value::Null);
+        });
+    }
+    let star = next(ui, "star", t.c.star, "Open something in a window of its own");
+    pop::menu(&star, |ui| {
+        for name in ["launcher", "moapps", "plugins", "bridges", "themes", "hotkeys"] {
+            if let Some(k) = s.apps.known.get(name) {
+                if pop::menu_item(ui, &k.manifest.icon, &k.manifest.title, "").clicked() {
+                    let name = name.to_string();
+                    s.later(move |s| {
+                        s.open(&name, "", How::PopUp, None, serde_json::Value::Null);
+                    });
+                }
+            }
+        }
+    });
+    // The workspaces: one row, as long as their titles, or narrower if there are many.
+    let from = x + 8.0;
+    let known = |n: &str| s.apps.manifest(n);
+    let says: Vec<(String, String)> = w.works.iter().map(|k| k.says(&known)).collect();
+    let sizes: Vec<f32> = says.iter().map(|(_, title)| 18.0 + wide(ui, t.font(), title).min(190.0) + 30.0).collect();
+    let fit = ((right - 30.0 - from) / sizes.iter().sum::<f32>()).min(1.0);
+    let mut x = from;
+    for (n, ((icon, title), size)) in says.iter().zip(&sizes).enumerate() {
+        let k = &w.works[n];
+        let b = Rect::from_min_max(pos2(x, r.min.y + 3.0), pos2(x + size * fit - 2.0, r.max.y - 4.0));
+        x += size * fit;
+        let resp = ui.interact(b, id(("work", win, n)), Sense::click_and_drag());
+        let look = TabLook { pinned: k.pinned, ..Default::default() };
+        let close = tab(ui, t, b, &resp, &TabView { icon, title, hue: 220.0, look: &look, active: n == w.active, level: None, upright: false });
+        if close || middle(&resp) {
+            s.later(move |s| s.close_work(win, Some(n)));
+        } else if resp.clicked() {
+            s.later(move |s| {
+                if let Some(w) = s.window_mut(win) {
+                    w.active = n;
+                }
+                s.changed();
+            });
+        }
+        if let Some(at) = resp.interact_pointer_pos().filter(|_| resp.dragged_by(PointerButton::Primary)) {
+            // Past the middle of a neighbour, they change places.
+            let to = if at.x < b.min.x - 6.0 && n > 0 { Some(n - 1) } else if at.x > b.max.x + 6.0 && n + 1 < w.works.len() { Some(n + 1) } else { None };
+            if let Some(to) = to.filter(|_| resp.drag_delta().x != 0.0) {
+                s.later(move |s| {
+                    if let Some(w) = s.window_mut(win) {
+                        w.works.swap(n, to);
+                        w.active = to;
+                    }
+                });
+            }
+        }
+        let title = title.clone();
+        pop::context_menu(&resp, |ui| menus::work(s, ui, win, n, &title));
+    }
+    let plus = Rect::from_min_size(pos2(x + 2.0, r.min.y + 5.0), vec2(20.0, r.height() - 11.0));
+    if ico(ui, plus, id(("new work", win)), "plus", t.c.accent, false, "New workspace").clicked() {
+        s.later(move |s| s.new_work(win));
+    }
+}
+
+/// A pop-up goes into the main window: its area becomes a tab there.
+fn dock(s: &mut Shell, win: Win) {
+    let Some(tab) = s.window(win).and_then(|w| w.now().inner.values().next().map(|i| i.now().clone())) else { return };
+    let Some(to) = s.windows.iter().find(|w| !w.popup).map(|w| w.id) else {
+        if let Some(w) = s.window_mut(win) {
+            w.popup = false;
+        }
+        return;
+    };
+    s.windows.retain(|w| w.id != win);
+    s.live.remove(&win);
+    s.apps.forget(win);
+    s.front = to;
+    if let Some(a) = s.open(&tab.app, &tab.kind, How::Tab, None, tab.state.clone()) {
+        // The very same area goes on there.
+        if let Some(t) = s.tab_mut(a) {
+            *t = tab;
+        }
+    }
+}
+
+// ----- tab bars ----------------------------------------------------------------------------------------------
+
+fn bar_back(ui: &Ui, t: &Theme, b: &Bar_, app: bool) {
+    let h = hue(t, app);
+    ui.painter().rect_filled(b.rect, 0.0, h.bar);
+    let p = ui.painter();
+    let line = Stroke::new(1.0, h.line.gamma_multiply(0.45));
+    match b.edge {
+        Edge::Top => p.hline(b.rect.x_range(), b.rect.max.y - 0.5, line),
+        Edge::Bottom => p.hline(b.rect.x_range(), b.rect.min.y + 0.5, line),
+        Edge::Left => p.vline(b.rect.max.x - 0.5, b.rect.y_range(), line),
+        Edge::Right => p.vline(b.rect.min.x + 0.5, b.rect.y_range(), line),
+    };
+}
+
+/// The two buttons of a tab bar's control zone.
+fn zone(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, b: &Bar_, group: Id, slot: Option<Id>) {
+    let h = hue(t, slot.is_none());
+    let win = geo.win;
+    let z = b.zone;
+    let (one, two) = if b.edge.upright() { (Rect::from_min_size(z.min + vec2(2.0, 0.0), vec2(20.0, 20.0)), Rect::from_min_size(z.min + vec2(2.0, 20.0), vec2(20.0, 20.0))) } else { (Rect::from_center_size(pos2(z.min.x + 10.0, z.center().y), vec2(19.0, 20.0)), Rect::from_center_size(pos2(z.min.x + 29.0, z.center().y), vec2(19.0, 20.0))) };
+    let key = (win, group, slot);
+    let mv = ui.interact(one, id(("move bar", key)), Sense::click_and_drag());
+    icons::paint(ui.painter(), one.center(), "move", 13.0, if mv.hovered() || mv.dragged() { h.main } else { mix(t.c.muted, h.main, 0.3) });
+    if mv.dragged() {
+        // It goes to the edge that the mouse is nearest to.
+        let r = slot.and_then(|x| geo.slot(x)).map(|i| i.rect).or_else(|| geo.group(group).map(|g| g.rect)).unwrap_or(b.rect);
+        if let Some(at) = ui.ctx().input(|i| i.pointer.latest_pos()) {
+            let e = nearest(r, at);
+            if e != b.edge {
+                s.later(move |s| {
+                    let Some(k) = s.work(win) else { return };
+                    let bar = match slot { Some(x) => k.inner.get_mut(&x).map(|i| &mut i.bar), None => k.apps.get_mut(&group).map(|a| &mut a.bar) };
+                    if let Some(b) = bar {
+                        b.edge = e;
+                    }
+                    s.changed();
+                });
+            }
+        }
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    }
+    mv.tip("Drag it to put the tabs on another edge");
+    let gear = ico(ui, two, id(("bar menu", key)), "settings-2", h.main, false, "How the tabs are");
+    pop::panel(&gear, |ui| menus::bar(s, ui, geo, group, slot));
+    if b.rows.0 > b.rows.1 {
+        // There is more than fits: the wheel shows it, row by row.
+        let r = ui.interact(b.rect, id(("bar wheel", key)), Sense::hover());
+        let by = draw::wheel(ui, &r);
+        if by != 0.0 {
+            let most = (b.rows.0 - b.rows.1) as f32;
+            s.later(move |s| {
+                let Some(k) = s.work(win) else { return };
+                let bar = match slot { Some(x) => k.inner.get_mut(&x).map(|i| &mut i.bar), None => k.apps.get_mut(&group).map(|a| &mut a.bar) };
+                if let Some(b) = bar {
+                    b.scroll = (b.scroll - by.signum()).clamp(0.0, most);
+                }
+            });
+        }
+        let p = ui.painter();
+        p.text(pos2(z.min.x - 4.0, b.rect.max.y - 7.0), Align2::RIGHT_CENTER, format!("{} rows", b.rows.0), t.small(), t.c.muted);
+    }
+}
+
+pub fn nearest(r: Rect, at: Pos2) -> Edge {
+    let far = [at.x - r.min.x, r.max.x - at.x, at.y - r.min.y, r.max.y - at.y];
+    // As a part of the size, so that a wide area can be cut at its top just as well.
+    let part = [far[0] / r.width(), far[1] / r.width(), far[2] / r.height(), far[3] / r.height()];
+    Edge::ALL[(0..4).min_by(|a, b| part[*a].total_cmp(&part[*b])).unwrap()]
+}
+
+fn app_bar(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, b: &Bar_) {
+    let (win, group) = (geo.win, g.id);
+    bar_back(ui, t, b, true);
+    let Some(w) = s.window(win) else { return };
+    let a = &w.now().apps[&group];
+    for (n, r) in &b.tabs {
+        let (n, r) = (*n, *r);
+        let x = &a.tabs[n];
+        let m = s.apps.known.get(&x.app).map(|k| &k.manifest);
+        let resp = ui.interact(r, id(("app tab", win, group, n)), Sense::click_and_drag());
+        let v = TabView { icon: m.map_or("circle-help", |m| &m.icon), title: m.map_or(&x.app, |m| &m.title), hue: m.map_or(0.0, |m| m.hue), look: &x.look, active: n == a.active, level: Some(true), upright: b.edge.upright() };
+        let close = tab(ui, t, r, &resp, &v);
+        if close || middle(&resp) {
+            s.later(move |s| s.close_app(win, group, n));
+        } else if resp.clicked() {
+            s.later(move |s| {
+                if let Some(k) = s.work(win) {
+                    k.switch(group, n);
+                }
+                s.changed();
+            });
+        }
+        if resp.drag_started_by(PointerButton::Primary) {
+            let work = w.active;
+            s.later(move |s| s.carry = Some(Carry::App { win, work, group, n }));
+        }
+        pop::context_menu(&resp, |ui| menus::tab(s, ui, win, group, None, n));
+        if let Some(m) = m {
+            resp.tip_head(&m.icon, &m.title, &m.about);
+        }
+    }
+    if ico(ui, b.plus, id(("app plus", win, group)), "plus", t.c.app, false, "Another app in this area (Ctrl+N)").clicked() {
+        s.later(move |s| s.new_app_tab(win, group));
+    }
+    zone(s, ui, t, geo, b, group, None);
+}
+
+fn inner_bar(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &InnerGeo, b: &Bar_) {
+    let (win, slot) = (geo.win, g.slot);
+    bar_back(ui, t, b, false);
+    let Some(w) = s.window(win) else { return };
+    let i = &w.now().inner[&slot];
+    for (n, r) in &b.tabs {
+        let (n, r) = (*n, *r);
+        let x = &i.tabs[n];
+        let m = s.apps.known.get(&x.app).map(|k| &k.manifest);
+        let own = m.and_then(|m| m.area(&x.kind)).and_then(|a| a.hue).or(m.map(|m| m.hue)).unwrap_or(0.0);
+        let resp = ui.interact(r, id(("inner tab", win, slot, n)), Sense::click_and_drag());
+        let v = TabView { icon: &x.icon, title: &x.title, hue: own, look: &x.look, active: n == i.active, level: Some(false), upright: b.edge.upright() };
+        let close = tab(ui, t, r, &resp, &v);
+        if close || middle(&resp) {
+            s.later(move |s| s.close_inner(win, slot, n));
+        } else if resp.clicked() {
+            s.later(move |s| {
+                if let Some(i) = s.work(win).and_then(|k| k.inner.get_mut(&slot)) {
+                    i.active = n;
+                }
+                s.used(win, slot);
+                s.changed();
+            });
+        }
+        if resp.drag_started_by(PointerButton::Primary) {
+            let work = w.active;
+            s.later(move |s| s.carry = Some(Carry::Inner { win, work, slot, n }));
+        }
+        let group = g.group;
+        pop::context_menu(&resp, |ui| menus::tab(s, ui, win, group, Some(slot), n));
+        resp.tip(&x.title);
+    }
+    if ico(ui, b.plus, id(("inner plus", win, slot)), "plus", t.c.inner, false, "Another area here (right mouse button + N)").clicked() {
+        s.later(move |s| s.new_inner_tab(win, slot));
+    }
+    zone(s, ui, t, geo, b, g.group, Some(slot));
+}
+
+// ----- panels ------------------------------------------------------------------------------------------------
+
+/// The surfaces of the panels, their buttons and the headers of their sections.
+fn sides(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, all: &[SideGeo], group: Id, slot: Option<Id>) {
+    let win = geo.win;
+    let h = hue(t, slot.is_none());
+    let Some((app, area)) = s.about(geo, slot, group) else { return };
+    let Some(m) = s.apps.known.get(&app).map(|k| k.manifest.clone()) else { return };
+    let Some(w) = s.window(win) else { return };
+    let k = w.now();
+    let panels = match slot { Some(x) => &k.inner[&x].now().panels, None => &k.apps[&group].now().panels };
+    for side in all {
+        for d in &side.divisions {
+            let model = &panels.side(side.edge).divisions[d.n];
+            let key = (win, group, slot, side.edge as u8, d.n);
+            let p = ui.painter().clone();
+            p.rect_filled(d.rect, 0.0, if d.n % 2 == 0 { t.c.panel } else { mix(t.c.panel, t.c.raised, 0.5) });
+            if model.hover {
+                p.add(egui::Shadow { offset: [0, 0], blur: 10, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(d.rect, 0));
+                p.rect_filled(d.rect, 0.0, t.c.raised);
+            }
+            // The line to what is beside it.
+            let line = Stroke::new(1.0, t.c.border);
+            let at = side_of(d.rect, side.edge.other());
+            if side.edge.upright() { p.vline(at - if side.edge == Edge::Left { 0.5 } else { -0.5 }, d.rect.y_range(), line) } else { p.hline(d.rect.x_range(), at - if side.edge == Edge::Top { 0.5 } else { -0.5 }, line) };
+            let back = ui.interact(d.rect, id(("division", key)), Sense::click());
+            pop::context_menu(&back, |ui| menus::division(s, ui, geo, group, slot, side.edge, d.n));
+            if let Some((strip, zone)) = d.strip {
+                let edge = side.edge;
+                let n = d.n;
+                let tabs = d.shown == Shown::Tabs;
+                if tabs {
+                    p.rect_filled(strip, 0.0, h.back);
+                }
+                // Its own two buttons, on a surface a little brighter than what is around them.
+                p.rect_filled(zone.shrink(1.0), 4.0, mix(if tabs { h.back } else { t.c.panel }, t.c.text, 0.07));
+                let (one, two) = if zone.width() > zone.height() { zone.split_left_right_at_x(zone.center().x) } else { zone.split_top_bottom_at_y(zone.center().y) };
+                let gear = ico(ui, one, id(("gear", key)), "settings-2", h.main, false, "How this part of the panel is");
+                pop::panel(&gear, |ui| menus::division(s, ui, geo, group, slot, edge, n));
+                let x = ico(ui, two, id(("close", key)), "x", t.c.danger, false, "Close this part of the panel");
+                pop::menu(&x, |ui| menus::close(s, ui, geo, group, slot, edge, n));
+                strip_of(s, ui, t, StripOf { strip, zone, tabs, h, model, m: &m, key: (win, group, slot, edge, n), area });
+            }
+            for x in &d.sections {
+                let Some(about) = m.section(&x.name) else { continue };
+                if let Some(r) = x.head {
+                    section_head(s, ui, t, SectionOf { r, d, x, about, h, group, slot, edge: side.edge, geo });
+                }
+            }
+        }
+    }
+}
+
+struct StripOf<'a> {
+    strip: Rect,
+    zone: Rect,
+    tabs: bool,
+    h: Hue,
+    model: &'a Div,
+    m: &'a umodo_sdk::Manifest,
+    key: (Win, Id, Option<Id>, Edge, usize),
+    area: umodo_sdk::Area,
+}
+
+/// The buttons or tabs that say which sections a division has.
+fn strip_of(s: &Shell, ui: &mut Ui, t: &Theme, v: StripOf) {
+    let (win, group, slot, edge, n) = v.key;
+    let upright = edge.upright();
+    let shown: Vec<&Sec> = v.model.sections.iter().filter(|x| x.state != State::Hidden).collect();
+    let hidden = v.model.sections.iter().any(|x| x.state == State::Hidden);
+    let mut at = v.strip.min + vec2(3.0, 2.0);
+    if v.tabs {
+        at = if upright { pos2(v.strip.min.x, v.zone.max.y + 3.0) } else { pos2(v.zone.max.x + 3.0, v.strip.min.y) };
+    }
+    let mut cell = |ui: &Ui, title: &str| -> Rect {
+        if v.tabs {
+            let long = wide(ui, t.font(), title) + 32.0;
+            let r = Rect::from_min_size(at, if upright { vec2(STRIP, long) } else { vec2(long, STRIP) });
+            if upright { at.y += long + 1.0 } else { at.x += long + 1.0 }
+            r
+        } else {
+            let r = Rect::from_min_size(at, vec2(24.0, STRIP - 3.0));
+            if upright {
+                at.x += 25.0;
+                if at.x + 24.0 > if at.y < v.zone.max.y { v.zone.min.x } else { v.strip.max.x } {
+                    at = pos2(v.strip.min.x + 3.0, at.y + STRIP);
+                }
+            } else {
+                at.y += STRIP - 2.0;
+            }
+            r
+        }
+    };
+    for sec in shown {
+        let Some(about) = v.m.section(&sec.name) else { continue };
+        let on = sec.state == State::Active;
+        let r = cell(ui, &about.title);
+        let resp = ui.interact(r, id(("strip", win, group, slot, edge as u8, n, &sec.name)), Sense::click_and_drag());
+        let p = ui.painter();
+        let lit = mix(t.c.raised_2, v.h.main, if on { 0.3 } else { 0.0 });
+        let ink = if on { t.c.text_strong } else if resp.hovered() { t.c.text } else { t.c.muted };
+        if v.tabs {
+            let fill = if on { lit } else if resp.hovered() { mix(v.h.back, v.h.main, 0.18) } else { mix(v.h.back, v.h.main, 0.06) };
+            p.rect_filled(r.shrink2(if upright { vec2(1.5, 0.0) } else { vec2(0.0, 1.5) }), 4.0, fill);
+            if upright {
+                icons::paint(p, pos2(r.center().x, r.max.y - 11.0), &about.icon, 13.0, ink);
+                let long = r.height() - 32.0;
+                nest::upwards(ui, pos2(r.center().x, r.max.y - 21.0 - long / 2.0), &about.title, t.font(), ink, long + 6.0);
+            } else {
+                icons::beside(p, r.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, &about.icon, &about.title, t.size.text, ink);
+            }
+        } else {
+            p.rect(r, t.round(), if on { lit } else if resp.hovered() { t.c.hover } else { t.c.raised }, Stroke::new(1.0, if on { v.h.main.gamma_multiply(0.7) } else { t.c.border }), StrokeKind::Inside);
+            icons::paint(p, r.center(), &about.icon, 14.0, ink);
+        }
+        let name = sec.name.clone();
+        if resp.clicked() {
+            let alt = ui.ctx().input(|i| i.modifiers.alt);
+            let area = v.area;
+            s.later(move |s| {
+                if let Some(d) = s.division(win, group, slot, edge, n) {
+                    match (alt, on) {
+                        (true, true) => d.set(&name, State::Inactive),
+                        (true, false) => d.set(&name, State::Hidden),
+                        (false, false) => d.show(&name),
+                        (false, true) => s.scroll_to(win, group, slot, edge, n, &name),
+                    }
+                }
+                s.flash(win, area, &name);
+                s.changed();
+            });
+        } else if resp.drag_started_by(PointerButton::Primary) {
+            s.later(move |s| s.carry = Some(Carry::Section { win, group, slot, name }));
+        }
+        resp.tip_head(&about.icon, &about.title, format!("{}{}Alt+click {}", about.about, if about.about.is_empty() { "" } else { "\n\n" }, if on { "puts it away" } else { "hides its button" }));
+    }
+    let r = if v.tabs {
+        Rect::from_min_size(at, vec2(STRIP, STRIP))
+    } else {
+        cell(ui, "")
+    };
+    if hidden {
+        let plus = ico(ui, r, id(("more", win, group, slot, edge as u8, n)), "plus", v.h.main, false, "Sections that are hidden");
+        pop::menu(&plus, |ui| menus::hidden(s, ui, v.model, v.m, win, group, slot, edge, n));
+    }
+}
+
+struct SectionOf<'a> {
+    r: Rect,
+    d: &'a DivGeo,
+    x: &'a SecGeo,
+    about: &'a umodo_sdk::Section,
+    h: Hue,
+    group: Id,
+    slot: Option<Id>,
+    edge: Edge,
+    geo: &'a Geo,
+}
+
+fn section_head(s: &Shell, ui: &mut Ui, t: &Theme, v: SectionOf) {
+    let (win, group, slot, edge, n) = (v.geo.win, v.group, v.slot, v.edge, v.d.n);
+    let clip = v.r.intersect(v.d.body);
+    if !clip.is_positive() {
+        return;
+    }
+    let name = &v.x.name;
+    let resp = ui.interact(clip, id(("section", win, group, slot, name)), Sense::click_and_drag());
+    let lit = s.lit(ui, win, name);
+    let base = mix(t.c.raised, v.h.main, 0.1 + lit * 0.5);
+    let fill = if resp.hovered() { mix(base, v.h.main, 0.12) } else { base };
+    let p = ui.painter().with_clip_rect(clip);
+    p.rect_filled(v.r, 0.0, fill);
+    let ink = t.c.text_strong;
+    if v.x.upright {
+        p.vline(v.r.max.x - 0.5, v.r.y_range(), Stroke::new(1.0, t.c.border));
+        p.vline(v.r.min.x + 0.5, v.r.y_range(), Stroke::new(1.0, t.c.bg));
+        icons::paint(&p, pos2(v.r.center().x, v.r.max.y - 11.0), if v.x.folded { "chevron-right" } else { "chevron-down" }, 12.0, t.c.muted);
+        icons::paint(&p, pos2(v.r.center().x, v.r.max.y - 27.0), &v.about.icon, 13.0, v.h.main);
+        let room = (v.r.height() - 44.0).max(10.0);
+        let long = wide(ui, t.strong(), &v.about.title).min(room);
+        nest::upwards(ui, pos2(v.r.center().x, v.r.max.y - 38.0 - long / 2.0), &v.about.title, t.strong(), ink, room);
+    } else {
+        p.hline(v.r.x_range(), v.r.max.y - 0.5, Stroke::new(1.0, t.c.border));
+        p.hline(v.r.x_range(), v.r.min.y + 0.5, Stroke::new(1.0, mix(fill, Color32::WHITE, 0.06)));
+        let y = v.r.center().y;
+        icons::paint(&p, pos2(v.r.min.x + 11.0, y), if v.x.folded { "chevron-right" } else { "chevron-down" }, 13.0, t.c.muted);
+        icons::paint(&p, pos2(v.r.min.x + 28.0, y), &v.about.icon, 14.0, v.h.main);
+        let g = draw::line(ui, &v.about.title, t.strong(), ink, (v.r.width() - 66.0 - v.about.head).max(10.0));
+        p.galley(pos2(v.r.min.x + 39.0, y - g.size().y / 2.0), g, ink);
+    }
+    let gear = if v.x.upright { Rect::from_center_size(pos2(v.r.center().x, v.r.min.y + 12.0), vec2(18.0, 18.0)) } else { Rect::from_center_size(pos2(v.r.max.x - 12.0, v.r.center().y), vec2(18.0, 18.0)) };
+    let over = ui.rect_contains_pointer(clip);
+    let gid = id(("section menu", win, group, slot, name));
+    let more = ui.interact(gear, gid, Sense::click());
+    if over || pop::is_open(&more) {
+        if more.hovered() {
+            p.rect_filled(gear, 4.0, v.h.main.gamma_multiply(0.25));
+        }
+        icons::paint(&p, gear.center(), "settings-2", 12.0, if more.hovered() { t.c.text_strong } else { t.c.muted });
+    }
+    pop::menu(&more, |ui| menus::section(s, ui, v.geo, group, slot, edge, n, name));
+    pop::context_menu(&resp, |ui| menus::section(s, ui, v.geo, group, slot, edge, n, name));
+    let name = name.clone();
+    if resp.clicked() {
+        let alt = ui.ctx().input(|i| i.modifiers.alt);
+        s.later(move |s| {
+            if let Some(d) = s.division(win, group, slot, edge, n) {
+                if alt {
+                    d.set(&name, State::Inactive);
+                } else if let Some(x) = d.sections.iter_mut().find(|x| x.name == name) {
+                    x.folded = !x.folded;
+                }
+            }
+            s.changed();
+        });
+    } else if resp.drag_started_by(PointerButton::Primary) {
+        s.later(move |s| s.carry = Some(Carry::Section { win, group, slot, name }));
+    }
+    if !v.about.about.is_empty() {
+        resp.tip(&v.about.about);
+    }
+}
+
+/// What lies over a panel: its scroll bar, the lines between its parts, and its handle. Returns where the mouse belongs to
+/// these and not to the app.
+fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, group: Id, slot: Option<Id>) -> Vec<Rect> {
+    let win = geo.win;
+    let h = hue(t, slot.is_none());
+    let mut covers = vec![];
+    let tiling = s.window(win).is_some_and(|w| w.now().hand.bullets);
+    let upright = side.edge.upright();
+    for d in &side.divisions {
+        let key = (win, group, slot, side.edge as u8, d.n);
+        let (edge, n) = (side.edge, d.n);
+        let room = if upright { d.body.height() } else { d.body.width() };
+        if d.long > room + 1.0 {
+            let track = if upright { Rect::from_min_max(pos2(d.body.max.x - 7.0, d.body.min.y), d.body.max) } else { Rect::from_min_max(pos2(d.body.min.x, d.body.max.y - 7.0), d.body.max) };
+            let (size, from) = ((room * room / d.long).max(24.0), d.scroll / (d.long - room));
+            let start = from * (room - size);
+            let thumb = if upright { Rect::from_min_size(track.min + vec2(1.0, start), vec2(5.0, size)) } else { Rect::from_min_size(track.min + vec2(start, 1.0), vec2(size, 5.0)) };
+            let resp = ui.interact(track, id(("scroll", key)), Sense::click_and_drag());
+            ui.painter().rect_filled(thumb, 3.0, if resp.hovered() || resp.dragged() { t.c.scroll_thumb_hover } else { t.c.scroll_thumb });
+            if resp.dragged() {
+                let by = if upright { resp.drag_delta().y } else { resp.drag_delta().x } * (d.long - room) / (room - size).max(1.0);
+                let most = d.long - room;
+                s.later(move |s| {
+                    if let Some(d) = s.division(win, group, slot, edge, n) {
+                        d.scroll = (d.scroll + by).clamp(0.0, most);
+                    }
+                });
+            }
+            covers.push(track);
+        }
+        // The hidden lines between sections: dragging one gives the section before it another height.
+        for pair in d.sections.windows(2) {
+            let Some(next) = pair[1].head else { continue };
+            let r = if pair[0].upright { Rect::from_min_max(pos2(next.min.x - 3.0, next.min.y), pos2(next.min.x + 2.0, next.max.y)) } else { Rect::from_min_max(pos2(next.min.x, next.min.y - 3.0), pos2(next.max.x, next.min.y + 2.0)) }.intersect(d.body);
+            if !r.is_positive() || pair[0].folded {
+                continue;
+            }
+            let name = pair[0].name.clone();
+            let resp = ui.interact(r, id(("between", key, &name)), Sense::click_and_drag());
+            if resp.hovered() || resp.dragged() {
+                let c = r.center();
+                if upright { ui.painter().hline(r.x_range(), c.y, Stroke::new(2.0, h.main)) } else { ui.painter().vline(c.x, r.y_range(), Stroke::new(2.0, h.main)) };
+                ui.ctx().set_cursor_icon(if upright { CursorIcon::ResizeVertical } else { CursorIcon::ResizeHorizontal });
+            }
+            let was = if upright { pair[0].body.height() + 12.0 } else { pair[0].body.width() + 12.0 };
+            let by = if upright { resp.drag_delta().y } else { resp.drag_delta().x };
+            if resp.dragged() && by != 0.0 {
+                s.later(move |s| {
+                    if let Some(x) = s.division(win, group, slot, edge, n).and_then(|d| d.sections.iter_mut().find(|x| x.name == name)) {
+                        x.high = Some((was + by).max(30.0));
+                    }
+                });
+            } else if resp.double_clicked() {
+                s.later(move |s| {
+                    if let Some(x) = s.division(win, group, slot, edge, n).and_then(|d| d.sections.iter_mut().find(|x| x.name == name)) {
+                        x.high = None;
+                    }
+                });
+            }
+            covers.push(r);
+        }
+        if let Some(r) = d.line.filter(|_| !tiling) {
+            let resp = ui.interact(r, id(("size", key)), Sense::click_and_drag());
+            if resp.hovered() || resp.dragged() {
+                let c = r.center();
+                let line = Stroke::new(2.0, h.line);
+                if upright { ui.painter().vline(c.x, r.y_range(), line) } else { ui.painter().hline(r.x_range(), c.y, line) };
+                ui.ctx().set_cursor_icon(if upright { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical });
+            }
+            let size = if upright { d.rect.width() } else { d.rect.height() };
+            let by = if upright { resp.drag_delta().x } else { resp.drag_delta().y } * if edge.first() { 1.0 } else { -1.0 };
+            if resp.dragged() && by != 0.0 {
+                s.later(move |s| s.size(win, group, slot, edge, n, size + by));
+            }
+            covers.push(r);
+        }
+    }
+    if let Some(r) = side.handle {
+        let edge = side.edge;
+        let resp = ui.interact(r.expand(1.0), id(("handle", win, group, slot, edge as u8)), Sense::click_and_drag());
+        let on = (resp.hovered() || resp.dragged()) && !tiling;
+        ui.painter().rect_filled(if on { r.expand(1.0) } else { r }, 3.0, h.main.gamma_multiply(if tiling { 0.12 } else if on { 0.95 } else { 0.38 }));
+        if !tiling {
+            covers.push(r.expand(1.0));
+            if on {
+                ui.ctx().set_cursor_icon(if resp.dragged() { if upright { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical } } else { CursorIcon::PointingHand });
+            }
+            let open = side.open;
+            if resp.clicked() {
+                s.later(move |s| {
+                    if let Some(p) = s.panels(win, group, slot) {
+                        p.side_mut(edge).open = !open;
+                    }
+                    s.changed();
+                });
+            }
+            let by = if upright { resp.drag_delta().x } else { resp.drag_delta().y } * if edge.first() { 1.0 } else { -1.0 };
+            if resp.dragged() && by != 0.0 {
+                let last = side.divisions.last().map(|d| if upright { d.rect.width() } else { d.rect.height() });
+                s.later(move |s| s.pull(win, group, slot, edge, last, by));
+            }
+            resp.tip(if open { "Click: closes the panel. Drag: its size" } else { "Click: opens the panel" });
+        }
+    }
+    covers
+}
+
+// ----- the icons in the corners ------------------------------------------------------------------------------
+
+/// Draws the icons in the corners of all areas, and says where they are.
+fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
+    let win = geo.win;
+    let mut covers = vec![];
+    let Some(w) = s.window(win).filter(|w| !w.popup) else { return covers };
+    let k = w.now();
+    if matches!(k.full, Some(Full::Division { .. })) {
+        // Only the way back.
+        let r = Rect::from_min_size(pos2(geo.work.max.x - 30.0, geo.work.min.y + 3.0), vec2(24.0, 20.0));
+        plate(ui, t, r.expand(1.0), t.c.inner);
+        if ico(ui, r, id(("back", win)), "minimize-2", t.c.inner, true, "Back to the window (F11)").clicked() {
+            s.later(move |s| {
+                if let Some(k) = s.work(win) {
+                    k.full = None;
+                }
+            });
+        }
+        return vec![r.expand(1.0)];
+    }
+    for g in &geo.groups {
+        let Some(a) = k.apps.get(&g.id) else { continue };
+        let group = g.id;
+        let m = s.apps.known.get(&a.now().app).map(|k| &k.manifest);
+        let y = g.rect.min.y + if matches!(&g.bar, Some(b) if b.edge == Edge::Top) { 2.0 } else { 3.0 };
+        let c = t.c.app;
+        let n = icons(true, g.few);
+        let left = Rect::from_min_size(pos2(g.rect.min.x + 3.0, y), vec2(n[0] as f32 * ICON, 20.0));
+        plate(ui, t, left, c);
+        let cell = |r: Rect, n: usize| Rect::from_min_size(r.min + vec2(n as f32 * ICON, 0.0), vec2(ICON, 20.0));
+        let swi = ico(ui, cell(left, 0), id(("aswi", win, group)), m.map_or("circle-help", |m| &m.icon), c, false, &format!("**{}**. Another app in its place", m.map_or("App", |m| &m.title)));
+        pop::menu(&swi, |ui| menus::apps(s, ui, win, group));
+        if n[0] > 1 {
+            let r = ico(ui, cell(left, 1), id(("asvw", win, group)), "bookmark", c, false, "Saved workspaces of this app");
+            pop::panel(&r, |ui| menus::saved(s, ui, win, Level::App(group)));
+        }
+        let right = Rect::from_min_size(pos2(g.rect.max.x - 3.0 - n[1] as f32 * ICON, y), vec2(n[1] as f32 * ICON, 20.0));
+        plate(ui, t, right, c);
+        if n[1] > 1 {
+            let jump = ico(ui, cell(right, 0), id(("ajp", win, group)), "waypoints", c, false, "Jump with this app to a page or a canvas");
+            pop::menu(&jump, |ui| menus::jump(s, ui, geo, group, None));
+            let full = k.full == Some(Full::App(group));
+            if ico(ui, cell(right, 1), id(("afull", win, group)), if full { "minimize-2" } else { "maximize-2" }, c, full, "This app takes the whole window").clicked() {
+                s.later(move |s| {
+                    if let Some(k) = s.work(win) {
+                        k.full = (k.full != Some(Full::App(group))).then_some(Full::App(group));
+                    }
+                });
+            }
+        }
+        let on = a.bar.shows(a.tabs.len());
+        if ico(ui, cell(right, n[1] - 1), id(("aeye", win, group)), if on { "eye" } else { "eye-closed" }, c, on, if on { "Hide the app tabs" } else { "Show the app tabs" }).clicked() {
+            s.later(move |s| {
+                if let Some(a) = s.work(win).and_then(|k| k.apps.get_mut(&group)) {
+                    a.bar.shown = Some(!on);
+                }
+                s.changed();
+            });
+        }
+        covers.extend([left, right]);
+    }
+    for g in &geo.inner {
+        let Some(i) = k.inner.get(&g.slot) else { continue };
+        let (slot, group) = (g.slot, g.group);
+        let now = i.now();
+        let y = g.rect.min.y + if matches!(&g.bar, Some(b) if b.edge == Edge::Top) { 2.0 } else { 3.0 };
+        let c = t.c.inner;
+        let n = icons(false, g.few);
+        let outer = icons(true, g.few);
+        // Nearer to the middle than those of the app, if they share a corner.
+        let shift = |at: usize| if g.corner[at] { outer[at] as f32 * ICON + 5.0 } else { 0.0 };
+        let left = Rect::from_min_size(pos2(g.rect.min.x + 3.0 + shift(0), y), vec2(n[0] as f32 * ICON, 20.0));
+        let right = Rect::from_min_size(pos2(g.rect.max.x - 3.0 - shift(1) - n[1] as f32 * ICON, y), vec2(n[1] as f32 * ICON, 20.0));
+        plate(ui, t, left, c);
+        plate(ui, t, right, c);
+        let cell = |r: Rect, n: usize| Rect::from_min_size(r.min + vec2(n as f32 * ICON, 0.0), vec2(ICON, 20.0));
+        let swi = ico(ui, cell(left, 0), id(("iswi", win, slot)), if now.icon.is_empty() { "layout-grid" } else { &now.icon }, c, false, &format!("**{}**. Another area in its place", now.title));
+        pop::menu(&swi, |ui| menus::areas(s, ui, win, slot));
+        if n[0] > 1 {
+            let r = ico(ui, cell(left, 1), id(("isvw", win, slot)), "bookmark", c, false, "Saved workspaces of this area");
+            pop::panel(&r, |ui| menus::saved(s, ui, win, Level::Inner(slot)));
+            if ico(ui, cell(left, 2), id(("ifly", win, slot)), "external-link", c, false, "Send flying: the area gets a window of its own").clicked() {
+                s.later(move |s| s.fly(win, slot));
+            }
+        }
+        if n[1] > 1 {
+            let links = s.links(geo, slot);
+            let pkw = ico(ui, cell(right, 0), id(("ipkw", win, slot)), "spline", c, !links.is_empty(), if links.is_empty() { "It isn't connected to another area" } else { "The areas that this one is connected to" });
+            if pkw.hovered() {
+                // Straight lines to those that it follows, or that follow it.
+                for other in links {
+                    if let Some(o) = geo.slot(other) {
+                        let n = icons(false, o.few);
+                        let to = pos2(o.rect.max.x - 3.0 - if o.corner[1] { icons(true, o.few)[1] as f32 * ICON + 5.0 } else { 0.0 } - (n[1] as f32 - 0.5) * ICON, o.rect.min.y + 13.0);
+                        let over = ui.ctx().layer_painter(LayerId::new(Order::Middle, id("wires")));
+                        over.line_segment([cell(right, 0).center(), to], Stroke::new(2.5, c));
+                        over.circle_filled(to, 4.0, c);
+                    }
+                }
+            }
+            let jump = ico(ui, cell(right, 1), id(("ijp", win, slot)), "waypoints", c, false, "Jump with this area to a page or a canvas");
+            pop::menu(&jump, |ui| menus::jump(s, ui, geo, group, Some(slot)));
+            let full = k.full == Some(Full::Inner(slot));
+            if ico(ui, cell(right, 2), id(("ifull", win, slot)), if full { "minimize-2" } else { "maximize-2" }, c, full, "This area takes the whole window").clicked() {
+                s.later(move |s| {
+                    if let Some(k) = s.work(win) {
+                        k.full = (k.full != Some(Full::Inner(slot))).then_some(Full::Inner(slot));
+                    }
+                });
+            }
+        }
+        let on = i.bar.shows(i.tabs.len());
+        if ico(ui, cell(right, n[1] - 1), id(("ieye", win, slot)), if on { "eye" } else { "eye-closed" }, c, on, if on { "Hide the inner tabs" } else { "Show the inner tabs" }).clicked() {
+            s.later(move |s| {
+                if let Some(i) = s.work(win).and_then(|k| k.inner.get_mut(&slot)) {
+                    i.bar.shown = Some(!on);
+                }
+                s.changed();
+            });
+        }
+        covers.extend([left, right]);
+    }
+    covers
+}
+
+/// The surface behind the icons of a corner.
+fn plate(ui: &Ui, t: &Theme, r: Rect, c: Color32) {
+    ui.painter().rect_filled(r, 5.0, mix(t.c.panel, c, 0.12).gamma_multiply(0.8));
+}
+
+// ----- areas without an app ----------------------------------------------------------------------------------
+
+/// The list of the areas that an app has.
+fn areas(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &InnerGeo) {
+    let (win, slot) = (geo.win, g.slot);
+    let Some(m) = s.apps.known.get(&g.app).map(|k| k.manifest.clone()) else { return };
+    let group = s.window(win).and_then(|w| w.now().apps.get(&g.group)).map(|a| a.now().app.clone()).unwrap_or(g.app.clone());
+    let mut all: Vec<(String, umodo_sdk::AreaKind)> = m.areas.iter().filter(|a| !a.hidden).map(|a| (g.app.clone(), a.clone())).collect();
+    // Pages and canvases are at home everywhere.
+    if group != "idex" && s.accepts(&group, "idex") {
+        if let Some(k) = s.apps.known.get("idex") {
+            all.extend(k.manifest.areas.iter().filter(|a| !a.hidden).map(|a| ("idex".to_string(), a.clone())));
+        }
+    }
+    let r = g.main.shrink(14.0);
+    let (w, h) = (118.0f32.min(r.width()), 76.0);
+    let across = ((r.width() + 10.0) / (w + 10.0)).floor().max(1.0).min(all.len().max(1) as f32) as usize;
+    let rows = all.len().div_ceil(across);
+    let size = vec2(across as f32 * (w + 10.0) - 10.0, rows as f32 * (h + 10.0) - 10.0);
+    let from = pos2(r.center().x - size.x / 2.0, (r.center().y - size.y / 2.0).max(r.min.y + 26.0));
+    let p = ui.painter().with_clip_rect(g.main);
+    p.text(pos2(r.center().x, from.y - 18.0), Align2::CENTER_CENTER, format!("Areas of {}", m.title), t.strong(), t.c.muted);
+    for (n, (app, a)) in all.iter().enumerate() {
+        let c = Rect::from_min_size(from + vec2((n % across) as f32 * (w + 10.0), (n / across) as f32 * (h + 10.0)), vec2(w, h));
+        let resp = ui.interact(c.intersect(g.main), id(("pick", win, slot, n)), Sense::click());
+        let l = draw::look(t, &resp, false);
+        draw::encase(&p, t, c, t.round(), &l);
+        let hue = a.hue.unwrap_or_else(|| s.apps.known.get(app).map_or(0.0, |k| k.manifest.hue));
+        icons::paint(&p, pos2(c.center().x, c.min.y + 28.0), &a.icon, 24.0, t.hue(hue));
+        let text = draw::line(ui, &a.title, t.font(), l.text, w - 12.0);
+        p.galley(pos2(c.center().x - text.size().x / 2.0, c.max.y - 25.0), text, l.text);
+        if resp.clicked() {
+            let (app, kind) = (app.clone(), a.name.clone());
+            s.later(move |s| s.switch_inner(win, slot, &app, &kind));
+        }
+        resp.tip_head(&a.icon, &a.title, &a.about);
+    }
+}
+
+/// An app that stopped, or that isn't here.
+fn stopped(s: &Shell, ui: &mut Ui, t: &Theme, g: &InnerGeo) {
+    let known = s.apps.known.get(&g.app).map(|k| k.manifest.title.clone());
+    let why = s.apps.gone.get(&g.app).cloned().unwrap_or_default();
+    let mut one = ui.new_child(egui::UiBuilder::new().max_rect(g.main.shrink(20.0)).layout(egui::Layout::top_down(egui::Align::Center)));
+    one.set_clip_rect(g.main);
+    one.add_space((g.main.height() / 2.0 - 90.0).max(8.0));
+    match known {
+        Some(title) => {
+            metalcore::show::nothing(&mut one, "bug", &format!("{title} stopped"), if why.is_empty() { "It ended by itself. What you had open is still here." } else { &why });
+            one.add_space(8.0);
+            if one.add(Btn::new("Start it again").icon("rotate-cw").main()).clicked() {
+                let app = g.app.clone();
+                s.later(move |s| s.apps.again(&app));
+            }
+        }
+        None => metalcore::show::nothing(&mut one, "package-open", &format!("\"{}\" isn't installed", g.app), "Moapps can get it. What was open in it stays here until then."),
+    }
+    let _ = t;
+}
+
+// ----- tips, toasts ------------------------------------------------------------------------------------------
+
+fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
+    let win = geo.win;
+    let Some(w) = s.window(win) else { return };
+    let k = w.now();
+    let app = k.apps[&g.id].now().app.clone();
+    let Some(m) = s.apps.known.get(&app).map(|k| &k.manifest) else { return };
+    let p = ui.painter().clone();
+    p.rect_filled(r, 0.0, mix(t.c.panel, t.c.app_bar, 0.45));
+    p.hline(r.x_range(), r.min.y + 0.5, Stroke::new(1.0, t.c.border));
+    let mut right = r.max.x - 4.0;
+    for (icon, tip) in [("x", "Hide this bar"), ("heart", "Support the creator of this app"), ("bug", "Report a bug")] {
+        let b = Rect::from_min_size(pos2(right - 20.0, r.min.y + 1.0), vec2(20.0, r.height() - 2.0));
+        if ico(ui, b, id(("tips", win, g.id, icon)), icon, if icon == "heart" { t.c.support } else { t.c.text_2 }, false, tip).clicked() {
+            let app = app.clone();
+            s.later(move |s| match icon {
+                "x" => {
+                    if let Some(k) = s.apps.known.get_mut(&app) {
+                        k.manifest.tips.clear();
+                    }
+                    s.run("", "hide-tips", Args(serde_json::json!({ "app": app })), None);
+                }
+                "bug" => s.run("", "report-bug", Args(serde_json::json!({ "app": app })), None),
+                _ => s.run("", "support", Args(serde_json::json!({ "app": app })), None),
+            });
+        }
+        right -= 21.0;
+    }
+    let room = Rect::from_min_max(r.min, pos2(right - 6.0, r.max.y));
+    let b = Rect::from_min_size(r.min + vec2(5.0, 3.0), vec2(wide(ui, t.small(), "HOTKEYS  Esc+Alt") + 12.0, r.height() - 6.0));
+    let resp = ui.interact(b, id(("hotkeys", win, g.id)), Sense::click());
+    p.rect_filled(b, 3.0, if resp.hovered() { t.c.hover } else { t.c.raised_2 });
+    p.text(b.center(), Align2::CENTER_CENTER, "HOTKEYS  Esc+Alt", t.small(), t.c.text);
+    if resp.clicked() {
+        s.later(move |s| s.open_palette(win, true));
+    }
+    resp.tip("All that the keys do here");
+    // The hotkeys that hold where the mouse is, as many as fit, and then what the app says.
+    let held = s.contexts(win);
+    let kind = k.focus.and_then(|f| k.inner.get(&f)).filter(|i| i.now().app == app).map(|i| i.now().kind.clone()).unwrap_or_default();
+    let tip = if s.tip.is_empty() { m.tips.first().cloned().unwrap_or_default() } else { s.tip.clone() };
+    let tip_wide = wide(ui, t.small(), &tip).min(room.width() * 0.45);
+    let end = room.max.x - tip_wide - 14.0;
+    let mut x = b.max.x + 9.0;
+    let p = p.with_clip_rect(room);
+    let mut hots: Vec<(&keys::Hot, &umodo_sdk::Command)> = s.hot.iter().filter(|h| h.app == app).filter_map(|h| m.commands.iter().find(|c| c.name == h.command).map(|c| (h, c))).filter(|(h, c)| !c.quiet && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|w| held.contains(&if w.contains(':') { w.clone() } else { format!("{app}:{w}") }))).collect();
+    // The most specific ones are the ones worth telling.
+    hots.sort_by_key(|(h, _)| std::cmp::Reverse(h.when.len()));
+    for (n, (h, c)) in hots.iter().enumerate() {
+        let (a, b) = (keys::shown(&h.keys), &c.title);
+        let w = wide(ui, t.small(), &a) + wide(ui, t.small(), b) + 24.0;
+        if x + w > end - 16.0 && n < hots.len() {
+            p.text(pos2(x, room.center().y), Align2::LEFT_CENTER, "…", t.small(), t.c.muted);
+            break;
+        }
+        let q = p.text(pos2(x, room.center().y), Align2::LEFT_CENTER, a, t.small(), t.c.accent_light);
+        p.text(pos2(q.max.x + 5.0, room.center().y), Align2::LEFT_CENTER, b, t.small(), t.c.text_2);
+        x += w;
+    }
+    let g = draw::line(ui, &metalcore::widgets::md::plain(&tip), t.small(), t.c.muted, tip_wide + 2.0);
+    p.galley(pos2(room.max.x - g.size().x - 4.0, room.center().y - g.size().y / 2.0), g, t.c.muted);
+}
+
+fn toasts(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
+    let win = geo.win;
+    if s.toasts.is_empty() || s.front != win {
+        return;
+    }
+    let ctx = ui.ctx().clone();
+    let from = geo.all.max - vec2(14.0, 34.0);
+    Layer::new(id(("toasts", win))).order(Order::Foreground).pivot(Align2::RIGHT_BOTTOM).fixed_pos(from).show(&ctx, |ui| {
+        for x in &s.toasts {
+            let n = x.n;
+            let r = pop::frame(t).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+                    icons::paint(ui.painter(), r.center(), &x.icon, 16.0, t.c.accent_light);
+                    ui.add(egui::Label::new(egui::RichText::new(&x.text).font(t.font()).color(t.c.text)).selectable(false).wrap_mode(egui::TextWrapMode::Extend));
+                    if let Some((app, command, args)) = x.undo.clone() {
+                        if ui.add(Btn::new("Undo").icon("undo-2").small()).clicked() {
+                            s.later(move |s| {
+                                s.toasts.retain(|t| t.n != n);
+                                s.run(&app, &command, args, None);
+                            });
+                        }
+                    }
+                    if ui.add(Btn::new("").icon("x").flat().small()).clicked() {
+                        s.later(move |s| s.toasts.retain(|t| t.n != n));
+                    }
+                });
+            });
+            // It waits as long as the mouse is on it.
+            if r.response.contains_pointer() {
+                let time = ctx.input(|i| i.time);
+                s.later(move |s| s.toasts.iter_mut().filter(|t| t.n == n).for_each(|t| t.until = t.until.max(time + 2.0)));
+            }
+        }
+    });
+    let next = s.toasts.iter().map(|t| t.until).fold(f64::MAX, f64::min) - ctx.input(|i| i.time);
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(next.clamp(0.05, 60.0)));
+}
+
+// ----- tiling ------------------------------------------------------------------------------------------------
+
+/// The edges between areas, the bullets of tiling mode, and the menu of an edge.
+fn tiling(s: &mut Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
+    let win = geo.win;
+    let ctx = ui.ctx().clone();
+    if geo.groups.is_empty() || s.window(win).is_none_or(|w| w.popup) {
+        return;
+    }
+    let held = s.live[&win].held;
+    let busy = s.mouse_is_elsewhere(&ctx, geo);
+    let (at, left, right, ctrl, time) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.secondary_down(), i.modifiers.ctrl, i.time));
+    let v = tiles::View { at: geo.work.min, k: 1.0 };
+    let away = (-9999.0, -9999.0);
+    let (x, y) = at.filter(|_| !busy).map_or(away, |p| v.back(p));
+    let k = s.work(win).unwrap();
+    // An area that something is in needs no buttons at its middle.
+    k.surface.slot.values_mut().filter(|x| x.holds == tmec::Holds::Nothing).for_each(|x| x.holds = tmec::Holds::Content("area".into()));
+    k.hand.room = Some(tmec::Rect::new(0.0, 0.0, geo.work.width(), geo.work.height()));
+    let m = tmec::Mouse { x, y, left: left && !busy, right: right && !busy, ctrl, vkc0: held.vkc0, k: 1.0, time };
+    let was = k.hand.before_drag().cloned();
+    let first = k.hand.held.is_none();
+    let op = k.hand.step(&k.surface, m);
+    match op {
+        Some(op @ (tmec::Op::Move { .. } | tmec::Op::Resize { .. })) => {
+            if let Some(mut from) = was {
+                // A drag always starts from how it was, so that going back gives back.
+                if from.apply(&op).is_ok() && from != k.surface {
+                    if first {
+                        k.note();
+                    }
+                    k.surface = from;
+                    s.changed();
+                    ctx.request_repaint();
+                }
+            }
+        }
+        Some(op) => {
+            s.tile(win, &op);
+            ctx.request_repaint();
+        }
+        None => (),
+    }
+    let k = s.work(win).unwrap();
+    // Which area is used now, by a border that is a little lighter, and no more than that.
+    let p = ui.painter().with_clip_rect(*geo.work);
+    let placed = &geo.placed;
+    let on = k.focus.and_then(|f| k.surface.group_of(f));
+    for g in &geo.groups {
+        p.rect_stroke(g.rect, 0.0, Stroke::new(1.0, tiles::neutral(t, 0.18 + if on == Some(g.id) { tiles::ACTIVE } else { 0.0 })), StrokeKind::Inside);
+    }
+    tiles::doing(&p, t, v, &k.surface, placed, &k.hand, (x, y), ctrl);
+    let line = placed.lines.iter().find(|l| l.rect.expand(2.5).contains(x, y));
+    let sizes = |a: tmec::Axis| if a == tmec::Axis::Vertical { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical };
+    match (&k.hand.held, line) {
+        (Some(tmec::Held::Line { line, .. }), _) => ctx.set_cursor_icon(sizes(line.axis)),
+        (Some(_), _) => (),
+        (None, Some(l)) if !k.hand.bullets && k.hand.menu.is_none() => ctx.set_cursor_icon(sizes(l.axis)),
+        _ => (),
+    }
+}
+
+// ----- what is carried ---------------------------------------------------------------------------------------
+
+/// Where something that is carried would go.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Drop {
+    AppBar { group: Id, at: usize },
+    InnerBar { slot: Id, at: usize },
+    Group { group: Id, side: Edge },
+    Slot { slot: Id, side: Edge },
+    Section { group: Id, slot: Option<Id>, edge: Edge, n: usize, at: usize },
+    Out,
+    /// It can't go here, and why.
+    No(&'static str),
+}
+
+/// Which tab of a bar comes after a place.
+fn into_bar(b: &Bar_, at: Pos2) -> usize {
+    b.tabs.iter().filter(|(_, r)| if b.edge.upright() { r.center().y < at.y } else { r.max.y < at.y || (r.min.y <= at.y && r.center().x < at.x) }).map(|(n, _)| n + 1).max().unwrap_or(b.tabs.first().map_or(0, |t| t.0))
+}
+
+fn target(s: &Shell, geo: &Geo, c: &Carry, at: Pos2) -> Option<Drop> {
+    if !geo.all.contains(at) {
+        return matches!(c, Carry::App { .. } | Carry::Inner { .. }).then_some(Drop::Out);
+    }
+    let k = s.window(geo.win)?.now();
+    match c {
+        Carry::Load(_) => None,
+        Carry::App { group: from, .. } => {
+            let g = geo.groups.iter().find(|g| g.rect.contains(at))?;
+            if let Some(b) = g.bar.as_ref().filter(|b| b.rect.contains(at)) {
+                return Some(Drop::AppBar { group: g.id, at: into_bar(b, at) });
+            }
+            if g.id == *from && k.apps[from].tabs.len() == 1 {
+                return None;
+            }
+            Some(Drop::Group { group: g.id, side: nearest(g.rect, at) })
+        }
+        Carry::Inner { slot: from, n, .. } => {
+            let app = k.inner.get(from)?.tabs.get(*n)?.app.clone();
+            let i = geo.inner.iter().find(|i| i.rect.contains(at))?;
+            let host = &k.apps[&i.group].now().app;
+            if !s.accepts(host, &app) {
+                return Some(Drop::No("This app doesn't take areas of the other one"));
+            }
+            if let Some(b) = i.bar.as_ref().filter(|b| b.rect.contains(at)) {
+                return Some(Drop::InnerBar { slot: i.slot, at: into_bar(b, at) });
+            }
+            if i.slot == *from && k.inner[from].tabs.len() == 1 {
+                return None;
+            }
+            Some(Drop::Slot { slot: i.slot, side: nearest(i.rect, at) })
+        }
+        Carry::Section { group, slot, .. } => {
+            // Only within the panels that it is from.
+            let sides: &[SideGeo] = match slot { Some(x) => &geo.slot(*x)?.sides, None => &geo.group(*group)?.sides };
+            let d = sides.iter().flat_map(|s| &s.divisions).find(|d| d.rect.contains(at))?;
+            if k_stays(k, *group, *slot, d) {
+                return Some(Drop::No("This bar keeps what it has"));
+            }
+            let n = d.sections.iter().filter(|x| { let r = x.head.unwrap_or(x.clip).union(x.clip); if x.upright { r.center().x < at.x } else { r.center().y < at.y } }).count();
+            Some(Drop::Section { group: *group, slot: *slot, edge: d.edge, n: d.n, at: n })
+        }
+    }
+}
+
+fn k_stays(k: &Work, group: Id, slot: Option<Id>, d: &DivGeo) -> bool {
+    let p = match slot { Some(x) => &k.inner[&x].now().panels, None => &k.apps[&group].now().panels };
+    p.side(d.edge).divisions.get(d.n).is_some_and(|d| d.stays)
+}
+
+fn half(r: Rect, side: Edge) -> Rect {
+    match side {
+        Edge::Left => r.split_left_right_at_fraction(0.5).0,
+        Edge::Right => r.split_left_right_at_fraction(0.5).1,
+        Edge::Top => r.split_top_bottom_at_fraction(0.5).0,
+        Edge::Bottom => r.split_top_bottom_at_fraction(0.5).1,
+    }
+}
+
+fn bar_mark(p: &Painter, b: &Bar_, at: usize, c: Color32) {
+    let line = |a: Pos2, z: Pos2| p.line_segment([a, z], Stroke::new(3.0, c));
+    let r = b.tabs.iter().find(|x| x.0 == at).map(|x| (x.1, true)).or(b.tabs.last().map(|x| (x.1, false)));
+    if let Some((r, before)) = r {
+        if b.edge.upright() {
+            let y = if before { r.min.y } else { r.max.y };
+            line(pos2(r.min.x, y), pos2(r.max.x, y));
+        } else {
+            let x = if before { r.min.x - 1.0 } else { r.max.x + 1.0 };
+            line(pos2(x, r.min.y), pos2(x, r.max.y));
+        }
+    }
+}
+
+/// What the mouse carries, beside it, and where it would go.
+fn carried(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
+    let ctx = ui.ctx().clone();
+    let Some(c) = &s.carry else { return };
+    let Some(at) = ctx.input(|i| i.pointer.latest_pos()) else { return };
+    let p = ctx.layer_painter(LayerId::new(Order::Tooltip, id("what is carried")));
+    let Some(w) = s.window(geo.win) else { return };
+    let k = w.now();
+    let known = |a: &str| s.apps.known.get(a).map(|k| (k.manifest.icon.clone(), k.manifest.title.clone())).unwrap_or(("app-window".into(), a.into()));
+    let (icon, text) = match c {
+        Carry::Load(l) => (l.icon.clone(), l.text.clone()),
+        Carry::App { group, n, .. } => k.apps.get(group).and_then(|a| a.tabs.get(*n)).map(|x| known(&x.app)).unwrap_or_default(),
+        Carry::Inner { slot, n, .. } => k.inner.get(slot).and_then(|i| i.tabs.get(*n)).map(|x| (x.icon.clone(), x.title.clone())).unwrap_or_default(),
+        Carry::Section { group, slot, name, .. } => s.about(geo, *slot, *group).and_then(|(a, _)| s.apps.known.get(&a)).and_then(|k| k.manifest.section(name)).map(|x| (x.icon.clone(), x.title.clone())).unwrap_or_default(),
+    };
+    let mut says = String::new();
+    match target(s, geo, c, at) {
+        Some(Drop::AppBar { group, at }) => {
+            if let Some(b) = geo.group(group).and_then(|g| g.bar.as_ref()) {
+                bar_mark(&p, b, at, t.c.app);
+            }
+        }
+        Some(Drop::InnerBar { slot, at }) => {
+            if let Some(b) = geo.slot(slot).and_then(|g| g.bar.as_ref()) {
+                bar_mark(&p, b, at, t.c.inner);
+            }
+        }
+        Some(Drop::Group { group, side }) => {
+            if let Some(g) = geo.group(group) {
+                p.rect(half(g.rect, side), 3.0, t.c.app.gamma_multiply(0.16), Stroke::new(2.0, t.c.app), StrokeKind::Inside);
+            }
+        }
+        Some(Drop::Slot { slot, side }) => {
+            if let Some(g) = geo.slot(slot) {
+                p.rect(half(g.rect, side), 3.0, t.c.inner.gamma_multiply(0.16), Stroke::new(2.0, t.c.inner), StrokeKind::Inside);
+            }
+        }
+        Some(Drop::Section { group, slot, edge, n, at }) => {
+            let sides = match slot { Some(x) => geo.slot(x).map(|g| &g.sides), None => geo.group(group).map(|g| &g.sides) };
+            if let Some(d) = sides.and_then(|s| s.iter().find(|s| s.edge == edge)).and_then(|s| s.divisions.iter().find(|d| d.n == n)) {
+                let c = hue(t, slot.is_none()).main;
+                let line = d.sections.get(at).and_then(|x| x.head).map(|h| h.min).or(d.sections.last().map(|x| if x.upright { pos2(x.clip.max.x, d.body.min.y) } else { pos2(d.body.min.x, x.clip.max.y) })).unwrap_or(d.body.min);
+                if edge.upright() { p.hline(d.body.x_range(), line.y, Stroke::new(3.0, c)) } else { p.vline(line.x, d.body.y_range(), Stroke::new(3.0, c)) };
+            }
+        }
+        Some(Drop::Out) => says = "A window of its own".into(),
+        Some(Drop::No(why)) => {
+            says = why.into();
+            ctx.set_cursor_icon(CursorIcon::NoDrop);
+        }
+        None => (),
+    }
+    // Beside the mouse, a little to the lower right.
+    let g = p.layout_no_wrap(text, t.font(), t.c.text_strong);
+    let r = Rect::from_min_size(at + vec2(14.0, 12.0), vec2(g.size().x.min(320.0) + 34.0, 25.0));
+    p.rect(r, t.round(), t.c.raised_2, Stroke::new(1.0, t.c.border_strong), StrokeKind::Inside);
+    icons::paint(&p, r.left_center() + vec2(14.0, 0.0), if icon.is_empty() { "box" } else { &icon }, 14.0, t.c.accent_light);
+    p.with_clip_rect(r).galley(pos2(r.min.x + 26.0, r.center().y - g.size().y / 2.0), g, t.c.text);
+    if !says.is_empty() {
+        tiles::label(&p, t, pos2(r.center().x, r.max.y + 14.0), &says);
+    }
+    if !matches!(c, Carry::Load(_)) {
+        ctx.set_cursor_icon(CursorIcon::Grabbing);
+    }
+}
+
+/// What is carried was let go.
+pub fn drop_carried(s: &mut Shell, ctx: &egui::Context, win: Win) {
+    let Some(c) = s.carry.take() else { return };
+    let Some(at) = ctx.input(|i| i.pointer.latest_pos()) else { return };
+    let Some(geo) = s.live.get(&win).map(|l| l.geo.clone()) else { return };
+    let Some(to) = target(s, &geo, &c, at) else { return };
+    match (c, to) {
+        (Carry::App { group, n, .. }, Drop::AppBar { group: to, at }) if group == to => {
+            if let Some(a) = s.work(win).and_then(|k| k.apps.get_mut(&group)) {
+                shift(&mut a.tabs, &mut a.active, n, at);
+            }
+        }
+        (Carry::App { group, n, .. }, Drop::AppBar { group: to, at }) => {
+            let Some(k) = s.work(win) else { return };
+            let last = k.apps[&group].tabs.len() == 1;
+            let Some(tab) = take(s, win, group, n, last) else { return };
+            let k = s.work(win).unwrap();
+            k.put_app(to, tab);
+            let a = k.apps.get_mut(&to).unwrap();
+            let from = a.tabs.len() - 1;
+            shift(&mut a.tabs, &mut a.active, from, at);
+        }
+        (Carry::App { group, n, .. }, Drop::Group { group: to, side }) => {
+            let Some(k) = s.work(win) else { return };
+            let before: Vec<Id> = k.surface.group.keys().copied().collect();
+            let placed = k.surface.place();
+            let Some((op, _)) = k.surface.cut(&placed, tmec::Target::Group(to), edge(side), None) else { return s.toast("circle-alert", "It is too small for another app", None) };
+            if !s.tile(win, &op) {
+                return;
+            }
+            let last = s.work(win).unwrap().apps[&group].tabs.len() == 1;
+            let new = s.work(win).unwrap().surface.group.keys().copied().find(|g| !before.contains(g));
+            if let (Some(new), Some(tab)) = (new, take(s, win, group, n, last)) {
+                let k = s.work(win).unwrap();
+                k.apps.get_mut(&new).unwrap().tabs.clear();
+                k.put_app(new, tab);
+            }
+        }
+        (c @ Carry::App { .. }, Drop::Out) => {
+            s.carry = Some(c);
+            take_out(s, win);
+        }
+        (Carry::Inner { slot, n, .. }, Drop::InnerBar { slot: to, at }) if slot == to => {
+            if let Some(i) = s.work(win).and_then(|k| k.inner.get_mut(&slot)) {
+                shift(&mut i.tabs, &mut i.active, n, at);
+            }
+        }
+        (Carry::Inner { slot, n, .. }, Drop::InnerBar { slot: to, at }) => {
+            let Some(tab) = take_inner(s, win, slot, n) else { return };
+            if let Some(i) = s.work(win).and_then(|k| k.inner.get_mut(&to)) {
+                let at = at.min(i.tabs.len());
+                i.tabs.insert(at, tab);
+                i.active = at;
+            }
+            s.used(win, to);
+        }
+        (Carry::Inner { slot, n, .. }, Drop::Slot { slot: to, side }) => {
+            let Some(k) = s.work(win) else { return };
+            let before: Vec<Id> = k.surface.slot.keys().copied().collect();
+            let placed = k.surface.place();
+            let Some((op, _)) = k.surface.cut(&placed, tmec::Target::Slot(to), edge(side), None) else { return s.toast("circle-alert", "It is too small for another area", None) };
+            if !s.tile(win, &op) {
+                return;
+            }
+            let new = s.work(win).unwrap().surface.slot.keys().copied().find(|x| !before.contains(x));
+            if let (Some(new), Some(tab)) = (new, take_inner(s, win, slot, n)) {
+                let k = s.work(win).unwrap();
+                k.inner.insert(new, Inner { tabs: vec![tab], ..Default::default() });
+                s.used(win, new);
+            }
+        }
+        (Carry::Inner { slot, n, .. }, Drop::Out) => {
+            let Some(k) = s.work(win) else { return };
+            if let Some(i) = k.inner.get_mut(&slot) {
+                i.active = n;
+            }
+            s.fly(win, slot);
+        }
+        (Carry::Section { name, group, slot, .. }, Drop::Section { edge, n, at, .. }) => {
+            let Some(p) = s.panels(win, group, slot) else { return };
+            let Some((e, from)) = p.find(&name) else { return };
+            let d = &mut p.side_mut(e).divisions[from];
+            let i = d.sections.iter().position(|x| x.name == name).unwrap();
+            let mut x = d.sections.remove(i);
+            x.state = State::Active;
+            x.folded = false;
+            // Its own place doesn't count any more.
+            let at = if (e, from) == (edge, n) && i < at { at - 1 } else { at };
+            let d = &mut p.side_mut(edge).divisions[n];
+            let most = d.sections.iter().filter(|x| x.state == State::Active).count();
+            d.sections.insert(at.min(most), x);
+        }
+        (_, Drop::No(why)) => s.toast("ban", why, None),
+        _ => (),
+    }
+    s.changed();
+}
+
+/// The app tab that is carried gets a window of its own.
+pub fn take_out(s: &mut Shell, win: Win) {
+    let Some(Carry::App { group, n, .. }) = s.carry.take() else { return };
+    let last = s.work(win).is_some_and(|k| k.apps[&group].tabs.len() == 1);
+    let Some(tab) = take(s, win, group, n, last) else { return };
+    let mut k = s.make(|m| m.work(LAUNCHER, "", serde_json::Value::Null));
+    let g = *k.apps.keys().next().unwrap();
+    k.apps.get_mut(&g).unwrap().tabs.clear();
+    k.put_app(g, tab);
+    s.add_window(k, false);
+}
+
+pub fn edge(e: Edge) -> tmec::Edge {
+    match e {
+        Edge::Left => tmec::Edge::Left,
+        Edge::Right => tmec::Edge::Right,
+        Edge::Top => tmec::Edge::Top,
+        Edge::Bottom => tmec::Edge::Bottom,
+    }
+}
+
+/// Puts one of a row at another place.
+fn shift<T>(all: &mut Vec<T>, active: &mut usize, from: usize, to: usize) {
+    if from >= all.len() {
+        return;
+    }
+    let x = all.remove(from);
+    let to = if from < to { to - 1 } else { to }.min(all.len());
+    all.insert(to, x);
+    *active = to;
+}
+
+/// Takes an app tab out of its area, and the area with it if nothing is left in it.
+fn take(s: &mut Shell, win: Win, group: Id, n: usize, last: bool) -> Option<AppTab> {
+    let k = s.work(win)?;
+    if !last {
+        return k.take_app(group, n);
+    }
+    let tab = k.take_app(group, n)?;
+    if k.apps.len() > 1 {
+        if let Ok(x) = k.surface.without(tmec::Target::Group(group)) {
+            k.surface = x;
+        }
+        s.tidy(win);
+    } else {
+        let (t, i) = s.make(|m| (m.app(LAUNCHER), m.tab(LAUNCHER, "", serde_json::Value::Null)));
+        crate::shell::fill(s.work(win)?, group, t, Inner { tabs: vec![i], ..Default::default() });
+    }
+    Some(tab)
+}
+
+fn take_inner(s: &mut Shell, win: Win, slot: Id, n: usize) -> Option<InnerTab> {
+    let tab = s.work(win)?.inner.get(&slot)?.tabs.get(n)?.clone();
+    s.close_inner(win, slot, n);
+    s.forget_closed();
+    Some(tab)
+}

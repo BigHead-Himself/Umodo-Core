@@ -2004,6 +2004,7 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
+ "tmec",
  "umodo-formats",
 ]
 
@@ -3832,6 +3833,20 @@ dependencies = [
  "serde",
  "serde_json",
  "umodo-formats",
+]
+
+[[package]]
+name = "umodo-shell"
+version = "0.0.1"
+dependencies = [
+ "egui",
+ "epaint",
+ "metalcore",
+ "serde",
+ "serde_json",
+ "tmec",
+ "umodo-formats",
+ "umodo-sdk",
 ]
 
 [[package]]

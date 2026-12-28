@@ -145,6 +145,9 @@ pub struct Surface {
     pub pane: BTreeMap<Id, Pane>,
     pub slot: BTreeMap<Id, Slot>,
     pub measure: Measure,
+    /// What a group has around its panes, in pixels: left, top, right and bottom, as the panels of an app area. Without
+    /// it, the bar at the top.
+    pub around: BTreeMap<Id, [f32; 4]>,
     next: Id,
 }
 
@@ -377,7 +380,7 @@ const LOWEST: f32 = 30.0;
 
 impl Surface {
     pub fn new(kind: Kind, w: f32, h: f32) -> Surface {
-        let mut s = Surface { kind, w, h, normal: [w, h], groups: Tiling::single(1), group: BTreeMap::new(), pane: BTreeMap::new(), slot: BTreeMap::new(), measure: Measure::default(), next: 1 };
+        let mut s = Surface { kind, w, h, normal: [w, h], groups: Tiling::single(1), group: BTreeMap::new(), pane: BTreeMap::new(), slot: BTreeMap::new(), measure: Measure::default(), around: BTreeMap::new(), next: 1 };
         s.new_group();
         s.settle();
         s
@@ -386,6 +389,11 @@ impl Surface {
     fn id(&mut self) -> Id {
         self.next += 1;
         self.next - 1
+    }
+
+    /// A number that nothing here has yet, for something that is put in from outside.
+    pub fn new_id(&mut self) -> Id {
+        self.id()
     }
 
     pub fn set_next(&mut self, next: Id) {
@@ -537,16 +545,21 @@ impl Surface {
 
     pub fn place(&self) -> Placed {
         let mut out = Placed::default();
-        let bar = self.kind.rules().bar;
         for (g, r) in self.place_tree(At::Groups, Rect::new(0.0, 0.0, self.w, self.h), &mut out) {
             out.groups.push((g, r));
-            for (p, r) in self.place_tree(At::Group(g), below(r, bar), &mut out) {
+            for (p, r) in self.place_tree(At::Group(g), self.within(g, r), &mut out) {
                 out.panes.push((p, r));
                 let slots = self.place_tree(At::Line(p), r, &mut out);
                 out.slots.extend(slots);
             }
         }
         out
+    }
+
+    /// The part of a group that its panes are in.
+    fn within(&self, g: Id, r: Rect) -> Rect {
+        let Some([left, top, right, bottom]) = self.around.get(&g) else { return below(r, self.kind.rules().bar) };
+        Rect::new(r.x + left, r.y + top, (r.w - left - right).max(0.0), (r.h - top - bottom).max(0.0))
     }
 
     fn place_tree(&self, at: At, r: Rect, out: &mut Placed) -> Vec<(Id, Rect)> {
@@ -559,7 +572,7 @@ impl Surface {
     pub fn region(&self, at: At, placed: &Placed) -> Rect {
         match at {
             At::Groups => Rect::new(0.0, 0.0, self.w, self.h),
-            At::Group(g) => below(placed.group(g), self.kind.rules().bar),
+            At::Group(g) => self.within(g, placed.group(g)),
             At::Line(p) => placed.pane(p),
         }
     }
@@ -1707,12 +1720,21 @@ impl Surface {
         if !self.can_take(of) {
             return Err(No::NotHere);
         }
+        self.without(of)
+    }
+
+    /// What is left without something, on any surface: what is beside it fills the gap. An area of a window goes like this
+    /// when its last tab is closed.
+    pub fn without(&self, of: Target) -> Result<Surface, No> {
+        if !self.has(of) {
+            return Err(No::Gone);
+        }
         let (at, id) = self.spot_of(of).unwrap();
         if matches!(self.tree(at).root, Node::Leaf(_)) {
             // The only slot of a pane goes with it.
             if let (Target::Slot(_), At::Line(p)) = (of, at) {
                 if self.group[&self.home(p).unwrap()].panes.leaves().len() > 1 {
-                    return self.taken_out(Target::Pane(p));
+                    return self.without(Target::Pane(p));
                 }
             }
             let mut next = self.clone();

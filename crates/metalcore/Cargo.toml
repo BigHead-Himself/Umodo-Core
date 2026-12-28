@@ -14,6 +14,7 @@ system-fonts = ["dep:egui_system_font_provider", "dep:fontique"]
 egui.workspace = true
 epaint = { version = "0.37", features = ["color_fonts"] }
 umodo-formats.workspace = true
+tmec.workspace = true
 serde.workspace = true
 serde_json = { version = "1", features = ["preserve_order"] }
 png = "0.18"

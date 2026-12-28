@@ -3,12 +3,14 @@
 //! - [`theme`]: colors, shapes and fonts, from the built-in themes and from `.ulook` files.
 //! - [`icons`] and [`fonts`].
 //! - [`widgets`]: default metal, the controls and what holds them together.
+//! - [`tiles`]: what tiling shows: bullets, edges, cuts.
 //! - [`render`]: draws without a GPU.
 
 pub mod fonts;
 pub mod icons;
 pub mod render;
 pub mod theme;
+pub mod tiles;
 pub mod widgets;
 
 pub use theme::{Theme, th};

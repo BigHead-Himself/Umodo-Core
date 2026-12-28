@@ -111,6 +111,8 @@ pub struct AreaKind {
     pub hidden: bool,
     /// The narrowest it can be used at.
     pub least: f32,
+    /// It goes up to the top of its area, and leaves room for the icons in the corners by itself.
+    pub up: bool,
 }
 
 impl AreaKind {
@@ -123,6 +125,10 @@ impl AreaKind {
     }
     pub fn hidden(mut self) -> Self {
         self.hidden = true;
+        self
+    }
+    pub fn up(mut self) -> Self {
+        self.up = true;
         self
     }
 }

@@ -11,7 +11,7 @@ pub mod link;
 pub mod manifest;
 pub mod say;
 
-pub use app::{App, Cx, NoServices, Run, Services, View, Waker};
+pub use app::{App, Args, Cx, NoServices, Run, Services, View, Waker};
 pub use host::Host;
 pub use link::{Link, serve, spawn, start};
 pub use manifest::*;

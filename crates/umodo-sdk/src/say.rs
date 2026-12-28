@@ -82,6 +82,8 @@ pub struct Place {
     pub clip: Rect,
     /// It has the keyboard.
     pub focus: bool,
+    /// How much of its first row belongs to the icons in the corners, at the left and at the right.
+    pub room: [f32; 2],
 }
 
 /// One frame of one window.

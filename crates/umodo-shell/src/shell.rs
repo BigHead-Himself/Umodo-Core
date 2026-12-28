@@ -1,0 +1,1571 @@
+//! Umodo's windows: what the user and the apps want, and what comes of it.
+
+use crate::apps::Apps;
+use crate::keys::{self, Hot, Leads};
+use crate::layout::*;
+use crate::model::*;
+use egui::{Context, Event, Key, Modifiers, Pos2, Rect, Ui, Vec2, pos2};
+use metalcore::Theme;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+use tmec::grips::Hand;
+use tmec::{Id, Op, Target, Tiling};
+use umodo_formats::types::work;
+use umodo_sdk::*;
+
+/// What the shell needs from the rest of Umodo.
+pub trait Desk: Send + Sync {
+    /// Hotkeys in addition to those that the apps come with, or in place of them.
+    fn hotkeys(&self, from_apps: Vec<Hot>) -> Vec<Hot> {
+        from_apps
+    }
+    /// Something that no app does by itself: opening a file, running a doo.
+    fn run(&self, _what: &str, _args: &Value, _from: Option<Area>) -> Result<Value, String> {
+        Err("There is nothing that does this".into())
+    }
+    /// The workspaces that were saved: "window", "app/explorer", "inner/explorer"…
+    fn saved(&self, _what: &str) -> Vec<String> {
+        vec![]
+    }
+    fn save(&self, _what: &str, _name: &str, _work: &work::Work) -> Result<(), String> {
+        Ok(())
+    }
+    fn load(&self, _what: &str, _name: &str) -> Option<work::Work> {
+        None
+    }
+    /// The contexts that hold outside of the apps.
+    fn contexts(&self) -> Vec<String> {
+        vec![]
+    }
+    fn setting(&self, _name: &str) -> Value {
+        Value::Null
+    }
+}
+
+pub struct NoDesk;
+impl Desk for NoDesk {}
+
+/// A line about something that happened.
+#[derive(Clone, Debug)]
+pub struct Toast {
+    pub icon: String,
+    pub text: String,
+    pub undo: Option<(String, String, Args)>,
+    pub until: f64,
+    pub n: u64,
+}
+
+/// What the mouse carries.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Carry {
+    Load(Load),
+    App { win: Win, work: usize, group: Id, n: usize },
+    Inner { win: Win, work: usize, slot: Id, n: usize },
+    Section { win: Win, group: Id, slot: Option<Id>, name: String },
+}
+
+/// What whoever runs the shell has to do to the windows of the system.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ask {
+    Minimize(Win),
+    Maximize(Win),
+    /// The mouse moves the window from now on.
+    Drag(Win),
+    Full(Win),
+    Front(Win),
+    /// All windows are closed.
+    Quit,
+}
+
+/// A key that leads others and does its own job when it is let go.
+#[derive(Clone, Copy, Debug)]
+struct Lead {
+    key: Key,
+    physical: Option<Key>,
+    since: f64,
+    used: bool,
+}
+
+/// What a window remembers from frame to frame.
+#[derive(Default)]
+pub struct Live {
+    pub geo: Geo,
+    /// What the shell has on top of the apps.
+    pub covers: Vec<Rect>,
+    pub at: Option<Pos2>,
+    /// The inner area under the mouse.
+    pub over: Option<Id>,
+    /// Who has the mouse while a button is down: an app, or the shell ("").
+    grab: Option<String>,
+    /// The apps that know where the mouse is.
+    seen: BTreeSet<String>,
+    leads: Vec<Lead>,
+    pub held: Leads,
+    /// A key was pressed while the right button was down: it opens no menu.
+    right_used: bool,
+    frame: Option<u64>,
+    pub time: f64,
+    pub modifiers: Modifiers,
+    /// A section that is lit for a moment.
+    pub lit: Option<(String, f64)>,
+    pub palette: Option<crate::palette::Palette>,
+    pub size: Vec2,
+}
+
+type Later = Box<dyn FnOnce(&mut Shell)>;
+
+pub struct Shell {
+    pub apps: Apps,
+    pub windows: Vec<Window>,
+    pub desk: Arc<dyn Desk>,
+    pub live: HashMap<Win, Live>,
+    pub toasts: Vec<Toast>,
+    pub carry: Option<Carry>,
+    pub asks: Vec<Ask>,
+    pub tip: String,
+    pub hot: Vec<Hot>,
+    /// The window that is used now.
+    pub front: Win,
+    next_win: Win,
+    next_area: Area,
+    next_toast: u64,
+    pub(crate) later: RefCell<Vec<Later>>,
+    /// The areas that apps know of.
+    told: BTreeMap<Area, String>,
+    /// Tabs that were closed, to open again: app tabs, and inner ones.
+    closed: Vec<(Win, Id, AppTab)>,
+    closed_inner: Vec<(Id, InnerTab)>,
+    /// What is open has changed since it was last saved.
+    pub changed: bool,
+    look: Look,
+    dressed: bool,
+    /// What the texts of a window are, for tests.
+    pub texts: bool,
+    /// How large everything is.
+    pub zoom: f32,
+    /// The commands that were run from the palette, the last one last.
+    pub recent: Vec<(String, String)>,
+    /// How large windows want to be when they are made.
+    pub sizes: HashMap<Win, Vec2>,
+}
+
+/// How long a key may be held and still do its own job when it is let go.
+const LEAD: f64 = 0.4;
+
+impl Shell {
+    pub fn new(hello: Hello, bell: link::Bell, desk: Arc<dyn Desk>) -> Shell {
+        Shell {
+            look: hello.look.clone(),
+            apps: Apps::new(hello, bell),
+            windows: vec![],
+            desk,
+            live: Default::default(),
+            toasts: vec![],
+            carry: None,
+            asks: vec![],
+            tip: String::new(),
+            hot: vec![],
+            front: 0,
+            next_win: 0,
+            next_area: 0,
+            next_toast: 0,
+            later: Default::default(),
+            told: Default::default(),
+            closed: vec![],
+            closed_inner: vec![],
+            changed: false,
+            dressed: false,
+            texts: false,
+            zoom: 1.0,
+            recent: vec![],
+            sizes: Default::default(),
+        }
+    }
+
+    /// Adds an app that can be opened.
+    pub fn install(&mut self, manifest: Manifest, start: crate::apps::Starter) {
+        self.apps.known.insert(manifest.name.clone(), crate::apps::Known { manifest, start });
+        self.hot.clear();
+    }
+
+    /// An app that is part of this program: it runs on a thread of its own.
+    pub fn add(&mut self, services: Arc<dyn umodo_sdk::Services>, make: fn() -> Box<dyn umodo_sdk::App>) {
+        let manifest = make().manifest();
+        let name = manifest.name.clone();
+        self.install(manifest, Arc::new(move |bell| Ok(umodo_sdk::start(&name, make, services.clone(), bell))));
+    }
+
+    pub fn look(&mut self, l: Look) {
+        self.look = l.clone();
+        self.apps.look(l);
+        self.dressed = false;
+    }
+
+    /// The hotkeys have to be asked for again.
+    pub fn new_hotkeys(&mut self) {
+        self.hot.clear();
+    }
+
+    pub(crate) fn later(&self, f: impl FnOnce(&mut Shell) + 'static) {
+        self.later.borrow_mut().push(Box::new(f));
+    }
+
+    /// Something is made with the apps that there are.
+    pub fn make<R>(&mut self, f: impl FnOnce(&mut Maker) -> R) -> R {
+        let known = &self.apps.known;
+        let find = |n: &str| known.get(n).map(|k| k.manifest.clone());
+        f(&mut Maker { known: &find, next: &mut self.next_area })
+    }
+
+    // ----- windows -------------------------------------------------------------------------------------
+
+    pub fn window(&self, w: Win) -> Option<&Window> {
+        self.windows.iter().find(|x| x.id == w)
+    }
+
+    pub fn window_mut(&mut self, w: Win) -> Option<&mut Window> {
+        self.windows.iter_mut().find(|x| x.id == w)
+    }
+
+    pub fn work(&mut self, w: Win) -> Option<&mut Work> {
+        self.window_mut(w).map(|w| w.now_mut())
+    }
+
+    /// A new window with a workspace in it.
+    pub fn add_window(&mut self, work: Work, popup: bool) -> Win {
+        self.next_win += 1;
+        let id = self.next_win;
+        self.windows.push(Window { id, works: vec![work], active: 0, popup, maximized: false, bare: false });
+        self.front = id;
+        self.changed();
+        id
+    }
+
+    pub fn open_window(&mut self, app: &str) -> Win {
+        let w = self.make(|m| m.work(app, "", Value::Null));
+        self.add_window(w, false)
+    }
+
+    pub fn close_window(&mut self, w: Win) {
+        self.windows.retain(|x| x.id != w);
+        self.live.remove(&w);
+        self.apps.forget(w);
+        if self.front == w {
+            self.front = self.windows.last().map_or(0, |w| w.id);
+        }
+        if self.windows.is_empty() {
+            self.asks.push(Ask::Quit);
+        }
+        self.changed();
+    }
+
+    /// Opens what a workspace file has: its windows, or just apps in a tab.
+    pub fn open_work(&mut self, w: &work::Work, into: Option<Win>) {
+        let title = w.head.title.clone().unwrap_or_default();
+        if let Some(a) = &w.apps {
+            let mut k = self.make(|m| m.read(a));
+            k.title = title;
+            match into.and_then(|w| self.window_mut(w)) {
+                Some(w) => {
+                    w.works.push(k);
+                    w.active = w.works.len() - 1;
+                }
+                None => {
+                    self.add_window(k, false);
+                }
+            }
+        }
+        for x in w.windows.iter().filter(|x| !x.tabs.is_empty() || x.apps.is_some()) {
+            self.next_win += 1;
+            let id = self.next_win;
+            let new = self.make(|m| m.window(id, x));
+            if new.maximized {
+                self.asks.push(Ask::Maximize(id));
+            }
+            if let Some(into) = into.and_then(|w| self.window_mut(w)) {
+                into.works.extend(new.works);
+                into.active = into.works.len() - 1;
+            } else {
+                self.front = id;
+                self.windows.push(new);
+            }
+        }
+        self.changed();
+    }
+
+    /// All that is open, to be opened again the next time.
+    pub fn as_work(&self) -> work::Work {
+        let known = |n: &str| self.apps.manifest(n);
+        write_all(&self.windows.iter().collect::<Vec<_>>(), &known)
+    }
+
+    pub(crate) fn changed(&mut self) {
+        self.changed = true;
+    }
+
+    /// Tells the apps which of their areas are open now.
+    fn tell(&mut self) {
+        let mut now: BTreeMap<Area, (String, String, Value)> = BTreeMap::new();
+        for w in &self.windows {
+            for t in w.works.iter().flat_map(|k| k.tabs()).filter(|t| !t.kind.is_empty()) {
+                now.insert(t.area, (t.app.clone(), t.kind.clone(), t.state.clone()));
+            }
+        }
+        let gone: Vec<(Area, String)> = self.told.iter().filter(|(a, app)| now.get(a).is_none_or(|n| n.0 != **app)).map(|(a, s)| (*a, s.clone())).collect();
+        for (a, app) in gone {
+            self.told.remove(&a);
+            if self.apps.running.contains_key(&app) {
+                self.apps.say(&app, ToApp::Close(a));
+            }
+        }
+        // An app only starts when something of it is shown, so that many workspaces cost little.
+        let shown: BTreeSet<Area> = self.windows.iter().flat_map(|w| w.now().inner.values().map(|i| i.now().area)).collect();
+        for (area, (app, kind, state)) in now {
+            if !self.told.contains_key(&area) && (shown.contains(&area) || self.apps.running.contains_key(&app)) && self.apps.known.contains_key(&app) && !self.apps.gone.contains_key(&app) {
+                self.apps.say(&app, ToApp::Open(Opened { area, kind, state }));
+                self.told.insert(area, app);
+            }
+        }
+    }
+
+    // ----- what is opened, closed and moved ------------------------------------------------------------
+
+    /// Where an area is: its window, workspace, slot and tab.
+    pub fn find(&self, area: Area) -> Option<(Win, usize, Id, usize)> {
+        self.windows.iter().find_map(|w| w.works.iter().enumerate().find_map(|(n, k)| k.find(area).map(|(s, t)| (w.id, n, s, t))))
+    }
+
+    pub fn tab_mut(&mut self, area: Area) -> Option<&mut InnerTab> {
+        self.windows.iter_mut().flat_map(|w| w.works.iter_mut()).flat_map(|k| k.tabs_mut()).find(|t| t.area == area)
+    }
+
+    /// Shows an area and gives it the keyboard.
+    pub fn focus(&mut self, area: Area) {
+        // It may be in an app tab that isn't shown.
+        for w in &mut self.windows {
+            for (n, k) in w.works.iter_mut().enumerate() {
+                let hidden = k.apps.iter().find_map(|(g, a)| a.tabs.iter().position(|t| t.stash.as_ref().is_some_and(|s| s.inner.values().any(|i| i.tabs.iter().any(|t| t.area == area)))).map(|t| (*g, t)));
+                if let Some((g, t)) = hidden {
+                    k.switch(g, t);
+                }
+                if let Some((s, t)) = k.find(area) {
+                    k.inner.get_mut(&s).unwrap().active = t;
+                    k.focus = Some(s);
+                    if k.full.is_some() && k.full != Some(Full::Inner(s)) {
+                        k.full = None;
+                    }
+                    w.active = n;
+                    self.front = w.id;
+                    self.asks.push(Ask::Front(w.id));
+                    self.changed = true;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Whether an app lets an area of another one into its own area.
+    pub fn accepts(&self, app: &str, other: &str) -> bool {
+        if app == other || self.apps.known.get(app).is_none() {
+            return true;
+        }
+        match self.apps.known[app].manifest.accepts {
+            Accepts::Any => true,
+            Accepts::Own => other == "idex",
+            Accepts::None => false,
+        }
+    }
+
+    /// Opens a part of an app.
+    pub fn open(&mut self, app: &str, kind: &str, how: How, from: Option<Area>, state: Value) -> Option<Area> {
+        let m = self.apps.manifest(app)?;
+        let kind = if kind.is_empty() { m.starts_with().to_string() } else { kind.to_string() };
+        let from = from.and_then(|a| self.find(a)).or_else(|| {
+            let w = self.windows.iter().filter(|w| !w.popup).find(|w| w.id == self.front).or(self.windows.iter().find(|w| !w.popup))?;
+            let k = w.now();
+            let s = k.focus.filter(|s| k.inner.contains_key(s)).or(k.inner.keys().next().copied())?;
+            Some((w.id, w.active, s, k.inner[&s].active))
+        });
+        if how == How::Best {
+            // The one that is there already. A question about something else is another one.
+            let same = |t: &InnerTab| t.app == app && t.kind == kind && (state.is_null() || t.state == state || m.single);
+            let there = self.windows.iter().flat_map(|w| &w.works).flat_map(|k| k.tabs()).find(|t| same(t)).map(|t| t.area);
+            if let Some(a) = there {
+                if m.single && !state.is_null() {
+                    self.apps.say(app, ToApp::Run(Run { command: "show".into(), args: state.into(), area: Some(a) }));
+                }
+                self.focus(a);
+                return Some(a);
+            }
+        }
+        let tab = self.make(|x| x.tab(app, &kind, state.clone()));
+        let area = tab.area;
+        let Some((win, work, slot, n)) = from.filter(|_| !matches!(how, How::Window | How::PopUp)) else {
+            let w = self.make(|x| {
+                let mut w = x.work(app, &kind, state);
+                w.inner.values_mut().next().unwrap().tabs = vec![tab];
+                w
+            });
+            self.add_window(w, how == How::PopUp);
+            return Some(area);
+        };
+        let w = self.window(win)?;
+        let k = &w.works[work];
+        let group = k.group_of(slot)?;
+        let here = k.apps[&group].now().app.clone();
+        let old = &k.inner[&slot].tabs[n];
+        // A launcher, or the list of areas, makes way for what was picked in it.
+        let launcher = old.app == LAUNCHER || old.kind.is_empty();
+        let fits = self.accepts(&here, app) && here != LAUNCHER;
+        let make = |s: &mut Shell| s.make(|x| x.app(app));
+        let area_of = tab.area;
+        match how {
+            _ if !fits || (here == LAUNCHER && how != How::Behind) => {
+                // It gets an app area, or a tab of one.
+                let t = make(self);
+                let i = Inner { tabs: vec![tab], ..Default::default() };
+                let kept = {
+                    let k = &self.window(win)?.works[work];
+                    // An area of that app beside this one takes it.
+                    k.apps.iter().find(|(g, a)| **g != group && a.now().app == app).map(|(g, _)| *g)
+                };
+                let k = &mut self.window_mut(win)?.works[work];
+                match how {
+                    How::Beside | How::Below => {
+                        let side = if how == How::Beside { tmec::Edge::Right } else { tmec::Edge::Bottom };
+                        let before: BTreeSet<Id> = k.surface.group.keys().copied().collect();
+                        let placed = k.surface.place();
+                        if let Some((op, _)) = k.surface.cut(&placed, Target::Group(group), side, None) {
+                            k.note();
+                            let _ = k.surface.apply(&op);
+                        }
+                        let new = k.surface.group.keys().copied().find(|g| !before.contains(g));
+                        match new {
+                            Some(g) => fill(k, g, t, i),
+                            None => k.add_app(group, t, i),
+                        }
+                    }
+                    _ if launcher && here == LAUNCHER => {
+                        let was = k.apps[&group].active;
+                        k.add_app(group, t, i);
+                        k.take_app(group, was);
+                        let last = k.apps[&group].tabs.len() - 1;
+                        k.switch(group, last);
+                    }
+                    How::Best | How::Tab if kept.is_some() => {
+                        let g = kept.unwrap();
+                        let s = k.apps[&g].now().last.filter(|s| k.inner.contains_key(s)).or_else(|| k.inner.keys().copied().find(|s| k.surface.group_of(*s) == Some(g)));
+                        if let Some(x) = s.and_then(|s| k.inner.get_mut(&s)) {
+                            x.tabs.extend(i.tabs);
+                            x.active = x.tabs.len() - 1;
+                            k.focus = s;
+                        }
+                    }
+                    _ => k.add_app(group, t, i),
+                }
+            }
+            How::Here => {
+                let i = self.window_mut(win)?.works[work].inner.get_mut(&slot)?;
+                i.tabs[n] = tab;
+                i.active = n;
+            }
+            How::Best | How::Tab | How::Behind => {
+                let i = self.window_mut(win)?.works[work].inner.get_mut(&slot)?;
+                if launcher {
+                    i.tabs[n] = tab;
+                    i.active = n;
+                } else {
+                    i.tabs.insert(n + 1, tab);
+                    if how != How::Behind {
+                        i.active = n + 1;
+                    }
+                }
+            }
+            How::Beside | How::Below => {
+                let k = &mut self.window_mut(win)?.works[work];
+                let side = if how == How::Beside { tmec::Edge::Right } else { tmec::Edge::Bottom };
+                let before: BTreeSet<Id> = k.surface.slot.keys().copied().collect();
+                let placed = k.surface.place();
+                if let Some((op, _)) = k.surface.cut(&placed, Target::Slot(slot), side, None) {
+                    k.note();
+                    let _ = k.surface.apply(&op);
+                }
+                match k.surface.slot.keys().copied().find(|s| !before.contains(s)) {
+                    Some(s) => {
+                        k.inner.insert(s, Inner { tabs: vec![tab], ..Default::default() });
+                        k.focus = Some(s);
+                    }
+                    None => {
+                        let i = k.inner.get_mut(&slot)?;
+                        i.tabs.push(tab);
+                        i.active = i.tabs.len() - 1;
+                    }
+                }
+            }
+            How::PopUp | How::Window => (),
+        }
+        if how != How::Behind {
+            let k = &mut self.window_mut(win)?.works[work];
+            if let Some((s, _)) = k.find(area_of) {
+                k.focus = Some(s);
+                k.full = None;
+            }
+        }
+        self.changed();
+        Some(area)
+    }
+
+    /// Closes a tab of an inner area. The last one of an app leaves the list of its areas.
+    pub fn close_inner(&mut self, win: Win, slot: Id, n: usize) {
+        let popup = self.window(win).is_some_and(|w| w.popup);
+        let Some(k) = self.work(win) else { return };
+        let Some(i) = k.inner.get(&slot) else { return };
+        if popup && i.tabs.len() < 2 {
+            return self.close_window(win);
+        }
+        let Some(t) = i.tabs.get(n).cloned() else { return };
+        let list = t.kind.is_empty();
+        let group = k.group_of(slot);
+        let several = group.is_some_and(|g| k.surface.group[&g].panes.leaves().len() > 1);
+        if i.tabs.len() > 1 {
+            let i = k.inner.get_mut(&slot).unwrap();
+            i.tabs.remove(n);
+            if i.active > n || i.active == i.tabs.len() {
+                i.active -= 1;
+            }
+        } else if several {
+            // A neighbour takes its place.
+            k.note();
+            if let Ok(s) = k.surface.without(Target::Slot(slot)) {
+                k.surface = s;
+            }
+            self.sort_out(win);
+        } else if list || t.app == LAUNCHER {
+            let g = group.unwrap();
+            let n = k.apps[&g].active;
+            return self.close_app(win, g, n);
+        } else {
+            let app = k.apps[&group.unwrap()].now().app.clone();
+            let new = self.make(|m| m.list(&app));
+            self.work(win).unwrap().inner.get_mut(&slot).unwrap().tabs = vec![new];
+        }
+        if !list {
+            self.closed_inner.push((slot, t));
+        }
+        self.changed();
+    }
+
+    /// Closes an app tab. The last one of an area takes the area with it, and the last area leaves the launcher.
+    pub fn close_app(&mut self, win: Win, group: Id, n: usize) {
+        let popup = self.window(win).is_some_and(|w| w.popup);
+        let Some(k) = self.work(win) else { return };
+        let Some(a) = k.apps.get(&group) else { return };
+        let (tabs, app) = (a.tabs.len(), a.tabs.get(n).map(|t| t.app.clone()).unwrap_or_default());
+        if tabs > 1 {
+            if let Some(t) = k.take_app(group, n) {
+                self.closed.push((win, group, t));
+            }
+        } else if popup {
+            return self.close_window(win);
+        } else if k.apps.len() > 1 {
+            k.note();
+            let area = k.apps[&group].clone();
+            let taken = k.take_app(group, 0);
+            k.apps.insert(group, area);
+            if let Ok(s) = k.surface.without(Target::Group(group)) {
+                k.surface = s;
+            }
+            self.closed.extend(taken.map(|t| (win, group, t)));
+            self.sort_out(win);
+        } else if app != LAUNCHER {
+            let taken = k.take_app(group, 0);
+            self.closed.extend(taken.map(|t| (win, group, t)));
+            let (t, i) = self.make(|m| (m.app(LAUNCHER), m.tab(LAUNCHER, "", Value::Null)));
+            fill(self.work(win).unwrap(), group, t, Inner { tabs: vec![i], ..Default::default() });
+        } else {
+            return self.close_work(win, None);
+        }
+        self.changed();
+    }
+
+    /// Closes a workspace; the last one closes the window.
+    pub fn close_work(&mut self, win: Win, n: Option<usize>) {
+        let Some(w) = self.window_mut(win) else { return };
+        let n = n.unwrap_or(w.active);
+        if w.works.len() < 2 {
+            return self.close_window(win);
+        }
+        w.works.remove(n);
+        if w.active > n || w.active == w.works.len() {
+            w.active -= 1;
+        }
+        self.changed();
+    }
+
+    pub fn new_work(&mut self, win: Win) {
+        let k = self.make(|m| m.work(LAUNCHER, "", Value::Null));
+        if let Some(w) = self.window_mut(win) {
+            w.works.push(k);
+            w.active = w.works.len() - 1;
+        }
+        self.changed();
+    }
+
+    /// Another app tab in an area, with the launcher in it or what its bar says.
+    pub fn new_app_tab(&mut self, win: Win, group: Id) {
+        let Some(k) = self.work(win) else { return };
+        let Some(a) = k.apps.get(&group) else { return };
+        let app = if a.bar.new == NewTab::Launcher { LAUNCHER.to_string() } else { a.now().app.clone() };
+        let (t, i) = self.make(|m| (m.app(&app), m.tab(&app, "", Value::Null)));
+        self.work(win).unwrap().add_app(group, t, Inner { tabs: vec![i], ..Default::default() });
+        self.changed();
+    }
+
+    pub fn new_inner_tab(&mut self, win: Win, slot: Id) {
+        let Some(k) = self.work(win) else { return };
+        let Some(i) = k.inner.get(&slot) else { return };
+        let (how, now) = (i.bar.new, i.now().clone());
+        let group = k.group_of(slot);
+        let app = group.map_or(now.app.clone(), |g| k.apps[&g].now().app.clone());
+        let new = self.make(|m| match how {
+            NewTab::Launcher => m.list(&app),
+            NewTab::Same => m.tab(&now.app, &now.kind, Value::Null),
+            NewTab::Last => m.tab(&now.app, &now.kind, now.state.clone()),
+        });
+        let i = self.work(win).unwrap().inner.get_mut(&slot).unwrap();
+        i.tabs.insert(i.active + 1, new);
+        i.active += 1;
+        self.changed();
+    }
+
+    pub fn reopen_app(&mut self) {
+        if let Some((w, g, t)) = self.closed.pop() {
+            let win = if self.window(w).is_some() { w } else { self.front };
+            let Some(k) = self.work(win) else { return };
+            let g = if k.apps.contains_key(&g) { g } else { k.focus.and_then(|s| k.group_of(s)).or(k.apps.keys().next().copied()).unwrap() };
+            k.put_app(g, t);
+            self.changed();
+        }
+    }
+
+    pub fn reopen_inner(&mut self) {
+        if let Some((s, mut t)) = self.closed_inner.pop() {
+            self.next_area += 1;
+            t.area = self.next_area;
+            let win = self.front;
+            let Some(k) = self.work(win) else { return };
+            let slot = Some(s).filter(|s| k.inner.contains_key(s)).or(k.focus).filter(|s| k.inner.contains_key(s));
+            let Some(i) = slot.and_then(|s| k.inner.get_mut(&s)) else { return };
+            i.tabs.push(t);
+            i.active = i.tabs.len() - 1;
+            self.changed();
+        }
+    }
+
+    /// Turns the app of an area into another one, as its switcher does.
+    pub fn switch_app(&mut self, win: Win, group: Id, app: &str) {
+        let Some(k) = self.work(win) else { return };
+        let Some(a) = k.apps.get(&group) else { return };
+        // One of its tabs already is that app.
+        if let Some(n) = a.tabs.iter().position(|t| t.app == app) {
+            k.switch(group, n);
+        } else {
+            let was = a.active;
+            let (t, i) = self.make(|m| (m.app(app), m.tab(app, "", Value::Null)));
+            let k = self.work(win).unwrap();
+            k.note();
+            k.add_app(group, t, Inner { tabs: vec![i], ..Default::default() });
+            // In place of the one that was there, which can be opened again.
+            if let Some(t) = k.take_app(group, was) {
+                let last = k.apps[&group].tabs.len() - 1;
+                let new = k.apps.get_mut(&group).unwrap().tabs.remove(last);
+                k.apps.get_mut(&group).unwrap().tabs.insert(was, new);
+                k.apps.get_mut(&group).unwrap().active = was;
+                self.closed.push((win, group, t));
+            }
+        }
+        self.changed();
+    }
+
+    /// Turns an inner area into another kind.
+    pub fn switch_inner(&mut self, win: Win, slot: Id, app: &str, kind: &str) {
+        let new = self.make(|m| m.tab(app, kind, Value::Null));
+        if let Some(i) = self.work(win).and_then(|k| k.inner.get_mut(&slot)) {
+            let n = i.active.min(i.tabs.len() - 1);
+            let old = std::mem::replace(&mut i.tabs[n], new);
+            if !old.kind.is_empty() {
+                self.closed_inner.push((slot, old));
+            }
+        }
+        self.changed();
+    }
+
+    /// Splits, joins, swaps or resizes areas.
+    pub fn tile(&mut self, win: Win, op: &Op) -> bool {
+        let Some(k) = self.work(win) else { return false };
+        let small = matches!(op, Op::Move { .. } | Op::Resize { .. });
+        if !small {
+            k.note();
+        }
+        if k.surface.apply(op).is_err() {
+            if !small {
+                k.before.pop();
+            }
+            return false;
+        }
+        self.sort_out(win);
+        self.changed();
+        true
+    }
+
+    /// Goes back to how the areas lay before the last change.
+    pub fn untile(&mut self, win: Win) {
+        if let Some(k) = self.work(win) {
+            if let Some((s, a, i)) = k.before.pop() {
+                (k.surface, k.apps, k.inner) = (s, a, i);
+                k.focus = k.focus.filter(|s| k.inner.contains_key(s)).or(k.inner.keys().next().copied());
+                self.changed();
+            }
+        }
+    }
+
+    /// After areas were split or joined: new ones get their launchers, and what belonged to old ones goes.
+    pub(crate) fn tidy(&mut self, win: Win) {
+        self.sort_out(win);
+    }
+
+    fn sort_out(&mut self, win: Win) {
+        let Some(k) = self.work(win) else { return };
+        k.apps.retain(|g, _| k.surface.group.contains_key(g));
+        k.inner.retain(|s, _| k.surface.slot.contains_key(s));
+        let new: Vec<Id> = k.surface.group.keys().copied().filter(|g| !k.apps.contains_key(g)).collect();
+        for g in new {
+            let (t, i) = self.make(|m| (m.app(LAUNCHER), m.tab(LAUNCHER, "", Value::Null)));
+            fill(self.work(win).unwrap(), g, t, Inner { tabs: vec![i], ..Default::default() });
+        }
+        let k = self.work(win).unwrap();
+        let new: Vec<Id> = k.surface.slot.keys().copied().filter(|s| !k.inner.contains_key(s)).collect();
+        for s in new {
+            let app = self.work(win).and_then(|k| k.group_of(s).map(|g| k.apps[&g].now().app.clone())).unwrap_or(LAUNCHER.into());
+            // An app with one kind of area has nothing to pick from.
+            let one = self.apps.known.get(&app).map(|k| k.manifest.areas.iter().filter(|a| !a.hidden).count()) == Some(1);
+            let t = self.make(|m| if one { m.tab(&app, "", Value::Null) } else { m.list(&app) });
+            self.work(win).unwrap().inner.insert(s, Inner { tabs: vec![t], ..Default::default() });
+        }
+        let k = self.work(win).unwrap();
+        for (g, a) in k.apps.iter_mut() {
+            let n = a.active.min(a.tabs.len() - 1);
+            let last = &mut a.tabs[n].last;
+            if last.is_none_or(|s| !k.inner.contains_key(&s)) {
+                *last = k.surface.group[g].panes.leaves().first().and_then(|p| k.surface.pane[p].line.leaves().first().copied());
+            }
+        }
+        if k.focus.is_none_or(|s| !k.inner.contains_key(&s)) {
+            k.focus = k.inner.keys().next().copied();
+        }
+        // Areas that came or went make the surface's numbers for its handles old.
+        let mut hand = Hand::default();
+        (hand.bullets, hand.scope) = (k.hand.bullets, k.hand.scope);
+        k.hand = hand;
+    }
+
+    /// The tab that was closed last lives on elsewhere.
+    pub(crate) fn forget_closed(&mut self) {
+        self.closed_inner.pop();
+    }
+
+    pub fn toast(&mut self, icon: &str, text: impl Into<String>, undo: Option<(String, String, Args)>) {
+        self.next_toast += 1;
+        let time = self.live.values().map(|l| l.time).fold(0.0, f64::max);
+        self.toasts.push(Toast { icon: icon.into(), text: text.into(), until: time + if undo.is_some() { 9.0 } else { 5.0 }, undo, n: self.next_toast });
+        if self.toasts.len() > 4 {
+            self.toasts.remove(0);
+        }
+    }
+
+    // ----- what apps say -------------------------------------------------------------------------------
+
+    fn heard(&mut self, app: &str, m: FromApp) {
+        match m {
+            FromApp::Say(s) => self.said(app, s),
+            FromApp::Saved { area, state } => {
+                if let Some(t) = self.tab_mut(area) {
+                    if t.state != state {
+                        t.state = state;
+                        self.changed();
+                    }
+                }
+            }
+            FromApp::Gone(why) => {
+                self.told.retain(|_, a| a != app);
+                if !why.is_empty() {
+                    let name = self.apps.known.get(app).map_or(app.to_string(), |k| k.manifest.title.clone());
+                    eprintln!("{app} stopped: {why}");
+                    self.toast("bug", format!("{name} stopped. Its areas offer to start it again."), None);
+                }
+            }
+            FromApp::Ready(_) => self.hot.clear(),
+            _ => (),
+        }
+    }
+
+    fn said(&mut self, app: &str, s: Say) {
+        match s {
+            Say::Title { area, title, icon } => {
+                let known = self.apps.known.get(app).cloned();
+                if let Some(t) = self.tab_mut(area) {
+                    t.title = title;
+                    t.icon = if icon.is_empty() { known.and_then(|k| k.manifest.area(&t.kind).map(|a| a.icon.clone())).unwrap_or_default() } else { icon };
+                }
+            }
+            Say::Open { app: other, kind, how, from, state } => {
+                let other = if other.is_empty() { app.to_string() } else { other };
+                self.open(&other, &kind, how, from, state);
+            }
+            Say::Close(a) => {
+                if let Some((w, k, s, n)) = self.find(a) {
+                    if let Some(x) = self.window_mut(w) {
+                        x.active = k;
+                    }
+                    self.close_inner(w, s, n);
+                }
+            }
+            Say::Become { area, kind, state } => {
+                if let Some((w, k, s, n)) = self.find(area) {
+                    let new = self.make(|m| m.tab(app, &kind, state));
+                    if let Some(x) = self.window_mut(w) {
+                        x.works[k].inner.get_mut(&s).unwrap().tabs[n] = new;
+                    }
+                    self.changed();
+                }
+            }
+            Say::Focus(a) => self.focus(a),
+            Say::Section { area, name, show } => self.section(area, &name, show),
+            Say::Toast { icon, text, undo } => self.toast(&icon, text, undo.map(|(c, a)| (app.to_string(), c, a))),
+            Say::Tip(s) => self.tip = s,
+            Say::Contexts(_) => (),
+            Say::Run { app: other, command, args } => {
+                let from = args.0.get("from").and_then(Value::as_u64);
+                self.run(&other, &command, args, from);
+            }
+            Say::Drag(l) => self.carry = Some(Carry::Load(l)),
+            Say::Changed(a) => self.apps.say(app, ToApp::Save(a)),
+            Say::Wire { area, name, value } => {
+                let Some((w, k, _, _)) = self.find(area) else { return };
+                let work = &self.window(w).unwrap().works[k];
+                let others: BTreeSet<String> = work.tabs().map(|t| t.app.clone()).filter(|a| a != app).collect();
+                for o in others {
+                    self.apps.say(&o, ToApp::Event { name: "wire".into(), with: json!({ "from": area, "app": app, "name": name, "value": value }) });
+                }
+            }
+        }
+    }
+
+    /// Shows or hides a section, in the panels of the area or in those of its app.
+    pub fn section(&mut self, area: Area, name: &str, show: Option<bool>) {
+        let Some((w, k, s, n)) = self.find(area) else { return };
+        let Some(x) = self.window_mut(w) else { return };
+        let work = &mut x.works[k];
+        let t = &mut work.inner.get_mut(&s).unwrap().tabs[n];
+        if t.panels.find(name).is_some() {
+            t.panels.show(name, show);
+        } else if let Some(a) = work.surface.group_of(s).and_then(|g| work.apps.get_mut(&g)) {
+            a.now_mut().panels.show(name, show);
+        }
+        self.changed();
+    }
+
+    /// Runs a command: of an app, of the shell (""), or of the core.
+    pub fn run(&mut self, app: &str, command: &str, args: Args, area: Option<Area>) {
+        if !app.is_empty() && app != "umodo" {
+            return self.apps.say(app, ToApp::Run(Run { command: command.into(), args, area }));
+        }
+        if !self.does(command, &args, area) {
+            match self.desk.run(command, &args.0, area) {
+                Ok(v) => {
+                    // The core can answer with what the shell has to open.
+                    if let Some(app) = v.get("app").and_then(Value::as_str) {
+                        let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                        let how = args.0.get("how").or(v.get("how")).and_then(|h| serde_json::from_value(h.clone()).ok()).unwrap_or_default();
+                        self.open(app, &text("kind"), how, area, v.get("state").cloned().unwrap_or(Value::Null));
+                    }
+                }
+                Err(e) => self.toast("circle-alert", e, None),
+            }
+        }
+    }
+
+    // ----- frames --------------------------------------------------------------------------------------
+
+    /// Before the windows are drawn: what the apps have said, and textures that nobody needs any more.
+    pub fn before(&mut self, ctx: &Context) {
+        if !self.dressed {
+            Arc::new(host::theme(&self.look)).apply(ctx);
+            self.dressed = true;
+        }
+        if ctx.zoom_factor() != self.zoom {
+            ctx.set_zoom_factor(self.zoom);
+        }
+        if self.hot.is_empty() {
+            let mut all = keys::of(&crate::commands::manifest());
+            all.iter_mut().for_each(|h| (h.app, h.anywhere) = (String::new(), true));
+            all.extend(self.apps.known.values().flat_map(|k| keys::of(&k.manifest)));
+            self.hot = self.desk.hotkeys(all);
+        }
+        for (app, m) in self.apps.hear(ctx) {
+            self.heard(&app, m);
+        }
+        self.tell();
+        self.apps.sweep(ctx);
+    }
+
+    /// Draws a window, in a frame that has its size.
+    pub fn show(&mut self, ui: &mut Ui, win: Win) {
+        let ctx = ui.ctx().clone();
+        let t = Theme::of(&ctx);
+        let all = ui.max_rect();
+        let first = self.live.entry(win).or_default().frame != Some(ctx.cumulative_frame_nr());
+        let Some(at) = self.windows.iter().position(|w| w.id == win) else { return };
+        // Where things are. In a second pass of the same frame, with the sizes that the first one found.
+        let popup = self.windows[at].popup;
+        let bare = self.windows[at].bare;
+        let head = Rect::from_min_max(all.min, pos2(all.max.x, all.min.y + HEAD));
+        let area = Rect::from_min_max(pos2(all.min.x, head.max.y), all.max);
+        let plan = Plan { ui, t: &t, apps: &self.apps, bare, popup };
+        let (groups, inner, placed) = plan.work(self.windows[at].now_mut(), area);
+        let geo = Geo { win, all: Rect2(all), head: Rect2(head), work: Rect2(area), groups, inner, placed };
+        let asks = self.route(ui, &geo, first);
+        let live = self.live.get_mut(&win).unwrap();
+        live.geo = geo.clone();
+        live.frame = Some(ctx.cumulative_frame_nr());
+        live.size = all.size();
+        let was = self.heights(&geo);
+        let drag = match &self.carry {
+            Some(Carry::Load(l)) => Some(l.clone()),
+            _ => None,
+        };
+        let frame = Frame {
+            window: win,
+            n: 0,
+            size: all.size(),
+            ppp: ctx.pixels_per_point(),
+            time: ctx.input(|i| i.time),
+            focused: ctx.input(|i| i.focused),
+            max_texture: ctx.input(|i| i.max_texture_side),
+            events: vec![],
+            places: vec![],
+            drag,
+            texts: self.texts,
+        };
+        let said = self.apps.draw(&ctx, &frame, asks);
+        // Sections that turned out higher or lower than they were taken for: once more, with the right sizes.
+        if self.heights(&geo) != was {
+            ctx.request_discard("the sections of panels have other heights");
+        }
+        crate::view::window(self, ui, &geo);
+        self.after(&ctx, win, first);
+        for (app, m) in said {
+            self.heard(&app, m);
+        }
+    }
+
+    fn heights(&self, geo: &Geo) -> Vec<Option<Vec2>> {
+        geo.sections().map(|(_, _, x, slot, group)| {
+            let (app, area) = self.about(geo, slot, group)?;
+            self.apps.running.get(&app)?.used.get(&(area, Part::Section(x.name.clone()))).map(|v| v.round())
+        }).collect()
+    }
+
+    /// The app and the area that a section of a panel is about.
+    pub(crate) fn about(&self, geo: &Geo, slot: Option<Id>, group: Id) -> Option<(String, Area)> {
+        if let Some(s) = slot {
+            return geo.slot(s).map(|i| (i.app.clone(), i.area));
+        }
+        let k = self.window(geo.win)?.now();
+        let a = k.apps.get(&group)?.now();
+        let i = a.last.and_then(|s| k.inner.get(&s)).or_else(|| k.inner.iter().find(|(s, _)| k.group_of(**s) == Some(group)).map(|x| x.1))?;
+        Some((a.app.clone(), i.now().area))
+    }
+
+    /// What the UI and the apps' keys asked for.
+    fn after(&mut self, ctx: &Context, win: Win, first: bool) {
+        let mut again = false;
+        let later = std::mem::take(&mut *self.later.borrow_mut());
+        for f in later {
+            f(self);
+            again = true;
+        }
+        if !first {
+            if again {
+                ctx.request_repaint();
+            }
+            return;
+        }
+        // Keys that the app had no use for, and what is left of the wheel.
+        let names: Vec<String> = self.apps.running.keys().cloned().collect();
+        for name in names {
+            let Some(p) = self.apps.running.get_mut(&name).and_then(|r| r.pictures.get_mut(&win)) else { continue };
+            let (keys, commands, wheel) = (std::mem::take(&mut p.keys), std::mem::take(&mut p.commands), std::mem::take(&mut p.wheel));
+            let next = p.again;
+            for c in commands {
+                ctx.output_mut(|o| o.commands.push(c));
+            }
+            for (k, m) in keys {
+                again |= self.key(win, k, None, m, Leads::default());
+            }
+            if wheel != Vec2::ZERO {
+                again |= self.wheel(win, wheel);
+            }
+            let left = next - ctx.input(|i| i.time);
+            if left < 3600.0 {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.0)));
+            }
+        }
+        // What the mouse carries is let go. The app under it was told in this frame.
+        if self.carry.is_some() && ctx.input(|i| !i.pointer.any_down()) {
+            crate::view::drop_carried(self, ctx, win);
+            again = true;
+        }
+        if let Some(l) = self.live.get(&win) {
+            let time = l.time;
+            self.toasts.retain(|t| t.until > time);
+        }
+        if again {
+            self.tell();
+            ctx.request_repaint();
+        }
+    }
+
+    /// What is left of the wheel scrolls the panel under the mouse.
+    fn wheel(&mut self, win: Win, by: Vec2) -> bool {
+        let Some(l) = self.live.get(&win) else { return false };
+        let Some(at) = l.at else { return false };
+        let geo = &l.geo;
+        let find = |sides: &[SideGeo]| sides.iter().flat_map(|s| &s.divisions).find(|d| d.rect.contains(at)).map(|d| (d.edge, d.n, d.long, d.body));
+        let hit = geo.inner.iter().find_map(|i| find(&i.sides).map(|d| (d, Some(i.slot), i.group))).or_else(|| geo.groups.iter().find_map(|g| find(&g.sides).map(|d| (d, None, g.id))));
+        let Some(((edge, n, long, body), slot, group)) = hit else { return false };
+        let Some(d) = self.division(win, group, slot, edge, n) else { return false };
+        let was = d.scroll;
+        let (by, room) = if edge.upright() { (by.y, body.height()) } else { (by.x + by.y, body.width()) };
+        d.scroll = (d.scroll - by).clamp(0.0, (long - room).max(0.0));
+        d.scroll != was
+    }
+
+    pub(crate) fn panels(&mut self, win: Win, group: Id, slot: Option<Id>) -> Option<&mut Panels> {
+        let k = self.work(win)?;
+        match slot {
+            Some(s) => k.inner.get_mut(&s).map(|i| &mut i.now_mut().panels),
+            None => k.apps.get_mut(&group).map(|a| &mut a.now_mut().panels),
+        }
+    }
+
+    pub(crate) fn division(&mut self, win: Win, group: Id, slot: Option<Id>, edge: Edge, n: usize) -> Option<&mut Div> {
+        self.panels(win, group, slot)?.side_mut(edge).divisions.get_mut(n)
+    }
+
+    /// Runs the hotkey that a key is, if there is one that holds.
+    fn key(&mut self, win: Win, key: Key, physical: Option<Key>, m: Modifiers, leads: Leads) -> bool {
+        let Some(w) = self.window(win) else { return false };
+        let k = w.now();
+        let slot = k.focus.filter(|s| k.inner.contains_key(s));
+        let (app, kind, area) = slot.map_or(Default::default(), |s| {
+            let t = k.inner[&s].now();
+            (t.app.clone(), t.kind.clone(), Some(t.area))
+        });
+        let held = self.contexts(win);
+        let hot = {
+            let holds = |h: &Hot| h.is(key, physical, m, leads) && (h.anywhere || h.app.is_empty() || h.app == app) && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|c| held.contains(&if c.contains(':') || h.app.is_empty() { c.clone() } else { format!("{}:{c}", h.app) }));
+            keys::best(self.hot.iter(), &holds).cloned()
+        };
+        let Some(h) = hot else { return false };
+        self.run(&h.app, &h.command, h.args, area);
+        true
+    }
+
+    /// The contexts that hold now.
+    pub fn contexts(&self, win: Win) -> BTreeSet<String> {
+        let mut out: BTreeSet<String> = self.desk.contexts().into_iter().collect();
+        let Some(w) = self.window(win) else { return out };
+        let k = w.now();
+        if let Some(i) = k.focus.and_then(|s| k.inner.get(&s)) {
+            let t = i.now();
+            if let Some(r) = self.apps.running.get(&t.app) {
+                out.extend(r.contexts.iter().cloned());
+                if r.pictures.get(&win).is_some_and(|p| p.typing) {
+                    out.insert("core:text-field".into());
+                }
+            }
+            out.insert(t.app.clone());
+            out.insert(format!("{}:{}", t.app, t.kind));
+        }
+        if k.hand.bullets {
+            out.insert("core:tiling".into());
+        }
+        if self.carry.is_some() {
+            out.insert("core:dragging".into());
+        }
+        out
+    }
+
+    /// Which app gets which input, and where its parts are.
+    fn route(&mut self, ui: &Ui, geo: &Geo, first: bool) -> BTreeMap<String, (Vec<Place>, Vec<Event>)> {
+        let win = geo.win;
+        let ctx = ui.ctx();
+        let focus = self.window(win).and_then(|w| w.now().focus);
+        let mut out: BTreeMap<String, (Vec<Place>, Vec<Event>)> = BTreeMap::new();
+        let front = ctx.input(|i| i.focused) || self.apps.patient;
+        for i in &geo.inner {
+            if i.kind.is_empty() || !self.apps.known.contains_key(&i.app) || i.main.width() < 1.0 || i.main.height() < 1.0 {
+                continue;
+            }
+            let p = Place { area: i.area, kind: i.kind.clone(), part: Part::Main, rect: i.main, clip: i.main, focus: front && focus == Some(i.slot), room: i.room };
+            out.entry(i.app.clone()).or_default().0.push(p);
+        }
+        for (side, d, x, slot, group) in geo.sections() {
+            let Some((app, area)) = self.about(geo, slot, group) else { continue };
+            let Some(known) = self.apps.known.get(&app) else { continue };
+            let kind = slot.and_then(|s| geo.slot(s)).map_or(String::new(), |i| i.kind.clone());
+            let about = known.manifest.section(&x.name);
+            let first = side.edge == Edge::Top && d.n == 0 && d.strip.is_none();
+            let room = if first { slot.and_then(|s| geo.slot(s)).map_or([0.0; 2], |i| i.room) } else { [0.0; 2] };
+            let focus = front && slot.is_none_or(|s| focus == Some(s));
+            if let (Some(h), Some(w)) = (x.head, about.map(|a| a.head).filter(|w| *w > 0.0)) {
+                if !x.upright {
+                    let r = Rect::from_min_max(pos2(h.max.x - w - 24.0, h.min.y), pos2(h.max.x - 24.0, h.max.y));
+                    out.entry(app.clone()).or_default().0.push(Place { area, kind: kind.clone(), part: Part::Head(x.name.clone()), rect: r, clip: r.intersect(d.body), focus, room: [0.0; 2] });
+                }
+            }
+            if x.folded || !x.clip.is_positive() {
+                continue;
+            }
+            out.entry(app).or_default().0.push(Place { area, kind, part: Part::Section(x.name.clone()), rect: x.body, clip: x.clip, focus, room });
+        }
+        if first {
+            self.input(ui, geo, &mut out);
+        }
+        out
+    }
+
+    /// Who the mouse belongs to at a place: an app, or the shell.
+    fn owner(&self, ctx: &Context, geo: &Geo, at: Pos2) -> String {
+        let win = geo.win;
+        // What pops up from the shell is above everything.
+        if ctx.layer_id_at(at).is_some_and(|l| l.order > egui::Order::Middle) {
+            return String::new();
+        }
+        for (name, r) in &self.apps.running {
+            if r.pictures.get(&win).is_some_and(|p| p.over_at.iter().any(|o| o.contains(at))) {
+                return name.clone();
+            }
+        }
+        let l = &self.live[&win];
+        if l.covers.iter().any(|c| c.contains(at)) || self.window(win).is_some_and(|w| w.now().hand.bullets || w.now().hand.menu.is_some() || w.now().hand.held.is_some()) {
+            return String::new();
+        }
+        for (_, _, x, slot, group) in geo.sections() {
+            if x.clip.contains(at) && !x.folded {
+                return self.about(geo, slot, group).map(|a| a.0).unwrap_or_default();
+            }
+            // What the app has in the header of its section.
+            if let Some(h) = x.head.filter(|h| h.contains(at) && !x.upright) {
+                let app = self.about(geo, slot, group).map(|a| a.0).unwrap_or_default();
+                let w = self.apps.known.get(&app).and_then(|k| k.manifest.section(&x.name)).map_or(0.0, |s| s.head);
+                return if w > 0.0 && at.x > h.max.x - w - 24.0 && at.x < h.max.x - 24.0 { app } else { String::new() };
+            }
+        }
+        // Panels that lie over an area cover it.
+        let covered = geo.inner.iter().flat_map(|i| &i.sides).chain(geo.groups.iter().flat_map(|g| &g.sides)).flat_map(|s| &s.divisions).any(|d| d.rect.contains(at));
+        if covered {
+            return String::new();
+        }
+        geo.inner.iter().find(|i| i.main.contains(at) && !i.kind.is_empty()).map(|i| i.app.clone()).unwrap_or_default()
+    }
+
+    fn input(&mut self, ui: &Ui, geo: &Geo, out: &mut BTreeMap<String, (Vec<Place>, Vec<Event>)>) {
+        let win = geo.win;
+        let ctx = ui.ctx().clone();
+        let (events, time, focused) = ctx.input(|i| (i.events.clone(), i.time, i.focused));
+        if focused {
+            self.front = win;
+        }
+        let mut live = self.live.remove(&win).unwrap_or_default();
+        live.time = time;
+        let shell_types = ctx.text_edit_focused() || live.palette.is_some();
+        for e in events {
+            self.live.insert(win, live);
+            if matches!(e, Event::Key { pressed: true, .. } | Event::PointerButton { pressed: true, .. } | Event::MouseWheel { .. }) {
+                self.tap(win, tmec::Key::Other, time, shell_types);
+            }
+            let at = match &e {
+                Event::PointerMoved(p) => Some(*p),
+                Event::PointerButton { pos, .. } => Some(*pos),
+                Event::Touch { pos, .. } => Some(*pos),
+                _ => None,
+            };
+            let owner = at.map(|p| self.owner(&ctx, geo, p));
+            live = self.live.remove(&win).unwrap();
+            let mut give = |app: &str, e: Event| {
+                if let Some(x) = out.get_mut(app) {
+                    x.1.push(e);
+                }
+            };
+            let typing = |s: &Shell, app: &str| s.apps.running.get(app).and_then(|r| r.pictures.get(&win)).is_some_and(|p| p.typing);
+            let focus_app = self.window(win).and_then(|w| w.now().focus.and_then(|s| w.now().inner.get(&s))).map(|i| i.now().app.clone()).unwrap_or_default();
+            match e {
+                Event::PointerMoved(p) => {
+                    live.at = Some(p);
+                    let owner = owner.unwrap();
+                    let over = geo.at(p).map(|i| i.slot);
+                    live.over = over;
+                    // What is under the mouse is what hotkeys are about, unless something is being written.
+                    if let Some(s) = over.filter(|_| live.grab.is_none() && !typing(self, &focus_app) && !shell_types) {
+                        if let Some(k) = self.work(win) {
+                            if k.focus != Some(s) {
+                                k.focus = Some(s);
+                            }
+                        }
+                    }
+                    // An app that has the mouse keeps it while a button is down, except for what it carries out of itself.
+                    let to = match &live.grab {
+                        Some(g) if self.carry.is_none() => g.clone(),
+                        _ => owner,
+                    };
+                    for a in std::mem::take(&mut live.seen) {
+                        if a != to && live.grab.as_deref() != Some(&a) {
+                            give(&a, Event::PointerGone);
+                        } else if a != to {
+                            live.seen.insert(a);
+                        }
+                    }
+                    if !to.is_empty() {
+                        give(&to, Event::PointerMoved(p));
+                        live.seen.insert(to);
+                    }
+                }
+                Event::PointerButton { pos, button, pressed, modifiers } => {
+                    live.at = Some(pos);
+                    let owner = owner.unwrap();
+                    if pressed {
+                        if live.grab.is_none() {
+                            live.grab = Some(owner.clone());
+                            if let Some(i) = geo.at(pos) {
+                                self.used(win, i.slot);
+                            }
+                        }
+                        if button == egui::PointerButton::Secondary {
+                            live.right_used = false;
+                            live.held.right = true;
+                        }
+                        // A click elsewhere closes what an app has popped up.
+                        let open: Vec<String> = self.apps.running.iter().filter(|(n, r)| **n != owner && r.pictures.get(&win).is_some_and(|p| !p.over_at.is_empty() || p.typing)).map(|x| x.0.clone()).collect();
+                        for a in open {
+                            give(&a, Event::PointerMoved(pos));
+                            give(&a, Event::PointerButton { pos, button, pressed: true, modifiers });
+                            give(&a, Event::PointerButton { pos, button, pressed: false, modifiers });
+                            give(&a, Event::PointerGone);
+                        }
+                    }
+                    let to = live.grab.clone().unwrap_or(owner.clone());
+                    let used = button == egui::PointerButton::Secondary && !pressed && live.right_used;
+                    let pos = if used { pos2(-9999.0, -9999.0) } else { pos };
+                    if !to.is_empty() {
+                        if used {
+                            // It was the leader of a hotkey, so it is no click.
+                            give(&to, Event::PointerMoved(pos));
+                        }
+                        give(&to, Event::PointerButton { pos, button, pressed, modifiers });
+                        live.seen.insert(to.clone());
+                    }
+                    if !pressed {
+                        if button == egui::PointerButton::Secondary {
+                            live.held.right = false;
+                        }
+                        if self.carry.is_some() && !owner.is_empty() && owner != to {
+                            // What is let go over another app is for that one.
+                            give(&owner, Event::PointerMoved(pos));
+                            give(&owner, Event::PointerButton { pos, button, pressed, modifiers });
+                            live.seen.insert(owner);
+                        }
+                        if !ctx.input(|i| i.pointer.any_down()) {
+                            live.grab = None;
+                        }
+                    }
+                }
+                Event::PointerGone => {
+                    live.at = None;
+                    for a in std::mem::take(&mut live.seen) {
+                        give(&a, Event::PointerGone);
+                    }
+                }
+                Event::MouseWheel { .. } | Event::Zoom(_) => {
+                    self.live.insert(win, live);
+                    let l = &self.live[&win];
+                    let owner = l.at.map(|p| self.owner(&ctx, geo, p)).unwrap_or_default();
+                    live = self.live.remove(&win).unwrap();
+                    if owner.is_empty() {
+                        if let Event::MouseWheel { delta, unit, .. } = e {
+                            let by = delta * if unit == egui::MouseWheelUnit::Line { 40.0 } else { 1.0 };
+                            self.live.insert(win, live);
+                            self.wheel(win, by);
+                            live = self.live.remove(&win).unwrap();
+                        }
+                    } else {
+                        give(&owner, e);
+                    }
+                }
+                Event::Touch { .. } => {
+                    let owner = live.grab.clone().unwrap_or(owner.unwrap());
+                    give(&owner, e);
+                }
+                Event::Key { key, physical_key, pressed, repeat, modifiers } => {
+                    let lead = physical_key == Some(Key::Backtick) || key == Key::Backtick || key == Key::Escape;
+                    if lead && !shell_types && !modifiers.any() {
+                        if pressed {
+                            if !live.leads.iter().any(|l| l.key == key) {
+                                live.leads.push(Lead { key, physical: physical_key, since: time, used: false });
+                            }
+                            if key == Key::Escape { live.held.esc = true } else { live.held.vkc0 = true }
+                            continue;
+                        }
+                        if let Some(n) = live.leads.iter().position(|l| l.key == key) {
+                            let l = live.leads.remove(n);
+                            if key == Key::Escape { live.held.esc = false } else { live.held.vkc0 = false }
+                            if !l.used && time - l.since < LEAD {
+                                // Nothing else was done with it, so it is itself.
+                                let mut e = |pressed| give(&focus_app, Event::Key { key: l.key, physical_key: l.physical, pressed, repeat: false, modifiers });
+                                e(true);
+                                e(false);
+                                if key != Key::Escape && typing(self, &focus_app) {
+                                    give(&focus_app, Event::Text(key.symbol_or_name().into()));
+                                }
+                                self.live.insert(win, live);
+                                if key == Key::Escape {
+                                    self.escape(win);
+                                }
+                                live = self.live.remove(&win).unwrap();
+                            }
+                            continue;
+                        }
+                    }
+                    if lead && pressed && live.leads.iter().any(|l| l.key == key) {
+                        continue;
+                    }
+                    if live.held.any() {
+                        if pressed && !lead {
+                            live.leads.iter_mut().for_each(|l| l.used = true);
+                            let held = live.held;
+                            self.live.insert(win, live);
+                            let did = self.key(win, key, physical_key, modifiers, held);
+                            live = self.live.remove(&win).unwrap();
+                            live.right_used |= held.right && did;
+                        }
+                        continue;
+                    }
+                    if shell_types {
+                        continue;
+                    }
+                    if out.contains_key(&focus_app) {
+                        out.get_mut(&focus_app).unwrap().1.push(Event::Key { key, physical_key, pressed, repeat, modifiers });
+                    } else if pressed {
+                        self.live.insert(win, live);
+                        self.key(win, key, physical_key, modifiers, Leads::default());
+                        live = self.live.remove(&win).unwrap();
+                    }
+                }
+                Event::Text(ref s) if live.held.any() && (s == "`" || live.leads.iter().any(|l| l.used) || live.held.vkc0) => (),
+                Event::ModifiersChanged(m) => {
+                    let was = std::mem::replace(&mut live.modifiers, m);
+                    if m.alt && !was.alt && live.held.esc {
+                        live.leads.iter_mut().for_each(|l| l.used = true);
+                        self.later(move |s| s.run("", "cheat-sheet", Args::default(), None));
+                    }
+                    if m.shift != was.shift {
+                        self.live.insert(win, live);
+                        self.tap(win, if m.shift { tmec::Key::Down } else { tmec::Key::Up }, time, shell_types);
+                        live = self.live.remove(&win).unwrap();
+                    }
+                    for a in out.values_mut() {
+                        a.1.push(Event::ModifiersChanged(m));
+                    }
+                }
+                Event::Text(_) | Event::Ime(_) | Event::Copy | Event::Cut | Event::Paste(_) => {
+                    if !shell_types {
+                        give(&focus_app, e);
+                    }
+                }
+                Event::WindowFocused(on) => {
+                    if !on {
+                        // Keys that are let go elsewhere.
+                        live.leads.clear();
+                        live.held = Leads::default();
+                    }
+                    for a in out.values_mut() {
+                        a.1.push(Event::WindowFocused(on));
+                    }
+                }
+                _ => (),
+            }
+        }
+        self.live.insert(win, live);
+    }
+
+    /// Shift, tapped, turns tiling mode on and off. Esc with Alt shows the hotkeys.
+    fn tap(&mut self, win: Win, key: tmec::Key, time: f64, types: bool) {
+        let types = types || self.contexts(win).contains("core:text-field");
+        if let Some(k) = self.work(win) {
+            if k.tap.step(key, time) && !types {
+                k.hand.bullets = !k.hand.bullets;
+                k.hand.menu = None;
+            }
+        }
+    }
+
+    /// Esc by itself: out of whatever is open.
+    fn escape(&mut self, win: Win) {
+        if let Some(k) = self.work(win) {
+            if k.hand.bullets || k.hand.menu.is_some() {
+                k.hand.bullets = false;
+                k.hand.menu = None;
+            }
+        }
+        self.carry = None;
+        if self.window(win).is_some_and(|w| w.popup) {
+            self.close_window(win);
+        }
+    }
+
+    /// An inner area was used: the panels of its app are about it from now on.
+    pub fn used(&mut self, win: Win, slot: Id) {
+        self.front = win;
+        let Some(k) = self.work(win) else { return };
+        k.focus = Some(slot);
+        if let Some(a) = k.group_of(slot).and_then(|g| k.apps.get_mut(&g)) {
+            a.now_mut().last = Some(slot);
+        }
+    }
+
+    /// Whether the mouse is held by an app, or over something that has popped up: then it has nothing to do with edges.
+    pub(crate) fn mouse_is_elsewhere(&self, ctx: &Context, geo: &Geo) -> bool {
+        let Some(l) = self.live.get(&geo.win) else { return true };
+        if self.carry.is_some() || l.palette.is_some() || l.grab.as_ref().is_some_and(|g| !g.is_empty()) {
+            return true;
+        }
+        let held = self.window(geo.win).is_some_and(|w| w.now().hand.held.is_some());
+        let Some(at) = l.at else { return !held };
+        if held {
+            return false;
+        }
+        // The shell's own controls, unless bullets lie on them.
+        let bullets = self.window(geo.win).is_some_and(|w| w.now().hand.bullets);
+        let control = !bullets && (l.covers.iter().any(|c| c.contains(at)) || ctx.egui_is_using_pointer());
+        control || !geo.work.contains(at) || ctx.layer_id_at(at).is_some_and(|l| l.order > egui::Order::Middle) || self.apps.running.values().any(|r| r.pictures.get(&geo.win).is_some_and(|p| p.over_at.iter().any(|o| o.contains(at))))
+    }
+
+    /// The inner areas that one is connected to: those of the same app area that belong to the same app.
+    pub fn links(&self, geo: &Geo, slot: Id) -> Vec<Id> {
+        let Some(me) = geo.slot(slot) else { return vec![] };
+        let Some(k) = self.window(geo.win).map(|w| w.now()) else { return vec![] };
+        let cut = |a: Area| k.cut.contains(&a);
+        if cut(me.area) {
+            return vec![];
+        }
+        geo.inner.iter().filter(|i| i.slot != slot && i.app == me.app && i.group == me.group && !i.kind.is_empty() && !cut(i.area)).map(|i| i.slot).collect()
+    }
+
+    /// A section that was just brought in or looked for is lit for a moment.
+    pub(crate) fn flash(&mut self, win: Win, _area: Area, name: &str) {
+        if let Some(l) = self.live.get_mut(&win) {
+            l.lit = Some((name.to_string(), l.time));
+        }
+    }
+
+    pub(crate) fn lit(&self, ui: &Ui, win: Win, name: &str) -> f32 {
+        let Some((n, since)) = self.live.get(&win).and_then(|l| l.lit.as_ref()) else { return 0.0 };
+        let left = 1.0 - (ui.input(|i| i.time) - since) / 0.7;
+        if n != name || left <= 0.0 {
+            return 0.0;
+        }
+        ui.ctx().request_repaint();
+        left as f32
+    }
+
+    /// Scrolls a division until a section can be seen.
+    pub(crate) fn scroll_to(&mut self, win: Win, group: Id, slot: Option<Id>, edge: Edge, n: usize, name: &str) {
+        let Some(l) = self.live.get(&win) else { return };
+        let sides = match slot { Some(s) => l.geo.slot(s).map(|g| &g.sides), None => l.geo.group(group).map(|g| &g.sides) };
+        let Some(d) = sides.and_then(|s| s.iter().find(|s| s.edge == edge)).and_then(|s| s.divisions.iter().find(|d| d.n == n)) else { return };
+        let Some(x) = d.sections.iter().find(|x| x.name == name) else { return };
+        let r = x.head.map_or(x.body, |h| h.union(x.body));
+        let (from, to, a, b) = if edge.upright() { (d.body.min.y, d.body.max.y, r.min.y, r.max.y) } else { (d.body.min.x, d.body.max.x, r.min.x, r.max.x) };
+        let by = if a < from { a - from } else if b > to { (b - to).min(a - from) } else { 0.0 };
+        let new = (d.scroll + by).max(0.0);
+        if let Some(d) = self.division(win, group, slot, edge, n) {
+            d.scroll = new;
+        }
+    }
+
+    /// Gives a division another size. As small as nothing closes the panel.
+    pub(crate) fn size(&mut self, win: Win, group: Id, slot: Option<Id>, edge: Edge, n: usize, to: f32) {
+        if let Some(d) = self.division(win, group, slot, edge, n) {
+            d.size = to.max(60.0);
+        }
+        self.changed();
+    }
+
+    /// The handle of a panel is dragged: all its divisions that aren't fixed share what it gains or loses.
+    pub(crate) fn pull(&mut self, win: Win, group: Id, slot: Option<Id>, edge: Edge, last: Option<f32>, by: f32) {
+        let Some(p) = self.panels(win, group, slot) else { return };
+        let side = p.side_mut(edge);
+        if !side.open {
+            if by > 0.0 {
+                side.open = true;
+                self.changed();
+            }
+            return;
+        }
+        let sum: f32 = side.divisions.iter().filter(|d| !d.fixed && !d.stays).map(|d| d.size.max(60.0)).sum();
+        let mut small = false;
+        for d in side.divisions.iter_mut().filter(|d| !d.fixed && !d.stays) {
+            if d.size <= 0.0 {
+                d.size = last.unwrap_or(200.0);
+            }
+            let to = d.size + by * d.size.max(60.0) / sum;
+            small |= to < 48.0;
+            d.size = to.max(60.0);
+        }
+        if small {
+            side.open = false;
+        }
+        self.changed();
+    }
+
+    /// Whether something would be drawn anew.
+    pub fn busy(&self) -> bool {
+        !self.apps.done() || !self.later.borrow().is_empty()
+    }
+
+    pub fn picture_texts(&self, win: Win) -> Vec<(String, Rect)> {
+        self.apps.running.values().filter_map(|r| r.pictures.get(&win)).flat_map(|p| p.texts.iter().cloned()).collect()
+    }
+}
+
+/// Puts an app into a group that has nothing yet, or something that nobody needs.
+pub(crate) fn fill(k: &mut Work, group: Id, tab: AppTab, inner: Inner) {
+    let panes = k.surface.group[&group].panes.leaves();
+    let slot = panes.first().and_then(|p| k.surface.pane.get(p)).and_then(|p| p.line.leaves().first().copied());
+    let slot = match slot {
+        Some(s) if k.surface.slot.contains_key(&s) => s,
+        _ => {
+            let (p, s) = (k.surface.new_id(), k.surface.new_id());
+            k.surface.group.get_mut(&group).unwrap().panes = Tiling::single(p);
+            k.surface.pane.insert(p, tmec::Pane { line: Tiling::single(s), sizing: tmec::Sizing::Even });
+            k.surface.slot.insert(s, tmec::Slot { holds: tmec::Holds::Nothing, tall: 0.0, look: s });
+            s
+        }
+    };
+    k.apps.insert(group, AppArea { tabs: vec![AppTab { last: Some(slot), stash: None, ..tab }], ..Default::default() });
+    k.inner.insert(slot, inner);
+    k.focus = Some(slot);
+}
