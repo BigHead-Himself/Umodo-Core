@@ -1,0 +1,476 @@
+//! The file of a page. What it holds decides which one it is: `my-note.boxy`, `budget.xlsx` with `budget.xlsx.boxy` beside it,
+//! a folder with `_.boxy` in it, `my-stak.stak`, or a folder with `_.stak` in it.
+
+use crate::md;
+use crate::page::{Block, Kind, Page};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+use umodo_formats::doc::{Access, Lines, Row};
+use umodo_formats::history::{History, page_tree};
+use umodo_formats::types::common::Link;
+use umodo_formats::types::text::{Boxy, Line, PageHead, Stak};
+use umodo_formats::{address, disk};
+
+/// What kind of file a page is in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Form {
+    /// Its own file, or none yet: `.boxy`, `.stak`.
+    #[default]
+    Own,
+    Markdown,
+    /// Any other text: code, plain text, JSON.
+    Code,
+    /// A picture, a table, a film: the page shows it, and gets a file beside it as soon as there is something to say.
+    Shown,
+}
+
+#[derive(Default)]
+enum Disk {
+    #[default]
+    None,
+    Stak(Lines<Stak>),
+    Boxy(Lines<Boxy>),
+    /// Its text as it was read or written last.
+    Text(String),
+}
+
+/// A page with its file.
+#[derive(Default)]
+pub struct Doc {
+    pub page: Page,
+    /// The file that is written. For a folder, `_.stak` or `_.boxy` in it. None: it has never been saved.
+    pub path: Option<PathBuf>,
+    /// The folder that a new one goes into.
+    pub home: PathBuf,
+    pub form: Form,
+    disk: Disk,
+    /// The blocks as they are in a Markdown file.
+    was: Vec<Arc<Block>>,
+    saved: u64,
+    past: History,
+    before: Value,
+    seen: Option<(SystemTime, u64)>,
+}
+
+fn stamp(p: &Path) -> Option<(SystemTime, u64)> {
+    std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
+}
+
+/// Endings of texts that are shown and changed as they are.
+pub const TEXTS: &[&str] = &[
+    "txt", "log", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "ini", "cfg", "xml", "html", "htm", "css", "scss", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rs", "c", "h", "cpp", "hpp", "cs", "java", "kt", "go",
+    "rb", "php", "lua", "sh", "bash", "ps1", "bat", "cmd", "ahk", "sql", "r", "swift", "vue", "svelte", "tex", "bib", "srt", "vtt", "svg", "udoo", "umenu", "uwhen", "ulook", "ukeys", "seek", "uwork", "jinfo", "kiip", "ican",
+];
+
+pub fn ending(p: &Path) -> String {
+    p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+/// The page that a path stands for: `_.stak` in a folder, the companion of a file.
+pub fn page_at(p: &Path) -> PathBuf {
+    if p.is_dir() {
+        for n in ["_.stak", "_.boxy"] {
+            if p.join(n).is_file() {
+                return p.join(n);
+            }
+        }
+    }
+    if !matches!(ending(p).as_str(), "boxy" | "stak") {
+        let mut n = p.file_name().unwrap_or_default().to_os_string();
+        n.push(".boxy");
+        let beside = p.with_file_name(n);
+        if beside.is_file() {
+            return beside;
+        }
+    }
+    p.into()
+}
+
+/// The name that people see: of the folder for `_.stak`, without its ending.
+pub fn name_of(p: &Path) -> String {
+    let n = p.file_name().unwrap_or_default().to_string_lossy();
+    if matches!(&*n, "_.stak" | "_.boxy") {
+        return p.parent().and_then(Path::file_name).unwrap_or_default().to_string_lossy().into();
+    }
+    let p = Path::new(&*n);
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+    // budget.xlsx.boxy is the page of budget.xlsx.
+    if ending(p) == "boxy" { Path::new(&*stem).file_stem().unwrap_or_default().to_string_lossy().into() } else { stem.into() }
+}
+
+/// A name for a file, out of a title or the first words.
+pub fn file_name(words: &str) -> Option<String> {
+    let mut out = String::new();
+    for w in words.split_whitespace().take(8) {
+        if out.chars().count() + w.chars().count() > 50 && !out.is_empty() {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.extend(w.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control() && *c != crate::flat::OBJECT).take(50));
+    }
+    let out = out.trim_matches([' ', '.', '#']).to_string();
+    (!out.is_empty() && address::bad_name(&out).is_none()).then_some(out)
+}
+
+/// A path that nothing has yet: "Name", "Name 2".
+pub fn free(dir: &Path, stem: &str, end: &str) -> PathBuf {
+    let there = |s: &str| ["", ".boxy", ".stak"].iter().any(|e| dir.join(format!("{s}{e}")).exists()) || dir.join(format!("{s}{end}")).exists();
+    let s = std::iter::once(stem.to_string()).chain((2..).map(|n| format!("{stem} {n}"))).find(|s| !there(s)).unwrap();
+    dir.join(format!("{s}{end}"))
+}
+
+impl Doc {
+    /// A page that isn't in a file yet. It gets one in this folder as soon as something is in it.
+    pub fn new(home: &Path) -> Doc {
+        let page = Page::new(PageHead::default(), vec![Block::new(Kind::Box, ""), Block::new(Kind::Text, "")]);
+        Doc { saved: page.version, page, home: home.into(), ..Default::default() }
+    }
+
+    pub fn open(path: &Path) -> Result<Doc, String> {
+        let p = page_at(path);
+        let end = ending(&p);
+        let home = p.parent().map(Path::to_path_buf).unwrap_or_default();
+        let mut d = Doc { path: Some(p.clone()), home, seen: stamp(&p), ..Default::default() };
+        match end.as_str() {
+            "stak" | "boxy" => d.read()?,
+            _ if p.is_dir() => return Err("This is a folder without a page in it".into()),
+            "md" | "markdown" => d.read()?,
+            e if TEXTS.contains(&e) || e.is_empty() && disk::read(&p).is_ok_and(|t| !t.contains('\0')) => d.read()?,
+            _ => {
+                let mut b = Block::new(Kind::Embed, name_of(&p).as_str());
+                b.line = Line { file: Some(Link::At(p.file_name().unwrap_or_default().to_string_lossy().into())), ..Default::default() };
+                d.form = Form::Shown;
+                d.page = Page::new(PageHead::default(), vec![Block::new(Kind::Box, name_of(&p).as_str()), b]);
+            }
+        }
+        d.saved = d.page.version;
+        Ok(d)
+    }
+
+    fn read(&mut self) -> Result<(), String> {
+        let p = self.path.clone().unwrap();
+        let mut page = match ending(&p).as_str() {
+            "stak" => {
+                let l = Lines::<Stak>::load(&p).map_err(|e| e.to_string())?;
+                let head = l.head().0.clone();
+                let mut page = Page::new(head.clone(), self.begin(&head, l.rows.iter().cloned().map(Block::from_row).collect()));
+                page.locked = if let Access::Look(why) = &l.access { Some(why.clone()) } else { None };
+                self.disk = Disk::Stak(l);
+                page
+            }
+            "boxy" => {
+                let l = Lines::<Boxy>::load(&p).map_err(|e| e.to_string())?;
+                let head = l.head().0.clone();
+                let mut page = Page::new(head.clone(), self.begin(&head, l.rows.iter().cloned().map(Block::from_row).collect()));
+                page.locked = if let Access::Look(why) = &l.access { Some(why.clone()) } else { None };
+                self.disk = Disk::Boxy(l);
+                page
+            }
+            "md" | "markdown" => {
+                let t = disk::read(&p)?;
+                self.form = Form::Markdown;
+                let mut b = md::read(&t);
+                b.insert(0, Block::new(Kind::Box, name_of(&p).as_str()));
+                if b.len() == 1 {
+                    b.push(Block::new(Kind::Text, ""));
+                }
+                self.disk = Disk::Text(t);
+                Page::new(PageHead::default(), b)
+            }
+            end => {
+                let t = disk::read(&p)?;
+                self.form = Form::Code;
+                let mut c = Block::new(Kind::Code, t.replace("\r\n", "\n").as_str());
+                c.line.language = Some(end.to_string()).filter(|e| !e.is_empty());
+                self.disk = Disk::Text(t);
+                Page::new(PageHead::default(), vec![Block::new(Kind::Box, p.file_name().unwrap_or_default().to_string_lossy().as_ref()), c])
+            }
+        };
+        if page.blocks.len() == 1 {
+            let mut b = Block::new(Kind::Text, "");
+            b.key = u64::MAX;
+            page.blocks.push(Arc::new(b));
+        }
+        if self.page.blocks.is_empty() { self.page = page } else { self.page.take(page) }
+        self.was = self.page.blocks.clone();
+        if matches!(self.form, Form::Own) {
+            self.before = self.tree();
+            self.past = History::load(&p, None).unwrap_or_else(|_| History::new(&p.to_string_lossy(), None));
+        }
+        Ok(())
+    }
+
+    /// The page itself comes first, with its title.
+    fn begin(&self, h: &PageHead, mut l: Vec<Block>) -> Vec<Block> {
+        let title = h.head.title.clone().unwrap_or_else(|| self.path.as_deref().map(name_of).unwrap_or_default());
+        let mut b = Block::new(Kind::Box, title.as_str());
+        b.line.level = Some(0);
+        l.insert(0, b);
+        l
+    }
+
+    fn head(&self) -> PageHead {
+        let mut h = self.page.head.clone();
+        let t = self.page.title();
+        h.head.title = Some(t).filter(|t| !t.is_empty());
+        h
+    }
+
+    fn lines(&self) -> Vec<Value> {
+        let v = |x: serde_json::Result<Value>| x.unwrap_or(Value::Null);
+        let mut out = vec![v(serde_json::to_value(self.head()))];
+        out.extend(self.page.blocks.iter().skip(1).map(|b| b.to_row().json()));
+        out
+    }
+
+    fn tree(&self) -> Value {
+        page_tree(&self.lines())
+    }
+
+    pub fn is_changed(&self) -> bool {
+        self.page.version != self.saved
+    }
+
+    /// Whether somebody else has written the file since.
+    pub fn is_old(&self) -> bool {
+        self.path.as_deref().is_some_and(|p| stamp(p).is_some_and(|s| Some(s) != self.seen))
+    }
+
+    /// Takes in what somebody else has written.
+    pub fn look_again(&mut self) -> Result<(), String> {
+        let p = self.path.clone().ok_or("It has no file yet")?;
+        if self.is_changed() {
+            return self.save();
+        }
+        self.seen = stamp(&p);
+        if self.form != Form::Shown {
+            self.read()?;
+        }
+        self.saved = self.page.version;
+        Ok(())
+    }
+
+    /// The folder that its addresses begin at.
+    pub fn folder(&self) -> &Path {
+        self.path.as_deref().and_then(Path::parent).unwrap_or(&self.home)
+    }
+
+    pub fn name(&self) -> Option<String> {
+        self.path.as_deref().map(name_of)
+    }
+
+    /// Files that belong to it: those that lie beside its file.
+    pub fn own_files(&self) -> Vec<String> {
+        let dir = self.folder();
+        let mut out: Vec<String> = vec![];
+        for b in self.page.blocks.iter().filter(|b| b.kind == Kind::Embed) {
+            let Some(a) = b.line.file.as_ref().and_then(Link::address) else { continue };
+            if !a.contains(['/', '\\', ':']) && dir.join(a).is_file() && !out.iter().any(|o| o == a) {
+                out.push(a.into());
+            }
+        }
+        out
+    }
+
+    /// Where it belongs, after what is in it.
+    fn place(&self) -> Result<PathBuf, String> {
+        let stak = self.page.is_stak();
+        let own = self.own_files();
+        let (dir, stem) = match &self.path {
+            None => (self.home.clone(), None),
+            Some(p) if matches!(p.file_name().and_then(|n| n.to_str()), Some("_.stak" | "_.boxy")) => (p.parent().and_then(Path::parent).unwrap_or(Path::new("")).to_path_buf(), Some(name_of(p))),
+            Some(p) => (p.parent().unwrap_or(Path::new("")).to_path_buf(), Some(name_of(p))),
+        };
+        let words = || self.page.blocks.iter().filter(|b| b.kind.is_text()).map(|b| if b.kind == Kind::Table { b.cells.iter().flatten().map(|c| c.text()).find(|t| !t.is_empty()).unwrap_or("") } else { b.text.text() }).find_map(file_name);
+        let stem = stem.or_else(|| file_name(&self.page.title())).or_else(words).unwrap_or_else(|| if stak { "stak 1".into() } else { "box 1".into() });
+        let folder = self.path.as_deref().is_some_and(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("_.")));
+        let keep = |end: &str| {
+            let same = dir.join(format!("{stem}{end}"));
+            if self.path.as_deref() == Some(&same) || !folder && self.path.is_some() && !same.exists() { same } else { free(&dir, &stem, end) }
+        };
+        Ok(match (stak, own.len()) {
+            (_, n) if n >= if stak { 1 } else { 2 } => {
+                let at = if folder { dir.join(&stem) } else { let d = dir.join(&stem); if d.exists() { free(&dir, &stem, "") } else { d } };
+                at.join(if stak { "_.stak" } else { "_.boxy" })
+            }
+            (true, _) => keep(".stak"),
+            (false, 1) => dir.join(format!("{}.boxy", own[0])),
+            _ => keep(".boxy"),
+        })
+    }
+
+    /// Writes it down. A page that holds other things than before may become another file.
+    pub fn save(&mut self) -> Result<(), String> {
+        if let Some(why) = &self.page.locked {
+            return Err(why.clone());
+        }
+        if self.path.is_none() && self.page.is_empty() {
+            return Ok(());
+        }
+        match self.form {
+            Form::Markdown | Form::Code => return self.save_text(),
+            Form::Shown if !self.is_changed() => return Ok(()),
+            _ => {}
+        }
+        let to = self.place()?;
+        let from = self.path.clone().filter(|_| self.form == Form::Own);
+        let moves = from.as_deref().or(self.path.as_deref()).is_some_and(|p| p != to) || self.path.is_none();
+        if moves {
+            let (old, new) = (self.folder().to_path_buf(), to.parent().unwrap_or(Path::new("")).to_path_buf());
+            std::fs::create_dir_all(&new).map_err(|e| format!("The folder {} can't be made: {e}", new.display()))?;
+            if old != new {
+                let own = self.own_files();
+                for (i, f) in own.iter().enumerate() {
+                    if let Err(e) = std::fs::rename(old.join(f), new.join(f)) {
+                        // All or nothing: what is seen is what is saved.
+                        own[..i].iter().for_each(|f| drop(std::fs::rename(new.join(f), old.join(f))));
+                        let _ = std::fs::remove_dir(&new);
+                        return Err(format!("{f} can't be moved, probably because a program has it open: {e}"));
+                    }
+                }
+            }
+        }
+        let head = self.head();
+        let rows: Vec<Row<Line>> = self.page.blocks.iter().skip(1).filter(|b| !(b.key == u64::MAX && b.text.is_empty())).map(|b| b.to_row()).collect();
+        let stak = ending(&to) == "stak";
+        // Another kind of file begins anew.
+        match &self.disk {
+            Disk::Stak(_) if stak => {}
+            Disk::Boxy(_) if !stak => {}
+            _ if stak => self.disk = Disk::Stak(Lines::new(Stak(PageHead::default()), vec![])),
+            _ => self.disk = Disk::Boxy(Lines::new(Boxy(PageHead::default()), vec![])),
+        }
+        let umodo = if stak { "stak/1" } else { "boxy/1" };
+        let after = self.tree();
+        if self.past.note(&self.before.clone(), &after, "user", "wrote", "").is_some() {
+            self.past.renamed(&to.to_string_lossy());
+            // The history goes first, so that the file is never ahead of it.
+            if let Some(f) = from.as_deref().filter(|_| moves) {
+                let _ = std::fs::rename(History::beside(f), History::beside(&to));
+            }
+            self.past.save(&to)?;
+        }
+        macro_rules! write {
+            ($l:expr, $h:ident) => {{
+                $l.head.data = Some($h(PageHead { head: umodo_formats::types::common::Head { umodo: umodo.into(), ..head.head.clone() }, ..head.clone() }));
+                $l.rows = rows;
+                let done = $l.save(&to)?;
+                (done.joined, $l.rows.clone())
+            }};
+        }
+        let (joined, rows) = match &mut self.disk {
+            Disk::Stak(l) => write!(l, Stak),
+            Disk::Boxy(l) => write!(l, Boxy),
+            _ => unreachable!(),
+        };
+        if moves && let Some(f) = &from {
+            let _ = std::fs::remove_file(f);
+            // The folder goes with the last file in it.
+            if f.file_name().is_some_and(|n| n.to_string_lossy().starts_with("_.")) {
+                let _ = std::fs::remove_dir(f.parent().unwrap_or(Path::new("")));
+            }
+        }
+        self.form = Form::Own;
+        self.home = to.parent().map(Path::to_path_buf).unwrap_or_default();
+        self.path = Some(to.clone());
+        if joined {
+            self.read()?;
+        } else {
+            // From now on, the lines are as they were written.
+            let mut rows = rows.into_iter();
+            for b in self.page.blocks.iter_mut().skip(1) {
+                if b.key == u64::MAX && b.text.is_empty() {
+                    continue;
+                }
+                if let Some(r) = rows.next() {
+                    Arc::make_mut(b).row = Some(Arc::new(r));
+                }
+            }
+        }
+        self.before = self.tree();
+        self.saved = self.page.version;
+        self.seen = stamp(&to);
+        Ok(())
+    }
+
+    fn save_text(&mut self) -> Result<(), String> {
+        let p = self.path.clone().ok_or("It has no file yet")?;
+        let Disk::Text(was) = &self.disk else { return Err("It was never read".into()) };
+        let new = if self.form == Form::Markdown {
+            md::write(&self.page.blocks[1..], &self.was)
+        } else {
+            let t = self.page.blocks.iter().find(|b| b.kind == Kind::Code).map(|b| b.text.text().to_string()).unwrap_or_default();
+            if was.contains("\r\n") { t.replace('\n', "\r\n") } else { t }
+        };
+        if new != *was {
+            // Somebody else wrote it meanwhile: what they wrote isn't lost.
+            if disk::read(&p).is_ok_and(|t| t != *was) {
+                let beside = free(self.folder(), &format!("{} (other changes)", name_of(&p)), &format!(".{}", ending(&p)));
+                std::fs::copy(&p, beside).map_err(|e| e.to_string())?;
+            }
+            disk::write(&p, &new)?;
+        }
+        // The blocks know their letters again, and keep their keys.
+        if self.form == Form::Markdown {
+            let read = md::read(&new);
+            let same = read.len() == self.page.blocks.len() - 1 && read.iter().zip(&self.page.blocks[1..]).all(|(a, b)| a.kind == b.kind && a.text == b.text);
+            if same {
+                for (b, r) in self.page.blocks.iter_mut().skip(1).zip(read) {
+                    Arc::make_mut(b).raw = r.raw;
+                }
+            }
+            self.was = self.page.blocks.clone();
+        }
+        self.disk = Disk::Text(new);
+        self.saved = self.page.version;
+        self.seen = stamp(&p);
+        Ok(())
+    }
+
+    /// Its file or folder gets the name of its title. A title that can't be a name stays only a title.
+    pub fn name_after_title(&mut self) -> Result<bool, String> {
+        let (Some(p), Form::Own) = (self.path.clone(), self.form) else { return Ok(false) };
+        let Some(name) = file_name(&self.page.title()) else { return Ok(false) };
+        let folder = p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("_."));
+        let was = name_of(&p);
+        // The page of a file is named after the file.
+        let companion = !folder && ending(&p) == "boxy" && Path::new(&*p.file_stem().unwrap_or_default()).extension().is_some_and(|_| p.with_extension("").is_file());
+        if name == was || companion {
+            return Ok(false);
+        }
+        let old = if folder { p.parent().unwrap().to_path_buf() } else { p.clone() };
+        let dir = old.parent().unwrap_or(Path::new(""));
+        let only_case = name.to_lowercase() == was.to_lowercase();
+        let end = if folder { String::new() } else { format!(".{}", ending(&p)) };
+        let new = if only_case { dir.join(format!("{name}{end}")) } else { free(dir, &name, &end) };
+        std::fs::rename(&old, &new).map_err(|e| format!("{was} can't be renamed: {e}"))?;
+        let to = if folder { new.join(p.file_name().unwrap()) } else { new };
+        if !folder {
+            let _ = std::fs::rename(History::beside(&old), History::beside(&to));
+        }
+        self.home = to.parent().map(Path::to_path_buf).unwrap_or_default();
+        self.seen = stamp(&to);
+        self.path = Some(to);
+        Ok(true)
+    }
+
+    /// All that was done to it, the newest last.
+    pub fn history(&self) -> &History {
+        &self.past
+    }
+
+    /// The page as it was after this step.
+    pub fn as_it_was(&self, seq: u64) -> Page {
+        let (tree, _) = self.past.at(&self.before, seq);
+        let lines = umodo_formats::history::page_lines(&tree);
+        let mut head: PageHead = lines.first().and_then(|l| serde_json::from_value(l.clone()).ok()).unwrap_or_default();
+        // Not the name that it has now.
+        head.head.title.get_or_insert_default();
+        let rows = lines.iter().skip(1).filter_map(|l| serde_json::from_value::<Line>(l.clone()).ok()).map(|l| Block::from_row(Row::new(l)));
+        Page::new(head.clone(), self.begin(&head, rows.collect()))
+    }
+}

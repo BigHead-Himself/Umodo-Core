@@ -1,0 +1,16 @@
+[package]
+name = "boxcore"
+description = "Boxes and what is in them: text as it is edited, pages, canvases, their files, and how they are drawn"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+umodo-formats.workspace = true
+metalcore.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json = "1"
+
+[lib]
+doctest = false

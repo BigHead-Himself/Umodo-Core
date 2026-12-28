@@ -17,6 +17,7 @@ Umodo's Alpha: the core with its core apps (Settings, Bridges, Plugins, Moapps, 
 | `umodo-desktop` | Puts the shell's windows on the screen (winit, wgpu) | seen working on Windows and KDE |
 | `bindcore` | What a key press means: contexts, sets of hotkeys, hotstrings | done, 9 tests |
 | `umodo-explore` | Results of anything in sixteen views, with filters, trees and saved searches | done, 3 tests |
+| `boxcore` | Boxes: text as it is edited (`flat.rs`), pages with all their commands and a way back (`page.rs`), Markdown there and back (`md.rs`, markore), and which file a page becomes (`file.rs`) | 15 tests; how pages and canvases are drawn, and spaces, come next |
 | `umodo-core` | The core: main folder, settings, doos, hotkeys, menus, automenus, triggers, bridges with their companions (`assets/bridges`), clipboard, catalogue of packages (`packages.rs`), index of files (`index.rs`), work on files with a way back (`files.rs`) | works on Windows; the Linux side of `os/` is missing |
 | `umodo-apps` | The core apps on threads of the core: Launcher, Settings, Hotkeys, Doos, Triggers, Menus, Moapps, Plugins, Themes, Bridges, Explorer, Omni | written and looked at in pictures; Idex is next |
 | `umodo` | The program: `umodo help` (open, run, menu, ask, quit; `--home --hidden --shy --for`), icon in the tray | seen working on Windows |

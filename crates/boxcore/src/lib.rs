@@ -1,0 +1,7 @@
+//! boxcore: boxes and what is in them. Text as it is edited, the pages that boxes make, and the canvases that they lie on,
+//! with their files, and how all of it is drawn.
+
+pub mod flat;
+pub mod md;
+pub mod page;
+pub mod file;
