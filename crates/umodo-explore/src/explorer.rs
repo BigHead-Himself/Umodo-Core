@@ -207,6 +207,11 @@ impl Explorer {
         self.custom == s.extra && self.seek.view == s.seek.view && self.seek.show == s.seek.show && a == self.ask
     }
 
+    /// The saved search that is shown now.
+    pub fn shown(&self) -> Option<String> {
+        self.shelf.borrow().seeks.iter().find(|s| self.is(s)).map(|s| s.name.clone())
+    }
+
     pub(crate) fn full_ask(&self) -> Ask {
         let mut a = self.ask.clone();
         let more = self.shelf.borrow().text();
@@ -348,7 +353,9 @@ impl Explorer {
     pub fn columns(&self) -> Vec<(InfoKind, f32)> {
         let all = self.source.infos(&self.ask.kind);
         if self.seek.show.is_empty() {
-            return all.into_iter().filter(|k| k.seen).map(|k| { let w = k.wide; (k, w) }).collect();
+            // In a folder, everything has the same one.
+            let here = self.one_level && self.ask.tree == Tree::Folders && !self.ask.at.is_empty() && self.ask.levels == Some(0);
+            return all.into_iter().filter(|k| k.seen && !(here && k.name == "folder")).map(|k| { let w = k.wide; (k, w) }).collect();
         }
         self.seek
             .show

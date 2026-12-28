@@ -400,7 +400,16 @@ fn film(seconds: f64, w: u32, h: u32, room: usize) -> Vec<u8> {
     let mut hdlr = vec![0; 8];
     hdlr.extend(b"vide");
     hdlr.extend([0; 13]);
-    let trak = [part(b"tkhd", tkhd), part(b"mdia", part(b"hdlr", hdlr))].concat();
+    // One kind of picture: how large they are is written there.
+    let mut stsd = vec![0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 86];
+    stsd.extend(b"avc1");
+    stsd.extend([0, 0, 0, 0, 0, 0, 0, 1]);
+    stsd.extend([0; 16]);
+    stsd.extend((w as u16).to_be_bytes());
+    stsd.extend((h as u16).to_be_bytes());
+    stsd.extend([0; 50]);
+    let mdia = [part(b"hdlr", hdlr), part(b"minf", part(b"stbl", part(b"stsd", stsd)))].concat();
+    let trak = [part(b"tkhd", tkhd), part(b"mdia", mdia)].concat();
     let moov = [part(b"mvhd", mvhd), part(b"trak", trak)].concat();
     [part(b"ftyp", b"isom\0\0\x02\0isommp42".to_vec()), part(b"moov", moov), part(b"mdat", vec![0; room])].concat()
 }
@@ -560,7 +569,11 @@ pub fn make(to: &Path, now: i64) -> Result<(), String> {
                 let p = to.join(&name);
                 let r = make(&p).and_then(|_| {
                     let f = std::fs::File::options().write(true).open(&p).map_err(|e| e.to_string())?;
-                    f.set_modified(SystemTime::UNIX_EPOCH + Duration::from_micros(at.min(now - MINUTE) as u64)).map_err(|e| e.to_string())
+                    let at = SystemTime::UNIX_EPOCH + Duration::from_micros(at.min(now - MINUTE) as u64);
+                    let times = std::fs::FileTimes::new().set_modified(at);
+                    #[cfg(windows)]
+                    let times = std::os::windows::fs::FileTimesExt::set_created(times, at);
+                    f.set_times(times).map_err(|e| e.to_string())
                 });
                 if let Err(e) = r {
                     *wrong.lock().unwrap() = Some(format!("{name}: {e}"));

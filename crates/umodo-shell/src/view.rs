@@ -854,7 +854,7 @@ fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, grou
             if resp.clicked() {
                 s.later(move |s| {
                     if let Some(p) = s.panels(win, group, slot) {
-                        p.side_mut(edge).open = !open;
+                        p.side_mut(edge).turn(!open);
                     }
                     s.changed();
                 });
@@ -1250,6 +1250,8 @@ pub enum Drop {
     InnerBar { slot: Id, at: usize },
     Group { group: Id, side: Edge },
     Slot { slot: Id, side: Edge },
+    /// Into an area that nothing is in yet.
+    Into(Id),
     Section { group: Id, slot: Option<Id>, edge: Edge, n: usize, at: usize },
     Out,
     /// It can't go here, and why.
@@ -1267,6 +1269,32 @@ fn target(s: &Shell, geo: &Geo, c: &Carry, at: Pos2) -> Option<Drop> {
     }
     let k = s.window(geo.win)?.now();
     match c {
+        // An area of an app, or an app, from a list of them.
+        Carry::Load(l) if l.kind == "area" => {
+            let app = l.items.first()?.split(':').next()?;
+            let i = geo.inner.iter().find(|i| i.rect.contains(at))?;
+            if !s.accepts(&k.apps[&i.group].now().app, app) {
+                return Some(Drop::No("This app doesn't take areas of the other one"));
+            }
+            if let Some(b) = i.bar.as_ref().filter(|b| b.rect.contains(at)) {
+                return Some(Drop::InnerBar { slot: i.slot, at: into_bar(b, at) });
+            }
+            if s.is_empty(k.inner[&i.slot].now()) && i.rect.shrink2(i.rect.size() * 0.22).contains(at) {
+                return Some(Drop::Into(i.slot));
+            }
+            Some(Drop::Slot { slot: i.slot, side: nearest(i.rect, at) })
+        }
+        Carry::Load(l) if l.kind == "app" => {
+            let g = geo.groups.iter().find(|g| g.rect.contains(at))?;
+            // There, they are put in another order.
+            if k.apps[&g.id].now().app == LAUNCHER {
+                return None;
+            }
+            if let Some(b) = g.bar.as_ref().filter(|b| b.rect.contains(at)) {
+                return Some(Drop::AppBar { group: g.id, at: into_bar(b, at) });
+            }
+            Some(Drop::Group { group: g.id, side: nearest(g.rect, at) })
+        }
         Carry::Load(_) => None,
         Carry::App { group: from, .. } => {
             let g = geo.groups.iter().find(|g| g.rect.contains(at))?;
@@ -1371,6 +1399,11 @@ fn carried(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
                 p.rect(half(g.rect, side), 3.0, t.c.inner.gamma_multiply(0.16), Stroke::new(2.0, t.c.inner), StrokeKind::Inside);
             }
         }
+        Some(Drop::Into(slot)) => {
+            if let Some(g) = geo.slot(slot) {
+                p.rect(g.rect, 3.0, t.c.inner.gamma_multiply(0.16), Stroke::new(2.0, t.c.inner), StrokeKind::Inside);
+            }
+        }
         Some(Drop::Section { group, slot, edge, n, at }) => {
             let sides = match slot { Some(x) => geo.slot(x).map(|g| &g.sides), None => geo.group(group).map(|g| &g.sides) };
             if let Some(d) = sides.and_then(|s| s.iter().find(|s| s.edge == edge)).and_then(|s| s.divisions.iter().find(|d| d.n == n)) {
@@ -1407,6 +1440,58 @@ pub fn drop_carried(s: &mut Shell, ctx: &egui::Context, win: Win) {
     let Some(geo) = s.live.get(&win).map(|l| l.geo.clone()) else { return };
     let Some(to) = target(s, &geo, &c, at) else { return };
     match (c, to) {
+        (Carry::Load(l), to) => {
+            let Some((app, kind)) = l.items.first().map(|x| x.split_once(':').unwrap_or((x, ""))) else { return };
+            let area = |s: &mut Shell| s.make(|m| m.tab(app, kind, serde_json::Value::Null));
+            match to {
+                Drop::Into(slot) => {
+                    let new = area(s);
+                    if let Some(i) = s.work(win).and_then(|k| k.inner.get_mut(&slot)) {
+                        *i.now_mut() = new;
+                    }
+                    s.used(win, slot);
+                }
+                Drop::InnerBar { slot, at } => {
+                    let new = area(s);
+                    if let Some(i) = s.work(win).and_then(|k| k.inner.get_mut(&slot)) {
+                        i.tabs.insert(at.min(i.tabs.len()), new);
+                        i.active = at.min(i.tabs.len() - 1);
+                    }
+                    s.used(win, slot);
+                }
+                Drop::Slot { slot, side } => {
+                    let Some(k) = s.work(win) else { return };
+                    let before: Vec<Id> = k.surface.slot.keys().copied().collect();
+                    let placed = k.surface.place();
+                    let Some((op, _)) = k.surface.cut(&placed, tmec::Target::Slot(slot), edge(side), None) else { return s.toast("circle-alert", "It is too small for another area", None) };
+                    if s.tile(win, &op) && let Some(new) = s.work(win).unwrap().surface.slot.keys().copied().find(|x| !before.contains(x)) {
+                        let tab = area(s);
+                        s.work(win).unwrap().inner.insert(new, Inner { tabs: vec![tab], ..Default::default() });
+                        s.used(win, new);
+                    }
+                }
+                Drop::AppBar { group, at } => {
+                    let (tab, inner) = s.make(|m| (m.app(app), Inner { tabs: vec![m.tab(app, "", serde_json::Value::Null)], ..Default::default() }));
+                    let Some(k) = s.work(win) else { return };
+                    k.add_app(group, tab, inner);
+                    let a = k.apps.get_mut(&group).unwrap();
+                    let from = a.tabs.len() - 1;
+                    shift(&mut a.tabs, &mut a.active, from, at);
+                }
+                Drop::Group { group, side } => {
+                    let Some(k) = s.work(win) else { return };
+                    let before: Vec<Id> = k.surface.group.keys().copied().collect();
+                    let placed = k.surface.place();
+                    let Some((op, _)) = k.surface.cut(&placed, tmec::Target::Group(group), edge(side), None) else { return s.toast("circle-alert", "It is too small for another app", None) };
+                    if s.tile(win, &op) && let Some(new) = s.work(win).unwrap().surface.group.keys().copied().find(|g| !before.contains(g)) {
+                        let (tab, inner) = s.make(|m| (m.app(app), Inner { tabs: vec![m.tab(app, "", serde_json::Value::Null)], ..Default::default() }));
+                        crate::shell::fill(s.work(win).unwrap(), new, tab, inner);
+                    }
+                }
+                _ => return,
+            }
+            s.changed();
+        }
         (Carry::App { group, n, .. }, Drop::AppBar { group: to, at }) if group == to => {
             if let Some(a) = s.work(win).and_then(|k| k.apps.get_mut(&group)) {
                 shift(&mut a.tabs, &mut a.active, n, at);

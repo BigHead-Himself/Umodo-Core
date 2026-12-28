@@ -27,7 +27,7 @@ pub fn saved(s: &Shell, ui: &mut Ui, win: Win, level: Level) {
     });
     if save && !name.trim().is_empty() {
         let n = name.trim().to_string();
-        s.later(move |s| s.save(win, level, &n));
+        s.later(move |s| s.save(win, level, &n, false));
         name.clear();
         metalcore::widgets::pop::close(ui.ctx());
     }
@@ -465,7 +465,7 @@ pub fn close(s: &Shell, ui: &mut Ui, geo: &Geo, group: Id, slot: Option<Id>, edg
                     d.sections.iter_mut().for_each(|x| x.state = State::Hidden);
                     side.divisions[0].sections.extend(d.sections);
                 } else {
-                    side.open = false;
+                    side.turn(false);
                 }
             }
             s.changed();
@@ -614,7 +614,7 @@ impl Shell {
         };
         if let Some(q) = self.panels(win, group, other) {
             let side = q.side_mut(edge);
-            side.open = true;
+            side.turn(true);
             side.divisions.extend(moved);
         }
         self.changed();
@@ -649,7 +649,7 @@ impl Shell {
         let mut w = self.make(|m| m.work(&app, "", Value::Null));
         let x = *w.inner.keys().next().unwrap();
         let mut panels = Panels::default();
-        *panels.side_mut(Edge::Right) = Side { open: true, divisions: vec![new] };
+        *panels.side_mut(Edge::Right) = Side { open: true, usual: false, away: false, divisions: vec![new] };
         w.inner.get_mut(&x).unwrap().tabs = vec![InnerTab { panels, ..tab }];
         w.full = Some(Full::Division { group: *w.apps.keys().next().unwrap(), slot: Some(x), edge: Edge::Right, n: 0 });
         let id = self.add_window(w, true);

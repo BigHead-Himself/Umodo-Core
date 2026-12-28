@@ -1,0 +1,20 @@
+{
+  "umodo": "work/1",
+  "title": "1 Cutting room",
+  "apps": {
+    "app": "omni",
+    "areas": {
+      "beside": [
+        { "app": "explorer", "area": "contents", "state": { "seek": "Videos" } },
+        {
+          "stacked": [
+            { "app": "explorer", "area": "preview" },
+            { "app": "triggers", "area": "explore" }
+          ],
+          "heights": [0.6, 0.4]
+        }
+      ],
+      "widths": [0.62, 0.38]
+    }
+  }
+}

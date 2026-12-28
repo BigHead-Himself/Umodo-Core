@@ -54,7 +54,7 @@ fn all(sections: bool) -> Vec<Fits> {
             l.push(one(a.name.clone(), &a.title, &a.icon, &a.about, m.title.clone()));
             if sections {
                 let mut seen = BTreeSet::new();
-                for x in a.panels.iter().flat_map(|p| &p.divisions).flat_map(|d| d.sections.iter().map(|x| &x.0)) {
+                for x in a.panels.iter().flat_map(|p| &p.divisions).flat_map(|d| d.active.iter().chain(&d.inactive).chain(&d.hidden)) {
                     if let Some(s) = m.section(x).filter(|s| !s.bare && seen.insert(s.name.clone())) {
                         l.push(one(format!("{}/{}", a.name, s.name), &s.title, &s.icon, &s.about, format!("{}, {}", m.title, a.title)));
                     }
@@ -268,7 +268,7 @@ impl Omni {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     ui.add_space(deep * 16.0);
                     match more {
-                        Some(open) => turned = ui.add(Btn::ico(if open { "chevron-down" } else { "chevron-right" }).small().flat()).clicked(),
+                        Some(open) => turned = ui.add(Btn::new("").icon(if open { "chevron-down" } else { "chevron-right" }).small().flat()).clicked(),
                         None => ui.add_space(20.0),
                     }
                     let r = ui.add(Btn::new(f.title.as_str()).icon(f.icon.as_str()).left().flat().wide(ui.available_width()).tint(th(ui).hue(f.hue)).tip(&f.about));
@@ -355,7 +355,7 @@ impl Omni {
                         names(a, &mut l);
                     }
                     let keys = if n < 4 { format!("\nEsc+F{}", n + 1) } else { String::new() };
-                    metalcore::widgets::draw::tip(&resp, &format!("{}{keys}", l.join(", ")));
+                    let resp = resp.tip(&format!("{}{keys}", l.join(", ")));
                     if resp.clicked() {
                         cx.run("", "open-workspace", json!({"what": "app/omni", "name": name}));
                     }
@@ -399,7 +399,7 @@ impl Omni {
                 toggle::check(ui, &mut bare, "Only the areas").on_hover_text("Without what is open in them");
                 d.entered
             });
-            let enter = r.inner == Some(true) && ok;
+            let enter = r.inner && ok;
             match r.ended {
                 None if !enter => self.name = Some((name, bare)),
                 Some(pop::Ended::Left) => {}
@@ -409,7 +409,7 @@ impl Omni {
         if let Some((p, mut name)) = self.again.take() {
             let ok = !name.trim().is_empty();
             let r = Pop::long("name arrangement", "pencil", "Another name").confirm(Some("Rename")).can(ok).show(ui.ctx(), |ui| Field::new(&mut name).faint("Name").wide(260.0).show(ui).entered);
-            let enter = r.inner == Some(true) && ok;
+            let enter = r.inner && ok;
             match r.ended {
                 None if !enter => self.again = Some((p, name)),
                 Some(pop::Ended::Left) => {}

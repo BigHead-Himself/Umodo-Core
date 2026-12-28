@@ -94,6 +94,9 @@ pub struct Place {
     pub focus: bool,
     /// How much of its first row belongs to the icons in the corners, at the left and at the right.
     pub room: [f32; 2],
+    /// A section that has an area for itself: what doesn't fit into it scrolls.
+    #[serde(default)]
+    pub alone: bool,
 }
 
 /// One frame of one window.

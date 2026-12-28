@@ -534,7 +534,7 @@ impl App for ExplorerApp {
     fn tick(&mut self, cx: &mut Cx) {
         self.did(cx);
         let title = |e: &Explorer| {
-            if !e.ask.at.is_empty() { index::split(&e.ask.at).1.to_string() } else if !e.ask.find.is_empty() { e.ask.find.clone() } else { String::new() }
+            if let Some(s) = e.shown() { s } else if !e.ask.at.is_empty() { index::split(&e.ask.at).1.to_string() } else if !e.ask.find.is_empty() { e.ask.find.clone() } else { String::new() }
         };
         let l: Vec<(Area, String)> = self.ex.areas.iter().map(|(a, e)| (*a, title(e))).collect();
         for (a, t) in l {

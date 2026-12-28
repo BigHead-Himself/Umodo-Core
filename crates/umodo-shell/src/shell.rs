@@ -458,7 +458,7 @@ impl Shell {
         });
         if how == How::Best {
             // The one that is there already. A question about something else is another one.
-            let same = |t: &InnerTab| t.app == app && t.kind == kind && (m.single || has_all(&t.state, &state));
+            let same = |t: &InnerTab| t.app == app && kind.split_once('/').map_or(t.kind == kind && t.part.is_empty(), |(k, p)| t.kind == k && t.part == p) && (m.single || has_all(&t.state, &state));
             let there = self.windows.iter().flat_map(|w| &w.works).flat_map(|k| k.tabs()).find(|t| same(t)).map(|t| t.area);
             if let Some(a) = there {
                 if m.single && !state.is_null() {
@@ -485,7 +485,7 @@ impl Shell {
         let here = k.apps[&group].now().app.clone();
         let old = &k.inner[&slot].tabs[n];
         // A launcher, or the list of areas, makes way for what was picked in it.
-        let launcher = old.app == LAUNCHER || old.kind.is_empty();
+        let launcher = self.is_empty(old);
         let fits = self.accepts(&here, app) && here != LAUNCHER;
         let make = |s: &mut Shell| s.make(|x| x.app(app));
         let area_of = tab.area;
@@ -1203,7 +1203,9 @@ impl Shell {
             }
             let bare = self.apps.known.get(&i.app).and_then(|k| k.manifest.area(&i.kind)).is_some_and(|a| a.bare);
             let rect = if bare { i.main } else { i.main.shrink2(egui::vec2(8.0, 6.0)) };
-            let p = Place { area: i.area, kind: i.kind.clone(), part: Part::Main, rect, clip: i.main, focus: front && focus == Some(i.slot), room: i.room };
+            let (area, part) = if i.part.is_empty() { (i.area, Part::Main) } else { (i.leads, Part::Section(i.part.clone())) };
+            let alone = !i.part.is_empty() && !self.apps.known[&i.app].manifest.section(&i.part).is_some_and(|s| s.fills);
+            let p = Place { area, kind: i.kind.clone(), part, rect, clip: i.main, focus: front && focus == Some(i.slot), room: i.room, alone };
             out.entry(i.app.clone()).or_default().0.push(p);
         }
         for (side, d, x, slot, group) in geo.sections() {
@@ -1217,18 +1219,23 @@ impl Shell {
             if let (Some(h), Some(w)) = (x.head, about.map(|a| a.head).filter(|w| *w > 0.0)) {
                 if !x.upright {
                     let r = Rect::from_min_max(pos2(h.max.x - w - 24.0, h.min.y), pos2(h.max.x - 24.0, h.max.y));
-                    out.entry(app.clone()).or_default().0.push(Place { area, kind: kind.clone(), part: Part::Head(x.name.clone()), rect: r, clip: r.intersect(d.body), focus, room: [0.0; 2] });
+                    out.entry(app.clone()).or_default().0.push(Place { area, kind: kind.clone(), part: Part::Head(x.name.clone()), rect: r, clip: r.intersect(d.body), focus, room: [0.0; 2], alone: false });
                 }
             }
             if x.folded || !x.clip.is_positive() {
                 continue;
             }
-            out.entry(app).or_default().0.push(Place { area, kind, part: Part::Section(x.name.clone()), rect: x.body, clip: x.clip, focus, room });
+            out.entry(app).or_default().0.push(Place { area, kind, part: Part::Section(x.name.clone()), rect: x.body, clip: x.clip, focus, room, alone: false });
         }
         if first {
             self.input(ui, geo, &mut out);
         }
         out
+    }
+
+    /// Whether nothing is in it yet: the list of areas, or what an app shows that takes areas of all others.
+    pub(crate) fn is_empty(&self, t: &InnerTab) -> bool {
+        t.app == LAUNCHER || t.kind.is_empty() || self.apps.known.get(&t.app).is_some_and(|k| k.manifest.accepts == Accepts::Any && k.manifest.starts_with() == t.kind)
     }
 
     /// Who the mouse belongs to at a place: an app, or the shell.

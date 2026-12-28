@@ -188,8 +188,8 @@ impl Shell {
                     } else {
                         let k = w.now_mut();
                         let p = &mut k.apps.get_mut(&group).unwrap().now_mut().panels;
-                        let open = p.0.iter().any(|s| s.open);
-                        p.0.iter_mut().for_each(|s| s.open = !open);
+                        let open = p.0.iter().any(|s| s.is_open());
+                        p.0.iter_mut().for_each(|s| s.turn(!open));
                     }
                 }
                 self.changed();
@@ -199,7 +199,7 @@ impl Shell {
                 let e = match side { "left" => Edge::Left, "right" => Edge::Right, "top" => Edge::Top, _ => Edge::Bottom };
                 if let Some(p) = self.panels(win, group, (level == "inner").then_some(slot)) {
                     let s = p.side_mut(e);
-                    s.open = !s.open;
+                    s.turn(!s.is_open());
                 }
                 self.changed();
             }
@@ -215,7 +215,16 @@ impl Shell {
                 }
                 self.changed();
             }
-            "open-workspace" => {
+            "save-workspace" => {
+                let level = match args.text("what") { "app" => Level::App(group), "inner" => Level::Inner(slot), _ => Level::Window };
+                let name = args.text("name").trim().to_string();
+                let name = if name.is_empty() {
+                    let all = self.desk.saved(&self.what(win, level));
+                    (1..).map(|n| format!("Workspace {n}")).find(|n| !all.contains(n)).unwrap()
+                } else { name };
+                self.save(win, level, &name, args.0.get("bare").and_then(|b| b.as_bool()) == Some(true));
+            }
+            "open-workspace" | "load-workspace" => {
                 let (what, name) = (args.text("what").to_string(), args.text("name").to_string());
                 self.load(win, group, slot, if what.is_empty() { "window" } else { &what }, &name);
             }
@@ -271,8 +280,8 @@ impl Shell {
         }
     }
 
-    /// Saves a workspace, or only an area of it.
-    pub fn save(&mut self, win: Win, level: Level, name: &str) {
+    /// Saves a workspace, or only an area of it. `bare`: without what is open in the areas.
+    pub fn save(&mut self, win: Win, level: Level, name: &str, bare: bool) {
         let what = self.what(win, level);
         let known = |n: &str| self.apps.manifest(n);
         let Some(k) = self.window(win).map(|w| w.now()) else { return };
@@ -282,6 +291,9 @@ impl Shell {
             Level::Window => w.apps = Some(write(k, &known)),
             Level::App(g) => w.apps = Some(umodo_formats::types::work::Areas::One(write_app_area(k, g, &known))),
             Level::Inner(s) => w.areas = Some(umodo_formats::types::work::Areas::One(write_area(k, s, &known))),
+        }
+        if bare {
+            w = without_state(&w);
         }
         match self.desk.save(&what, name, &w) {
             Ok(()) => self.toast("bookmark", format!("Saved as \"{name}\""), None),
@@ -315,6 +327,24 @@ impl Shell {
         }
         self.changed();
     }
+}
+
+/// A workspace that only has its areas.
+fn without_state(w: &umodo_formats::types::work::Work) -> umodo_formats::types::work::Work {
+    fn go(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(m) => {
+                m.shift_remove("state");
+                m.shift_remove("opens");
+                m.values_mut().for_each(go);
+            }
+            serde_json::Value::Array(l) => l.iter_mut().for_each(go),
+            _ => (),
+        }
+    }
+    let mut v = serde_json::to_value(w).unwrap_or_default();
+    go(&mut v);
+    serde_json::from_value(v).unwrap_or_else(|_| w.clone())
 }
 
 /// What a workspace is saved of.

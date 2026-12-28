@@ -74,6 +74,8 @@ pub struct Sec {
     pub folded: bool,
     /// A height set by hand.
     pub high: Option<f32>,
+    /// It has an area for itself, beside this one.
+    pub away: bool,
 }
 
 /// A division of a panel.
@@ -91,6 +93,11 @@ pub struct Div {
 impl Div {
     pub fn active(&self) -> impl Iterator<Item = &Sec> {
         self.sections.iter().filter(|s| s.state == State::Active)
+    }
+
+    /// Those that are really shown in it.
+    pub fn seen(&self) -> impl Iterator<Item = &Sec> {
+        self.active().filter(|s| !s.away)
     }
 
     /// Shows a section, on top of the others.
@@ -122,8 +129,24 @@ impl Div {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Side {
     pub open: bool,
+    /// Nobody has opened or closed it by hand.
+    pub usual: bool,
+    /// There is no room for it now.
+    pub away: bool,
     /// From the edge inwards.
     pub divisions: Vec<Div>,
+}
+
+impl Side {
+    /// Whether it can be seen.
+    pub fn is_open(&self) -> bool {
+        self.open && !self.away
+    }
+
+    /// Somebody opens or closes it.
+    pub fn turn(&mut self, open: bool) {
+        (self.open, self.usual, self.away) = (open, false, false);
+    }
 }
 
 /// The panels at the four edges of an area.
@@ -136,6 +159,7 @@ impl Panels {
         for p in all {
             let side = &mut out.0[p.edge as usize];
             side.open = !p.closed;
+            side.usual = true;
             for d in &p.divisions {
                 let sec = |names: &[String], state| names.iter().map(move |n| Sec { name: n.clone(), state, ..Default::default() }).collect::<Vec<_>>();
                 let mut sections = sec(&d.active, State::Active);
@@ -164,7 +188,7 @@ impl Panels {
     pub fn shows(&self, name: &str) -> bool {
         self.find(name).is_some_and(|(e, i)| {
             let (side, d) = (self.side(e), &self.side(e).divisions[i]);
-            (side.open || d.stays) && d.sections.iter().any(|s| s.name == name && s.state == State::Active)
+            (side.is_open() || d.stays) && d.sections.iter().any(|s| s.name == name && s.state == State::Active)
         })
     }
 
@@ -179,7 +203,7 @@ impl Panels {
             if !there {
                 d.show(name);
             }
-            side.open = true;
+            side.turn(true);
         } else {
             d.set(name, State::Inactive);
         }
@@ -187,6 +211,20 @@ impl Panels {
 
     pub fn is_empty(&self) -> bool {
         self.0.iter().all(|s| s.divisions.is_empty())
+    }
+
+    /// In a narrow area, panels at its sides that nobody has opened by hand stay closed, the right one first.
+    pub fn give_way(&mut self, wide: f32) {
+        let size = |s: &Side| if s.open && s.usual { s.divisions.iter().filter(|d| !d.stays && !d.hover).map(|d| if d.size > 0.0 { d.size } else { 240.0 }).sum() } else { 0.0 };
+        let mut left = wide - size(self.side(Edge::Left)) - size(self.side(Edge::Right));
+        for e in [Edge::Right, Edge::Left] {
+            let s = self.side_mut(e);
+            let n: f32 = size(s);
+            s.away = n > 0.0 && left < 380.0;
+            if s.away {
+                left += n;
+            }
+        }
     }
 }
 
@@ -197,6 +235,10 @@ pub struct InnerTab {
     pub app: String,
     /// The kind of area; empty: the list of those that the app has.
     pub kind: String,
+    /// Only this section of it is shown, without the rest.
+    pub part: String,
+    /// The area that the section is about: one beside it, or its own.
+    pub leads: Area,
     pub title: String,
     pub icon: String,
     /// What it was saved with last, and is opened with.
@@ -321,17 +363,22 @@ pub struct Maker<'a> {
 }
 
 impl Maker<'_> {
+    /// `kind`: "contents", or "contents/folders" for a section of it alone.
     pub fn tab(&mut self, app: &str, kind: &str, state: Value) -> InnerTab {
         let m = (self.known)(app);
+        let (kind, part) = kind.split_once('/').unwrap_or((kind, ""));
+        let section = m.as_ref().and_then(|m| m.section(part));
         let kind = if kind.is_empty() { m.as_ref().map_or(String::new(), |m| m.starts_with().to_string()) } else { kind.to_string() };
         let a = m.as_ref().and_then(|m| m.area(&kind));
         *self.next += 1;
         InnerTab {
             area: *self.next,
             app: app.into(),
-            title: a.map_or_else(|| "Open…".to_string(), |a| a.title.clone()),
-            icon: a.map_or("layout-grid".into(), |a| a.icon.clone()),
-            panels: a.map(|a| Panels::new(&a.panels)).unwrap_or_default(),
+            title: section.map(|s| s.title.clone()).or(a.map(|a| a.title.clone())).unwrap_or("Open…".into()),
+            icon: section.map(|s| s.icon.clone()).or(a.map(|a| a.icon.clone())).unwrap_or("layout-grid".into()),
+            panels: a.filter(|_| section.is_none()).map(|a| Panels::new(&a.panels)).unwrap_or_default(),
+            part: section.map_or(String::new(), |s| s.name.clone()),
+            leads: *self.next,
             kind,
             state,
             look: TabLook::default(),
@@ -341,8 +388,12 @@ impl Maker<'_> {
 
     /// The list of the areas that an app has.
     pub fn list(&mut self, app: &str) -> InnerTab {
+        // One that takes areas of all others offers them in its own way.
+        if (self.known)(app).is_some_and(|m| m.accepts == umodo_sdk::Accepts::Any) {
+            return self.tab(app, "", Value::Null);
+        }
         *self.next += 1;
-        InnerTab { area: *self.next, app: app.into(), kind: String::new(), title: "Open…".into(), icon: "layout-grid".into(), state: Value::Null, panels: Panels::default(), look: TabLook::default(), opened: false }
+        InnerTab { area: *self.next, app: app.into(), kind: String::new(), part: String::new(), leads: *self.next, title: "Open…".into(), icon: "layout-grid".into(), state: Value::Null, panels: Panels::default(), look: TabLook::default(), opened: false }
     }
 
     pub fn app(&mut self, app: &str) -> AppTab {
@@ -406,6 +457,30 @@ impl Work {
     }
 
     /// Every inner tab, also of apps that aren't shown.
+    /// A section that has an area for itself is about an area of the same kind beside it, which doesn't show it a second
+    /// time in its panels then.
+    pub fn pair(&mut self) {
+        let shown: Vec<(Id, Id)> = self.inner.keys().filter_map(|s| Some((*s, self.group_of(*s)?))).collect();
+        let mut taken: Vec<(Area, String)> = vec![];
+        for (slot, group) in &shown {
+            let t = self.inner[slot].now();
+            if t.part.is_empty() {
+                continue;
+            }
+            let fits: Vec<(Id, Area)> = shown.iter().filter(|x| x.1 == *group).map(|x| (x.0, self.inner[&x.0].now())).filter(|(_, x)| x.part.is_empty() && x.app == t.app && x.kind == t.kind).map(|(s, x)| (s, x.area)).collect();
+            let lead = fits.iter().find(|x| Some(x.0) == self.focus).or(fits.iter().find(|x| x.1 == t.leads)).or(fits.first()).map_or(t.area, |x| x.1);
+            taken.push((lead, t.part.clone()));
+            self.inner.get_mut(slot).unwrap().now_mut().leads = lead;
+        }
+        for (slot, _) in &shown {
+            let t = self.inner.get_mut(slot).unwrap().now_mut();
+            let area = t.area;
+            for s in t.panels.0.iter_mut().flat_map(|s| &mut s.divisions).flat_map(|d| &mut d.sections) {
+                s.away = taken.iter().any(|x| x.0 == area && x.1 == s.name);
+            }
+        }
+    }
+
     pub fn tabs(&self) -> impl Iterator<Item = &InnerTab> {
         let hidden = self.apps.values().flat_map(|a| a.tabs.iter()).filter_map(|t| t.stash.as_ref()).flat_map(|s| s.inner.values());
         self.inner.values().chain(hidden).flat_map(|i| i.tabs.iter())
@@ -588,7 +663,7 @@ fn read_panels(saved: &BTreeMap<String, Vec<work::Division>>, usual: Panels) -> 
         let mut seen = vec![];
         let mut divisions: Vec<Div> = all.iter().enumerate().map(|(n, d)| {
             let base = was.divisions.get(n).cloned().unwrap_or_default();
-            let mut sections: Vec<Sec> = d.sections.iter().filter_map(|s| Some(Sec { name: s.section.clone()?, state: State::Active, folded: s.closed, high: s.size.map(|x| x as f32) })).collect();
+            let mut sections: Vec<Sec> = d.sections.iter().filter_map(|s| Some(Sec { name: s.section.clone()?, state: State::Active, folded: s.closed, high: s.size.map(|x| x as f32), away: false })).collect();
             sections.extend(d.inactive.iter().map(|n| Sec { name: n.clone(), state: State::Inactive, ..Default::default() }));
             seen.extend(sections.iter().map(|s| s.name.clone()));
             Div { size: d.size.map_or(base.size, |s| s as f32), sections, hover: d.hover, scroll: 0.0, ..base }
@@ -599,7 +674,7 @@ fn read_panels(saved: &BTreeMap<String, Vec<work::Division>>, usual: Panels) -> 
                 d.sections.push(Sec { name: s.name.clone(), state: State::Hidden, ..Default::default() });
             }
         }
-        out.0[i] = Side { open: !all.iter().all(|d| d.closed), divisions };
+        out.0[i] = Side { open: !all.iter().all(|d| d.closed), usual: false, away: false, divisions };
     }
     out
 }
@@ -643,7 +718,8 @@ fn write_tab(t: &InnerTab, known: Known, app: &str) -> work::Area {
         area: (!t.kind.is_empty()).then(|| t.kind.clone()),
         app: (t.app != app).then(|| t.app.clone()),
         opens: opens.map(Link::At),
-        panels: write_panels(&t.panels, &usual),
+        panels: if t.part.is_empty() { write_panels(&t.panels, &usual) } else { Default::default() },
+        part: (!t.part.is_empty()).then(|| t.part.clone()),
         state,
         ..Default::default()
     }
@@ -710,13 +786,19 @@ impl Maker<'_> {
         }
         let state = if state.is_empty() { Value::Null } else { Value::Object(state) };
         // Files that people write have the title as they see it.
-        let kind = a.area.as_deref().map(|n| self.kind(&app, n));
+        let kind = a.area.as_deref().map(|n| self.kind(&app, n)).map(|k| match a.part.as_deref().map(|p| p.rsplit('/').next().unwrap_or(p)) {
+            // "left/Folders", as people write it, or its name.
+            Some(p) => (self.known)(&app).and_then(|m| m.sections.iter().find(|s| s.name == p || s.title.eq_ignore_ascii_case(p)).map(|s| format!("{k}/{}", s.name))).unwrap_or(k),
+            None => k,
+        });
         let mut t = match kind {
             Some(k) => self.tab(&app, &k, state),
             None if a.opens.is_some() || !state.is_null() => self.tab(&app, "", state),
             None => self.list(&app),
         };
-        t.panels = read_panels(&a.panels, t.panels);
+        if t.part.is_empty() {
+            t.panels = read_panels(&a.panels, t.panels);
+        }
         t
     }
 

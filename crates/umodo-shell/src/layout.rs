@@ -93,6 +93,9 @@ pub struct InnerGeo {
     pub area: Area,
     pub app: String,
     pub kind: String,
+    /// Only this section of it is shown.
+    pub part: String,
+    pub leads: Area,
     pub rect: Rect,
     pub bar: Option<Bar_>,
     pub sides: Vec<SideGeo>,
@@ -281,7 +284,7 @@ impl Panelled<'_> {
             if side.divisions.is_empty() {
                 continue;
             }
-            let open = side.open && !self.bare;
+            let open = side.is_open() && !self.bare;
             let there: Vec<usize> = (0..side.divisions.len()).filter(|i| (open && !side.divisions[*i].sections.is_empty()) || side.divisions[*i].stays).collect();
             let whole = *room;
             let length = if e.upright() { whole.height() } else { whole.width() };
@@ -330,7 +333,7 @@ impl Panelled<'_> {
             return 240.0;
         }
         // As high as what is in it.
-        let names: Vec<&Sec> = d.active().collect();
+        let names: Vec<&Sec> = d.seen().collect();
         let most = names.iter().map(|s| self.used(&s.name).map_or(26.0, |u| u.y)).fold(20.0, f32::max);
         let _ = length;
         (most + 10.0).round()
@@ -365,7 +368,7 @@ impl Panelled<'_> {
             if e.upright() { Rect::from_min_max(pos2(at - 3.0, r.min.y), pos2(at + 3.0, r.max.y)) } else { Rect::from_min_max(pos2(r.min.x, at - 3.0), pos2(r.max.x, at + 3.0)) }
         });
         let mut g = DivGeo { edge: e, n, rect: r, strip, shown: d.shown, body, long: 0.0, scroll: 0.0, sections: vec![], line };
-        let active: Vec<&Sec> = d.active().collect();
+        let active: Vec<&Sec> = d.seen().collect();
         let about = |s: &Sec| self.manifest.and_then(|m| m.section(&s.name));
         let alone = active.len() == 1;
         let bare = |s: &Sec| (alone && about(s).is_some_and(|a| a.bare)) || d.stays;
@@ -489,7 +492,7 @@ impl Plan<'_> {
             room.min.y += BAR - 1.0;
             // The row is there, but it is the shell's.
         }
-        InnerGeo { slot, group: g.id, area: now.area, app: now.app.clone(), kind: now.kind.clone(), rect, bar, sides, main: room, room: free, corner, few }
+        InnerGeo { slot, group: g.id, area: now.area, app: now.app.clone(), kind: now.kind.clone(), part: now.part.clone(), leads: now.leads, rect, bar, sides, main: room, room: free, corner, few }
     }
 
     /// Lays out what the window shows.
@@ -498,6 +501,7 @@ impl Plan<'_> {
         if (w.surface.w, w.surface.h) != (width, height) {
             w.surface.set_size(width, height);
         }
+        w.pair();
         // Something that takes everything for a while.
         let full = w.full.clone().filter(|f| match f {
             Full::App(g) => w.apps.contains_key(g),
@@ -532,7 +536,7 @@ impl Plan<'_> {
                     let kind = slot.map_or(String::new(), |s| w.inner[&s].now().kind.clone());
                     let nothing = Rect::from_min_size(at.min, Vec2::ZERO);
                     if let Some(s) = slot {
-                        let i = InnerGeo { slot: s, group, area, app, kind, rect: at, bar: None, sides: vec![side], main: nothing, room: [0.0; 2], corner: [false; 2], few: true };
+                        let i = InnerGeo { slot: s, group, area, app, kind, part: String::new(), leads: area, rect: at, bar: None, sides: vec![side], main: nothing, room: [0.0; 2], corner: [false; 2], few: true };
                         return (vec![], vec![i], Placed::default());
                     }
                     return (vec![GroupGeo { id: group, rect: at, bar: None, sides: vec![side], tips: None, inside: nothing, few: true }], vec![], Placed::default());
@@ -551,7 +555,11 @@ impl Plan<'_> {
         let placed = s.place();
         let mut groups = vec![];
         for (g, r) in &placed.groups {
-            groups.push((*g, rect(*r, at.min)));
+            let r = rect(*r, at.min);
+            if let Some(a) = w.apps.get_mut(g) {
+                a.now_mut().panels.give_way(r.width());
+            }
+            groups.push((*g, r));
         }
         let groups: Vec<GroupGeo> = groups.into_iter().map(|(g, r)| self.group(w, g, r)).collect();
         for g in &groups {
@@ -565,8 +573,10 @@ impl Plan<'_> {
         let mut inner = vec![];
         for (s, r) in &placed.slots {
             let Some(g) = w.group_of(*s).and_then(|g| groups.iter().find(|x| x.id == g)) else { continue };
-            if w.inner.contains_key(s) {
-                inner.push(self.inner(w, *s, g, rect(*r, at.min)));
+            let r = rect(*r, at.min);
+            if let Some(i) = w.inner.get_mut(s) {
+                i.now_mut().panels.give_way(r.width());
+                inner.push(self.inner(w, *s, g, r));
             }
         }
         (groups, inner, placed)

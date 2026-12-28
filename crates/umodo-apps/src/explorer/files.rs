@@ -129,7 +129,8 @@ pub fn text(a: &Ask, kind: &str) -> String {
     }
     if !a.at.is_empty() {
         l.push(match a.tree {
-            Tree::Folders if a.levels == Some(0) => format!("parent:{}", quoted(&whole(&a.at))),
+            // So many folders are above what lies right in it.
+            Tree::Folders if a.levels.is_some() => format!("in:{} depth:..{}", quoted(&whole(&a.at)), whole(&a.at).trim_end_matches('/').matches('/').count() + 1 + a.levels.unwrap_or(0) as usize),
             Tree::Folders => format!("in:{}", quoted(&whole(&a.at))),
             Tree::Tags => format!("#{}", quoted(&a.at)),
             Tree::Contexts => format!("contexts:{}", quoted(&a.at)),

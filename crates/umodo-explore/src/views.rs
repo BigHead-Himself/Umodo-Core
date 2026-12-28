@@ -99,7 +99,7 @@ pub(crate) fn path_in(ui: &Ui, r: Rect, s: &str, font: FontId, c: Color32) {
     let mut rest = s;
     while g.elided && let Some((_, less)) = rest.split_once('/') {
         rest = less;
-        g = line(ui, &format!("â€¦/{rest}"), font.clone(), c, r.width());
+        g = line(ui, &format!("…/{rest}"), font.clone(), c, r.width());
     }
     put(ui.painter(), r, g, c);
 }
