@@ -26,7 +26,7 @@ umodo quit                     ends it
 
 --home <folder>   another main folder than the usual one
 --hidden          starts without a window
---shy             windows are beside the screens (for tries)
+--shy             windows are beside the screens, and only F13 to F24 are taken from other programs (for tries)
 --for <seconds>   ends by itself after a while (for tries)
 ";
 
@@ -128,6 +128,10 @@ fn run(a: &Asked, root: PathBuf) -> Result<bool, String> {
     let makers = umodo_apps::all();
     let manifests: Vec<_> = makers.iter().map(|m| m().manifest()).collect();
     let core = Core::open(Home::open(&root)?, os::sys(), manifests.clone()).share();
+    if a.shy {
+        core.keys.tame.store(true, Ordering::Relaxed);
+        core.reload_keys();
+    }
     bridges::listen(&core)?;
     let session = root.join("local/settings/session.uwork");
     let to = session.clone();

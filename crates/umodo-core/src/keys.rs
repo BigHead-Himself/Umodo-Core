@@ -24,6 +24,8 @@ pub struct HotKeys {
     apps: RwLock<Vec<Set>>,
     mine: RwLock<PathBuf>,
     pub mark: AtomicU64,
+    /// Only keys that no keyboard has, F13 to F24, are taken from other programs. For tries beside one's daily work.
+    pub tame: AtomicBool,
 }
 
 /// Takes the next keys for a field that sets a hotkey. Meanwhile no hotkey runs.
@@ -129,7 +131,13 @@ impl HotKeys {
                 if user { own.push(s) } else { sets.push(s) }
             }
         }
-        *self.global.write().unwrap() = Arc::new(Table::new(sets.iter().chain(&own).cloned().collect(), layout));
+        let mut global = Table::new(sets.iter().chain(&own).cloned().collect(), layout);
+        if self.tame.load(Ordering::Relaxed) {
+            for b in &mut global.all {
+                b.off |= b.key.is_none_or(|k| !(0x7C..=0x87).contains(&k.0));
+            }
+        }
+        *self.global.write().unwrap() = Arc::new(global);
         let all: Vec<Set> = sets.into_iter().chain(self.apps.read().unwrap().iter().cloned()).chain(own).collect();
         *self.all.write().unwrap() = Arc::new(Table::new(all, layout));
         self.mark.fetch_add(1, Ordering::Relaxed);
