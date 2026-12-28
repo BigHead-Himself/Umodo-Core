@@ -149,6 +149,10 @@ pub struct Shell {
     pub recent: Vec<(String, String)>,
     /// How large windows want to be when they are made.
     pub sizes: HashMap<Win, Vec2>,
+    /// Where the windows are on the screens, in pixels.
+    pub places: HashMap<Win, Rect>,
+    /// How long it took until the first window could be seen.
+    pub first: Option<std::time::Duration>,
 }
 
 /// How long a key may be held and still do its own job when it is let go.
@@ -181,6 +185,8 @@ impl Shell {
             zoom: 1.0,
             recent: vec![],
             sizes: Default::default(),
+            places: Default::default(),
+            first: None,
         }
     }
 
@@ -246,6 +252,12 @@ impl Shell {
     pub fn open_window(&mut self, app: &str) -> Win {
         let w = self.make(|m| m.work(app, "", Value::Null));
         self.add_window(w, false)
+    }
+
+    /// What a window is called in the list of windows of the system: what it shows now.
+    pub fn says(&self, w: &Window) -> (String, String) {
+        let known = |n: &str| self.apps.manifest(n);
+        w.now().says(&known)
     }
 
     pub fn close_window(&mut self, w: Win) {
