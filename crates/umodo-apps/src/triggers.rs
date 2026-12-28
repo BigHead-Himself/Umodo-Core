@@ -62,7 +62,7 @@ fn unseen(d: &Doc) -> bool {
     !made_by(d).is_empty() && d.head.infos.0.get("seen") != Some(&json!(true))
 }
 
-fn items() -> Vec<Item> {
+pub(crate) fn items() -> Vec<Item> {
     let c = core();
     c.triggers.all.read().unwrap().iter().map(|t| {
         let (n, last) = c.log.of(&t.name);
@@ -117,7 +117,7 @@ fn runs() -> Vec<Item> {
     }).collect()
 }
 
-fn infos() -> Vec<InfoKind> {
+pub(crate) fn infos() -> Vec<InfoKind> {
     vec![
         InfoKind::text("listens", "Listens to", "ear").wide(210.0),
         InfoKind::text("does", "Runs", "play").wide(200.0),

@@ -81,7 +81,7 @@ pub fn items(t: &Table) -> Vec<Item> {
     }).collect()
 }
 
-fn infos() -> Vec<InfoKind> {
+pub(crate) fn infos() -> Vec<InfoKind> {
     vec![
         InfoKind::text("does", "Runs", "play").wide(190.0),
         InfoKind::text("name", "Name", "text").wide(150.0).unseen(),

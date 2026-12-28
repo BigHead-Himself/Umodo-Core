@@ -206,7 +206,8 @@ impl Explorer {
                 self.focus_at = false;
             }
             if typed.entered {
-                self.ask.at = s.trim().trim_end_matches(['/', '\\']).replace('\\', "/");
+                let at = s.trim().trim_end_matches(['/', '\\']).replace('\\', "/");
+                self.go_in(self.ask.tree, &at);
                 self.did.push(Did::Changed);
             } else if !(typed.done && !self.focus_at) && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.at_edit = Some(s);
@@ -661,9 +662,19 @@ impl Explorer {
         let t = th(ui);
         let wide = ui.available_width();
         let c = i.hue.map_or(t.c.text_2, |h| t.hue(h));
+        if let Some(l) = self.look.clone() && l(ui, i) {
+            ui.add_space(3.0);
+            self.known(ui, &t, i, now);
+            return;
+        }
         let high = if i.picture.is_some() { (ui.available_height() - 90.0).clamp(80.0, wide * 1.2) } else { 74.0 };
         let (r, _) = ui.allocate_exact_size(vec2(wide, high), Sense::hover());
         self.picture(ui, r, i, c, 56.0);
+        self.known(ui, &t, i, now);
+    }
+
+    /// Its name, and what counts for its kind.
+    fn known(&mut self, ui: &mut Ui, t: &metalcore::Theme, i: &Item, now: &Now) {
         ui.head("", &i.title);
         let about = i.text("about").to_string();
         if !about.is_empty() {
@@ -674,7 +685,7 @@ impl Explorer {
                 ui.ent(&k.icon, &format!("{}:", k.title));
                 let w = ui.available_width().max(20.0);
                 let (r, _) = ui.allocate_exact_size(vec2(w, t.row()), Sense::hover());
-                self.info(ui, &t, r, k, i, false, now);
+                self.info(ui, t, r, k, i, false, now);
             });
         }
     }

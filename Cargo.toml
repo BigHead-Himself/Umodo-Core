@@ -43,5 +43,6 @@ debug = false
 # The apps do little work of their own, and change most often.
 [profile.dev.package.umodo-apps]
 opt-level = 0
+# It paints pictures when it runs.
 [profile.dev.package.umodo-demo]
-opt-level = 0
+opt-level = 2

@@ -9,6 +9,8 @@ build = "build.rs"
 [dependencies]
 bindcore.workspace = true
 umodo-formats.workspace = true
+umodex.workspace = true
+seekore.workspace = true
 umodo-sdk.workspace = true
 umodo-shell.workspace = true
 metalcore.workspace = true

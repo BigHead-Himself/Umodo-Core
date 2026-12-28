@@ -113,6 +113,11 @@ impl Pics {
         self.wake = Some(w);
     }
 
+    /// Another number when a picture is new.
+    pub(crate) fn mark(&self) -> u64 {
+        self.mark.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn take(&mut self) {
         for (n, h, p) in self.new.lock().unwrap().drain(..) {
             if let Some((_, old)) = self.all.insert(n, (h, p.clone())) && old != p {
@@ -324,7 +329,7 @@ pub fn opened_by(name: &str) -> Vec<bindcore::Bound> {
     core().uses_of(&format!("{name}.umenu")).into_iter().filter(|u| u.app == "hotkeys").filter_map(|u| t.get(&u.id).cloned()).collect()
 }
 
-fn items(pics: &mut Pics) -> Vec<Item> {
+pub(crate) fn items(pics: &mut Pics) -> Vec<Item> {
     let c = core();
     let l: Vec<MenuFile> = c.menus.all.read().unwrap().clone();
     l.iter().map(|m| {
@@ -351,7 +356,7 @@ fn items(pics: &mut Pics) -> Vec<Item> {
     }).collect()
 }
 
-fn infos() -> Vec<InfoKind> {
+pub(crate) fn infos() -> Vec<InfoKind> {
     vec![
         InfoKind::text("opens", "Opens with", "keyboard").wide(130.0),
         InfoKind::choice("type", "Type", "shapes", &[("standard", "Standard", "square-menu", 220.0), ("wings", "Radial-wings", "align-center-horizontal", 160.0), ("shine", "Radial-shine", "sun", 45.0), ("rings", "Radial-rings", "loader-pinwheel", 280.0)]).wide(110.0),

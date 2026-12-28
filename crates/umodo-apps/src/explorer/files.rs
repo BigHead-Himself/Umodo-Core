@@ -1,0 +1,546 @@
+//! All files and everything else that Umodex knows, as a source of results; and Umodo's own things in front of them.
+
+use super::things::{self, Things};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use umodex::live::Live;
+use umodex::results::Row;
+use umodo_core::{core, index::split};
+use umodo_explore::*;
+use umodo_formats::arrange::By;
+use umodo_formats::query::words::{file_kind, kind_of_ext};
+use umodo_formats::time::{Now, utc_text};
+use umodo_sdk::Waker;
+
+/// Kinds of files: name, title, icon and hue.
+pub const FILES: &[(&str, &str, &str, f32)] = &[
+    ("disk", "Files and folders", "hard-drive", -1.0),
+    ("folder", "Folders", "folder", 45.0),
+    ("file", "Files", "file", -1.0),
+    ("image", "Pictures", "image", 160.0),
+    ("audio", "Sound", "music", 330.0),
+    ("video", "Videos", "film", 280.0),
+    ("document", "Documents", "file-text", 210.0),
+    ("note", "Notes", "notebook-pen", 190.0),
+    ("code", "Code", "file-code", 120.0),
+    ("compressed", "Archives", "file-archive", 30.0),
+    ("executable", "Programs", "app-window", 5.0),
+    ("font", "Fonts", "type", 260.0),
+];
+
+/// Infos themselves, as results.
+const DATA: &[(&str, &str, &str)] = &[("tag", "Tags", "tag"), ("info", "Infos", "info"), ("kind", "Kinds of things", "shapes"), ("ext", "File endings", "file-type")];
+
+const PICTURES: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"];
+
+pub fn is_file_kind(k: &str) -> bool {
+    FILES.iter().any(|f| f.0 == k)
+}
+
+/// What a file is, by its ending.
+pub fn kind_of(name: &str, folder: bool) -> &'static str {
+    if folder {
+        return "folder";
+    }
+    let ext = name.rsplit_once('.').filter(|x| !x.0.is_empty()).map(|x| x.1.to_lowercase()).unwrap_or_default();
+    // A note is a document too, but that says less.
+    if file_kind("note").is_some_and(|k| k.ext.contains(&ext.as_str())) {
+        return "note";
+    }
+    kind_of_ext(&ext).filter(|k| is_file_kind(k)).unwrap_or("file")
+}
+
+/// Where a path of the index has another one here: "C:/" is written without the slash.
+fn at_of(s: &str) -> String {
+    s.trim_end_matches('/').to_string()
+}
+
+fn whole(at: &str) -> String {
+    if at.ends_with(':') || at.is_empty() { format!("{at}/") } else if cfg!(windows) || at.starts_with('/') { at.to_string() } else { format!("/{at}") }
+}
+
+/// A name of an info as the index has it.
+fn inner(info: &str) -> &str {
+    match info { "tags" => "tag", "folder" => "path", "title" => "name", i => i }
+}
+
+/// A row of the index as an item.
+fn item(r: Row) -> Item {
+    let mut i = if let Some(f) = &r.file {
+        let path = at_of(&f.path);
+        let (at, _) = split(&path);
+        let kind = kind_of(&f.name, f.is_folder());
+        let look = FILES.iter().find(|k| k.0 == kind).unwrap_or(&FILES[2]);
+        let ext = f.name.rsplit_once('.').filter(|x| !x.0.is_empty() && !f.is_folder()).map(|x| x.1.to_lowercase()).unwrap_or_default();
+        let icon = match ext.as_str() { "umenu" => "square-menu", "ulook" => "palette", "ukeys" => "keyboard", "uwhen" => "zap", "seek" => "search", "draw" => "pencil-ruler", "stak" => "layers", "boxy" => "box", "udoo" | "udoos" => "play", _ => look.2 };
+        let mut i = Item::new(kind, path.clone(), if f.name.is_empty() { path.clone() } else { f.name.clone() }, icon).at(if at.is_empty() { String::new() } else { at_of(at) }).info("size", f.size).info("ext", ext.clone());
+        if look.3 >= 0.0 {
+            i = i.hue(look.3);
+        }
+        i.folder = f.is_folder();
+        for (k, t) in [("modified", f.time), ("created", f.made)] {
+            if t != 0 {
+                i = i.info(k, utc_text(t as i64 * 1_000_000));
+            }
+        }
+        if PICTURES.contains(&ext.as_str()) && f.size < 200 << 20 {
+            i = i.picture(path);
+        }
+        i.info("is", r.kind.clone())
+    } else if let Some(id) = r.id {
+        let name = if r.title.is_empty() { r.path.as_deref().map_or("Unnamed", |p| split(p).1).to_string() } else { r.title.clone() };
+        let mut i = Item::new(&r.kind, umodex::items::id_text(id), name, "circle-dot").dim(r.missing);
+        if let Some(p) = &r.path {
+            i = i.at(at_of(split(p).0)).info("part", r.part.clone().unwrap_or_default());
+        }
+        i
+    } else {
+        let icon = DATA.iter().find(|d| d.0 == r.kind).map_or("hash", |d| d.2);
+        let mut i = Item::new(&r.kind, format!("value/{}/{}", r.kind, r.title), if r.title.is_empty() { "None".to_string() } else { r.title.clone() }, icon);
+        if r.kind == "tag" {
+            i = i.hue(views::hue_of(&r.title));
+        }
+        i
+    };
+    for (k, v) in r.infos {
+        match k.as_str() {
+            "title" => {}
+            "tag" => i.infos = i.clone().info("tags", if v.is_array() { v } else { json!([v]) }).infos,
+            _ => { i.infos.entry(k).or_insert(v); }
+        }
+    }
+    i
+}
+
+/// The search as the index reads it. `kind`: "" for all.
+pub fn text(a: &Ask, kind: &str) -> String {
+    let quoted = |s: &str| format!("\"{}\"", s.replace('"', ""));
+    let mut l = vec![];
+    if !kind.is_empty() {
+        l.push(format!("@{kind}"));
+    }
+    let find = a.find.trim();
+    if !find.is_empty() {
+        l.push(if find.contains('|') { format!("<{find}>") } else { find.into() });
+    }
+    if !a.at.is_empty() {
+        l.push(match a.tree {
+            Tree::Folders if a.levels == Some(0) => format!("parent:{}", quoted(&whole(&a.at))),
+            Tree::Folders => format!("in:{}", quoted(&whole(&a.at))),
+            Tree::Tags => format!("#{}", quoted(&a.at)),
+            Tree::Contexts => format!("contexts:{}", quoted(&a.at)),
+        });
+    }
+    let yes: Vec<String> = a.tags.iter().filter(|t| t.1).map(|t| format!("#{}", quoted(&t.0))).collect();
+    if !yes.is_empty() {
+        l.push(if a.any && yes.len() > 1 { format!("<{}>", yes.join(" | ")) } else { yes.join(" ") });
+    }
+    l.extend(a.tags.iter().filter(|t| !t.1).map(|t| format!("!#{}", quoted(&t.0))));
+    for (k, v) in a.values.iter().filter(|v| !v.1.is_empty()) {
+        l.push(if k == "kind" { format!("<{}>", v.iter().map(|v| format!("@{v}")).collect::<Vec<_>>().join(" | ")) } else { format!("{}:{}", inner(k), v.iter().map(|v| format!("={}", quoted(v))).collect::<Vec<_>>().join(";")) });
+    }
+    if let Some((k, from, to)) = &a.times {
+        l.push(format!("{}:{}..{}", inner(k), utc_text(*from), utc_text(*to)));
+    }
+    l.join(" ")
+}
+
+type Values = Vec<(Value, usize)>;
+
+/// Several results, one behind the other.
+struct Chain {
+    parts: Vec<(usize, Arc<dyn Found>)>,
+    total: usize,
+    trouble: Option<String>,
+    waits: bool,
+}
+
+impl Chain {
+    fn new(l: Vec<Arc<dyn Found>>) -> Chain {
+        let mut total = 0;
+        let mut parts = vec![];
+        for f in l {
+            let n = f.total();
+            parts.push((total, f));
+            total += n;
+        }
+        Chain { parts, total, trouble: None, waits: false }
+    }
+}
+
+impl Found for Chain {
+    fn total(&self) -> usize {
+        self.total
+    }
+    fn rows(&self, r: Range<usize>) -> Vec<Item> {
+        let mut out = vec![];
+        for (n, (from, f)) in self.parts.iter().enumerate() {
+            let to = self.parts.get(n + 1).map_or(self.total, |p| p.0);
+            let (a, b) = (r.start.max(*from), r.end.min(to));
+            if a < b {
+                out.extend(f.rows(a - from..b - from));
+            }
+        }
+        out
+    }
+    fn groups(&self) -> Arc<Vec<Group>> {
+        match &self.parts[..] { [one] => one.1.groups(), _ => Default::default() }
+    }
+    fn trouble(&self) -> Option<String> {
+        self.trouble.clone().or_else(|| self.parts.iter().find_map(|p| p.1.trouble()))
+    }
+    fn waits(&self) -> bool {
+        self.waits
+    }
+    fn place(&self, id: &str) -> Option<usize> {
+        self.parts.iter().find_map(|(from, f)| f.place(id).map(|n| from + n))
+    }
+}
+
+/// What a search of the index gives, as it was a moment ago.
+struct Rows {
+    live: Arc<Live>,
+    total: usize,
+    groups: Arc<Vec<Group>>,
+}
+
+fn group(g: &umodex::results::Group, by: &[By], now: &Now) -> Group {
+    let title = by.first().and_then(|b| say_step(b, &umodo_formats::value::Value::read(&g.value, None), now)).unwrap_or_else(|| if g.title.is_empty() { "None".into() } else { g.title.clone() });
+    Group { title, value: g.value.clone(), start: g.start, count: g.count, groups: g.groups.iter().map(|x| group(x, &by[1.min(by.len())..], now)).collect() }
+}
+
+impl Rows {
+    fn new(live: Arc<Live>, by: &[By], now: &Now) -> Rows {
+        let p = live.page(0..0);
+        Rows { total: p.total, groups: Arc::new(p.groups.iter().map(|g| group(g, by, now)).collect()), live }
+    }
+}
+
+impl Found for Rows {
+    fn total(&self) -> usize {
+        self.total
+    }
+    fn rows(&self, r: Range<usize>) -> Vec<Item> {
+        self.live.rows(r).into_iter().map(item).collect()
+    }
+    fn groups(&self) -> Arc<Vec<Group>> {
+        self.groups.clone()
+    }
+    fn place(&self, id: &str) -> Option<usize> {
+        self.live.place(id)
+    }
+}
+
+/// What other threads work out for all areas.
+#[derive(Default)]
+struct Later {
+    values: Mutex<HashMap<String, (u64, Instant, bool, Arc<Values>)>>,
+    done: AtomicU64,
+}
+
+#[derive(Default)]
+pub struct Everything {
+    pub things: Things,
+    waker: Option<Waker>,
+    /// The searches that are open, the last one at the end.
+    lives: Vec<(umodex::ask::Ask, Arc<Live>)>,
+    told: Arc<AtomicU64>,
+    later: Arc<Later>,
+    /// The search that the counts in the filters are about.
+    base: String,
+    kind: String,
+    pub hidden: bool,
+}
+
+impl Everything {
+    pub fn start(&mut self, w: Waker) {
+        self.waker = Some(w.clone());
+        self.things.start(w);
+    }
+
+    fn live(&mut self, u: &umodex::Umodex, ask: umodex::ask::Ask) -> Arc<Live> {
+        if let Some(n) = self.lives.iter().position(|l| l.0 == ask) {
+            let l = self.lives.remove(n);
+            self.lives.push(l.clone());
+            return l.1;
+        }
+        let (told, waker) = (self.told.clone(), self.waker.clone());
+        let l = u.live(ask.clone(), move |_| {
+            told.fetch_add(1, Relaxed);
+            if let Some(w) = &waker {
+                w.wake();
+            }
+        });
+        // Several areas can be open, and a tree asks for each of its folders.
+        if self.lives.len() > 60 {
+            self.lives.remove(0);
+        }
+        self.lives.push((ask, l.clone()));
+        l
+    }
+
+    /// The values of an info with how many things have each: worked out by another thread, and the last ones until then.
+    fn later(&mut self, info: &str) -> Arc<Values> {
+        let Some(u) = core().index() else { return Default::default() };
+        let key = format!("{info}\n{}", self.base);
+        let mark = self.told.load(Relaxed) + core().index.mark();
+        let mut m = self.later.values.lock().unwrap();
+        if m.len() > 200 {
+            m.clear();
+        }
+        let old = m.get(&key).cloned();
+        let fresh = old.as_ref().is_some_and(|o| o.2 || o.0 == mark || o.1.elapsed() < Duration::from_secs(4));
+        let known = old.map(|o| o.3).unwrap_or_default();
+        if !fresh {
+            m.insert(key.clone(), (mark, Instant::now(), true, known.clone()));
+            let (later, waker, info, base) = (self.later.clone(), self.waker.clone(), info.to_string(), self.base.clone());
+            std::thread::spawn(move || {
+                let mut l: Values = vec![];
+                if info == "kind" {
+                    for (k, ..) in &FILES[1..] {
+                        let n = if *k == "file" { 0 } else { u.search(format!("@{k} {base}").as_str(), 0..0).total };
+                        if n > 0 {
+                            l.push((json!(k), n));
+                        }
+                    }
+                } else {
+                    let p = u.search(format!("@{} {base}", inner(&info)).as_str(), 0..300);
+                    l.extend(p.rows.into_iter().map(|r| (r.infos.get("value").cloned().unwrap_or(json!(r.title)), r.infos.get("count").and_then(Value::as_u64).unwrap_or(0) as usize)));
+                }
+                l.sort_by_key(|x| std::cmp::Reverse(x.1));
+                later.values.lock().unwrap().insert(key, (mark, Instant::now(), false, Arc::new(l)));
+                later.done.fetch_add(1, Relaxed);
+                if let Some(w) = waker {
+                    w.wake();
+                }
+            });
+        }
+        known
+    }
+}
+
+impl Source for Everything {
+    fn kinds(&self) -> Vec<Kind> {
+        let mut l: Vec<Kind> = FILES.iter().map(|f| Kind::new(f.0, f.1, f.2, "Files")).collect();
+        l.extend(things::KINDS.iter().map(|k| Kind::new(k.0, k.1, k.2, "Umodo")));
+        if let Some(u) = core().index() {
+            let s = u.state();
+            // Kinds that somebody gave to things: albums, plants, people.
+            let mut own: Vec<String> = s.items.list.iter().filter(|i| i.is_there() && !i.kind.1.is_empty()).map(|i| i.kind.1.clone()).filter(|k| !l.iter().any(|x| x.name == *k)).collect();
+            own.sort();
+            own.dedup();
+            l.extend(own.iter().take(60).map(|k| Kind::new(k, &explorer::pretty(k), "circle-dot", "Yours")));
+        }
+        l.extend(DATA.iter().map(|d| Kind::new(d.0, d.1, d.2, "Infos")));
+        l
+    }
+
+    fn infos(&self, kind: &str) -> Vec<InfoKind> {
+        if things::app_of(kind).is_some() {
+            return self.things.infos(kind);
+        }
+        if DATA.iter().any(|d| d.0 == kind) {
+            return vec![InfoKind::new("count", "How many", "hash", Shown::Number(String::new())), InfoKind::text("value", "Value", "text").unseen()];
+        }
+        let time = |n: &str, t: &str| InfoKind::new(n, t, "clock", Shown::Time);
+        let number = |n: &str, t: &str, i: &str, u: &str| InfoKind::new(n, t, i, Shown::Number(u.into()));
+        let kinds: Vec<(&str, &str, &str, f32)> = FILES[1..].iter().map(|k| (k.0, k.1, k.2, k.3)).collect();
+        let mut l = vec![];
+        match kind {
+            "image" => l.extend([number("width", "Width", "move-horizontal", "px"), number("height", "Height", "move-vertical", "px"), time("taken", "Taken").unseen(), InfoKind::text("camera", "Camera", "camera").unseen().filter()]),
+            "audio" => l.extend([InfoKind::text("artist", "Artist", "mic-vocal").filter().wide(130.0), InfoKind::text("album", "Album", "disc-3").wide(130.0), InfoKind::new("length", "Length", "timer", Shown::Duration), InfoKind::text("genre", "Genre", "guitar").filter().unseen(), number("year", "Year", "calendar", "").unseen(), number("track", "Track", "hash", "").unseen()]),
+            "video" => l.extend([InfoKind::new("length", "Length", "timer", Shown::Duration), number("width", "Width", "move-horizontal", "px"), number("height", "Height", "move-vertical", "px")]),
+            _ => {}
+        }
+        let has_file = kind.is_empty() || is_file_kind(kind);
+        if has_file {
+            l.extend([
+                InfoKind::new("size", "Size", "weight", Shown::Size),
+                time("modified", "Changed"),
+                InfoKind::text("folder", "Folder", "folder").wide(260.0),
+                InfoKind { edit: false, ..InfoKind::choice("kind", "Kind", "shapes", &kinds) }.unseen(),
+                InfoKind::text("ext", "Ending", "file-type").wide(70.0).filter().unseen(),
+                time("created", "Made").unseen(),
+            ]);
+        }
+        l.extend([InfoKind::stars(), InfoKind::tags().filter()]);
+        if let Some(u) = core().index() {
+            // Infos that somebody gave, for all kinds that have them.
+            let s = u.state();
+            let mut n = 0;
+            for (k, name) in s.items.written.iter().enumerate() {
+                let known = l.iter().any(|x| inner(&x.name) == name.as_str()) || ["title", "titles", "name", "tag", "about", "comment"].contains(&name.as_str());
+                if !known && !s.items.having.get(k).is_none_or(Vec::is_empty) && n < 60 {
+                    l.push(InfoKind { edit: true, ..InfoKind::text(name, &explorer::pretty(name), "dot").unseen() });
+                    n += 1;
+                }
+            }
+        }
+        l.push(InfoKind::text("comment", "Comment", "message-square").edit().unseen());
+        l
+    }
+
+    fn mark(&self) -> u64 {
+        self.told.load(Relaxed) + self.things.mark() + core().index.mark() + self.later.done.load(Relaxed)
+    }
+
+    fn find(&mut self, ask: &Ask, now: &Now) -> Arc<dyn Found> {
+        self.kind = ask.kind.clone();
+        if things::app_of(&ask.kind).is_some() {
+            return self.things.find(ask, now);
+        }
+        let mut parts: Vec<Arc<dyn Found>> = vec![];
+        let words = ask.find.trim();
+        // Umodo's own things come first, but only for words: nobody who looks at a folder asks for them.
+        if ask.kind.is_empty() && !words.is_empty() && ask.at.is_empty() && !words.contains(['@', ':']) && ask.group.is_empty() {
+            let few = Ask { sort: vec![], ..ask.clone() };
+            parts.push(self.things.find(&few, now));
+        }
+        let Some(u) = core().index() else {
+            let t = core().index.trouble();
+            let mut c = Chain::new(parts);
+            c.waits = t.is_empty() && c.total == 0;
+            c.trouble = Some(t).filter(|t| !t.is_empty());
+            return Arc::new(c);
+        };
+        let hide = if self.hidden || words.contains("is:") || !(ask.kind.is_empty() || is_file_kind(&ask.kind)) { "" } else { " !is:hidden !is:system" };
+        let by = |l: &[String]| l.iter().map(|s| { let (n, r) = s.split_once(' ').map_or((s.as_str(), String::new()), |x| (x.0, format!(" {}", x.1))); format!("{}{r}", if n == "kind" && is_file_kind(&ask.kind) { "ext" } else { inner(n) }) }).collect::<Vec<_>>().join("; ");
+        let mut trouble = None;
+        let mut open = |s: &mut Everything, find: String| {
+            let mut a = umodex::ask::Ask { find, ..Default::default() };
+            for (l, sort) in [(by(&ask.sort), true), (by(&ask.group), false)] {
+                if !l.is_empty() {
+                    match if sort { a.clone().sort(&l) } else { a.clone().group(&l) } { Ok(x) => a = x, Err(e) => trouble = Some(e) }
+                }
+            }
+            let by = a.group.clone();
+            Arc::new(Rows::new(s.live(&u, a), &by, now)) as Arc<dyn Found>
+        };
+        let all = text(ask, &ask.kind);
+        // In a folder, the folders come first.
+        let browses = !ask.at.is_empty() && ask.tree == Tree::Folders && ask.group.is_empty() && matches!(ask.kind.as_str(), "" | "disk") && !words.contains('@');
+        if browses {
+            let rest = text(ask, "");
+            for k in ["folder", "file"] {
+                parts.push(open(self, format!("@{k} {rest}{hide}")));
+            }
+        } else {
+            parts.push(open(self, format!("{all}{hide}")));
+        }
+        self.base = text(&Ask { values: vec![], kind: String::new(), ..ask.clone() }, if DATA.iter().any(|d| d.0 == ask.kind) { "" } else { &ask.kind }) + hide;
+        let mut c = Chain::new(parts);
+        c.trouble = trouble;
+        c.waits = c.total == 0 && u.files().with(|d| d.is_empty()) && !u.files().disks().is_empty();
+        Arc::new(c)
+    }
+
+    fn trees(&self) -> Vec<Tree> {
+        vec![Tree::Folders, Tree::Tags, Tree::Contexts]
+    }
+
+    fn below(&mut self, tree: Tree, path: &str) -> Vec<Fold> {
+        match tree {
+            Tree::Contexts => self.things.below(tree, path),
+            Tree::Tags => {
+                // "work/taxes" is below "work".
+                let all = self.later("tag");
+                let mut l: Vec<Fold> = vec![];
+                for (v, n) in all.iter() {
+                    let t = v.as_str().unwrap_or("").trim_start_matches('#');
+                    let Some(rest) = (if path.is_empty() { Some(t) } else { t.strip_prefix(path).and_then(|r| r.strip_prefix('/')) }).filter(|r| !r.is_empty()) else { continue };
+                    let (first, deeper) = rest.split_once('/').map_or((rest, false), |x| (x.0, true));
+                    let p = if path.is_empty() { first.to_string() } else { format!("{path}/{first}") };
+                    match l.iter_mut().find(|f| f.path == p) {
+                        Some(f) => { f.count = Some(f.count.unwrap_or(0) + n); f.deeper |= deeper }
+                        None => l.push(Fold { title: first.into(), hue: Some(views::hue_of(&p)), icon: "tag".into(), count: Some(*n), deeper, path: p }),
+                    }
+                }
+                l.sort_by_key(|f| f.title.to_lowercase());
+                l
+            }
+            Tree::Folders => {
+                let Some(u) = core().index() else { return vec![] };
+                let hidden = self.hidden;
+                u.files().with(|disks| {
+                    use seekore::disk::attr;
+                    let seen = |d: &seekore::disk::Disk, e: u32| d.is_folder(e) && (hidden || d.attr(e) & (attr::HIDDEN | attr::SYSTEM) == 0);
+                    let deeper = |d: &seekore::disk::Disk, e: u32| d.kids(e).into_iter().any(|k| seen(d, k));
+                    if path.is_empty() {
+                        let mut l = vec![];
+                        // The folders that everybody has, above the disks.
+                        if let Some(h) = std::env::home_dir().map(|h| at_of(&h.to_string_lossy().replace('\\', "/"))) {
+                            for (name, icon) in [("", "house"), ("Desktop", "monitor"), ("Documents", "file-text"), ("Downloads", "download"), ("Pictures", "image"), ("Music", "music"), ("Videos", "film")] {
+                                let p = if name.is_empty() { h.clone() } else { format!("{h}/{name}") };
+                                if let Some((d, e)) = disks.iter().find_map(|d| Some((d, d.at_path(&p)?))) {
+                                    l.push(Fold { title: if name.is_empty() { split(&p).1.to_string() } else { name.into() }, path: p, icon: icon.into(), hue: None, count: None, deeper: deeper(d, e) });
+                                }
+                            }
+                        }
+                        for d in disks {
+                            let r = at_of(&d.about.root);
+                            let is_disk = r.ends_with(':') || r.is_empty();
+                            l.push(Fold { title: if r.is_empty() { "/".into() } else if is_disk { r.clone() } else { split(&r).1.into() }, icon: if is_disk { "hard-drive" } else { "folder" }.into(), hue: None, count: Some(d.count()), deeper: true, path: if r.is_empty() { "/".into() } else { r } });
+                        }
+                        return l;
+                    }
+                    let p = whole(path);
+                    let Some((d, e)) = disks.iter().filter_map(|d| Some((*d, d.at_path(&p)?))).max_by_key(|x| x.0.about.root.len()) else { return vec![] };
+                    d.kids(e).into_iter().filter(|k| seen(d, *k)).map(|k| Fold { path: at_of(&d.path(k)), title: d.name(k).into_owned(), icon: "folder".into(), hue: None, count: None, deeper: deeper(d, k) }).collect()
+                })
+            }
+        }
+    }
+
+    fn values(&mut self, info: &str) -> Vec<(Value, usize)> {
+        if things::app_of(&self.kind).is_some() {
+            return self.things.values(&self.kind.clone(), info);
+        }
+        (*self.later(info)).clone()
+    }
+
+    fn get(&self, id: &str) -> Option<Item> {
+        if let Some(i) = self.things.get(id) {
+            return Some(i);
+        }
+        if let Some(v) = id.strip_prefix("value/") {
+            let (k, t) = v.split_once('/')?;
+            return Some(item(Row { kind: k.into(), title: t.into(), ..Default::default() }));
+        }
+        core().index()?.row_of(&if umodex::id(id).is_some() { id.to_string() } else { whole(id) }).map(item)
+    }
+}
+
+/// One source for all areas of the app.
+#[derive(Clone, Default)]
+pub struct All(pub std::rc::Rc<std::cell::RefCell<Everything>>);
+
+impl Source for All {
+    fn kinds(&self) -> Vec<Kind> {
+        self.0.borrow().kinds()
+    }
+    fn infos(&self, kind: &str) -> Vec<InfoKind> {
+        self.0.borrow().infos(kind)
+    }
+    fn mark(&self) -> u64 {
+        self.0.borrow().mark()
+    }
+    fn find(&mut self, ask: &Ask, now: &Now) -> Arc<dyn Found> {
+        self.0.borrow_mut().find(ask, now)
+    }
+    fn trees(&self) -> Vec<Tree> {
+        self.0.borrow().trees()
+    }
+    fn below(&mut self, tree: Tree, path: &str) -> Vec<Fold> {
+        self.0.borrow_mut().below(tree, path)
+    }
+    fn values(&mut self, info: &str) -> Vec<(Value, usize)> {
+        self.0.borrow_mut().values(info)
+    }
+    fn get(&self, id: &str) -> Option<Item> {
+        self.0.borrow().get(id)
+    }
+}

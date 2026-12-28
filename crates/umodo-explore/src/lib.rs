@@ -10,10 +10,10 @@ pub mod shelf;
 pub mod source;
 pub mod views;
 
-pub use explorer::{Action, Did, Explorer, commands, contexts};
+pub use explorer::{Action, Did, Explorer, Look, commands, contexts};
 pub use host::{Explores, Shared};
-pub use item::{Fold, InfoKind, Item, Kind, Shown};
+pub use item::{Fold, InfoKind, Item, Kind, Shown, say_step};
 pub use panels::{area, sections};
 pub use pictures::Pictures;
 pub use shelf::{Saved, Shelf};
-pub use source::{Ask, Finder, Found, Listed, Source, Tree};
+pub use source::{Ask, Finder, Found, Group, Listed, Source, Tree};

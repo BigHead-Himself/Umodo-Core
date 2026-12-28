@@ -24,7 +24,11 @@ pub fn write(p: &Path, i: &ColorImage) -> Result<(), String> {
         std::fs::create_dir_all(f).map_err(|e| e.to_string())?;
     }
     let l: Vec<u8> = i.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
-    image::save_buffer(p, &l, i.size[0] as u32, i.size[1] as u32, image::ColorType::Rgba8).map_err(|e| e.to_string())
+    write_rgba(p, i.size, &l)
+}
+
+pub fn write_rgba(p: &Path, [w, h]: [usize; 2], l: &[u8]) -> Result<(), String> {
+    image::save_buffer(p, l, w as u32, h as u32, image::ColorType::Rgba8).map_err(|e| e.to_string())
 }
 
 pub fn is_picture(p: &Path) -> bool {

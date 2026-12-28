@@ -109,6 +109,15 @@ pub trait Found {
     fn trouble(&self) -> Option<String> {
         None
     }
+    /// It isn't known yet what there is.
+    fn waits(&self) -> bool {
+        false
+    }
+    /// In which row something is, if that can be told quickly.
+    fn place(&self, id: &str) -> Option<usize> {
+        let n = self.total().min(20000);
+        (0..n).step_by(500).find_map(|a| self.rows(a..(a + 500).min(n)).iter().position(|i| i.id == id).map(|k| a + k))
+    }
 }
 
 /// Where items come from.
@@ -427,6 +436,9 @@ impl Source for Listed {
             y.folder.cmp(&x.folder).then_with(|| if sort.is_empty() && group.is_empty() { a.2.cmp(&b.2) } else { natural(&x.title.to_lowercase(), &y.title.to_lowercase()) })
         });
         let say = |g: &By, v: &Value| {
+            if let Some(s) = crate::item::say_step(g, v, now) {
+                return s;
+            }
             let What::Info(p) = &g.what else { return v.say() };
             match self.infos.iter().find(|k| k.name == p.to_string()) {
                 Some(k) if g.step.is_none() => k.say(&v.write(), now),

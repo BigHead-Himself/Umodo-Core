@@ -58,7 +58,7 @@ fn main() {
         for (m, make) in core.apps.read().unwrap().iter().zip(&apps) {
             q.shell.add(Arc::new(services::For(core.clone(), m.name.clone())), *make);
         }
-        let state = get("state").map_or(serde_json::Value::Null, |s| serde_json::from_str(s).expect("the state as JSON"));
+        let state = get("state").map_or(serde_json::Value::Null, |s| serde_json::from_str(&s.replace("{umodo}", &home.to_string_lossy().replace('\\', "/"))).expect("the state as JSON"));
         if kind.is_empty() || state.is_null() && core.app(app).is_some_and(|m| m.start == kind) {
             q.shell.open_window(app);
         } else {

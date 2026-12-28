@@ -90,6 +90,20 @@ pub(crate) enum Style {
     Card,
 }
 
+/// Where something is. The end of it says more than its beginning.
+pub(crate) fn path_in(ui: &Ui, r: Rect, s: &str, font: FontId, c: Color32) {
+    if r.width() < 6.0 || s.is_empty() {
+        return;
+    }
+    let mut g = line(ui, s, font.clone(), c, r.width());
+    let mut rest = s;
+    while g.elided && let Some((_, less)) = rest.split_once('/') {
+        rest = less;
+        g = line(ui, &format!("â€¦/{rest}"), font.clone(), c, r.width());
+    }
+    put(ui.painter(), r, g, c);
+}
+
 fn text(ui: &Ui, r: Rect, s: &str, font: FontId, c: Color32, right: bool) -> bool {
     if r.width() < 6.0 || s.is_empty() {
         return false;
@@ -160,6 +174,10 @@ impl Explorer {
         let n = self.total();
         if n == 0 {
             let asked = !self.ask.find.trim().is_empty() || self.active_filters() > 0 || !self.ask.at.is_empty();
+            if self.found.as_ref().is_some_and(|f| f.waits()) {
+                metalcore::show::nothing(ui, "hard-drive", "The disks are being read", "The first time, this takes a while. Later it is there at once.");
+                return;
+            }
             let r = ui.available_rect_before_wrap();
             let bg = ui.interact(r, ui.scope_id().with("empty"), Sense::click());
             let (a, b) = if asked { ("Nothing fits".to_string(), "Another word, or fewer filters, may find more.".to_string()) } else { self.nothing.clone() };
@@ -886,6 +904,10 @@ impl Explorer {
             s => {
                 let right = matches!(s, Shown::Number(_) | Shown::Size | Shown::Duration) && r.width() < 200.0 && self.kind_of_view() == ViewKind::Table;
                 let font = if matches!(s, Shown::Code) { t.mono() } else if self.kind_of_view() == ViewKind::Table { t.font() } else { t.small() };
+                if k.name == "folder" {
+                    path_in(ui, r, v.as_str().unwrap_or(""), font, ink);
+                    return;
+                }
                 text(ui, r, &k.say(&v, now).replace('\n', " "), font, ink, right);
             }
         }
@@ -1129,6 +1151,9 @@ impl Explorer {
     pub fn go_in(&mut self, tree: Tree, path: &str) {
         self.ask.tree = tree;
         self.ask.at = path.into();
+        if self.one_level && tree == Tree::Folders {
+            self.ask.levels = (!path.is_empty()).then_some(0);
+        }
         self.at_edit = None;
         self.did.push(Did::Changed);
     }

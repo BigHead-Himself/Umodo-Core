@@ -3,8 +3,11 @@
 
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::{Duration, Instant};
 use umodo_core::sys::Nothing;
 use umodo_core::{Core, Home};
+
+mod studio;
 
 include!(concat!(env!("OUT_DIR"), "/shipped.rs"));
 
@@ -50,6 +53,7 @@ pub fn make(folder: &Path) -> Result<(), String> {
     }
     let now = umodo_formats::time::Now::fixed(NOW).at;
     runs(&home, now)?;
+    studio::make(&folder.join("studio"), now)?;
     let core = Core::open(home, std::sync::Arc::new(Nothing), vec![]);
     core.settings.set("umodo", "stands-at", Some(json!(NOW)))?;
     core.settings.set("umodo", "hotkeys-on", Some(json!(false)))?;
@@ -58,6 +62,28 @@ pub fn make(folder: &Path) -> Result<(), String> {
     for b in ["blender", "excel", "obsidian", "photoshop"] {
         core.get_package("bridge", b)?;
     }
+    core.settings.set("explorer", "folders", Some(json!("{umodo}/studio")))?;
+    let until = Instant::now() + Duration::from_secs(20);
+    let index = loop {
+        match core.index() {
+            Some(i) => break i,
+            None if Instant::now() > until => return Err(format!("the files can't be read: {}", core.index.trouble())),
+            None => std::thread::sleep(Duration::from_millis(5)),
+        }
+    };
+    index.wait(Duration::from_secs(20));
+    drop(index);
+    for s in studio::SAID {
+        let p = [folder.join("studio").join(s.path).to_string_lossy().replace('\\', "/")];
+        if s.stars > 0 {
+            core.say_about(&p, "rating", Some(json!(s.stars)))?;
+        }
+        if !s.tags.is_empty() {
+            core.say_about(&p, "tag", Some(json!(s.tags)))?;
+        }
+    }
+    core.index.close();
+    umodo_formats::time::stand_still(None);
     Ok(())
 }
 

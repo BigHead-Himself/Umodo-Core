@@ -44,9 +44,20 @@ pub struct Now {
     pub week_starts: Weekday,
 }
 
+/// The moment at which this program stands still, for demonstrations that look the same on every day.
+static STILL: std::sync::RwLock<Option<Now>> = std::sync::RwLock::new(None);
+
+/// From now on, [`Now::here`] is this moment. None: it goes with the clock.
+pub fn stand_still(at: Option<Now>) {
+    *STILL.write().unwrap_or_else(|e| e.into_inner()) = at;
+}
+
 impl Now {
     /// This moment, in this device's time zone.
     pub fn here() -> Now {
+        if let Some(n) = &*STILL.read().unwrap_or_else(|e| e.into_inner()) {
+            return n.clone();
+        }
         Now { at: now(), zone: TimeZone::system(), week_starts: Weekday::Monday }
     }
 

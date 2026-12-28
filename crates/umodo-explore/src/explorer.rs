@@ -67,6 +67,9 @@ pub enum Did {
     AskAi,
 }
 
+/// Draws a thing for the preview.
+pub type Look = Rc<dyn Fn(&mut egui::Ui, &Item) -> bool>;
+
 pub(crate) struct Edit {
     pub id: String,
     pub info: String,
@@ -101,6 +104,10 @@ pub struct Explorer {
     pub nothing: (String, String),
     /// Folders can be made and renamed.
     pub folders: bool,
+    /// Going to a folder shows only what is right in it.
+    pub one_level: bool,
+    /// Draws what a thing looks like, in the room that there is. False: its picture or its icon will do.
+    pub look: Option<Look>,
     pub(crate) found: Option<Arc<dyn Found>>,
     asked: Option<(Ask, u64, String)>,
     pub(crate) rows: HashMap<usize, Vec<Item>>,
@@ -146,6 +153,8 @@ impl Explorer {
             over: None,
             nothing: ("Nothing here yet".into(), String::new()),
             folders: false,
+            one_level: false,
+            look: None,
             found: None,
             asked: None,
             rows: HashMap::new(),
@@ -240,8 +249,7 @@ impl Explorer {
             self.active = self.source.get(&a.id);
         }
         if let Some(a) = &self.active {
-            let id = a.id.clone();
-            self.cursor = (0..self.total().min(5000)).find(|i| self.row_quiet(*i).is_some_and(|x| x.id == id));
+            self.cursor = self.found.as_ref().and_then(|f| f.place(&a.id));
         }
     }
 
@@ -304,13 +312,6 @@ impl Explorer {
             self.rows.clear();
         }
         self.rows.entry(p).or_insert_with(|| f.rows(p * PAGE..(p + 1) * PAGE)).get(i % PAGE).cloned()
-    }
-
-    fn row_quiet(&self, i: usize) -> Option<Item> {
-        match self.rows.get(&(i / PAGE)) {
-            Some(l) => l.get(i % PAGE).cloned(),
-            None => self.found.as_ref()?.rows(i..i + 1).pop(),
-        }
     }
 
     /// All that was found, up to a number.
@@ -433,7 +434,7 @@ impl Explorer {
         if let Some(i) = self.source.get(id) {
             self.selected = [id.to_string()].into();
             self.active = Some(i);
-            self.cursor = (0..self.total().min(20000)).find(|n| self.row_quiet(*n).is_some_and(|x| x.id == id));
+            self.cursor = self.found.as_ref().and_then(|f| f.place(id));
             self.anchor = self.cursor.unwrap_or(0);
             self.reveal = true;
             self.did.push(Did::Picked);

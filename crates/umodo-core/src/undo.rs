@@ -9,6 +9,10 @@ struct Step {
     what: String,
     /// What the files were. None: there was no such file.
     files: Vec<(PathBuf, Option<Vec<u8>>)>,
+    /// Where they were, and where they are.
+    moved: Vec<(PathBuf, PathBuf)>,
+    /// What wasn't there before.
+    made: Vec<PathBuf>,
     at: Instant,
 }
 
@@ -31,25 +35,57 @@ impl Core {
             l.at = Instant::now();
             return;
         }
-        u.0.push(Step { what: what.into(), files: as_now(files), at: Instant::now() });
+        u.0.push(Step { what: what.into(), files: as_now(files), moved: vec![], made: vec![], at: Instant::now() });
         if u.0.len() > MOST {
             u.0.remove(0);
         }
+    }
+
+    fn done(&self, s: Step) {
+        let mut u = self.undo.0.lock().unwrap();
+        u.1.clear();
+        u.0.push(s);
+        if u.0.len() > MOST {
+            u.0.remove(0);
+        }
+    }
+
+    /// After files went to other places: from where, and to where.
+    pub fn moved(&self, what: &str, l: Vec<(PathBuf, PathBuf)>) {
+        self.done(Step { what: what.into(), files: vec![], moved: l, made: vec![], at: Instant::now() });
+    }
+
+    /// After files were made that weren't there. On the way back they go to the trash.
+    pub fn made(&self, what: &str, l: Vec<PathBuf>) {
+        self.done(Step { what: what.into(), files: vec![], moved: vec![], made: l, at: Instant::now() });
     }
 
     /// Takes the last change back, or makes it again. What it was.
     pub fn go_back(&self, forth: bool) -> Option<String> {
         let mut u = self.undo.0.lock().unwrap();
         let s = if forth { u.1.pop() } else { u.0.pop() }?;
-        let now = Step { files: as_now(&s.files.iter().map(|f| f.0.clone()).collect::<Vec<_>>()), what: s.what.clone(), at: Instant::now() - Duration::from_secs(9) };
+        let now = Step { files: as_now(&s.files.iter().map(|f| f.0.clone()).collect::<Vec<_>>()), what: s.what.clone(), moved: s.moved.iter().rev().map(|(a, b)| (b.clone(), a.clone())).collect(), made: vec![], at: Instant::now() - Duration::from_secs(9) };
+        let is_made = !s.made.is_empty();
         for (p, was) in &s.files {
             let _ = match was {
                 Some(b) => p.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(p, b)),
                 None => std::fs::remove_file(p),
             };
         }
-        if forth { u.0.push(now) } else { u.1.push(now) }
+        for (was, is) in s.moved.iter().rev() {
+            // Something else may be there by now.
+            if !was.exists() || was.to_string_lossy().eq_ignore_ascii_case(&is.to_string_lossy()) {
+                let _ = crate::files::move_back(is, was);
+            }
+        }
+        // What was thrown away can be taken out of the trash, but not from here.
+        if !is_made {
+            if forth { u.0.push(now) } else { u.1.push(now) }
+        }
         drop(u);
+        for p in &s.made {
+            let _ = self.throw_away(p);
+        }
         self.reload();
         Some(s.what)
     }

@@ -47,6 +47,7 @@ pub struct Core {
     pub counts: crate::counts::Counts,
     pub uses: crate::uses::Uses,
     pub undo: crate::undo::Undo,
+    pub index: crate::index::Index,
     /// For fields that set a hotkey.
     pub recorder: crate::keys::Recorder,
     /// Keys are caught before any window gets them.
@@ -151,6 +152,7 @@ impl Core {
             counts: crate::counts::Counts::open(&home),
             uses: Default::default(),
             undo: Default::default(),
+            index: Default::default(),
             recorder: Default::default(),
             hooked: AtomicBool::new(false),
             sys,
@@ -206,6 +208,7 @@ impl Core {
         self.menus.ask(crate::menus::Ask::End);
         self.bridges.end();
         self.counts.keep();
+        self.index.close();
     }
 
     /// Reads doos, hotkeys, menus, automenus and triggers again.
@@ -233,7 +236,9 @@ impl Core {
     /// Stands still at a moment, for demonstrations: "2026-11-18T14:30". Anything else: goes with the clock.
     pub fn stand_still(&self, at: &str) {
         let ok = umodo_formats::time::Time::read(at.trim()).is_some();
-        *self.clock.write().unwrap() = ok.then(|| (at.trim().to_string(), Now::fixed(at.trim())));
+        let now = ok.then(|| Now::fixed(at.trim()));
+        umodo_formats::time::stand_still(now.clone());
+        *self.clock.write().unwrap() = now.map(|n| (at.trim().to_string(), n));
     }
 
     /// The moment it stands still at, if it does.

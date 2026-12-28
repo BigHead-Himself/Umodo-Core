@@ -4,6 +4,7 @@ use crate::ask::Ask;
 use crate::bundle::Asked;
 use crate::find::Say;
 use crate::results::{Page, Results, Row, index_sort, plan};
+use crate::see::See;
 use crate::{Core, lock};
 use seekore::seeker::{self, Seeker};
 use std::ops::Range;
@@ -149,6 +150,25 @@ impl Live {
             *lock(&self.made) = None;
         }
         Page::default()
+    }
+
+    /// In which row a file (by its path) or another item (by its ID) is.
+    pub fn place(&self, what: &str) -> Option<usize> {
+        // It may have to be made first.
+        self.page(0..0);
+        let files = lock(&self.files).1.clone();
+        files.with(|found, _, disks| {
+            let state = self.say.state();
+            let at = crate::bind::disk_of(disks, what).and_then(|d| Some((disks.iter().position(|x| x.stamp == d.stamp)?, d.at_path(what)?)));
+            let r = match at {
+                Some((disk, entry)) => crate::see::Ref::file(seekore::found::Hit { disk, entry }),
+                None => {
+                    let n = state.items.by_id.get(&crate::items::read_id(what)?).map(|n| state.items.real(*n))?;
+                    See { state: &state, disks, now: &Now::here(), bundles: &[] }.of(n)
+                }
+            };
+            lock(&self.made).as_ref()?.1.place(disks, found, r)
+        })?
     }
 
     pub fn total(&self) -> usize {

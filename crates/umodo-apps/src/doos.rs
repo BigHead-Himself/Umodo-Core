@@ -124,7 +124,7 @@ fn end(d: &Doo) -> String {
     d.path.extension().map_or(String::new(), |e| e.to_string_lossy().to_ascii_lowercase())
 }
 
-fn items() -> (Vec<Item>, Vec<Fold>) {
+pub(crate) fn items() -> (Vec<Item>, Vec<Fold>) {
     let c = core();
     let uses = c.uses();
     let good = |l: &[GoodFor]| json!(l.iter().map(|g| g.tag()).collect::<Vec<_>>());
@@ -192,7 +192,7 @@ fn items() -> (Vec<Item>, Vec<Fold>) {
     (l, folders)
 }
 
-fn infos() -> Vec<InfoKind> {
+pub(crate) fn infos() -> Vec<InfoKind> {
     vec![
         InfoKind::text("about", "What it does", "align-left").wide(240.0).edit(),
         InfoKind::text("language", "Language", "code-xml").filter().wide(100.0),

@@ -417,6 +417,20 @@ impl Results {
     }
 }
 
+impl Results {
+    /// In which row this is. `open` is what it was made from.
+    pub fn place(&self, disks: &[&Disk], open: &Found, r: Ref) -> Option<usize> {
+        if let Some(i) = self.first.iter().position(|x| *x == r) {
+            return Some(i);
+        }
+        let f = match &self.files {
+            Files::Own(f) => f,
+            _ => open,
+        };
+        Some(self.first.len() + f.row_of(disks, r.hit()?)?).filter(|i| *i < self.total)
+    }
+}
+
 /// If it is sorted by infos first: those that have them, in their order, then the other items; and the other files, which
 /// the index can put in order by itself. None: this can't be done without looking at everything.
 fn in_front(see: &See, own: &[Ref], found: &Found, sort: &[By], lead: usize) -> Option<(Vec<Ref>, Option<Found>)> {

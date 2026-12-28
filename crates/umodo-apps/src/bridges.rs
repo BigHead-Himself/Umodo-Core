@@ -89,7 +89,7 @@ fn heard(name: &str) -> Option<i64> {
     core().bridges.messages.read().unwrap().iter().rev().find(|m| m.1 == name && !m.2).map(|m| m.0)
 }
 
-fn items() -> Vec<Item> {
+pub(crate) fn items() -> Vec<Item> {
     let c = core();
     let time = |t: i64| json!(umodo_formats::time::utc_text(t));
     let mut out: Vec<Item> = all().iter().map(|x| {

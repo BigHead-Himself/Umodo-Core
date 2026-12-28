@@ -220,6 +220,38 @@ pub fn say_time(v: &Json, now: &umodo_formats::time::Now) -> String {
     }
 }
 
+/// What a group of times is called: "Today", "Mon, Nov 16", "Last week", "October". None: what it says is good enough.
+pub fn say_step(by: &umodo_formats::arrange::By, v: &Value, now: &umodo_formats::time::Now) -> Option<String> {
+    use metalcore::graph::{MONTHS, WEEKDAYS, civil, weekday};
+    use umodo_formats::{arrange::Step, time::Unit};
+    let Some(Step::Time(1, unit)) = by.step else { return None };
+    const DAY: f64 = 86400e6;
+    let day = (wall(v.span(&now.zone)?.from, now) / DAY).floor() as i64;
+    let today = (local_now(now) / DAY).floor() as i64;
+    let ((y, m, d), this) = (civil(day), civil(today).0);
+    let month = |m: u32| MONTHS[m as usize - 1];
+    let year = |s: &str| if y == this { String::new() } else { format!("{s} {y}") };
+    Some(match unit {
+        Unit::Day => match today - day {
+            0 => "Today".into(),
+            1 => "Yesterday".into(),
+            -1 => "Tomorrow".into(),
+            _ => format!("{}, {} {d}{}", WEEKDAYS[weekday(day)], month(m), year(",")),
+        },
+        Unit::Week => match today - day {
+            0..7 => "This week".into(),
+            7..14 => "Last week".into(),
+            -7..0 => "Next week".into(),
+            _ => {
+                let (_, n, e) = civil(day + 6);
+                format!("{} {d} to {}{e}{}", month(m), if n == m { String::new() } else { format!("{} ", month(n)) }, year(","))
+            }
+        },
+        Unit::Month => format!("{}{}", ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][m as usize - 1], year("")),
+        _ => return None,
+    })
+}
+
 /// A moment by the clock on the wall, in microseconds since 1970, as graphs want it.
 pub fn local_us(v: &Json, now: &umodo_formats::time::Now) -> Option<f64> {
     let span = Value::read(v, None).span(&now.zone)?;
