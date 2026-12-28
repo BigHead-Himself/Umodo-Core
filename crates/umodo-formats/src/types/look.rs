@@ -134,6 +134,16 @@ pub const COLORS: &[(&str, &str)] = &[
     ("glow-color", "the glow"),
     ("tooltip", "tooltips"),
     ("tooltip-border", "their outer border"),
+    ("app", "app areas and panes: their bullets and what is active in them"),
+    ("app-line", "their borders next to the mouse"),
+    ("app-bar", "the tab bars of app areas"),
+    ("app-panel", "the panels of app areas"),
+    ("inner", "inner areas and slots: their bullets and what is active in them"),
+    ("inner-line", "their borders next to the mouse"),
+    ("inner-bar", "the tab bars of inner areas"),
+    ("inner-panel", "the panels of inner areas"),
+    ("box", "boxes: their bullets"),
+    ("box-line", "their borders next to the mouse"),
 ];
 
 impl Looks {

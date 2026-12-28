@@ -16,9 +16,9 @@ postcard = { version = "1", features = ["use-std"] }
 fastrand = "2"
 dirs = "7"
 egui = "0.37"
-eframe = "0.37"
-egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
 tmec = { path = "crates/tmec" }
+metalcore = { path = "crates/metalcore" }
+umodex = { path = "crates/umodex" }
 umodo-formats = { path = "crates/umodo-formats" }
 seekore = { path = "crates/seekore" }
 

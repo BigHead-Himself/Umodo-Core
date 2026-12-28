@@ -1,0 +1,15 @@
+//! metalcore: what Umodo's interface is made of.
+//!
+//! - [`theme`]: colors, shapes and fonts, from the built-in themes and from `.ulook` files.
+//! - [`icons`] and [`fonts`].
+//! - [`widgets`]: default metal, the controls and what holds them together.
+//! - [`render`]: draws without a GPU.
+
+pub mod fonts;
+pub mod icons;
+pub mod render;
+pub mod theme;
+pub mod widgets;
+
+pub use theme::{Theme, th};
+pub use widgets::*;

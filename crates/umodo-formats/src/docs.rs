@@ -83,6 +83,13 @@ fn page(t: &Type, formats: &Path) -> String {
         s.push_str("## Keys\n\n");
         keys(&mut s, t.schema);
     }
+    if t.name == "look" {
+        s.push_str("## Names of colors\n\nThose that a file doesn't set follow from the ones that it does: a file with only `bg`, `text`, `accent` and `accent-2` is a whole theme.\n\n");
+        s.push_str("| Name | What is drawn with it |\n| --- | --- |\n");
+        for (name, about) in crate::types::look::COLORS {
+            let _ = writeln!(s, "| `{name}` | {about} |");
+        }
+    }
     s.trim_end().to_string() + "\n"
 }
 
