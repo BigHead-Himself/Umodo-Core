@@ -4359,6 +4359,7 @@ name = "umodo-apps"
 version = "0.0.1"
 dependencies = [
  "bindcore",
+ "boxcore",
  "egui",
  "metalcore",
  "seekore",

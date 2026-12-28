@@ -2,7 +2,7 @@
 
 pub mod bridges;
 pub mod catalog;
-pub mod code;
+pub use boxcore::code;
 pub mod doos;
 pub mod explorer;
 pub mod hotkeys;

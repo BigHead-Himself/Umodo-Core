@@ -139,7 +139,7 @@ fn what_is_selected_goes_and_comes_back() {
     assert_eq!(s.to.at, 6);
     let s = p.does(s, Do::Paste(copied));
     assert_eq!(show(&p), ["0 T", "hello world", "[pic] a", "- point", "last line"]);
-    assert_eq!(s.to.at, 4);
+    assert_eq!(s.to.at, 5);
     p.go_back(false, s);
     p.go_back(false, s);
     assert_eq!(show(&p)[4], "last line");

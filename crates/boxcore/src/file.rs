@@ -290,7 +290,7 @@ impl Doc {
         let folder = self.path.as_deref().is_some_and(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("_.")));
         let keep = |end: &str| {
             let same = dir.join(format!("{stem}{end}"));
-            if self.path.as_deref() == Some(&same) || !folder && self.path.is_some() && !same.exists() { same } else { free(&dir, &stem, end) }
+            if self.path.as_deref() == Some(&same) || self.path.is_some() && !same.exists() { same } else { free(&dir, &stem, end) }
         };
         Ok(match (stak, own.len()) {
             (_, n) if n >= if stak { 1 } else { 2 } => {
