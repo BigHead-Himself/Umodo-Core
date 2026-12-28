@@ -35,7 +35,11 @@ pub fn settings() -> Vec<Setting> {
 
 /// The theme that is chosen, as the files that it is made of.
 pub fn look(core: &Core) -> Look {
-    let name = core.settings.text("umodo", "theme");
+    look_of(core, &core.settings.text("umodo", "theme"))
+}
+
+/// A theme by its name, as the files that it is made of.
+pub fn look_of(core: &Core, name: &str) -> Look {
     let mut l = Look { files: vec![], light: core.settings.text("umodo", "mode") == "light" };
     if name.is_empty() || name == "Umodo" {
         return l;

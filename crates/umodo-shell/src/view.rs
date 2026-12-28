@@ -1106,6 +1106,8 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     let mut hots: Vec<(&keys::Hot, &umodo_sdk::Command)> = s.hot.iter().filter(|h| h.app == app).filter_map(|h| m.commands.iter().find(|c| c.name == h.command).map(|c| (h, c))).filter(|(h, c)| !c.quiet && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|w| held.contains(&if w.contains(':') { w.clone() } else { format!("{app}:{w}") }))).collect();
     // The most specific ones are the ones worth telling.
     hots.sort_by_key(|(h, _)| std::cmp::Reverse(h.when.len()));
+    let mut had: Vec<&str> = vec![];
+    hots.retain(|(_, c)| { let new = !had.contains(&c.name.as_str()); had.push(&c.name); new });
     // Where there is little room, the hotkeys go first.
     let tip = if room.width() < 640.0 && !hots.is_empty() { String::new() } else { tip };
     let tip_wide = wide(ui, t.small(), &tip).min(room.width() * 0.45);

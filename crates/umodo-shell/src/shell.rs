@@ -1496,6 +1496,12 @@ impl Shell {
         let types = types || self.contexts(win).contains("core:text-field");
         if let Some(k) = self.work(win) {
             if k.tap.step(key, time) && !types {
+                let on = k.focus.and_then(|s| k.inner.get(&s)).map(|i| (i.now().app.clone(), i.now().kind.clone(), i.now().area));
+                if !k.hand.bullets && let Some((app, kind, area)) = on && self.apps.manifest(&app).is_some_and(|m| m.area(&kind).is_some_and(|a| a.tiles)) {
+                    self.run(&app, "tiling", Args::default(), Some(area));
+                    return;
+                }
+                let k = self.work(win).unwrap();
                 k.hand.bullets = !k.hand.bullets;
                 k.hand.menu = None;
             }

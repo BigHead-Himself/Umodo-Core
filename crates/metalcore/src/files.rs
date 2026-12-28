@@ -152,6 +152,10 @@ pub fn part_of(slot: Option<&Part>, does: Option<&Does>, i: &Thing) -> (Part, Ma
     (p, m)
 }
 
+/// Between panes and between slots, as the tiling mechanic has it in menus.
+const PANES: f32 = 3.0;
+const SLOTS: f32 = 1.0;
+
 /// Draws panes and slots, as wide as there is room.
 pub fn tiles(ui: &mut Ui, t: &Tiles<Part>, path: &str, b: &mut dyn Behind) {
     let look = t.pane().cloned().unwrap_or_default();
@@ -162,20 +166,20 @@ pub fn tiles(ui: &mut Ui, t: &Tiles<Part>, path: &str, b: &mut dyn Behind) {
             row(ui, &p, &r.widths, r.sizes == Some(Sizes::Fit), r.narrow.unwrap_or(Narrow::Wrap), b)
         }
         Tiles::Column(c) => {
-            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().item_spacing.y = SLOTS;
             for (i, p) in c.column.iter().enumerate() {
                 slot(ui, p, &format!("{path}/column/{i}"), b, &Map::new());
             }
         }
         Tiles::Stacked(s) => {
-            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.spacing_mut().item_spacing.y = PANES;
             for (i, t) in s.stacked.iter().enumerate() {
                 tiles(ui, t, &format!("{path}/stacked/{i}"), b);
             }
         }
         Tiles::Beside(s) => {
             let n = s.beside.len().max(1);
-            let gap = 6.0;
+            let gap = PANES;
             let all = ui.available_width() - gap * (n - 1) as f32;
             let sum: f64 = s.widths.iter().sum();
             let share = |i: usize| if s.widths.len() == n && sum > 0.0 { (s.widths[i] / sum) as f32 } else { 1.0 / n as f32 };
@@ -227,7 +231,7 @@ fn pane(ui: &mut Ui, p: &Pane, path: &str, f: impl FnOnce(&mut Ui)) {
 
 fn row(ui: &mut Ui, parts: &[(String, &Part)], widths: &[f64], fit: bool, narrow: Narrow, b: &mut dyn Behind) {
     let t = th(ui);
-    let gap = 3.0;
+    let gap = SLOTS;
     let n = parts.len().max(1);
     let all = ui.available_width() - gap * (n - 1) as f32;
     let least: Vec<f32> = parts.iter().map(|p| natural(ui, &t, p.1)).collect();

@@ -15,8 +15,9 @@ pub struct Setv<'a> {
     mixed: bool,
     copy: bool,
     locked: Option<&'a mut bool>,
-    /// The share of the room that the title gets.
+    /// The share of the room that the title gets. A longer one gets more, as long as the control has `needs`.
     share: f32,
+    needs: f32,
 }
 
 /// What came of a value setter.
@@ -30,7 +31,7 @@ pub struct Did {
 
 impl<'a> Setv<'a> {
     pub fn new(icon: &'a str, title: &'a str) -> Setv<'a> {
-        Setv { icon, title, tip: "", mixed: false, copy: false, locked: None, share: 0.4 }
+        Setv { icon, title, tip: "", mixed: false, copy: false, locked: None, share: 0.4, needs: 86.0 }
     }
     pub fn tip(mut self, s: &'a str) -> Self {
         self.tip = s;
@@ -65,7 +66,12 @@ impl<'a> Setv<'a> {
             ui.spacing_mut().item_spacing.x = 4.0;
             let all = ui.available_width();
             let small = all < 150.0;
-            let wide = if small && !self.icon.is_empty() { 20.0 } else { (all * self.share).min(190.0) };
+            let b = t.row() + 4.0;
+            let extra = [reset.is_some(), self.copy, self.locked.is_some()].iter().filter(|x| **x).count() as f32 * b;
+            let before = if self.icon.is_empty() { 2.0 } else { 23.0 };
+            let share = (all * self.share).min(190.0);
+            let long = before + line(ui, self.title, t.font(), t.c.text, 400.0).size().x + 4.0;
+            let wide = if small && !self.icon.is_empty() { 20.0 } else { share.max(long.min(all - self.needs - extra - 4.0)) };
             let (r, title) = ui.allocate_exact_size(vec2(wide, t.row()), Sense::hover());
             let mut x = r.min.x + 2.0;
             if !self.icon.is_empty() {
@@ -79,12 +85,10 @@ impl<'a> Setv<'a> {
                 super::draw::put(ui.painter(), Rect::from_min_max(pos2(x, r.min.y), r.max), g, t.c.text);
             }
             if !self.tip.is_empty() {
-                title.tip(self.tip);
+                title.tip(if cut { format!("{}: {}", self.title, self.tip) } else { self.tip.to_string() });
             } else if cut {
                 title.tip(self.title);
             }
-            let b = t.row() + 4.0;
-            let extra = [reset.is_some(), self.copy, self.locked.is_some()].iter().filter(|x| **x).count() as f32 * b;
             let room = (ui.available_width() - extra).max(24.0);
             let free = self.locked.as_deref().is_none_or(|l| !*l);
             did.changed = ui.add_enabled_ui(free, |ui| f(ui, room)).inner;
@@ -130,11 +134,17 @@ impl<'a> Setv<'a> {
         did
     }
 
+    /// A box for a number, without a slider. True: it was changed.
+    pub fn number<T: Numeric>(self, ui: &mut Ui, v: &mut T, range: std::ops::RangeInclusive<f64>, step: f64, unit: &str) -> bool {
+        let mixed = self.mixed;
+        self.show(ui, None, |ui, room| ui.add(Num::new(v).range(*range.start(), *range.end()).step(step).unit(unit).mixed(mixed).wide(room.min(110.0))).changed()).changed
+    }
+
     pub fn switch(self, ui: &mut Ui, v: &mut bool, usual: bool) -> Did {
         let mut new = *v;
         let mut undone = false;
         let mut undo = || undone = true;
-        let did = self.show(ui, (*v != usual).then_some(&mut undo as &mut dyn FnMut()), |ui, _| super::toggle::switch(ui, &mut new, "").changed());
+        let did = Setv { needs: 40.0, ..self }.show(ui, (*v != usual).then_some(&mut undo as &mut dyn FnMut()), |ui, _| super::toggle::switch(ui, &mut new, "").changed());
         *v = if undone { usual } else { new };
         did
     }

@@ -16,7 +16,7 @@ use umodo_formats::types::info::ViewKind;
 use umodo_formats::types::run::{Context as When, Does, Holds, Hotkey, HotkeyType};
 use umodo_sdk::*;
 
-const TYPES: &[(HotkeyType, &str, &str, &str)] = &[
+pub(crate) const TYPES: &[(HotkeyType, &str, &str, &str)] = &[
     (HotkeyType::Press, "press", "Press", "Runs once when the last key goes down"),
     (HotkeyType::Drag, "drag", "Drag", "The same, for what lasts as long as the key is held"),
     (HotkeyType::Twice, "twice", "Twice", "One thing when pressed once, another when pressed twice"),
@@ -135,7 +135,7 @@ impl Default for Hotkeys {
 }
 
 /// Changes a hotkey, with a way back.
-fn alter(cx: &mut Cx, id: &str, what: &str, f: impl FnOnce(&mut Hotkey)) {
+pub(crate) fn alter(cx: &mut Cx, id: &str, what: &str, f: impl FnOnce(&mut Hotkey)) {
     let c = core();
     let p = c.keys.all().get(id).filter(|b| b.user).map_or_else(|| c.keys.mine(), |b| b.file(&c.keys.all()).to_path_buf());
     c.step(what, &[p]);
@@ -145,7 +145,7 @@ fn alter(cx: &mut Cx, id: &str, what: &str, f: impl FnOnce(&mut Hotkey)) {
     }
 }
 
-fn add(cx: &mut Cx, h: Hotkey) -> Option<String> {
+pub(crate) fn add(cx: &mut Cx, h: Hotkey) -> Option<String> {
     let c = core();
     c.step("New hotkey", &[c.keys.mine()]);
     match c.keys.add(h) {
@@ -719,7 +719,7 @@ fn board() -> (Vec<Row>, f32) {
 }
 
 /// What a place in the tree of contexts stands for.
-fn context_of(tree: &Tree, at: &str) -> Vec<When> {
+pub(crate) fn context_of(tree: &Tree, at: &str) -> Vec<When> {
     if *tree != Tree::Contexts || at.is_empty() {
         return vec![];
     }

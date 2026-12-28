@@ -213,13 +213,21 @@ pub fn lay(ui: &Ui, m: &Menu, b: &mut dyn Behind) -> Radial {
                 let high = |b: &(Filled, Vec<f64>, bool)| b.0.iter().map(|p| thick(&t, &p.1)).fold(t.row() + 4.0, f32::max);
                 let face_gap = 10.0;
                 let own: Vec<f32> = side.iter().map(|f| f.0.iter().map(high).sum::<f32>()).collect();
-                let h: f32 = own.iter().sum::<f32>() + face_gap * (side.len().max(1) - 1) as f32;
+                // Each face has its share of the side, and all have the same if none is said.
+                let n = side.len().max(1);
+                let given: f64 = side.iter().filter_map(|f| f.2).sum();
+                let share = |i: usize| if given > 0.0 && side.iter().all(|f| f.2.is_some()) { (side[i].2.unwrap() / given) as f32 } else { 1.0 / n as f32 };
+                let room = (0..side.len()).map(|i| own[i] / share(i).max(0.02)).fold(0.0, f32::max);
+                let tall: Vec<f32> = (0..side.len()).map(|i| room * share(i)).collect();
+                let h: f32 = room + face_gap * (n - 1) as f32;
                 let half = (h / 2.0).max(rc + 6.0) + 4.0;
                 let hug = |y: f32| (rc + gap + 4.0) * (1.0 - (y / half).powi(2)).max(0.0).sqrt() + 3.0;
                 // All steps of a side end at the same line.
                 let long = side.iter().flat_map(|f| &f.0).map(|b| { let l = b.0.iter().map(|p| wide(ui, &t, &p.1)); if b.2 { l.sum::<f32>() } else { l.fold(0.0, f32::max) * b.0.len() as f32 } }).fold(90.0, f32::max) + rc + gap;
                 let mut y = -h / 2.0;
-                for (bands, _, _) in &side {
+                for (i, (bands, align, _)) in side.iter().enumerate() {
+                    let top = y;
+                    y += (tall[i] - own[i]) * match align { Align::Top => 0.0, Align::Center => 0.5, Align::Bottom => 1.0 };
                     for bnd in bands {
                         let th = high(bnd);
                         let (a, e) = (hug(y), hug(y + th));
@@ -236,7 +244,7 @@ pub fn lay(ui: &Ui, m: &Menu, b: &mut dyn Behind) -> Radial {
                         }
                         y += th;
                     }
-                    y += face_gap;
+                    y = top + tall[i] + face_gap;
                 }
             }
         }
@@ -501,6 +509,15 @@ pub fn standard(ui: &mut Ui, m: &Menu, b: &mut dyn Behind) {
     }
 }
 
+/// How wide a part would like to be in a standard menu.
+pub fn natural(ui: &Ui, p: &Part) -> f32 {
+    match p.what.as_ref().map(|w| w.0) {
+        Some(Control::Auto | Control::Doo | Control::List) => 210.0,
+        Some(Control::Slider | Control::Field | Control::Number | Control::Dropdown) => 190.0,
+        _ => wide(ui, &th(ui), p) + 8.0,
+    }
+}
+
 /// How wide a standard menu is: what its file says, or what is in it.
 pub fn width(ui: &Ui, m: &Menu) -> f32 {
     if let Some(w) = m.width {
@@ -509,11 +526,7 @@ pub fn width(ui: &Ui, m: &Menu) -> f32 {
     fn of(ui: &Ui, t: &Theme, l: &umodo_formats::types::metal::Tiles<Part>) -> f32 {
         use umodo_formats::types::metal::Tiles;
         match l {
-            Tiles::Slot(p) => match p.what.as_ref().map(|w| w.0) {
-                Some(Control::Auto | Control::Doo | Control::List) => 210.0,
-                Some(Control::Slider | Control::Field | Control::Number | Control::Dropdown) => 190.0,
-                _ => wide(ui, t, p) + 8.0,
-            },
+            Tiles::Slot(p) => natural(ui, p),
             Tiles::Row(r) => r.row.iter().map(|p| of(ui, t, &Tiles::Slot(p.clone())).min(150.0) * 0.9 + 3.0).sum(),
             Tiles::Column(c) => c.column.iter().map(|p| of(ui, t, &Tiles::Slot(p.clone()))).fold(0.0, f32::max),
             Tiles::Stacked(s) => s.stacked.iter().map(|s| of(ui, t, s)).fold(0.0, f32::max),

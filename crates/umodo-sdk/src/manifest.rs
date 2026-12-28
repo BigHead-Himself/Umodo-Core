@@ -115,6 +115,9 @@ pub struct AreaKind {
     pub up: bool,
     /// It goes up to its edges, as a canvas does. Others keep a little away from them.
     pub bare: bool,
+    /// What is in it is tiled too, as a menu or a page: a tap on Shift runs its command "tiling" instead of showing the
+    /// bullets of the window.
+    pub tiles: bool,
 }
 
 impl AreaKind {
@@ -135,6 +138,10 @@ impl AreaKind {
     }
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+    pub fn tiles(mut self) -> Self {
+        self.tiles = true;
         self
     }
 }

@@ -4,7 +4,7 @@
 
 use crate::theme::{Theme, mix};
 use crate::{icons, pop};
-use egui::{Align2, Color32, Painter, Pos2, Shape, Stroke, StrokeKind, pos2, vec2};
+use egui::{Vec2, Align2, Color32, Painter, Pos2, Shape, Stroke, StrokeKind, pos2, vec2};
 use tmec::grips::{BULLET, Cut, Does, Grip, Hand, Handle, Held, Level, divides_pane, level, pick};
 use tmec::{At, Axis, Edge, Groups, Line, Placed, Rect, Surface, Target, turned, with_span};
 
@@ -85,6 +85,31 @@ fn bullet_shape(r: egui::Rect, points: Edge) -> Vec<Pos2> {
         Edge::Bottom => -q,
         Edge::Left => vec2(q.y, -q.x),
     }).collect()
+}
+
+/// A bullet at any angle, for what is tiled around a circle: a circle for slots, and with a flat side along the edge that
+/// it belongs to for the others, which points to `out`.
+pub fn turned_bullet(p: &Painter, t: &Theme, at: Pos2, l: Level, out: Option<Vec2>, hot: bool) {
+    let c = color(t, l).0;
+    let dots = p.pixels_per_point();
+    let whole = |a: f32| (a * dots).round() / dots;
+    let at = pos2(whole(at.x), whole(at.y));
+    for (grow, c) in [(1.0, if hot { Color32::WHITE } else { t.c.bg.gamma_multiply(0.85) }), (0.0, c)] {
+        let r = egui::Rect::from_center_size(at, Vec2::splat(BULLET + grow * 2.0));
+        match out {
+            Some(o) => {
+                let a = o.angle() + std::f32::consts::FRAC_PI_2;
+                let turn = egui::emath::Rot2::from_angle(a);
+                p.add(Shape::convex_polygon(bullet_shape(r, Edge::Top).into_iter().map(|q| at + turn * (q - at)).collect(), c, Stroke::NONE));
+            }
+            None => { p.circle_filled(at, r.width() / 2.0, c); }
+        }
+    }
+    let (long, wide) = SIGN;
+    let even = |size: f32| 2.0 * (size * dots / 2.0).round().max(1.0) / dots;
+    for (w, h) in [(long, wide), (wide, long)] {
+        p.rect_filled(egui::Rect::from_center_size(at, vec2(even(w), even(h))), 0.0, t.c.ink);
+    }
 }
 
 /// The sign on a bullet: how long and wide its lines are, how large the dots of a ÷, and how far they are from its middle.

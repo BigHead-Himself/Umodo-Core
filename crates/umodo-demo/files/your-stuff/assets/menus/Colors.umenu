@@ -1,0 +1,40 @@
+{
+  "umodo": "menu/1",
+  "title": "Colors",
+  "icon": "palette",
+  "about": "Colors of the ceramics shop, to be typed into a page.",
+  "tags": ["shop"],
+  "infos": {"folder": "Projects/Kiln & Co"},
+  "type": "rings",
+  "center": {"button": "", "icon": "pipette", "tip": "A palette from one color", "does": "palette.py"},
+  "center-size": 50,
+  "rings": [
+    {
+      "curves": [
+        {"button": "Glaze", "tint": "#3f7f8c", "does": {"types": "#3f7f8c"}},
+        {"button": "Clay", "tint": "#b5653c", "does": {"types": "#b5653c"}},
+        {"button": "Ash", "tint": "#9a958c", "does": {"types": "#9a958c"}},
+        {"button": "Smoke", "tint": "#4a4a52", "does": {"types": "#4a4a52"}}
+      ]
+    },
+    {
+      "curves": [
+        {
+          "row": [
+            {"button": "Pale", "does": {"types": "#cfe3e6"}},
+            {"button": "Deep", "does": {"types": "#1f4f59"}}
+          ],
+          "arc": [0, 0.25]
+        },
+        {
+          "row": [
+            {"button": "Light", "does": {"types": "#e0a98a"}},
+            {"button": "Dark", "does": {"types": "#6d3a20"}}
+          ],
+          "arc": [0.25, 0.5]
+        }
+      ]
+    }
+  ],
+  "slices": [{"arc": [0, 0.25]}, {"arc": [0.25, 0.5]}]
+}

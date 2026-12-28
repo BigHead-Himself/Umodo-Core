@@ -498,7 +498,7 @@ impl Explorer {
             let b = ui.add(Btn::new(graph.map_or("", |g| g.1)).icon(graph.map_or("chart-pie", |g| g.2)).on(graph.is_some()).arrow().tip("Charts"));
             pop::menu(&b, |ui| {
                 for (k, title, icon) in ALL.iter().skip(9) {
-                    if pop::menu_item(ui, icon, title, if kind == *k { "â€¢" } else { "" }).clicked() {
+                    if pop::menu_item(ui, icon, title, if kind == *k { "•" } else { "" }).clicked() {
                         let k = k.clone();
                         later = Some(Box::new(move |e| e.show_as(k)));
                     }

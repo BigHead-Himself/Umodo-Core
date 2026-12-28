@@ -18,6 +18,15 @@ pub fn thumb(p: &Path, most: u32) -> Option<ColorImage> {
     Some(ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i))
 }
 
+/// Writes a picture as a PNG, with the folders it needs.
+pub fn write(p: &Path, i: &ColorImage) -> Result<(), String> {
+    if let Some(f) = p.parent() {
+        std::fs::create_dir_all(f).map_err(|e| e.to_string())?;
+    }
+    let l: Vec<u8> = i.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    image::save_buffer(p, &l, i.size[0] as u32, i.size[1] as u32, image::ColorType::Rgba8).map_err(|e| e.to_string())
+}
+
 pub fn is_picture(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"].contains(&e.to_ascii_lowercase().as_str()))
 }

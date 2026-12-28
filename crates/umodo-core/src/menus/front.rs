@@ -207,8 +207,82 @@ impl Behind for Of<'_> {
     }
 }
 
+/// A window that is nowhere.
+struct Nowhere;
+impl Overlay for Nowhere {
+    fn show(&mut self, _: &ColorImage, _: (i32, i32)) {}
+    fn hide(&mut self) {}
+    fn id(&self) -> isize {
+        0
+    }
+}
+impl Stand for Nowhere {
+    fn overlay(&mut self) -> Result<Box<dyn Overlay>, String> {
+        Ok(Box::new(Nowhere))
+    }
+    fn behind(&mut self, _: [i32; 4]) -> Option<ColorImage> {
+        None
+    }
+}
+
+/// A picture of a menu as it would open now, `scale` pixels per point.
+pub fn picture(core: &Arc<Core>, file: MenuFile, scale: f32) -> ColorImage {
+    let mut f = Front::new(core.clone(), Box::new(Nowhere));
+    let mut o = Open { file, with: Map::new(), window: Box::new(Nowhere), ctx: Context::default(), raster: Raster::default(), icons: Icons::default(), scale, at: (0, 0), size: Vec2::ZERO, center: Vec2::ZERO, events: vec![], mouse: None, marked: None, slots: vec![], back: None, parent: None, again: None, hover: false };
+    f.theme(&o.ctx, &o.file.doc);
+    let mut size = f.measure(&mut o);
+    for round in 0.. {
+        o.size = size;
+        let (_, now, mut out) = f.run_once(&mut o, size, vec![]);
+        o.raster.update(&out.textures_delta);
+        // Icons of programs are read meanwhile.
+        let last = round >= 40 || !o.icons.waits() && (now - size).abs().max_elem() < 0.5;
+        let img = last.then(|| {
+            let prims = o.ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
+            o.raster.paint([(size.x * scale).ceil().max(1.0) as usize, (size.y * scale).ceil().max(1.0) as usize], scale, Color32::TRANSPARENT, &prims)
+        });
+        o.raster.free(&out.textures_delta);
+        out.textures_delta.clear();
+        if let Some(i) = img {
+            return i;
+        }
+        if o.icons.waits() {
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        size = now;
+    }
+    unreachable!()
+}
+
 /// So much around a menu for its shadow.
 const PAD: f32 = 16.0;
+
+/// The theme that a menu is drawn with: that of everything, unless it brings its own.
+pub fn theme_for(core: &Core, m: &Menu) -> metalcore::Theme {
+    use umodo_formats::types::menu::Look;
+    match &m.look {
+        Some(Look::File(n)) => umodo_sdk::host::theme(&crate::services::look_of(core, n.trim_end_matches(".ulook"))),
+        Some(Look::Own(l)) => umodo_sdk::host::theme(&crate::services::look(core)).with(l),
+        None => umodo_sdk::host::theme(&crate::services::look(core)),
+    }
+}
+
+/// What a menu says of its background itself.
+pub fn background(m: &Menu) -> Option<umodo_formats::types::look::Background> {
+    match &m.look {
+        Some(umodo_formats::types::menu::Look::Own(l)) => l.background.clone(),
+        _ => None,
+    }
+}
+
+/// The middle of a picture, in the shape of what it is to fill.
+fn fitted(img: &ColorImage, to: Vec2) -> ColorImage {
+    let [w, h] = img.size;
+    let k = (w as f32 / to.x).min(h as f32 / to.y);
+    let (nw, nh) = (((to.x * k) as usize).clamp(1, w), ((to.y * k) as usize).clamp(1, h));
+    let (x, y) = ((w - nw) / 2, (h - nh) / 2);
+    ColorImage::new([nw, nh], (y..y + nh).flat_map(|r| img.pixels[r * w + x..r * w + x + nw].iter().copied()).collect())
+}
 
 impl Front {
     pub fn new(core: Arc<Core>, stand: Box<dyn Stand>) -> Front {
@@ -217,7 +291,7 @@ impl Front {
         // The first one is ready before it is needed.
         if let Ok(w) = f.stand.overlay() {
             let (ctx, mut raster) = (Context::default(), Raster::default());
-            f.theme(&ctx);
+            f.theme(&ctx, &Menu::default());
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300.0, 300.0))), ..Default::default() };
             let mut o = ctx.run_ui(raw, |ui| { ui.label("Umodo 0123456789"); });
             raster.update(&o.textures_delta);
@@ -231,8 +305,8 @@ impl Front {
         !self.open.is_empty()
     }
 
-    fn theme(&self, ctx: &Context) {
-        Arc::new(umodo_sdk::host::theme(&crate::services::look(&self.core))).apply(ctx);
+    fn theme(&self, ctx: &Context, m: &Menu) {
+        Arc::new(theme_for(&self.core, m)).apply(ctx);
     }
 
     pub fn ask(&mut self, a: Ask) {
@@ -320,7 +394,7 @@ impl Front {
                 Err(e) => return self.core.toast("circle-alert", e),
             },
         };
-        self.theme(&ctx);
+        self.theme(&ctx, &file.doc);
         let mouse = self.core.sys.mouse();
         let s = self.core.sys.screen(mouse);
         let mut o = Open { file, with, window, ctx, raster, icons, scale: s.scale, at: mouse, size: Vec2::ZERO, center: Vec2::ZERO, events: vec![Event::PointerGone], mouse: None, marked: None, slots: vec![], back: None, parent, again: None, hover };
@@ -333,11 +407,22 @@ impl Front {
             let to = if o.center != Vec2::ZERO { ((at.0 as f32 + o.center.x * k) as i32, (at.1 as f32 + o.center.y * k) as i32) } else { (mouse.0.clamp(at.0 + (PAD * k) as i32 + 4, at.0 + (size.x * k) as i32 - (PAD * k) as i32 - 4), mouse.1.clamp(at.1 + (PAD * k) as i32 + 4, at.1 + (size.y * k) as i32 - (PAD * k) as i32 - 4)) };
             self.core.sys.move_mouse(to.0, to.1);
         }
-        if self.core.settings.is_on("umodo", "menu-screenshot") {
+        // What is behind it: what the screen shows there, or a picture of its own.
+        let own = background(&o.file.doc);
+        let from = own.as_ref().and_then(|b| b.picture.clone()).unwrap_or(if self.core.settings.is_on("umodo", "menu-screenshot") && own.is_none() { "screen".into() } else { String::new() });
+        let blur = own.as_ref().and_then(|b| b.blur).map_or(12, |b| (b as f32 * o.scale) as usize);
+        if from == "screen" {
             let k = o.scale;
             let r = [at.0, at.1, at.0 + (size.x * k) as i32, at.1 + (size.y * k) as i32];
             if let Some(img) = self.stand.behind(r) {
-                o.back = Some(o.ctx.load_texture("behind", blurred(&img, 12), egui::TextureOptions::LINEAR));
+                o.back = Some(o.ctx.load_texture("behind", blurred(&img, blur), egui::TextureOptions::LINEAR));
+            }
+        } else if !from.is_empty() {
+            let p = std::path::Path::new(&from);
+            let p = if p.is_absolute() { p.to_path_buf() } else { o.file.path.parent().unwrap_or(p).join(p) };
+            if let Some(img) = crate::pictures::thumb(&p, 900) {
+                let img = if own.as_ref().is_some_and(|b| b.blur.is_some()) { blurred(&img, blur) } else { img };
+                o.back = Some(o.ctx.load_texture("behind", fitted(&img, size), egui::TextureOptions::LINEAR));
             }
         }
         self.open.push(o);
@@ -386,14 +471,17 @@ impl Front {
             size = whole.max.to_vec2() + Vec2::splat(PAD);
             center = Vec2::ZERO;
             let round = t.round();
+            let own = background(&doc);
+            let panel = own.as_ref().and_then(|b| b.color.as_ref()).and_then(|c| metalcore::theme::parse(&c.0)).unwrap_or(t.c.panel);
+            let dark = own.as_ref().and_then(|b| b.dark).unwrap_or(0.78) as f32;
             let mut l = vec![egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: t.c.shade }.as_shape(whole, round).into()];
             match &o.back {
                 Some(tx) if o.size != Vec2::ZERO => {
                     let uv = Rect::from_min_max((whole.min.to_vec2() / o.size).to_pos2(), (whole.max.to_vec2() / o.size).to_pos2());
                     l.push(egui::Shape::Rect(egui::epaint::RectShape::filled(whole, round, Color32::WHITE).with_texture(tx.id(), uv)));
-                    l.push(egui::Shape::rect_filled(whole, round, t.c.panel.gamma_multiply(0.78)));
+                    l.push(egui::Shape::rect_filled(whole, round, panel.gamma_multiply(dark)));
                 }
-                _ => l.push(egui::Shape::rect_filled(whole, round, t.c.panel)),
+                _ => l.push(egui::Shape::rect_filled(whole, round, panel)),
             }
             l.push(egui::Shape::rect_stroke(whole, round, egui::Stroke::new(1.0, t.c.border), egui::StrokeKind::Inside));
             ui.painter().set(at, egui::Shape::Vec(l));

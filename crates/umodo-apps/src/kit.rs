@@ -479,7 +479,7 @@ pub fn hotk(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, keys: &mut 
     }
     let mine = state.is_some();
     let on = mine && c.recorder.is_on();
-    let text = if on { let s = c.recorder.so_far(); if s.is_empty() { "Press the keysâ€¦".into() } else { s } } else if keys.is_empty() { faint.to_string() } else { say_keys(keys) };
+    let text = if on { let s = c.recorder.so_far(); if s.is_empty() { "Press the keys…".into() } else { s } } else if keys.is_empty() { faint.to_string() } else { say_keys(keys) };
     let b = ui.add(Btn::new(text).icon("keyboard").on(on).wide(wide).left().ink(if keys.is_empty() && !on { t.c.muted } else { t.c.text }).tip(if on { "A click elsewhere stops it" } else { "Click, then press the keys. Any key can be held" }));
     if b.clicked() {
         if on { c.recorder.end() } else { ui.data_mut(|d| { d.insert_temp(id, Some(true)); }) }
@@ -543,4 +543,203 @@ impl Marks {
         }
         yes
     }
+}
+
+/// A button with an icon, which another one can be chosen for: from the font, or a picture by its path.
+pub fn icon_picker(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, now: &str, tip: &str) -> Option<String> {
+    let t = th(ui);
+    let key = ui.scope_id().with(("icons", id));
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(t.row()), Sense::click());
+    ui.painter().rect(r, t.round_small(), if resp.hovered() { t.c.hover } else { t.c.raised }, egui::Stroke::new(1.0, t.c.border), egui::StrokeKind::Inside);
+    icon(ui, r.shrink(4.0), if now.is_empty() { "smile-plus" } else { now }, if now.is_empty() { t.c.muted } else { t.c.text });
+    let resp = resp.tip(if tip.is_empty() { "Another icon" } else { tip });
+    let mut out = None;
+    pop::panel(&resp, |ui| {
+        ui.set_width(292.0);
+        let mut find: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        Field::new(&mut find).icon("search").faint("Search, or the path of a picture").wide(ui.available_width()).focus(true).show(ui);
+        let words: Vec<String> = find.to_lowercase().split_whitespace().map(str::to_string).collect();
+        if find.contains(['/', '\\']) && std::path::Path::new(find.trim()).is_file() {
+            if pop::menu_item(ui, find.trim(), "This picture", "").clicked() {
+                out = Some(find.trim().to_string());
+            }
+        }
+        let l: Vec<&'static str> = icons::names().into_iter().filter(|n| words.iter().all(|w| n.contains(w.as_str()))).collect();
+        const N: usize = 9;
+        let side = 31.0;
+        egui::ScrollArea::vertical().max_height(270.0).auto_shrink([false, true]).show_rows(ui, side - ui.spacing().item_spacing.y, l.len().div_ceil(N), |ui, range| {
+            for row in range {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for n in l.iter().skip(row * N).take(N) {
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
+                        if resp.hovered() || *n == now {
+                            ui.painter().rect_filled(r.shrink(1.0), t.round_small(), if *n == now { t.c.accent } else { t.c.hover });
+                        }
+                        icons::paint(ui.painter(), r.center(), n, 18.0, t.c.text);
+                        if resp.tip(theme::pretty(n)).clicked() {
+                            out = Some(n.to_string());
+                        }
+                    }
+                });
+            }
+        });
+        if l.is_empty() {
+            ui.faint("No icon is called that");
+        }
+        if !now.is_empty() && pop::menu_item(ui, "x", "No icon", "").clicked() {
+            out = Some(String::new());
+        }
+        ui.data_mut(|d| if out.is_some() { d.remove::<String>(key); } else { d.insert_temp(key, find); });
+        if out.is_some() {
+            pop::close(ui.ctx());
+        }
+    });
+    out
+}
+
+/// Something at the end of a branch.
+#[derive(Clone, Default, Debug)]
+pub struct Leaf {
+    /// The branches that it is on: "Programs/Blender". Empty: none.
+    pub at: String,
+    pub id: String,
+    pub title: String,
+    pub icon: String,
+    pub tip: String,
+    /// Shown at its right end.
+    pub end: String,
+    pub on: bool,
+    pub dim: bool,
+}
+
+pub enum Twig<'a> {
+    Leaf(&'a Leaf),
+    /// A branch, by its path.
+    Branch(&'a str),
+}
+
+/// Branches that fold, with leaves. What is searched for opens all branches that have it. `folds` keeps which ones were
+/// opened or closed by hand; the others are as `open` says for their path. `bare` are branches that are there without leaves.
+pub fn tree(ui: &mut Ui, id: &str, find: &str, all: &[Leaf], bare: &[(String, String)], folds: &mut std::collections::BTreeMap<String, bool>, open: impl Fn(&str) -> bool, mut each: impl FnMut(&mut Ui, Twig, Response)) {
+    #[derive(Default)]
+    struct Node {
+        name: String,
+        path: String,
+        icon: String,
+        below: Vec<Node>,
+        leaves: Vec<usize>,
+        count: usize,
+    }
+    fn at<'a>(n: &'a mut Node, path: &str) -> &'a mut Node {
+        let mut n = n;
+        for p in path.split('/').filter(|p| !p.is_empty()) {
+            let i = match n.below.iter().position(|b| b.name == p) {
+                Some(i) => i,
+                None => {
+                    let path = if n.path.is_empty() { p.to_string() } else { format!("{}/{p}", n.path) };
+                    n.below.push(Node { name: p.into(), path, ..Default::default() });
+                    n.below.len() - 1
+                }
+            };
+            n.count += 1;
+            n = &mut n.below[i];
+        }
+        n.count += 1;
+        n
+    }
+    let t = th(ui);
+    let words: Vec<String> = find.to_lowercase().split_whitespace().map(str::to_string).collect();
+    let mut root = Node::default();
+    for (i, l) in all.iter().enumerate() {
+        let s = format!("{} {} {}", l.title, l.at, l.id).to_lowercase();
+        if words.iter().all(|w| s.contains(w)) {
+            at(&mut root, &l.at).leaves.push(i);
+        }
+    }
+    if words.is_empty() {
+        for (p, icon) in bare {
+            let had = root.count;
+            let n = at(&mut root, p);
+            n.count -= 1;
+            n.icon = icon.clone();
+            root.count = had;
+        }
+    }
+    enum Line<'a> { Branch(&'a Node, usize, bool), Leaf(usize, usize) }
+    fn go<'a>(n: &'a Node, depth: usize, is_open: &dyn Fn(&str) -> bool, out: &mut Vec<Line<'a>>) {
+        for b in &n.below {
+            let o = is_open(&b.path);
+            out.push(Line::Branch(b, depth, o));
+            if o {
+                go(b, depth + 1, is_open, out);
+            }
+        }
+        out.extend(n.leaves.iter().map(|l| Line::Leaf(*l, depth)));
+    }
+    let mut lines = vec![];
+    let known = folds.clone();
+    go(&root, 0, &|p| !words.is_empty() || known.get(&format!("{id}:{p}")).copied().unwrap_or_else(|| open(p)), &mut lines);
+    if lines.is_empty() {
+        ui.faint(if words.is_empty() { "Nothing here yet" } else { "Nothing is called that" });
+        return;
+    }
+    let high = (t.row() * 0.94).round();
+    egui::ScrollArea::vertical().id_salt(("leaves", id)).auto_shrink([false, true]).show_rows(ui, high, lines.len(), |ui, range| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for n in range {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::hover());
+            match &lines[n] {
+                Line::Branch(b, depth, open) => {
+                    let r = r.with_min_x(r.min.x + *depth as f32 * 13.0);
+                    let resp = ui.interact(r, ui.scope_id().with(("branch", id, &b.path)), Sense::click());
+                    if resp.hovered() {
+                        ui.painter().rect_filled(r, t.round_small(), t.c.row_hover);
+                    }
+                    let c = if b.count == 0 { t.c.muted } else { t.c.text };
+                    if !b.below.is_empty() || !b.leaves.is_empty() {
+                        icons::paint(ui.painter(), pos2(r.min.x + 7.0, r.center().y), if *open { "chevron-down" } else { "chevron-right" }, 12.0, t.c.muted);
+                    }
+                    icons::paint(ui.painter(), pos2(r.min.x + 22.0, r.center().y), if !b.icon.is_empty() { &b.icon } else if *open { "folder-open" } else { "folder" }, 14.0, t.c.folder);
+                    let end = if b.count > 0 { line(ui, &b.count.to_string(), t.small(), t.c.muted, 40.0) } else { line(ui, "", t.small(), t.c.muted, 40.0) };
+                    let g = line(ui, &b.name, t.font(), c, r.width() - 40.0 - end.size().x);
+                    put(ui.painter(), r.with_min_x(r.min.x + 33.0), g, c);
+                    let w = end.size().x;
+                    put(ui.painter(), r.with_min_x(r.max.x - w - 5.0), end, t.c.muted);
+                    if resp.clicked() {
+                        folds.insert(format!("{id}:{}", b.path), !*open);
+                    }
+                    each(ui, Twig::Branch(&b.path), resp);
+                }
+                Line::Leaf(i, depth) => {
+                    let l = &all[*i];
+                    let r = r.with_min_x(r.min.x + *depth as f32 * 13.0 + 14.0);
+                    let resp = ui.interact(r, ui.scope_id().with(("leaf", id, &l.at, &l.id)), Sense::click_and_drag());
+                    if l.on {
+                        ui.painter().rect_filled(r, t.round_small(), theme::mix(t.c.panel, t.c.accent, 0.42));
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, t.round_small(), t.c.row_hover);
+                    }
+                    let c = if l.dim { t.c.muted } else { t.c.text };
+                    icon(ui, Rect::from_center_size(pos2(r.min.x + 9.0, r.center().y), Vec2::splat(15.0)), &l.icon, if l.dim { t.c.muted } else { t.c.text_2 });
+                    let end = line(ui, &l.end, t.small(), t.c.muted, (r.width() * 0.45).max(20.0));
+                    let g = line(ui, &l.title, t.font(), c, r.width() - 26.0 - if l.end.is_empty() { 0.0 } else { end.size().x + 6.0 });
+                    put(ui.painter(), r.with_min_x(r.min.x + 20.0), g, c);
+                    let w = end.size().x;
+                    put(ui.painter(), r.with_min_x(r.max.x - w - 5.0), end, t.c.muted);
+                    let resp = if l.tip.is_empty() { resp } else { resp.tip(l.tip.as_str()) };
+                    each(ui, Twig::Leaf(l), resp);
+                }
+            }
+        }
+    });
+}
+
+/// A picture that fits into `r`, in its middle.
+pub fn picture_in(ui: &Ui, r: Rect, path: &str) -> bool {
+    let Some(tx) = texture(ui, path, r.width().max(r.height())) else { return false };
+    let s = tx.size_vec2();
+    let s = s * (r.width() / s.x).min(r.height() / s.y).min(1.0);
+    ui.painter().image(tx.id(), Rect::from_center_size(r.center(), s), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    true
 }

@@ -41,6 +41,8 @@ pub fn calls(v: &Value, out: &mut Vec<String>) {
                         ("doo" | "doos", Value::String(s)) => out.push(s.clone()),
                         ("menu", Value::String(s)) => out.push(format!("{}.umenu", s.trim_end_matches(".umenu"))),
                         ("send" | "types" | "open", _) => out.push(format!("umodo:{}", k.trim_end_matches('s'))),
+                        // Values, whatever they are called.
+                        ("with", _) => {}
                         _ => calls(x, out),
                     }
                 }
@@ -52,7 +54,7 @@ pub fn calls(v: &Value, out: &mut Vec<String>) {
         Value::Array(l) => l.iter().for_each(|x| calls(x, out)),
         Value::Object(m) => {
             for (k, x) in m {
-                if ["does", "does-twice", "runs", "program"].contains(&k.as_str()) { does(x, out) } else { calls(x, out) }
+                if ["does", "does-twice", "runs", "program"].contains(&k.as_str()) { does(x, out) } else if k != "with" { calls(x, out) }
             }
         }
         _ => {}
@@ -66,6 +68,9 @@ fn swap(v: &mut Value, old: &str, new: &str) -> bool {
         Value::Array(l) => l.iter_mut().for_each(|x| yes |= swap(x, old, new)),
         Value::Object(m) => {
             for (k, x) in m.iter_mut() {
+                if k == "with" {
+                    continue;
+                }
                 let here = DOES.contains(&k.as_str());
                 match x {
                     Value::String(s) if here && s.trim_end_matches(".umenu").eq_ignore_ascii_case(old.trim_end_matches(".umenu")) && (k == "menu" || s.eq_ignore_ascii_case(old)) => {
