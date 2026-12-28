@@ -253,7 +253,7 @@ struct App {
 
 const NAMES: [(&str, &str); 3] = [("Standard menu", "One tower of panes. It grows on all four sides"), ("Page of Stax", "Boxes with headings; in them, panes of slots. It grows down, and the boxes share its width"), ("Umodo window", "App areas, and in them inner areas. It grows on all four sides, unless it is maximized")];
 
-const HELP: &str = "Tap Shift (quickly, without moving the mouse) to show or hide the plus bullets. Blue: the box. Mint: the pane or app area. Purple: the slot or inner area under the mouse. Circles: one more in the same row or column.   B: mint for all panes.\n\
+const HELP: &str = "Tap Shift (quickly, without moving the mouse) for tiling mode, which shows the plus bullets. Blue: the box. Mint: the pane or app area. Purple: the slot or inner area under the mouse. Circles: one more in the same row or column.   B: mint for all panes.\n\
 Click to add one more on that side: with + nothing gets smaller, with ÷ what is there makes room. It goes along the longest edge there is, or with the key left of 1 held only along that side.   Drag inwards to split there, or in the middle while Ctrl is held.   M: maximize the window.\n\
 Drag an edge or an outer border to size it; right-click an edge (quickly, without moving) to split, join or swap.   \u{2039} \u{203a} in a heading: level of a box.   F, E: fit, even.   Delete: empty a slot.   Ctrl+Z: undo.   R: start again.   Ctrl+S, Ctrl+O: save, open.";
 
@@ -821,7 +821,20 @@ fn shots(dir: &str) {
     q.go(x, y, true, false);
     q.go(x - 90.0, y - 70.0, true, false);
     near.push(("A border or corner sizes all of it".into(), q.d.clone(), vec2(24.0, 60.0)));
-    panels(&mut Sheet::new([1886, 2116]), &dir.join("bullets.png"), 3, vec2(618.0, 516.0), &near);
+    // Maximized, with either app area active, and a menu, where a slot is too low for two on top of each other.
+    for (area, says) in [("Canvas", "Maximized, all mint ones face inward: with Idex active"), ("Contents", "... and with Explorer active")] {
+        let mut s = a_window(Kind::Window);
+        s.maximize(570.0, 420.0);
+        let slot = first(&s, area);
+        let mut q = Script::new(s);
+        q.show(slot, (0.5, 0.4));
+        near.push((says.into(), q.d.clone(), vec2(24.0, 60.0)));
+    }
+    let mut q = Script::new(a_menu());
+    let slot = first(&q.d.s, "hotkey");
+    q.show(slot, (0.3, 0.5));
+    near.push(("In a low slot, the upper and the lower one give way".into(), q.d.clone(), vec2(60.0, 60.0)));
+    panels(&mut Sheet::new([1886, 2632]), &dir.join("bullets.png"), 3, vec2(618.0, 516.0), &near);
 
     // A page, step by step.
     let mut steps: Vec<(String, Desk, egui::Vec2)> = vec![];

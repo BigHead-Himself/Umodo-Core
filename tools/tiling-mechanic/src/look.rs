@@ -2,7 +2,7 @@
 //! Three levels, three colors, on every surface: blue for boxes, mint for panes and app areas, purple for slots and inner
 //! areas. Nothing is bright all around: borders light up near the cursor only, and the active pane's is a little lighter.
 
-use crate::grips::{Cut, Does, Focus, Grip, Hand, Handle, Held, Level, Near, divides_pane, level, pick};
+use crate::grips::{BULLET, Cut, Does, Focus, Grip, Hand, Handle, Held, Level, Near, divides_pane, level, pick};
 use crate::tmec::{At, BAR, Groups, Holds, Kind, Line, Placed, Surface, Target, turned, with_span};
 use egui::{Align2, Color32, FontId, Painter, Pos2, Shape, Stroke, StrokeKind, pos2, vec2};
 use umodo_layout::{Axis, Edge, Rect};
@@ -306,15 +306,23 @@ fn bullet_shape(r: egui::Rect, points: Edge) -> Vec<Pos2> {
     }).collect()
 }
 
-/// How wide the lines of the sign on a bullet are, and how large the dots of a ÷.
-pub const SIGN: f32 = 1.6;
-pub const DOT: f32 = 0.95;
+/// The sign on a bullet: how long and wide its lines are, how large the dots of a ÷, and how far they are from its middle.
+/// All of them even, so that the sign is the same to all sides of the middle, which lies between two pixels.
+pub const SIGN: (f32, f32) = (10.0, 2.0);
+pub const DOT: (f32, f32) = (2.0, 4.0);
 
 /// A bullet, or a circle if that is what it is. On it a plus, or a ÷ if it divides or squeezes: at the left and right with
 /// its line upright, as the edge there is.
 fn bullet(p: &Painter, v: View, s: &Surface, h: &Handle, hot: bool, divides: bool) {
     let Grip::Bullet { of, side } = h.grip else { return };
-    let (r, points, c) = (v.r(h.rect), (!h.round).then_some(h.points), color(level(s.kind, of)).0);
+    let (points, c) = ((!h.round).then_some(h.points), color(level(s.kind, of)).0);
+    // On whole pixels of the screen, however many of them a point has.
+    let dots = p.pixels_per_point();
+    let even = |size: f32| 2.0 * (size * dots / 2.0).round().max(1.0) / dots;
+    let (m, whole) = (v.r(h.rect).center(), |a: f32| (a * dots).round() / dots);
+    let m = pos2(whole(m.x), whole(m.y));
+    let part = |at: Pos2, w: f32, h: f32| egui::Rect::from_center_size(at, vec2(even(w), even(h)));
+    let r = part(m, BULLET, BULLET);
     // A dark rim, so that it stands out from whatever it covers. The one under the mouse has a white one. None gets larger,
     // since others can be right beside it.
     for (r, c) in [(r.expand(1.0), if hot { Color32::WHITE } else { BACK.gamma_multiply(0.85) }), (r, c)] {
@@ -323,17 +331,20 @@ fn bullet(p: &Painter, v: View, s: &Surface, h: &Handle, hot: bool, divides: boo
             None => p.circle_filled(r.center(), r.width() / 2.0, c),
         };
     }
-    let d = r.width() * 0.27;
-    // Along the edge, and across it.
-    let (along, across) = if side.is_side() { (vec2(0.0, 1.0), vec2(1.0, 0.0)) } else { (vec2(1.0, 0.0), vec2(0.0, 1.0)) };
-    let line = |to: egui::Vec2| p.line_segment([r.center() - to * d, r.center() + to * d], Stroke::new(SIGN, BACK));
-    line(along);
+    // Filled, not drawn as lines: egui moves those by half a pixel, each to its own side.
+    let (long, wide) = SIGN;
+    let fill = |r: egui::Rect| { p.rect_filled(r, 0.0, BACK); };
+    if side.is_side() || !divides {
+        fill(part(m, wide, long));
+    }
+    if !side.is_side() || !divides {
+        fill(part(m, long, wide));
+    }
     if divides {
-        for far in [-1.1 * d, 1.1 * d] {
-            p.circle_filled(r.center() + across * far, DOT, BACK);
+        let far = whole(DOT.1);
+        for far in [-far, far] {
+            fill(part(m + if side.is_side() { vec2(far, 0.0) } else { vec2(0.0, far) }, DOT.0, DOT.0));
         }
-    } else {
-        line(across);
     }
 }
 

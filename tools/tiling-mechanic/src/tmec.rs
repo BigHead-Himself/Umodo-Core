@@ -1662,10 +1662,6 @@ impl Surface {
         Ok(())
     }
 
-    /// Whether something has nothing beyond that side.
-    pub fn at_edge(&self, r: Rect, side: Edge) -> bool {
-        touches(Rect::new(0.0, 0.0, self.w, self.h), r, side)
-    }
 }
 
 fn below(r: Rect, bar: f32) -> Rect {

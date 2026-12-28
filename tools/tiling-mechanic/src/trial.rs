@@ -1,7 +1,7 @@
 //! Trials with random hands: hundreds of thousands of steps, and after each one, is everything as it should be?
 
 use crate::file;
-use crate::grips::{BULLET, Does, Focus, Grip, HIT, Hand, Handle, Mouse, Scope, aim, bullets, edge_menu, handles, offers, overlap, pick, press};
+use crate::grips::{BULLET, Does, Focus, GAP, Grip, HIT, Hand, Handle, Mouse, Scope, aim, bullets, close, edge_menu, handles, offers, overlap, pick, press};
 use crate::tmec::{self, At, Groups, Holds, Id, KINDS, Kind, No, Op, Placed, Sizing, Surface, Target};
 use fastrand::Rng;
 use std::collections::BTreeMap;
@@ -198,8 +198,8 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
         }
         for (n, h) in all.iter().enumerate() {
             let Grip::Bullet { of, side } = h.grip else { unreachable!() };
-            if let Some(o) = all[n + 1..].iter().find(|o| overlap(&h.rect, &o.rect)) {
-                return Some(format!("{:?} and {:?} lie on each other, {scope:?}, {k}", h.grip, o.grip));
+            if let Some(o) = all[n + 1..].iter().find(|o| close(&h.rect, &o.rect, GAP / k)) {
+                return Some(format!("{:?} and {:?} are too close, {scope:?}, {k}", h.grip, o.grip));
             }
             // It can be clicked where it shows.
             let (x, y) = h.rect.center();
@@ -211,10 +211,23 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
             let off = if side.is_side() { y - r.center().1 } else { x - r.center().0 };
             if off.abs() > 0.6 {
                 c.off_center += 1;
-                // Those of a pane and its box give way to each other, and one of them may then have to go on to where there is room.
-                let pair = |o: &Handle| matches!((&o.grip, of), (Grip::Bullet { of: Target::Group(_), side: e }, Target::Pane(_)) | (Grip::Bullet { of: Target::Pane(_), side: e }, Target::Group(_)) if *e == side);
-                let there = |o: &Handle| { let q = o.rect.center(); let (a, b) = if side.is_side() { (q.0 - x, q.1 - r.center().1) } else { (q.1 - y, q.0 - r.center().0) }; a.abs() < size && b.abs() < if pair(o) { 3.0 * size } else { size } };
-                if !all.iter().enumerate().any(|(m, o)| m != n && there(o)) {
+                // At its middle it would be too close to another one, or would have been to its twin at the middle of that
+                // one's edge: mint and blue at the same side, or the two purple ones across from each other, which both
+                // give way.
+                let middle = |h: &Handle| {
+                    let Grip::Bullet { of, side } = h.grip else { unreachable!() };
+                    let ((x, y), (cx, cy)) = (h.rect.center(), of.rect(placed).center());
+                    if side.is_side() { Rect::new(h.rect.x, h.rect.y + cy - y, h.rect.w, h.rect.h) } else { Rect::new(h.rect.x + cx - x, h.rect.y, h.rect.w, h.rect.h) }
+                };
+                let twin = |o: &Handle| match (&o.grip, of) {
+                    (Grip::Bullet { of: Target::Group(_), side: e }, Target::Pane(_)) | (Grip::Bullet { of: Target::Pane(_), side: e }, Target::Group(_)) => *e == side,
+                    (Grip::Bullet { of: Target::Slot(_), side: e }, Target::Slot(_)) => *e == side.opposite(),
+                    _ => false,
+                };
+                let there = |o: &Handle| close(&middle(h), &o.rect, GAP / k) || twin(o) && close(&middle(h), &middle(o), GAP / k);
+                // The twin may have found no place.
+                let alone = matches!(of, Target::Slot(_)) && !all.iter().any(|o| twin(o)) && s.click(of, side.opposite(), h.short).is_some();
+                if !alone && !all.iter().enumerate().any(|(m, o)| m != n && there(o)) {
                     return Some(format!("{:?} is {off} off the middle for nothing, {scope:?}, {k}", h.grip));
                 }
             }
@@ -225,7 +238,7 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
             }
             // On the right side of the edge: that of a slot inside, others outside.
             let out = match side { Edge::Left => r.x - x, Edge::Right => x - r.right(), Edge::Top => r.y - y, Edge::Bottom => y - r.bottom() };
-            let inside = matches!(of, Target::Slot(_)) || (s.kind == Kind::FullWindow && s.at_edge(r, side));
+            let inside = matches!(of, Target::Slot(_)) || s.kind == Kind::FullWindow;
             if if inside { out > s.gap(At::Line(0)) } else { out < size / 2.0 } {
                 return Some(format!("{:?} is {out} beyond its edge", h.grip));
             }
@@ -233,6 +246,14 @@ fn looks(s: &Surface, placed: &Placed, rng: &mut Rng, c: &mut Count) -> Option<S
         if k < 1.0 {
             let full = bullets(s, placed, &on, scope, false, 1.0).len();
             c.left_out += full.saturating_sub(all.len());
+        } else if scope == Scope::Pane {
+            let mut of = vec![Target::Slot(on.slot)];
+            of.extend(if s.kind.rules().lines { Some(Target::Pane(on.pane)) } else { None });
+            of.extend(if s.kind.rules().groups != Groups::One { Some(Target::Group(on.group)) } else { None });
+            let there = |of: Target, side: Edge| all.iter().any(|h| h.grip == Grip::Bullet { of, side });
+            if let Some((of, side)) = of.iter().flat_map(|of| Edge::ALL.map(|side| (*of, side))).find(|(of, side)| !there(*of, *side) && s.click(*of, *side, false).is_some()) {
+                return Some(format!("{of:?} {side:?} could be clicked, and has no bullet"));
+            }
         }
         debug_assert!(HIT > BULLET);
     }

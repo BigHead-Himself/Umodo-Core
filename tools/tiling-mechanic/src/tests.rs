@@ -1,7 +1,7 @@
 //! A pretend mouse on the three kinds of surface.
 
 use super::*;
-use crate::grips::{BULLET, Does, HIT, Level, QUICK, STATIC, bullets, level, overlap};
+use crate::grips::{BULLET, Does, GAP, HIT, Level, QUICK, STATIC, bullets, close, level};
 use crate::tmec::{At, Groups, axis_of};
 use umodo_layout::Rect;
 
@@ -476,7 +476,7 @@ fn what_would_not_work_is_not_offered() {
 
 #[test]
 fn bullets_sit_at_the_middle_of_their_edge_on_the_right_side_of_it() {
-    assert_eq!((BULLET, HIT), (10.0, 16.0));
+    assert_eq!((BULLET, HIT, GAP), (20.0, 26.0, 4.0));
     for s in [a_menu(), a_page(), a_window(Kind::Window)] {
         let placed = s.place();
         for (slot, _) in &placed.slots {
@@ -487,14 +487,14 @@ fn bullets_sit_at_the_middle_of_their_edge_on_the_right_side_of_it() {
                 let (r, c) = (of.rect(&placed), h.rect.center());
                 let out = match side { Edge::Left => r.x - c.0, Edge::Right => c.0 - r.right(), Edge::Top => r.y - c.1, Edge::Bottom => c.1 - r.bottom() };
                 let along = if side.is_side() { c.1 - r.center().1 } else { c.0 - r.center().0 };
-                assert_eq!((h.rect.w, h.hit.w), (10.0, 16.0));
+                assert_eq!((h.rect.w, h.hit.w), (20.0, 26.0));
                 if level(s.kind, of) == Level::Slot {
-                    assert!(of == Target::Slot(on.slot) && h.points == side.opposite() && out <= 4.5 && (h.round || out < 0.0), "{:?} {out}", h.grip);
+                    assert!(of == Target::Slot(on.slot) && h.points == side.opposite() && out <= 4.5 && (out > 0.0 || out == -12.0 || h.round) && (h.round || out < 0.0), "{:?} {out}", h.grip);
                 } else {
-                    assert!(h.points == side && out > BULLET / 2.0, "{:?} {out}", h.grip);
+                    assert!(h.points == side && (out - 12.0).abs() < 0.01, "{:?} {out}", h.grip);
                 }
                 // Off the middle only where another one is.
-                assert!(along.abs() < 0.6 || all.iter().any(|o| o.grip != h.grip && (o.rect.center().0 - c.0).hypot(o.rect.center().1 - c.1) < 15.0), "{:?} {along}", h.grip);
+                assert!(along.abs() < 0.6 || all.iter().any(|o| o.grip != h.grip && (o.rect.center().0 - c.0).hypot(o.rect.center().1 - c.1) < 34.0), "{:?} {along}", h.grip);
             }
             // The pane has one on each side, also where it has a neighbor.
             let of = if s.kind.rules().lines { Target::Pane(on.pane) } else { Target::Group(on.group) };
@@ -524,17 +524,18 @@ fn below_a_box_with_one_pane_mint_and_blue_sit_side_by_side() {
     let all = bullets(&s, &s.place(), &on, Scope::Pane, false, 1.0);
     let at = |of: Target| all.iter().find(|h| h.grip == Grip::Bullet { of, side: Edge::Bottom }).unwrap().rect;
     let (purple, mint, blue) = (at(Target::Slot(on.slot)), at(Target::Pane(on.pane)), at(Target::Group(on.group)));
-    assert_eq!((mint.right(), blue.x, mint.y), (250.0, 250.0, blue.y));
-    assert!(purple.center().0 == 250.0 && purple.bottom() < mint.y);
+    assert_eq!((mint.right(), blue.x, mint.y), (248.0, 252.0, blue.y));
+    assert!(purple.center().0 == 250.0 && purple.bottom() + GAP == mint.y);
     // At a side the box has its heading too, so that its middle is higher.
     let at = |of: Target| all.iter().find(|h| h.grip == Grip::Bullet { of, side: Edge::Right }).unwrap().rect.center();
     let placed = s.place();
-    assert_eq!(at(Target::Pane(on.pane)).1, placed.pane(on.pane).center().1);
-    assert_eq!(at(Target::Group(on.group)).1, placed.group(on.group).center().1);
+    // That isn't enough for both, so each gives way by the same.
+    let (mint, blue, by) = (at(Target::Pane(on.pane)).1, at(Target::Group(on.group)).1, (BULLET + GAP - 15.0) / 2.0);
+    assert_eq!((mint, blue), (placed.pane(on.pane).center().1 + by, placed.group(on.group).center().1 - by));
     // On a page that is shown at half its size they would meet there: mint above, blue below, unless blue is higher.
     let half = bullets(&s, &placed, &on, Scope::Pane, false, 0.5);
     for (n, a) in half.iter().enumerate() {
-        assert!(half[n + 1..].iter().all(|b| !overlap(&a.rect, &b.rect)));
+        assert!(half[n + 1..].iter().all(|b| !close(&a.rect, &b.rect, 2.0 * GAP)));
     }
 }
 
@@ -661,16 +662,24 @@ fn a_maximized_window_keeps_its_bullets_inside() {
             assert!(all.contains_rect(&h.rect), "{:?} {:?}", h.grip, h.rect);
         }
     }
-    // The mint one keeps the middle, and purple gives way. Between the two app areas it is outside, as ever.
+    // The mint one keeps the middle, and purple gives way, also between the two app areas.
     let on = Focus::on(&s, first(&s, "Canvas")).unwrap();
     let list = bullets(&s, &placed, &on, Scope::Pane, false, 1.0);
     let at = |of: Target, side: Edge| list.iter().find(|h| h.grip == Grip::Bullet { of, side }).unwrap();
     let r = placed.group(on.group);
-    let (mint, purple) = (at(Target::Group(on.group), Edge::Bottom), at(Target::Slot(on.slot), Edge::Bottom));
-    assert_eq!((mint.rect.center().0, mint.points), (r.center().0, Edge::Top));
-    assert!(!overlap(&mint.rect, &purple.rect) && (purple.rect.center().0 - mint.rect.center().0).abs() == BULLET);
-    let left = at(Target::Group(on.group), Edge::Left);
-    assert!(left.rect.right() < r.x && left.points == Edge::Left);
+    for side in Edge::ALL {
+        let (mint, purple) = (at(Target::Group(on.group), side), at(Target::Slot(on.slot), side));
+        let ((x, y), (mx, my)) = (mint.rect.center(), r.center());
+        assert_eq!((if side.is_side() { y == my } else { x == mx }, mint.points), (true, side.opposite()));
+        assert!(!close(&mint.rect, &purple.rect, GAP) && r.contains_rect(&mint.rect) && r.contains_rect(&purple.rect), "{side:?}");
+    }
+    // In a window that isn't maximized, it is outside, on the side of the other app.
+    let w = a_window(Kind::Window);
+    let placed = w.place();
+    let on = Focus::on(&w, first(&w, "Canvas")).unwrap();
+    let list = bullets(&w, &placed, &on, Scope::Pane, false, 1.0);
+    let left = list.iter().find(|h| h.grip == Grip::Bullet { of: Target::Group(on.group), side: Edge::Left }).unwrap();
+    assert!(left.rect.right() < placed.group(on.group).x && left.points == Edge::Left);
     // And it goes back to what it was.
     let mut w = a_window(Kind::Window);
     let was = w.clone();
@@ -798,11 +807,19 @@ fn drawn(d: &Desk) -> (usize, Vec<(Pos2, bool)>) {
     let mut middles: Vec<(Pos2, bool)> = vec![];
     for s in &out.shapes {
         match &s.shape {
-            egui::Shape::LineSegment { points: [a, b], stroke } if stroke.width == look::SIGN && stroke.color == look::BACK => {
-                lines += 1;
-                middles.push((a.lerp(*b, 0.5), a.x == b.x));
+            egui::Shape::Rect(r) if r.fill == look::BACK => {
+                let (r, size, (long, wide)) = (r.rect, r.rect.size(), look::SIGN);
+                if size == vec2(long, wide) || size == vec2(wide, long) {
+                    lines += 1;
+                    middles.push((r.center(), size.y == long));
+                } else if size == egui::Vec2::splat(look::DOT.0) {
+                    dots.push(r.center());
+                } else {
+                    continue;
+                }
+                // On whole pixels, so that no leg looks shorter than the others.
+                assert!([r.min.x, r.min.y, r.max.x, r.max.y].iter().all(|a| a.fract() == 0.0), "{r:?}");
             }
-            egui::Shape::Circle(c) if c.radius == look::DOT => dots.push(c.center),
             _ => {}
         }
     }
@@ -810,6 +827,34 @@ fn drawn(d: &Desk) -> (usize, Vec<(Pos2, bool)>) {
     // The line of a ÷ goes between its dots.
     assert!(all.iter().all(|(at, upright)| { let m: Vec<_> = middles.iter().filter(|m| m.0.distance(*at) < 0.01).collect(); m.len() == 1 && m[0].1 == *upright }));
     ((lines - all.len()) / 2, all)
+}
+
+#[test]
+fn a_sign_is_the_same_to_all_sides_on_every_screen() {
+    // Also where a point isn't a whole number of pixels, and where a bullet lies between two of them.
+    for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+        for off in [0.0, 0.3, 0.5] {
+            let mut q = Script::new(a_page());
+            let slot = first(&q.d.s, "picture");
+            q.show(slot, (0.5, 0.4));
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(scale);
+            let run = || ctx.run_ui(egui::RawInput::default(), |ui| draw(&ui.ctx().layer_painter(egui::LayerId::background()), View { at: pos2(100.0 + off, 100.0 + off), k: 1.0 }, &q.d, false));
+            run();
+            let out = run();
+            assert_eq!(ctx.pixels_per_point(), scale);
+            let parts: Vec<egui::Rect> = out.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { (r.fill == look::BACK && r.rect.width().max(r.rect.height()) < 14.0).then_some(r.rect) } else { None }).collect();
+            assert!(parts.len() > 16);
+            for r in &parts {
+                for a in [r.min.x, r.min.y, r.max.x, r.max.y] {
+                    assert!((a * scale - (a * scale).round()).abs() < 0.01, "{scale} {off} {r:?}");
+                }
+            }
+            // The two lines of a plus have the same middle.
+            let across = parts.iter().filter(|a| a.width() > a.height() && parts.iter().any(|b| b.height() > b.width() && b.center().distance(a.center()) < 0.01)).count();
+            assert!(across > 0, "{scale} {off}");
+        }
+    }
 }
 
 fn signs(d: &Desk) -> (usize, Vec<Pos2>) {
@@ -861,7 +906,7 @@ fn a_bullet_has_a_plus_only_if_nothing_there_gets_smaller() {
         for h in all.iter().filter(|h| h.squeezes) {
             let Grip::Bullet { side, .. } = h.grip else { unreachable!() };
             let (x, y) = h.rect.center();
-            assert!(turned.iter().any(|t| t.0.distance(pos2(100.0 + x, 100.0 + y)) < 0.01 && t.1 == side.is_side()), "{:?}", h.grip);
+            assert!(turned.iter().any(|t| t.0.distance(pos2(100.0 + x, 100.0 + y)) < 0.72 && t.1 == side.is_side()), "{:?}", h.grip);
         }
     }
 }
@@ -887,7 +932,7 @@ fn the_bullet_that_is_dragged_stays_with_a_division_sign_until_it_is_let_go() {
                 q.go(to.0, to.1, true, false);
                 assert_eq!(q.d.hand.dragged().map(|h| &h.grip), Some(&h.grip));
                 let (plus, divide) = signs(&q.d);
-                assert!(plus == 0 && divide.len() == 1 && divide[0].distance(pos2(100.0 + x, 100.0 + y)) < 0.01, "{of:?} {side:?}: {plus} {divide:?}");
+                assert!(plus == 0 && divide.len() == 1 && divide[0].distance(pos2(100.0 + x, 100.0 + y)) < 0.72, "{of:?} {side:?}: {plus} {divide:?}");
                 assert_eq!(drawn(&q.d).1[0].1, side.is_side());
             }
             // Let go, it is gone too.
@@ -1474,7 +1519,7 @@ fn the_bullets_beside_a_box_stay_clear_of_the_scroll_bar() {
     let area = egui::Rect::from_min_size(pos2(500.0, 70.0), vec2(580.0, 700.0));
     let (track, thumb) = scroll_bar(area, 1000.0, 120.0);
     let page = (area.min.x + ROOM.0, area.max.x - ROOM.1);
-    let bullet = 1.0 + BULLET + (HIT - BULLET) / 2.0;
+    let bullet = GAP / 2.0 + BULLET + (HIT - BULLET) / 2.0;
     assert!(page.1 + bullet < track.min.x - 4.0, "the bullet is between the box and the scroll bar");
     assert!(page.0 - bullet > area.min.x);
     assert!(track.contains_rect(thumb) && thumb.height() < track.height());

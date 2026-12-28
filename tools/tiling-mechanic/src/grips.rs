@@ -11,10 +11,12 @@
 use crate::tmec::{At, Groups, Holds, Id, Kind, Line, Op, Placed, Surface, Target, axis_of, span};
 use umodo_layout::{Axis, Edge, Rect};
 
-/// How large a bullet is, in pixels of the screen: 60 % of the round buttons before it, which were 16 (9.6, on whole pixels).
-pub const BULLET: f32 = 10.0;
+/// How large a bullet is, in pixels of the screen.
+pub const BULLET: f32 = 20.0;
 /// How large the place is where it can be clicked.
-pub const HIT: f32 = 16.0;
+pub const HIT: f32 = 26.0;
+/// How far bullets stay from each other. Each is half of that away from its edge, so also across the edge.
+pub const GAP: f32 = 4.0;
 /// A click with the right button, or a tap on Shift, counts as quick up to this many seconds, and as static up to this
 /// many pixels. With the left button on a bullet, more than that is a drag.
 pub const QUICK: f64 = 0.25;
@@ -22,7 +24,7 @@ pub const STATIC: f32 = 4.0;
 /// How far around a surface it is still the one that the mouse is at.
 pub const AROUND: f32 = 30.0;
 /// While bullets show, how far the mouse can leave a pane before another one is active: those of a pane are outside of it.
-pub const SLACK: f32 = 14.0;
+pub const SLACK: f32 = GAP / 2.0 + BULLET + (HIT - BULLET) / 2.0;
 
 /// How far from an outer border it can be taken hold of, to either side.
 pub const BORDER: f32 = 5.0;
@@ -188,6 +190,8 @@ pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, short: bo
     let rules = s.kind.rules();
     let px = 1.0 / k;
     let size = BULLET * px;
+    // From its edge to the middle of a bullet.
+    let away = (BULLET + GAP) / 2.0 * px;
     let mut of: Vec<Target> = vec![];
     if rules.lines {
         let panes = if scope == Scope::Pane { vec![on.pane] } else { s.group[&on.group].panes.leaves() };
@@ -210,14 +214,14 @@ pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, short: bo
                 match next_in_line(s, slot, side) {
                     // Right between the two.
                     Some(next) => on_side(r, side, gap_to(r, placed.slot(next), side) / 2.0),
-                    None => on_side(r, side, -inside(r, size, px)),
+                    None => on_side(r, side, -away),
                 }
-            } else if s.kind == Kind::FullWindow && s.at_edge(r, side) {
-                // A maximized window has no room outside of it.
+            } else if s.kind == Kind::FullWindow {
+                // A maximized window has no room outside of it, and between two app areas it is the same, to look alike.
                 points = side.opposite();
-                on_side(r, side, -inside(r, size, px))
+                on_side(r, side, -away)
             } else {
-                on_side(r, side, size / 2.0 + px)
+                on_side(r, side, away)
             };
             if let Some((op, next, edge)) = s.click(of, side, short) {
                 let (short, squeezes) = (matches!(op, Op::AddShort { .. }), s.squeezed_in(placed, &next));
@@ -225,12 +229,7 @@ pub fn bullets(s: &Surface, placed: &Placed, on: &Focus, scope: Scope, short: bo
             }
         }
     }
-    spread(s.kind, placed, out)
-}
-
-/// How far inside of a side the middle of a bullet is. Where there is little room, right at it.
-fn inside(r: Rect, size: f32, px: f32) -> f32 {
-    size / 2.0 + if r.w.min(r.h) > 3.5 * size { px } else { 0.0 }
+    spread(s.kind, placed, out, GAP * px)
 }
 
 /// The gap between one and the next one on that side.
@@ -247,9 +246,15 @@ pub fn overlap(a: &Rect, b: &Rect) -> bool {
     a.right().min(b.right()) - a.x.max(b.x) > 0.01 && a.bottom().min(b.bottom()) - a.y.max(b.y) > 0.01
 }
 
-/// Keeps bullets off each other. Those of a pane and its box at the same place sit side by side, mint first. Otherwise
-/// purple gives way, along its edge.
-fn spread(kind: Kind, placed: &Placed, mut all: Vec<Handle>) -> Vec<Handle> {
+/// Whether two are closer than that.
+pub fn close(a: &Rect, b: &Rect, gap: f32) -> bool {
+    overlap(&a.expand(gap - 0.02), b)
+}
+
+/// Keeps bullets apart. Those of a pane and its box at the same place sit side by side, mint first. In a slot without room
+/// for two on top of each other (or side by side), the two purple ones at opposite sides give way to each other, the same
+/// each. Otherwise purple gives way, along its edge.
+fn spread(kind: Kind, placed: &Placed, mut all: Vec<Handle>, gap: f32) -> Vec<Handle> {
     let of = |h: &Handle| if let Grip::Bullet { of, side } = h.grip { (of, side) } else { unreachable!() };
     let rank = |h: &Handle| level(kind, of(h).0);
     all.sort_by_key(rank);
@@ -260,17 +265,16 @@ fn spread(kind: Kind, placed: &Placed, mut all: Vec<Handle>) -> Vec<Handle> {
         }
     };
     for b in 0..all.len() {
-        if rank(&all[b]) != Level::Box {
-            continue;
-        }
         let side = of(&all[b]).1;
-        let Some(m) = (0..b).find(|m| rank(&all[*m]) == Level::Pane && of(&all[*m]).1 == side && overlap(&all[*m].rect, &all[b].rect)) else { continue };
+        let other = match rank(&all[b]) {
+            Level::Box => (0..b).find(|m| rank(&all[*m]) == Level::Pane && of(&all[*m]).1 == side),
+            Level::Slot => (0..b).find(|m| rank(&all[*m]) == Level::Slot && of(&all[*m]).1 == side.opposite()),
+            Level::Pane => None,
+        };
+        let Some(m) = other.filter(|m| close(&all[*m].rect, &all[b].rect, gap)) else { continue };
         let at = |h: &Handle| if side.is_side() { h.rect.y } else { h.rect.x };
-        let (mint, blue, size) = (at(&all[m]), at(&all[b]), all[b].rect.w);
-        // Both give way by the same.
-        let (first, second) = if mint <= blue + 0.5 { (m, b) } else { (b, m) };
-        let by = (size - (at(&all[second]) - at(&all[first]))) / 2.0;
-        debug_assert!(by <= size, "{mint} {blue}");
+        let (first, second) = if at(&all[m]) <= at(&all[b]) + 0.5 { (m, b) } else { (b, m) };
+        let by = (all[b].rect.w + gap - (at(&all[second]) - at(&all[first]))) / 2.0;
         slide(&mut all[first], -by);
         slide(&mut all[second], by);
     }
@@ -278,13 +282,14 @@ fn spread(kind: Kind, placed: &Placed, mut all: Vec<Handle>) -> Vec<Handle> {
     for h in all {
         let (of, side) = of(&h);
         let r = of.rect(placed);
-        let far = (if side.is_side() { r.h } else { r.w } + h.rect.w) / 2.0;
-        // One pixel to one side, one to the other, two, and so on, up to the ends of its edge.
+        // One pixel to one side, one to the other, two, and so on. In a tiny slot that can be past the ends of its edge, by
+        // two others at most.
+        let far = (if side.is_side() { r.h } else { r.w } + h.rect.w) / 2.0 + 2.0 * (h.rect.w + gap);
         let step = h.rect.w / BULLET;
         let free = (0..=(2.0 * far / step) as i32).map(|n| (n + 1) / 2 * if n % 2 == 0 { -1 } else { 1 }).find_map(|n| {
             let mut h = h.clone();
             slide(&mut h, n as f32 * step);
-            out.iter().all(|o| !overlap(&o.rect, &h.rect)).then_some(h)
+            out.iter().all(|o| !close(&o.rect, &h.rect, gap)).then_some(h)
         });
         out.extend(free);
     }
@@ -602,10 +607,15 @@ impl Hand {
         if let Some(near) = self.near.filter(|n| n.on.there(s)) {
             out.extend(handles(s, placed, Some(&near)));
         }
-        let (lit, _) = out.split_at(n);
-        let covered: Vec<bool> = out.iter().enumerate().map(|(i, h)| i >= n && !matches!(h.grip, Grip::Line(_)) && lit.iter().any(|b| overlap(&b.rect, &h.rect))).collect();
-        let mut covered = covered.into_iter();
-        out.retain(|_| !covered.next().unwrap());
+        let (lit, rest) = out.split_at(n);
+        let under = |h: &Handle| !matches!(h.grip, Grip::Line(_)) && lit.iter().any(|b| overlap(&b.rect, &h.rect));
+        // The buttons at the middle of an empty slot go together, instead of leaving holes.
+        let offer = |h: &Handle| matches!(h.grip, Grip::Offer { .. });
+        let none = rest.iter().any(|h| offer(h) && under(h));
+        let mut stays: Vec<bool> = rest.iter().map(|h| !under(h) && !(none && offer(h))).collect();
+        stays.splice(0..0, vec![true; n]);
+        let mut stays = stays.into_iter();
+        out.retain(|_| stays.next().unwrap());
         out
     }
 
