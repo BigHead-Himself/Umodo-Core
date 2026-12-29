@@ -996,6 +996,7 @@ dependencies = [
  "fastrand",
  "serde",
  "serde_json",
+ "tiny-skia",
  "umodo-formats",
 ]
 
@@ -4443,6 +4444,8 @@ dependencies = [
 name = "umodo-demo"
 version = "0.0.1"
 dependencies = [
+ "draw-core",
+ "egui",
  "metalcore",
  "serde_json",
  "trakore",
@@ -4470,6 +4473,7 @@ dependencies = [
 name = "umodo-explore"
 version = "0.0.1"
 dependencies = [
+ "draw-core",
  "egui",
  "image",
  "metalcore",

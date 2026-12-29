@@ -200,6 +200,18 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
             Value::Null
         }
         "clip" => json!(core.sys.clip().and_then(|c| c.text)),
+        // The picture on the clipboard as a file. False: there is none.
+        "clip-picture" => {
+            let Some(p) = core.sys.clip().and_then(|c| c.picture) else { return Ok(json!(false)) };
+            std::fs::write(t("to"), metalcore::render::png(&p)).map_err(|e| e.to_string())?;
+            json!(true)
+        }
+        "copy-picture" => {
+            let i = image::open(path()).map_err(|e| e.to_string())?.to_rgba8();
+            let p = egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i);
+            core.sys.copy(&crate::sys::Clip { picture: Some(std::sync::Arc::new(p)), ..Default::default() })?;
+            Value::Null
+        }
         "toast" => {
             core.toast(&t("icon"), t("text"));
             Value::Null

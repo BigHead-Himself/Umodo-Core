@@ -11,6 +11,8 @@ umodo-formats.workspace = true
 umodo-sdk.workspace = true
 trakore.workspace = true
 metalcore.workspace = true
+draw-core = { path = "../draw-core" }
+egui.workspace = true
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [lib]

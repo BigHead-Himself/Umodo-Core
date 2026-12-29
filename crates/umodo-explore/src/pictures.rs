@@ -44,12 +44,25 @@ impl Default for Pictures {
     }
 }
 
-/// A picture file, made no larger than `size` in both directions.
+/// A picture file or a drawdoo, made no larger than `size` in both directions.
 pub fn read(path: &str, size: u32) -> Option<ColorImage> {
-    let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
-    let img = if img.width().max(img.height()) > size { img.thumbnail(size, size) } else { img };
-    let img = img.to_rgba8();
+    if path.ends_with(draw_core::file::ENDING) {
+        let (w, h, p) = draw_core::raster::of_file(path.as_ref(), size, &|f| load(f, size).map(|i| (i.width(), i.height(), i.into_raw())))?;
+        return Some(ColorImage::from_rgba_premultiplied([w as usize, h as usize], &p));
+    }
+    let img = load(path.as_ref(), size)?;
     Some(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img))
+}
+
+fn load(path: &std::path::Path, size: u32) -> Option<image::RgbaImage> {
+    let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    Some(if img.width().max(img.height()) > size { img.thumbnail(size, size) } else { img }.to_rgba8())
+}
+
+/// Files that have a picture of their own.
+pub fn has(path: &str) -> bool {
+    let end = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    ["png", "jpg", "jpeg", "webp", "gif", "bmp", "draw"].contains(&end.as_str())
 }
 
 impl Pictures {

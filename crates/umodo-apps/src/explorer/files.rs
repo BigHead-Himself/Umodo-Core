@@ -35,7 +35,7 @@ pub const FILES: &[(&str, &str, &str, f32)] = &[
 /// Infos themselves, as results.
 const DATA: &[(&str, &str, &str)] = &[("tag", "Tags", "tag"), ("info", "Infos", "info"), ("kind", "Kinds of things", "shapes"), ("ext", "File endings", "file-type")];
 
-const PICTURES: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"];
+const PICTURES: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "draw"];
 
 pub fn is_file_kind(k: &str) -> bool {
     FILES.iter().any(|f| f.0 == k)

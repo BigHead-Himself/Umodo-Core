@@ -12,10 +12,13 @@ blake3 = { version = "1.8", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 egui = { workspace = true, optional = true }
+tiny-skia = { version = "0.11", optional = true, default-features = false, features = ["std", "simd"] }
 
 [features]
 # Draws drawdoos with egui.
 egui = ["dep:egui"]
+# Small pictures of drawdoos, painted without a window.
+raster = ["dep:tiny-skia"]
 
 [dev-dependencies]
 fastrand.workspace = true
