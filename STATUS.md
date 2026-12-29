@@ -14,14 +14,14 @@ Umodo's Alpha: the core with its core apps (Settings, Bridges, Plugins, Moapps, 
 | `metalcore` | Default metal: theme, fonts, icons, controls, graphs, lanes, tables of settings; draws without a GPU too | done, 18 tests; `files.rs` draws metal that is described in files (`umodo_formats::types::metal`), without tests so far |
 | `umodo-sdk` | What an app is (`App`, `Cx`, `Manifest`), on a thread or as a process | done |
 | `umodo-shell` | Windows made of areas of any app, or of a single section of an area: tabs, tiling, panels, palette, cheat sheet, workspaces; `quiet::Quiet` uses them without a screen | works, 10 tests; with `Plan.touch` it is the shell of a phone: one narrow page, a small head, panels that lie over the area |
-| `umodo-desktop` | Puts the shell's windows on the screen (winit, wgpu) | seen working on Windows and KDE |
+| `umodo-desktop` | Puts the shell's windows on the screen (winit, wgpu) | seen working on Windows, KDE and GNOME |
 | `bindcore` | What a key press means: contexts, sets of hotkeys, hotstrings | done, 9 tests |
 | `umodo-explore` | Results of anything in sixteen views, with filters, trees and saved searches | done, 3 tests |
 | `boxcore` | Boxes: text as it is edited (`flat.rs`), pages (`page.rs`, `pageview.rs`), canvases (`canvasview.rs`), Markdown there and back (`md.rs`), files (`file.rs`), drawing (`draw.rs`), caret, keys and mouse (`edit.rs`), slots and panes by the tiling mechanic | works, 14 tests of its own, more in `umodo-apps/tests`; boxes that hold a doo and metal blocks do nothing yet |
-| `umodo-core` | The core: main folder, settings, doos, hotkeys, menus, automenus, triggers, bridges with their companions (`assets/bridges`), clipboard, catalogue of packages (`packages.rs`), index of files (`index.rs`), work on files with a way back (`files.rs`); `os/win.rs` and `os/linux/` are all it has of a system | works on Windows and KDE |
+| `umodo-core` | The core: main folder, settings, doos, hotkeys, menus, automenus, triggers, bridges with their companions (`assets/bridges`), clipboard, catalogue of packages (`packages.rs`), index of files (`index.rs`), work on files with a way back (`files.rs`); `os/win.rs` and `os/linux/` are all it has of a system, and `os/entries.rs` is what it leaves there: the start at login and the entry in the menu of programs | works on Windows, KDE and GNOME |
 | `umodo-keys` | Linux only: the small program that the administrator lets have the keyboard. It decides nothing: it asks Umodo about each key, and passes it on after 250 ms if no answer came | works on KDE; `umodo-keys --install` once, or the desktop asks for the password at each start |
 | `umodo-apps` | The core apps on threads of the core: Launcher, Settings, Hotkeys, Doos, Triggers, Menus, Moapps, Plugins, Themes, Bridges, Explorer, Omni, Idex | written and looked at in pictures; Idex has spaces, pages, canvases, tiling mode, and parts of other apps in boxes |
-| `umodo` | The program: `umodo help` (open, run, menu, ask, reload, quit; `--home --hidden --shy --for`), icon in the tray | seen working on Windows, with four main apps as processes |
+| `umodo` | The program: `umodo help` (open, run, menu, ask, reload, quit; `--home --hidden --shy --for`), icon in the tray. At the top of a main folder it is the starter, which runs the version that `umodo.json` names (`core/<version>/code`) | seen working on Windows, with all six main apps as processes |
 | `umodo-pack` | `umodo-pack <program> --to <main folder>`: makes the package of an app that is a program of its own | done, with a test in which such an app comes and goes |
 | `trakore` | What happens in time: tracks of records, one file per month, summaries per year, pins | done, tested; the recorder (window in front, input, music) was never tried live |
 | `umodo-kit` | What the main apps share: things and tracks through the core's services, periods, goals, editable rows, quick add in plain words, stacks of blocks | done, 9 tests |
@@ -44,6 +44,7 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 - Other pictures: `cargo run -p umodo-explore --example results -- <folder>`, `cargo run -p umodo-shell --example look -- <folder>`, `cargo run -p metalcore --example gallery -- <folder>`, `cargo run -p umodo-core --example menus -- <folder> [names]` (menus that ship with Umodo, and how long each took).
 - **On Linux**: `tools/try/linux.sh <folder with umodo, umodo-keys, umodo-demo>` uses the real program on a desktop like a person does (keys and mouse through `ulp`, from `tools/linux-companion`), only for test machines. `tools/linux-build.sh -p umodo -p umodo-keys` makes programs that start on every distribution since 2021. GNOME needs the extension in `extras/gnome`.
 - **On a phone**: see Umobi-Core's README.
+- **All of it as somebody would have it** (Windows): `tools/alpha.ps1 -To <folder> -Apps <folder with the checkouts>` builds the core and the six main apps and lays out a main folder with the made-up world in it. It only ever replaces a folder that it made itself.
 - **The real program**: `cargo run -p umodo-demo -- <folder>` makes the made-up world, `umodo --home <folder> --shy --for 60` runs in it, beside the screens and with F13 to F24 as its only keys, and ends by itself.
 - A bridge alone: `cargo run -p umodo-core --example bridge -- <main folder> <bridge> [seconds] [doo {json}]…`; `node --test crates/umodo-core/tests/bridges.mjs` uses the companions of Obsidian, Premiere Pro and After Effects with a stand-in for the program.
 - More steps: `show=<section>` `click-at=` `right-at=` `hold=` `wheel=x,y,by` `shift` `file=` `says=`.
@@ -80,12 +81,18 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 - On a phone there are no buttons of the window and no tips at the bottom, what is rarely wanted is behind the logo, and a panel at the side takes the place of the area until a tap beside it.
 - What an app says of itself is shared, not copied (`Core::of`): copying it for every row was seven seconds on a phone.
 
+- Umodo writes two entries into the system, both off or on by a setting: one in the menu of programs, one that starts it at login. What it wrote stands in `local/os-entries.jsonl`, and only that is removed again. With `--shy` it writes none.
+- Several programs can share a main folder (the apps of a phone do): each has its own machine folder (`Home::open_shared`) and its own device name, so no two of them write the same file.
+
 ## Known gaps
 
+- Linux: on GNOME the icon in the tray is missing (the usual extension only shows icons that bring a menu of their own kind); hotkeys with mouse buttons, sounds and the pause while nobody is at the computer were never tried there.
+- macOS and iOS: everything compiles, nothing was ever started there. What macOS needs of its own for hotkeys, windows and menus isn't written (there `sys::Nothing` stands in).
+- Changing to another version of Umodo, removing it, and getting apps from a store are written in the plan and not here.
 - Main apps. Calendar: notes are plain text, invitations are missing, accounts are placeholders. Training: pictures and videos of exercises. Mofoods: a picture for recipes, steps are plain text, looking up barcodes on the web is a placeholder.
 - Idex: nodes and metal blocks in boxes, several boxes set at once in the panel, fonts and themes for a whole space, no animation when jumping and diving.
 
-- Settings: "only on this device", its key in the file, earlier values, "works after a restart". Launcher: workspaces and Quit in the right-click menu. Doos: a warning when two have the same name.
+- Settings: "only on this device", its key in the file, earlier values, "works after a restart". Launcher: its buttons as a menu of the Menus app, radial or in folders of one's own. Doos: a warning when two have the same name.
 - Explorer: contexts of its own (`explorer:item-type`, `explorer:view`, …), keys for views and previous searches, time presets, a grid of small previews for several selected things, "show the items too" in the folder tree.
 - Omni: the toast that offers to link areas that fit each other.
 - Menus: `grows`, `max` and `dim` are written by the editor but not drawn yet.
