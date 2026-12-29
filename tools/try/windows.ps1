@@ -5,6 +5,7 @@
 # whether both are gone afterwards.
 param([Parameter(Mandatory)][string]$Umodo, [Parameter(Mandatory)][string]$Demo, [Parameter(Mandatory)][string]$To, [switch]$Entries)
 Add-Type 'using System; using System.Runtime.InteropServices; public static class Keys { [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); }'
+$PSNativeCommandArgumentPassing = 'Legacy' # PowerShell 7 hands words on in another way than 5
 $script:good = 0; $script:bad = 0
 function Check($what, [scriptblock]$is) {
     foreach ($n in 1..40) { if (& $is) { $script:good++; "ok    $what"; return }; Start-Sleep -Milliseconds 50 }
