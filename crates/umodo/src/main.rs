@@ -23,6 +23,7 @@ umodo run <doo> [name=value…]  runs a doo and says what it gives
 umodo menu <name>              shows a menu at the mouse
 umodo ask <service> [<json>]   asks the core for something, and says the answer
 umodo reload                   reads its folder again, after something else has changed files in it
+umodo setup [remove]           on Linux, once: the keyboard helper, and GNOME's extension
 umodo quit                     ends it
 
 --home <folder>   another main folder than the usual one
@@ -99,6 +100,10 @@ fn main() {
 fn go(a: Asked) -> Result<(), String> {
     let root = a.home.clone().unwrap_or_else(Home::usual);
     std::fs::create_dir_all(root.join("local/settings")).map_err(|e| format!("{}: {e}", root.display()))?;
+    if a.words.first().is_some_and(|w| w == "setup") {
+        println!("{}", os::set_up(&Home::open(root)?, a.words.get(1).is_some_and(|w| w == "remove"))?);
+        return Ok(());
+    }
     let lock = std::fs::File::options().create(true).truncate(false).write(true).open(root.join("local/settings/running.lock")).map_err(|e| e.to_string())?;
     if lock.try_lock().is_err() {
         // It is running: that one does it.

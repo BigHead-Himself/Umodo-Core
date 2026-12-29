@@ -10,6 +10,7 @@ mod icons;
 mod keyboard;
 mod kwin;
 mod menus;
+pub mod setup;
 mod tray;
 
 use super::hot;

@@ -14,6 +14,17 @@ use crate::sys::Sys;
 use std::sync::Arc;
 
 /// What this system does for Umodo.
+/// What the system needs once before everything works, or `away`: takes it away again. Says what it did.
+pub fn set_up(home: &crate::Home, away: bool) -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    return linux::setup::set_up(home, away);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (home, away);
+        Ok("There is nothing to set up on this system.".into())
+    }
+}
+
 pub fn sys() -> Arc<dyn Sys> {
     #[cfg(windows)]
     return Arc::new(win::Win);

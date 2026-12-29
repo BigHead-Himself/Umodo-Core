@@ -35,7 +35,7 @@ fn listen(name: &'static str, f: impl Fn(&zbus::Message) + Send + 'static) -> Re
 impl Gnome {
     pub fn connect() -> Result<Gnome, String> {
         let g = Gnome { desk: desk()? };
-        g.look().map_err(|e| format!("GNOME's extension umodo@umodo.app doesn't answer. It has to be installed, and loads at the next login ({e})"))?;
+        g.look().map_err(|e| format!("GNOME's extension umodo@umodo.app doesn't answer. `umodo setup` installs it, and it loads at the next login ({e})"))?;
         listen("Pointer", |m| {
             let Ok((id, what, x, y, n)) = m.body().deserialize::<(i32, String, f64, f64, i32)>() else { return };
             let button = match n { 2 => PointerButton::Middle, 3 => PointerButton::Secondary, _ => PointerButton::Primary };
