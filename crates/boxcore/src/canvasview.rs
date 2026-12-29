@@ -184,6 +184,8 @@ pub struct CanvasView {
     next: u64,
     seen: HashSet<String>,
     over: Option<String>,
+    /// Bullets and edges of the box that is active.
+    pub tiler: crate::tile::Tiler,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -196,7 +198,7 @@ impl Default for CanvasView {
     fn default() -> Self {
         CanvasView {
             middle: Pos2::ZERO, zoom: 1.0, selected: vec![], active: None, wire: None, tool: Tool::Select, kind: Wires::Tree, trees: true, links: true, flows: true, plain: true, numbers: true, snap: false, only_read: false, far: 0.3,
-            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None,
+            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(),
         }
     }
 }
@@ -1021,6 +1023,23 @@ impl CanvasView {
             let text = Rect::from_min_max(pos2(inner.min.x, inner.min.y + 5.0), inner.max);
             let moving = !matches!(self.act, Act::None) || ui.input(|x| x.key_down(Key::V) || x.key_down(Key::B)) && !s.edit.focus || self.tool == Tool::Wire;
             if !moving {
+                if on && self.selected.len() == 1 && form == Form::Own && !i.folded && !self.only_read {
+                    let frames = HashMap::from([(b.key, [PAD, s.edit.top, PAD, 11.0])]);
+                    let q = crate::tile::Where { kind: tmec::Kind::IdexBox, boxes: std::slice::from_ref(&b), origin: r.min - vec2(0.0, down * z), z, wide: i.r.width(), frames: &frames, shut: &|_| false, room: r.expand(26.0).intersect(clip) };
+                    if let Some(g) = self.tiler.run(ui, &mut l.doc.page, &mut s.edit, q, &mut used) {
+                        let mut r = i.r;
+                        if g.left { r.min.x = r.max.x - g.wide } else { r.max.x = r.min.x + g.wide }
+                        space.quietly(|c| set(c, &i, |t| {
+                            t.at = Some([r.min.x as f64, r.min.y as f64]);
+                            t.size = Some([r.width() as f64, i.fixed as f64]);
+                            t.placed = true;
+                        }));
+                        if i.new {
+                            s.new = Some(r);
+                        }
+                        did.push(Did::Changed);
+                    }
+                }
                 s.edit.mouse(ui, &mut l.doc.page, me, id.with("text"), text.intersect(clip), used, &mut out);
             }
             if s.edit.over.is_some() {
@@ -1907,6 +1926,7 @@ fn contents(ui: &mut Ui, t: &Theme, e: &mut Editor, p: &Page, b: &Boxed, at: Pos
     } else if has {
         y += e.title(ui, p, b, pos2(at.x + PAD * z, y), inner, z) + 5.0 * z;
     }
+    e.top = (y - at.y) / z;
     if !folded && b.own.len() > 1 {
         y += e.body(ui, p, b, pos2(at.x + PAD * z, y), inner, z, lend, taken, out) + 5.0 * z;
     }

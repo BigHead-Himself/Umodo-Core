@@ -556,6 +556,11 @@ impl Surface {
         out
     }
 
+    /// What a group has around its panes: left, top, right and bottom.
+    fn frame(&self, g: Id) -> [f32; 4] {
+        self.around.get(&g).copied().unwrap_or([0.0, self.kind.rules().bar, 0.0, 0.0])
+    }
+
     /// The part of a group that its panes are in.
     fn within(&self, g: Id, r: Rect) -> Rect {
         let Some([left, top, right, bottom]) = self.around.get(&g) else { return below(r, self.kind.rules().bar) };
@@ -607,7 +612,10 @@ impl Surface {
         match node {
             Node::Leaf(id) => match at {
                 At::Line(_) => self.tall_slot(*id, width),
-                At::Groups => self.kind.rules().bar + self.tall(At::Group(*id), x, width),
+                At::Groups => {
+                    let [left, top, right, bottom] = self.frame(*id);
+                    top + bottom + self.tall(At::Group(*id), x + left, (width - left - right).max(1.0))
+                }
                 At::Group(_) => self.tall(At::Line(*id), x, width),
             },
             Node::Split { axis: Axis::Vertical, children } => {
@@ -658,7 +666,10 @@ impl Surface {
             Node::Leaf(id) => match at {
                 At::Line(_) => slot(*id),
                 At::Group(_) => self.height(At::Line(*id), &self.pane[id].line.root, slot),
-                At::Groups => self.kind.rules().bar + self.height(At::Group(*id), &self.group[id].panes.root, slot),
+                At::Groups => {
+                    let [_, top, _, bottom] = self.frame(*id);
+                    top + bottom + self.height(At::Group(*id), &self.group[id].panes.root, slot)
+                }
             },
             Node::Split { axis, children } => {
                 let each = children.iter().map(|c| self.height(at, &c.node, slot));
@@ -693,7 +704,10 @@ impl Surface {
                     s.tall = (tall.max(if s.holds == Holds::Nothing { LOWEST } else { 1.0 }) * 100.0).round() / 100.0;
                 }
                 At::Group(_) => self.make_tall(At::Line(*id), &self.pane[id].line.root.clone(), tall, slot, placed),
-                At::Groups => self.make_tall(At::Group(*id), &self.group[id].panes.root.clone(), tall - self.kind.rules().bar, slot, placed),
+                At::Groups => {
+                    let [_, top, _, bottom] = self.frame(*id);
+                    self.make_tall(At::Group(*id), &self.group[id].panes.root.clone(), tall - top - bottom, slot, placed)
+                }
             },
             Node::Split { axis: Axis::Vertical, children } => children.iter().for_each(|c| self.make_tall(at, &c.node, tall, slot, placed)),
             Node::Split { axis: Axis::Horizontal, children } => {

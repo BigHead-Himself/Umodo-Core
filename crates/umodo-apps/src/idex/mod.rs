@@ -463,13 +463,15 @@ impl App for Idex {
                 .panel(Panel::at(Edge::Top).with(Division::bar("search").off()).with(Division::bar("text")))
                 .panel(Panel::at(Edge::Left).with(Division::new(210.0, &["add"]).inactive(&["outline"])).closed())
                 .panel(Panel::at(Edge::Right).with(Division::new(230.0, &["box", "links"]).inactive(&["history"])).closed())
-                .panel(Panel::at(Edge::Bottom).with(Division::bar("page-view"))),
+                .panel(Panel::at(Edge::Bottom).with(Division::bar("page-view")))
+                .tiles(),
             AreaKind::new("canvas", "Canvas", "shapes", "Boxes spread out, with wires between them")
                 .bare()
                 .panel(Panel::at(Edge::Top).with(Division::bar("search").off()).with(Division::bar("text").off()))
                 .panel(Panel::at(Edge::Left).with(Division::new(210.0, &["add", "wires"])).closed())
                 .panel(Panel::at(Edge::Right).with(Division::new(230.0, &["box", "links"]).inactive(&["history"])).closed())
-                .panel(Panel::at(Edge::Bottom).with(Division::bar("tools")).with(Division::bar("canvas-view").off())),
+                .panel(Panel::at(Edge::Bottom).with(Division::bar("tools")).with(Division::bar("canvas-view").off()))
+                .tiles(),
         ];
         m.panels = vec![Panel::at(Edge::Right).with(Division::new(250.0, &["overview"])).closed()];
         m.sections = vec![
@@ -520,6 +522,7 @@ impl App for Idex {
             c("link", "Link", "link", &["Ctrl+K"]).group("Text"),
             c("add", "Add anything", "plus", &["Shift+A"]).group("Boxes"),
             c("name-version", "Name this version", "flag", &["Ctrl+S"]).group("Edit"),
+            c("tiling", "Tiling mode", "layout-dashboard", &[]).group("View").about("Bullets that add slots, panes and boxes, or divide them. A tap on Shift does the same"),
             c("fit", "Fit", "scan", &["Shift+Z"]).group("View").area("canvas").about("All of it, or what is selected"),
             c("frame", "Frame around the selection", "frame", &["G"]).group("Boxes").area("canvas"),
             c("lock", "Lock in Place", "pin", &["L"]).group("View").area("canvas"),

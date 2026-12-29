@@ -3,6 +3,7 @@
 use crate::draw;
 use crate::edit::{Editor, Lend, Out};
 use crate::page::{Boxed, Do, Kind, Page, Spot};
+use crate::tile::Tiler;
 use egui::{Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use metalcore::theme::{Theme, mix, th};
 use metalcore::*;
@@ -59,6 +60,14 @@ pub struct PageView {
     drag: Option<u64>,
     drop: Option<(u64, Where)>,
     pub scroll: f32,
+    /// Bullets and edges, of the boxes and of what is right under the title.
+    pub tiler: Tiler,
+    pub first: Tiler,
+    /// What a box has around its lines.
+    frames: HashMap<u64, [f32; 4]>,
+    /// How high boxes are that lie beside higher ones, and how high they are by what is in them.
+    tall: HashMap<u64, f32>,
+    real: HashMap<u64, f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,7 +78,7 @@ enum Where {
 }
 
 const PAD: f32 = 12.0;
-const GAP: f32 = 12.0;
+const GAP: f32 = crate::tile::GAP;
 
 impl PageView {
     pub fn is_folded(&self, p: &Page, key: u64) -> bool {
@@ -108,8 +117,9 @@ impl PageView {
             // The page itself: its title, and what is right under it.
             y += self.root(ui, &t, p, &root, first == 0, pos2(x, y), wide, lend, &mut taken, &mut out);
             let kids: Vec<Boxed> = boxes.iter().skip(first + 1).filter(|b| b.own.start < end).cloned().collect();
-            let mut cx = Draw { boxes: &kids, style, t: &t, lend, taken: &mut taken, out: &mut out, did: &mut did };
-            y = self.boxes(ui, &mut cx, p, p.head.boxes.clone().as_ref(), pos2(x, y), wide);
+            let mut cx = Draw { boxes: &kids, style, t: &t, lend, taken: &mut taken, out: &mut out, did: &mut did, inside: false, tall: HashMap::new() };
+            let from = pos2(x, y);
+            y = self.boxes(ui, &mut cx, p, p.head.boxes.clone().as_ref(), from, wide);
             // Room to click into below the last line.
             let end = y + (room.height() * 0.4).max(60.0);
             ui.allocate_rect(Rect::from_min_max(pos2(r.min.x, top), pos2(r.max.x, end)), Sense::hover());
@@ -120,6 +130,35 @@ impl PageView {
                 ui.scroll_to_rect(Rect::from_min_size(r.min - vec2(0.0, 12.0), vec2(1.0, room.height() * 0.8)), Some(egui::Align::Min));
             }
             self.drop_box(ui, p, &t);
+            // One tap on Shift shows the bullets of all.
+            let on = self.tiler.hand.bullets && self.first.hand.bullets;
+            let shut: Vec<u64> = kids.iter().map(|b| b.key).filter(|k| self.is_folded(p, *k)).collect();
+            let below = ui.input(|i| i.pointer.latest_pos()).is_some_and(|m| m.y >= from.y - GAP) && !kids.is_empty();
+            for i in 0..2 {
+                let one = if i == 0 { &mut self.first } else { &mut self.tiler };
+                if (i == 1) != below && !one.is_busy() || i == 1 && kids.is_empty() {
+                    continue;
+                }
+                one.hand.bullets &= (i == 1) == below;
+                let shut = |k: u64| shut.contains(&k);
+                let top = self.at.iter().find(|a| a.0 == root.key).map_or(from, |a| a.1.left_bottom());
+                let q = crate::tile::Where {
+                    kind: tmec::Kind::Page,
+                    boxes: if i == 0 { std::slice::from_ref(&root) } else { &kids },
+                    origin: if i == 0 { top } else { from },
+                    z: 1.0,
+                    wide,
+                    frames: &self.frames,
+                    shut: &shut,
+                    room: room.intersect(ui.clip_rect()),
+                };
+                one.run(ui, p, &mut self.edit, q, &mut taken);
+            }
+            if on {
+                // The mouse goes from one to the other, and what was done with a bullet ends it for both.
+                let still = if below { self.tiler.hand.bullets } else { self.first.hand.bullets };
+                (self.first.hand.bullets, self.tiler.hand.bullets) = (still, still);
+            }
             let below = ui.input(|i| i.pointer.interact_pos()).is_some_and(|m| m.y > y + 4.0) && ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(room);
             self.edit.mouse(ui, p, id.with("text"), id.with("text"), Rect::from_min_max(pos2(r.min.x, top), pos2(r.max.x, end)).intersect(room), taken, &mut out);
             if below && !taken && !self.edit.only_read {
@@ -190,7 +229,38 @@ impl PageView {
                 hidden = b.own.start..b.end;
             }
         }
+        let now = std::mem::take(&mut cx.tall);
+        if now.len() != self.tall.len() || now.iter().any(|(k, h)| self.tall.get(k).is_none_or(|x| (x - h).abs() > 0.5)) {
+            self.tall = now;
+            ui.ctx().request_discard("boxes beside each other have other heights");
+        }
         y
+    }
+
+    /// How high a part of the page is by what is in it.
+    fn natural(&self, boxes: &[Boxed], p: &Page, l: &Boxes) -> f32 {
+        match l {
+            Boxes::One(id) => boxes.iter().find(|b| p.blocks[b.own.start].line.id.as_ref() == Some(id)).and_then(|b| self.real.get(&b.key)).copied().unwrap_or(0.0),
+            Boxes::Beside(x) => x.beside.iter().map(|l| self.natural(boxes, p, l)).fold(0.0, f32::max),
+            Boxes::Stacked(x) => x.stacked.iter().map(|l| self.natural(boxes, p, l)).sum::<f32>() + GAP * (x.stacked.len() as f32 - 1.0),
+        }
+    }
+
+    /// Gives it all of a height: those on top of each other share it as their contents do.
+    fn stretch(&self, boxes: &[Boxed], p: &Page, l: &Boxes, high: f32, out: &mut HashMap<u64, f32>) {
+        match l {
+            Boxes::One(id) => {
+                if let Some(b) = boxes.iter().find(|b| p.blocks[b.own.start].line.id.as_ref() == Some(id)) {
+                    out.insert(b.key, high);
+                }
+            }
+            Boxes::Beside(x) => x.beside.iter().for_each(|l| self.stretch(boxes, p, l, high, out)),
+            Boxes::Stacked(x) => {
+                let all: Vec<f32> = x.stacked.iter().map(|l| self.natural(boxes, p, l)).collect();
+                let k = (high - GAP * (all.len() as f32 - 1.0)) / all.iter().sum::<f32>().max(1.0);
+                x.stacked.iter().zip(all).for_each(|(l, h)| self.stretch(boxes, p, l, h * k, out));
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -202,7 +272,8 @@ impl PageView {
                     return 0.0;
                 }
                 done.push(b.key);
-                self.one(ui, cx, p, b, at, wide) + GAP
+                let h = self.one(ui, cx, p, b, at, wide);
+                h.max(self.tall.get(&b.key).copied().unwrap_or(0.0)) + GAP
             }
             Ok(w) => {
                 let Inner::Panes(l) = &w.inner else { return 0.0 };
@@ -215,6 +286,7 @@ impl PageView {
                     }
                     return y;
                 }
+                let inside = std::mem::replace(&mut cx.inside, true);
                 let room = wide - GAP * (n as f32 - 1.0);
                 let sum: f64 = w.shares.iter().sum();
                 let mut x = at.x;
@@ -223,6 +295,12 @@ impl PageView {
                     let q = if w.shares.len() == n && sum > 0.0 { (w.shares[i] / sum) as f32 * room } else { room / n as f32 };
                     high = high.max(self.lie(ui, cx, p, b, pos2(x, at.y), q, done));
                     x += q + GAP;
+                }
+                cx.inside = inside;
+                if !inside {
+                    // All of them are as high as the highest.
+                    high = l.iter().map(|b| self.natural(cx.boxes, p, b)).fold(0.0, f32::max) + GAP;
+                    l.iter().for_each(|b| self.stretch(cx.boxes, p, b, high - GAP, &mut cx.tall));
                 }
                 high
             }
@@ -267,6 +345,7 @@ impl PageView {
         if named {
             y += if panels { 8.0 } else { 2.0 };
         }
+        let body = y;
         if !folded && b.own.len() > 1 {
             inner = inner.max(60.0);
             y += self.edit.body(ui, p, b, pos2(left, y), inner, 1.0, cx.lend, cx.taken, cx.out);
@@ -277,6 +356,10 @@ impl PageView {
             ui.painter().galley(pos2(left, y - g.size().y), g, t.c.faint);
         }
         let r = Rect::from_min_max(at, pos2(at.x + wide, y + if named || b.own.len() > 1 { PAD - 2.0 } else { 20.0 }));
+        let real = r.height();
+        self.real.insert(b.key, real);
+        self.frames.insert(b.key, [PAD, body - at.y, PAD, r.max.y - y]);
+        let r = r.with_max_y(r.max.y.max(at.y + self.tall.get(&b.key).copied().unwrap_or(0.0)));
         // Deeper ones are a little darker, and every box has an edge that can be seen.
         let tint = x.line.tint.map(|h| h as f32);
         let ground = if panels { mix(t.c.panel, t.c.inset, 0.25 * (b.level.min(4) as f32 - 1.0)) } else { t.c.panel.gamma_multiply(0.0) };
@@ -289,7 +372,7 @@ impl PageView {
         ui.ctx().data_mut(|d| d.insert_temp(id, r));
         self.at.push((b.key, r));
         self.tools(ui, cx, p, b, r, top, over, folded);
-        r.height()
+        real
     }
 
     /// What the header offers while the mouse is over the box.
@@ -412,4 +495,7 @@ struct Draw<'a> {
     taken: &'a mut bool,
     out: &'a mut Vec<Out>,
     did: &'a mut Vec<BoxDid>,
+    /// Whether it is in a row of boxes, and how high those are.
+    inside: bool,
+    tall: HashMap<u64, f32>,
 }

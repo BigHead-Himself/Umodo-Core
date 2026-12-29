@@ -115,6 +115,9 @@ pub struct Frame {
     pub drag: Option<Load>,
     /// Say where all texts are, for tests.
     pub texts: bool,
+    /// Whether the key left of 1 is held.
+    #[serde(default)]
+    pub vkc0: bool,
 }
 
 /// What is dragged from one place to another.

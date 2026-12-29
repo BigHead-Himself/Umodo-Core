@@ -629,13 +629,15 @@ pub struct Hand {
     pub room: Option<Rect>,
     /// Whether vkc0 is held.
     pub vkc0: bool,
+    /// Whoever shows the surface has buttons of its own for the levels of boxes and for what empty slots are filled with.
+    pub plain: bool,
     was: Mouse,
 }
 
 impl Hand {
     /// A hand that holds nothing, with the bullets as they are.
     pub fn free(&self) -> Hand {
-        Hand { bullets: self.bullets, scope: self.scope, clip: self.clip.clone(), ..Hand::default() }
+        Hand { bullets: self.bullets, scope: self.scope, clip: self.clip.clone(), plain: self.plain, ..Hand::default() }
     }
 
     /// What Ctrl+C and Ctrl+X are about, in menus and boxes: a box if the mouse is on its heading, a slot if it is inside
@@ -732,7 +734,7 @@ impl Hand {
         // The buttons at the middle of an empty slot go together, instead of leaving holes.
         let offer = |h: &Handle| matches!(h.grip, Grip::Offer { .. });
         let none = rest.iter().any(|h| offer(h) && under(h));
-        let gone = |h: &Handle| self.bullets && s.kind.rules().lines && matches!(h.grip, Grip::Offer { .. } | Grip::More { .. });
+        let gone = |h: &Handle| (self.bullets && s.kind.rules().lines || self.plain) && matches!(h.grip, Grip::Offer { .. } | Grip::More { .. }) || self.plain && matches!(h.grip, Grip::Level { .. });
         let mut stays: Vec<bool> = rest.iter().map(|h| !under(h) && !(none && offer(h)) && !gone(h)).collect();
         stays.splice(0..0, vec![true; n]);
         let mut stays = stays.into_iter();

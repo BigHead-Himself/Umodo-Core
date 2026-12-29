@@ -49,6 +49,9 @@ impl Idex {
             let mut lend = Lent::new(&mut self.files, l.doc.folder(), &mut self.editors);
             let before = l.doc.page.version;
             let r = a.view.show(ui, Id::unique(("page", v.area)), &mut l.doc.page, &mut lend);
+            if let Some(s) = a.view.tiler.said.take().or(a.view.first.said.take()) {
+                cx.toast("circle-alert", s);
+            }
             if a.view.edit.focus && a.view.edit.sel.to.block == l.doc.page.blocks[0].key {
                 l.busy = true;
             }

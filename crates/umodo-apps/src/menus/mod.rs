@@ -643,7 +643,8 @@ impl Menus {
         ui.ctx().transform_layer_shapes(layer, to);
         let top = Painter::new(ui.ctx().clone(), layer, all);
         // What the mouse does.
-        let (mouse, left, right, mods, time, grave) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.secondary_down(), i.modifiers, i.time, i.key_down(Key::Backtick)));
+        let (mouse, left, right, mods, time, grave) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.secondary_down(), i.modifiers, i.time, false));
+        let grave = grave || metalcore::vkc0(ui.ctx());
         let holds = e.hand.held.is_some() || e.taken.is_some();
         let over = resp.contains_pointer() || holds;
         let p = mouse.filter(|_| over).map(|p| ((p - at) / k).to_pos2());

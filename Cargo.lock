@@ -573,6 +573,7 @@ dependencies = [
  "metalcore",
  "serde",
  "serde_json",
+ "tmec",
  "umodo-formats",
 ]
 

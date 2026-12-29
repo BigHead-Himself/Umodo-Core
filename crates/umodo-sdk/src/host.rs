@@ -117,6 +117,7 @@ impl Host {
         let v = raw.viewports.entry(viewport).or_default();
         v.native_pixels_per_point = Some(f.ppp);
         v.focused = Some(f.focused);
+        metalcore::set_vkc0(&self.ctx, f.vkc0);
         self.cx.drag = f.drag;
         self.cx.contexts.clear();
         self.app.tick(&mut self.cx);

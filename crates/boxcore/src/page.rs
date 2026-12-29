@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 use umodo_formats::doc::Row;
-use umodo_formats::types::text::{Line, PageHead, Rich, Slot};
+use umodo_formats::types::text::{Boxes, BoxesStacked, Line, PageHead, Rich, Slot};
 use umodo_formats::types::metal::Layout;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -93,7 +93,7 @@ impl Block {
     }
 
     /// Takes the words out of a line.
-    fn from_line(l: &mut Line) -> Block {
+    pub(crate) fn from_line(l: &mut Line) -> Block {
         let mut b = Block { kind: Kind::Foreign, ..Default::default() };
         // A line that is two things at once, or none that is known, stays as it is.
         if l.kinds().len() != 1 {
@@ -242,6 +242,14 @@ pub struct Boxed {
     pub parent: Option<usize>,
     /// 1.2.3
     pub number: Vec<usize>,
+}
+
+impl From<Line> for Block {
+    fn from(mut l: Line) -> Block {
+        let mut b = Block::from_line(&mut l);
+        b.line = l;
+        b
+    }
 }
 
 struct Step {
@@ -586,6 +594,37 @@ impl Page {
                 self.at(i).line.slot = None;
             }
         }
+        if let Some(l) = &self.head.boxes {
+            let now = crate::tile::mended(l, &ids);
+            if self.head.boxes != now {
+                self.head.boxes = now;
+            }
+        }
+    }
+
+    /// Puts lines where others were, once boxes, panes or slots lie in another way. `lie`: how the boxes in there lie.
+    pub fn laid(&mut self, what: &str, group: Option<u64>, sel: Sel, range: Range<usize>, lines: Vec<Block>, lie: Option<Option<Boxes>>) {
+        if self.locked.is_some() {
+            return;
+        }
+        self.keep(what, group.map(|g| u64::MAX / 2 + g), sel);
+        if let Some(l) = lie {
+            // What is said about other boxes stays.
+            let ids = |all: &mut dyn Iterator<Item = &Block>| -> Vec<String> { all.filter(|b| b.kind == Kind::Box).filter_map(|b| b.line.id.clone()).collect() };
+            let gone = ids(&mut self.blocks[range.clone()].iter().map(|b| &**b));
+            let rows = |l: Option<Boxes>| match l {
+                Some(Boxes::Stacked(x)) => x.stacked,
+                Some(l) => vec![l],
+                None => vec![],
+            };
+            let mut all = rows(l);
+            all.extend(rows(self.head.boxes.take()).into_iter().filter(|r| !r.slots().iter().any(|(_, id)| gone.contains(id))));
+            self.head.boxes = (!all.is_empty()).then(|| Boxes::Stacked(BoxesStacked { stacked: all }));
+        }
+        let lines: Vec<Arc<Block>> = lines.into_iter().map(|b| Arc::new(self.named(b))).collect();
+        self.blocks.splice(range, lines);
+        self.mend();
+        self.version += 1;
     }
 
     // ---- Changes.

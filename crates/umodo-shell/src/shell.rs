@@ -1036,6 +1036,7 @@ impl Shell {
             places: vec![],
             drag,
             texts: self.texts,
+            vkc0: self.live.get(&win).is_some_and(|l| l.held.vkc0),
         };
         let said = self.apps.draw(&ctx, &frame, asks);
         // Sections that turned out higher or lower than they were taken for: once more, with the right sizes.

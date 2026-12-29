@@ -6,6 +6,7 @@ use boxcore::file::{Doc, Form, name_of};
 use boxcore::flat::Goes;
 use boxcore::page::{Block, Do, Kind, Sel, Spot};
 use boxcore::space::{Sort, Space};
+use boxcore::tile::Level;
 use egui::{Id, Pos2, Ui, pos2, vec2};
 use metalcore::pop::{Ended, Pop};
 use metalcore::*;
@@ -161,6 +162,17 @@ impl Idex {
                 row(ui, "square-plus", "New box below", "Ctrl+Enter", "new-box");
                 row(ui, "columns-2", "New box beside", "Ctrl+Shift+Enter", "new-beside");
             }
+            pop::submenu(ui, "layout-dashboard", "Add a slot or a pane", |ui| {
+                for (level, l) in [("slot", "Slot"), ("pane", "Pane")] {
+                    for (side, icon, s) in [("left", "panel-left", "at the left"), ("right", "panel-right", "at the right"), ("top", "panel-top", "above"), ("bottom", "panel-bottom", "below")] {
+                        if pop::menu_item(ui, icon, &format!("{l} {s}"), "").clicked() {
+                            out = Some(format!("tile {level} {side}"));
+                        }
+                    }
+                    if level == "slot" { pop::menu_line(ui) }
+                }
+            });
+            let mut row = |ui: &mut Ui, icon: &str, text: &str, hot: &str, what: &str| if pop::menu_item(ui, icon, text, hot).clicked() { out = Some(what.to_string()) };
             row(ui, "copy", "Duplicate", "", "duplicate");
             if !canvas {
                 row(ui, "merge", "Merge into the box above", "", "merge-up");
@@ -170,6 +182,7 @@ impl Idex {
             }
             row(ui, "file-output", "Convert to a file", "", "convert");
         }
+        let mut row = |ui: &mut Ui, icon: &str, text: &str, hot: &str, what: &str| if pop::menu_item(ui, icon, text, hot).clicked() { out = Some(what.to_string()) };
         if canvas {
             row(ui, "pin", "Pin in place, or let go", "", "pin");
             row(ui, "chevrons-up-down", "Fold away, or open", "", "fold");
@@ -364,6 +377,22 @@ impl Idex {
                 self.side.name = Some(String::new());
                 cx.say(Say::Section { area, name: "history".into(), show: Some(true) });
             }
+            "tiling" => match self.all.get_mut(&area) {
+                Some(Surface::Page(p)) => {
+                    let on = !p.view.tiler.hand.bullets && !p.view.first.hand.bullets;
+                    (p.view.tiler.hand.bullets, p.view.first.hand.bullets) = (on, on);
+                    cx.changed(area);
+                }
+                Some(Surface::Canvas(b)) => {
+                    b.view.tiler.hand.bullets = !b.view.tiler.hand.bullets;
+                    if b.view.tiler.hand.bullets && b.view.selected.len() != 1 {
+                        b.view.tiler.hand.bullets = false;
+                        cx.toast("layout-dashboard", "Click a box first: tiling mode adds slots and panes to it");
+                    }
+                    cx.changed(area);
+                }
+                None => {}
+            },
             "slide" => self.slide(cx, area, false),
             "dive" => self.dive(cx, area),
             "back" | "forth" => {
@@ -504,6 +533,9 @@ impl Idex {
                 let i = boxes.iter().position(|b| b.key == active).unwrap_or(0);
                 let mut to = |n: usize| if let Some(b) = boxes.get(n) { (p.view.active, p.view.to) = (Some(b.key), Some(b.key)) };
                 match w {
+                    "leave" if p.view.tiler.is_busy() || p.view.first.is_busy() => {
+                        (p.view.tiler.hand, p.view.first.hand) = Default::default();
+                    }
                     "leave" => {
                         if caret {
                             p.view.active = page.box_of(e.sel.to.block);
@@ -520,12 +552,22 @@ impl Idex {
                         let s = page.blocks[b.own.clone()].iter().rev().find(|b| b.kind.is_text()).map_or(Spot::new(active, 0), |b| Spot { block: b.key, cell: b.cell_count() - 1, at: b.words(b.cell_count() - 1).map_or(0, |w| w.len()) });
                         e.go(s, now);
                         (e.focus, e.reveal) = (true, true);
-                        ui.memory_mut(|m| m.request_focus(Id::unique(("page", area))));
+                        ui.memory_mut(|m| m.request_focus(Id::unique(("page", area)).with("text")));
+                    }
+                    "new-beside" if i > 0 => {
+                        p.view.tiler.wants = Some((Level::Box, tmec::Edge::Right));
+                        ui.memory_mut(|m| m.request_focus(Id::unique(("page", area)).with("text")));
+                        ui.ctx().request_repaint();
+                    }
+                    w if w.starts_with("tile ") => {
+                        let one = if i == 0 { &mut p.view.first } else { &mut p.view.tiler };
+                        one.wants = side_of(w);
+                        ui.ctx().request_repaint();
                     }
                     "new-box" | "new-beside" => {
                         e.does(page, Do::NewBox(Box::new(Block::new(Kind::Box, ""))), now);
                         e.focus = true;
-                        ui.memory_mut(|m| m.request_focus(Id::unique(("page", area))));
+                        ui.memory_mut(|m| m.request_focus(Id::unique(("page", area)).with("text")));
                     }
                     "divide" if caret => e.does(page, Do::Divide, now),
                     "box-up" => e.does(page, Do::MoveBox { up: true }, now),
@@ -551,6 +593,11 @@ impl Idex {
                 let l = v.chosen();
                 let mut wrong = Ok(());
                 match w {
+                    "leave" if v.tiler.is_busy() => v.tiler.hand = Default::default(),
+                    w if w.starts_with("tile ") => {
+                        v.tiler.wants = side_of(w);
+                        ui.ctx().request_repaint();
+                    }
                     "leave" => {
                         if caret {
                             ui.memory_mut(|m| if let Some(f) = m.focused() { m.surrender_focus(f) });
@@ -693,4 +740,11 @@ impl Idex {
         }
         let _ = (form == Form::Own, ui);
     }
+}
+
+/// "tile slot left": what is added, and where.
+fn side_of(w: &str) -> Option<(Level, tmec::Edge)> {
+    let mut l = w.split(' ').skip(1);
+    let level = match l.next()? { "slot" => Level::Slot, "pane" => Level::Pane, _ => Level::Box };
+    Some((level, match l.next()? { "left" => tmec::Edge::Left, "top" => tmec::Edge::Top, "bottom" => tmec::Edge::Bottom, _ => tmec::Edge::Right }))
 }

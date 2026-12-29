@@ -47,6 +47,15 @@ fn pages_and_canvases() {
     q.hot("Ctrl+Y");
     q.hot("Ctrl+Y");
     until(&mut q, "it is there again", |q| q.says("Along the river"));
+    // A box beside it, which gets half of the room, and a slot beside its text.
+    q.hot("Ctrl+Shift+Enter");
+    q.write("The way back");
+    has(&mut q, &f, "The way back");
+    let t = std::fs::read_to_string(&f).unwrap();
+    assert!(t.contains("\"beside\"") && t.contains("\"empty\":true"), "{t}");
+    q.hot("Ctrl+Z");
+    q.hot("Ctrl+Z");
+    until(&mut q, "one box less", |q| !q.says("The way back"));
     // What somebody else writes into the file shows.
     rest(&mut q);
     std::thread::sleep(std::time::Duration::from_millis(1100));

@@ -36,6 +36,9 @@ impl Idex {
         let room = ui.available_rect_before_wrap();
         let mut lend = Lent::new(&mut self.files, &s.root.clone(), &mut self.editors);
         let did = b.view.show(ui, Id::unique(("canvas", v.area)), s, &mut self.docs, &mut lend);
+        if let Some(s) = b.view.tiler.said.take() {
+            cx.toast("circle-alert", s);
+        }
         for (id, u, r, z, on) in std::mem::take(&mut lend.parts) {
             self.side.parts.push((v.area, id, u, r, z, on));
         }

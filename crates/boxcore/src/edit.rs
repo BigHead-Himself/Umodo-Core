@@ -80,11 +80,15 @@ pub struct Editor {
     /// The block under the mouse.
     pub over: Option<u64>,
     pub only_read: bool,
+    /// How far below the upper edge of its box the text begins, on a canvas.
+    pub top: f32,
     /// Titles of boxes are small: there is no page around them.
     pub small: bool,
     goal: Option<f32>,
     /// Where the box that is drawn now begins in `placed`.
     from: usize,
+    /// The slots that were drawn: the first line in each, how wide it is, and how high.
+    pub slots: Vec<(u64, f32, f32)>,
     placed: Vec<Placed>,
     last: Vec<Placed>,
     since: f64,
@@ -97,7 +101,7 @@ pub struct Editor {
 /// What was copied last, to paste it as what it was.
 static CLIP: Mutex<(String, Vec<Block>)> = Mutex::new((String::new(), vec![]));
 
-const GAP: f32 = 6.0;
+const GAP: f32 = crate::tile::GAP;
 
 impl Editor {
     pub fn go(&mut self, s: impl Into<Sel>, now: f64) {
@@ -433,6 +437,7 @@ impl Editor {
 
     /// Has to be called before the first box is drawn.
     pub fn begin(&mut self) {
+        self.slots.clear();
         self.last = std::mem::take(&mut self.placed);
         self.from = 0;
         self.over = None;
@@ -666,12 +671,20 @@ impl Editor {
         let mut y = at.y;
         let mut last: Option<Kind> = None;
         let mut numbers: Vec<usize> = vec![];
+        // Text that follows each other is one slot, and so is anything else.
+        let mut run: Option<(u64, f32)> = None;
+        let mut any = false;
         for i in &lines {
             let x = &p.blocks[*i];
             if x.kind == Kind::Panes {
+                if let Some((k, from)) = run.take() {
+                    self.slots.push((k, wide, (y - from) / z));
+                }
                 if let Some(tiles) = x.line.panes.clone() {
+                    y += if any { GAP * z } else { 0.0 };
                     let mut cx = Slots { p, b, z, lend, taken, out };
-                    y += self.tiles(ui, &t, &ty, &mut cx, &tiles, pos2(at.x, y), wide) + GAP * z;
+                    y += self.tiles(ui, &t, &ty, &mut cx, &tiles, pos2(at.x, y), wide);
+                    any = true;
                 }
                 last = None;
                 continue;
@@ -679,17 +692,34 @@ impl Editor {
             if x.kind.is_hidden() || x.line.slot.is_some() {
                 continue;
             }
+            if !x.kind.is_words() || run.is_none() {
+                if let Some((k, from)) = run.take() {
+                    self.slots.push((k, wide, (y - from) / z));
+                }
+                y += if any { GAP * z } else { 0.0 };
+                last = None;
+            }
             y += space(last, x.kind) * z;
             let n = count(&mut numbers, x);
+            let from = y;
             y += self.block(ui, &t, &ty, p, *i, n, pos2(at.x, y), wide, z, lend, taken, out);
+            if x.kind.is_words() {
+                run.get_or_insert((x.key, from));
+            } else {
+                self.slots.push((x.key, wide, (y - from) / z));
+            }
+            any = true;
             last = Some(x.kind);
+        }
+        if let Some((k, from)) = run {
+            self.slots.push((k, wide, (y - from) / z));
         }
         y - at.y
     }
 
     #[allow(clippy::too_many_arguments)]
     fn tiles(&mut self, ui: &mut Ui, t: &Theme, ty: &Type, cx: &mut Slots, l: &Tiles<Slot>, at: Pos2, wide: f32) -> f32 {
-        const SIDE: f32 = 12.0;
+        const SIDE: f32 = GAP;
         let z = cx.z;
         let parts = |n: usize, shares: &[f64]| -> Vec<f32> {
             let room = wide - SIDE * (n as f32 - 1.0);
@@ -729,6 +759,7 @@ impl Editor {
         let Slot::Named(name) = s else { return 0.0 };
         let mut y = at.y;
         let mut last = None;
+        let mut first = None;
         let mut numbers = vec![];
         for i in cx.b.own.start + 1..cx.b.own.end {
             let x = &cx.p.blocks[i];
@@ -739,6 +770,10 @@ impl Editor {
             let n = count(&mut numbers, x);
             y += self.block(ui, t, ty, cx.p, i, n, pos2(at.x, y), wide, cx.z, cx.lend, cx.taken, cx.out);
             last = Some(x.kind);
+            first.get_or_insert(x.key);
+        }
+        if let Some(k) = first {
+            self.slots.push((k, wide, (y - at.y) / cx.z));
         }
         y - at.y
     }
@@ -781,7 +816,7 @@ fn space(last: Option<Kind>, now: Kind) -> f32 {
         (Some(a), b) if list(a) && list(b) => 1.0,
         (_, Kind::Title) => 12.0,
         (Some(Kind::Title), _) => 3.0,
-        _ => GAP,
+        _ => 6.0,
     }
 }
 
