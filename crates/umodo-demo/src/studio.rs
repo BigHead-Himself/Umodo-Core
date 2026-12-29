@@ -581,11 +581,7 @@ pub fn make(to: &Path, now: i64) -> Result<(), String> {
                 let p = to.join(&name);
                 let r = make(&p).and_then(|_| {
                     let f = std::fs::File::options().write(true).open(&p).map_err(|e| e.to_string())?;
-                    let at = SystemTime::UNIX_EPOCH + Duration::from_micros(at.min(now - MINUTE) as u64);
-                    let times = std::fs::FileTimes::new().set_modified(at);
-                    #[cfg(windows)]
-                    let times = std::os::windows::fs::FileTimesExt::set_created(times, at);
-                    f.set_times(times).map_err(|e| e.to_string())
+                    date(&f, at.min(now - MINUTE), at.min(now - MINUTE))
                 });
                 if let Err(e) = r {
                     *wrong.lock().unwrap() = Some(format!("{name}: {e}"));
@@ -593,19 +589,48 @@ pub fn make(to: &Path, now: i64) -> Result<(), String> {
             });
         }
     });
-    if let Some(e) = wrong.into_inner().unwrap() {
-        return Err(e);
-    }
-    age(to).map(|_| ())
+    wrong.into_inner().unwrap().map_or(Ok(()), Err)
 }
 
-/// A folder is as old as the newest thing in it.
-fn age(at: &Path) -> Result<SystemTime, String> {
+/// When something was made, and changed last.
+fn date(f: &std::fs::File, made: i64, changed: i64) -> Result<(), String> {
+    let at = |t: i64| SystemTime::UNIX_EPOCH + Duration::from_micros(t as u64);
+    let times = std::fs::FileTimes::new().set_modified(at(changed));
+    #[cfg(windows)]
+    let times = std::os::windows::fs::FileTimesExt::set_created(times, at(made));
+    #[cfg(not(windows))]
+    let _ = made;
+    f.set_times(times).map_err(|e| e.to_string())
+}
+
+/// Gives a time in the weeks before `now` to what was written a moment ago. A folder is as old as the oldest thing in it,
+/// and has changed with the last one.
+pub fn age(at: &Path, now: i64) -> Result<(i64, i64), String> {
     let say = |e: std::io::Error| format!("{}: {e}", at.display());
-    let mut last = SystemTime::UNIX_EPOCH;
+    let (mut first, mut last) = (i64::MAX, 0);
     for e in std::fs::read_dir(at).map_err(say)?.flatten() {
-        let m = e.metadata().map_err(say)?;
-        last = last.max(if m.is_dir() { age(&e.path())? } else { m.modified().map_err(say)? });
+        let (m, p) = (e.metadata().map_err(say)?, e.path());
+        let (a, b) = if m.is_dir() {
+            age(&p, now)?
+        } else {
+            let t = m.modified().map_err(say)?.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64);
+            let name = p.to_string_lossy().replace('\\', "/");
+            let name = name.split_once("/your-stuff/").map_or(name.as_str(), |x| x.1);
+            // The logs are written to all the time, the rest was made at some hour of the day.
+            let t = if t <= now {
+                t
+            } else if name.starts_with("tracks/") || name.starts_with("umodex/") {
+                now - MINUTE
+            } else {
+                let mut c = Chance::new(name.bytes().fold(5381, |h: u64, b| h.wrapping_mul(33) ^ b as u64));
+                now - now.rem_euclid(DAY) - c.whole(3, 70) * DAY + c.whole(9 * 60, 19 * 60) * MINUTE
+            };
+            date(&std::fs::File::options().write(true).open(&p).map_err(say)?, t, t).map(|_| (t, t))?
+        };
+        (first, last) = (first.min(a), last.max(b));
+    }
+    if last == 0 {
+        (first, last) = (now - 40 * DAY, now - 40 * DAY);
     }
     let mut o = std::fs::File::options();
     #[cfg(windows)]
@@ -616,6 +641,6 @@ fn age(at: &Path) -> Result<SystemTime, String> {
     }
     #[cfg(not(windows))]
     o.read(true);
-    o.open(at).and_then(|f| f.set_modified(last)).map_err(say)?;
-    Ok(last)
+    date(&o.open(at).map_err(say)?, first, last)?;
+    Ok((first, last))
 }

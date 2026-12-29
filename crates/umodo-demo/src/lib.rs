@@ -68,6 +68,8 @@ pub fn make(folder: &Path) -> Result<(), String> {
     mindoos::make(&home.recodoos(), now)?;
     let done = life::items(&home.stuff().join("umodex"), now)?;
     life::tracks(&home.stuff().join("tracks"), now, done)?;
+    // What the core writes down is from this moment too.
+    umodo_formats::time::pretend(Some(now));
     let core = Core::open(home, std::sync::Arc::new(Nothing), vec![]);
     core.settings.set("umodo", "stands-at", Some(json!(NOW)))?;
     for name in ["hotkeys-on", "start-with-system", "in-programs"] {
@@ -102,7 +104,11 @@ pub fn make(folder: &Path) -> Result<(), String> {
         }
     }
     core.index.close();
+    umodo_formats::time::pretend(None);
     umodo_formats::time::stand_still(None);
+    for d in ["studio", "your-stuff"] {
+        studio::age(&folder.join(d), now)?;
+    }
     Ok(())
 }
 

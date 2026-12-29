@@ -76,8 +76,21 @@ impl Now {
     }
 }
 
+/// How far [`now`] is from the clock of this computer.
+static AWAY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// The time that is written into files: always the clock's, also while [`Now::here`] stands still.
 pub fn now() -> Micros {
+    clock() + AWAY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn clock() -> Micros {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64)
+}
+
+/// Writes as if it was this moment now, and goes on from there: for whoever makes up a past. None: the clock again.
+pub fn pretend(at: Option<Micros>) {
+    AWAY.store(at.map_or(0, |t| t - clock()), std::sync::atomic::Ordering::Relaxed);
 }
 
 fn stamp(t: Micros) -> Timestamp {
