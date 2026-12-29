@@ -1,6 +1,7 @@
 //! A page: its boxes one below the other, or beside each other, read as one document.
 
 use crate::draw;
+use crate::guest::{self, Asked, Guest};
 use crate::edit::{Editor, Lend, Out};
 use crate::page::{Boxed, Do, Kind, Page, Spot};
 use crate::tile::Tiler;
@@ -37,6 +38,8 @@ pub enum BoxDid {
     /// It is dragged: another one takes it in, or it is let go somewhere.
     Dragged(u64),
     Active(u64),
+    /// One that is only there for now.
+    Guest(String, Asked),
 }
 
 #[derive(Default)]
@@ -60,6 +63,11 @@ pub struct PageView {
     drag: Option<u64>,
     drop: Option<(u64, Where)>,
     pub scroll: f32,
+    /// Boxes that aren't part of the page, each in a row to itself, and the one to go to with the next picture.
+    pub guests: Vec<Guest>,
+    pub to_guest: Option<String>,
+    /// The box that is nearest to the middle of what is seen.
+    pub near: Option<u64>,
     /// Bullets and edges, of the boxes and of what is right under the title.
     pub tiler: Tiler,
     pub first: Tiler,
@@ -118,13 +126,22 @@ impl PageView {
             // The page itself: its title, and what is right under it.
             y += self.root(ui, &t, p, &root, first == 0, pos2(x, y), wide, lend, &mut taken, &mut out);
             let kids: Vec<Boxed> = boxes.iter().skip(first + 1).filter(|b| b.own.start < end).cloned().collect();
-            let mut cx = Draw { boxes: &kids, style, t: &t, lend, taken: &mut taken, out: &mut out, did: &mut did, inside: false, tall: HashMap::new() };
+            let mut cx = Draw { boxes: &kids, style, t: &t, lend, taken: &mut taken, out: &mut out, did: &mut did, inside: false, tall: HashMap::new(), shown: vec![], to: None };
             let from = pos2(x, y);
             y = self.boxes(ui, &mut cx, p, p.head.boxes.clone().as_ref(), from, wide);
+            // Those that belong to no box of the page are at its end.
+            y += self.guests_at(ui, &mut cx, None, pos2(x, y), wide);
+            let to = cx.to.take();
             // Room to click into below the last line.
             let end = y + (room.height() * 0.4).max(60.0);
             ui.allocate_rect(Rect::from_min_max(pos2(r.min.x, top), pos2(r.max.x, end)), Sense::hover());
             self.edit.end(ui);
+            if let Some(r) = to {
+                self.to_guest = None;
+                ui.scroll_to_rect_animation(r.expand2(vec2(0.0, 14.0)), Some(egui::Align::Center), egui::style::ScrollAnimation::none());
+            }
+            let mid = room.center();
+            self.near = self.at.iter().filter(|a| a.0 != root.key).min_by(|a, b| (a.1.center().y - mid.y).abs().total_cmp(&(b.1.center().y - mid.y).abs())).map(|a| a.0);
             if let Some(k) = self.to.take()
                 && let Some((_, r)) = self.at.iter().find(|a| a.0 == k)
             {
@@ -219,6 +236,9 @@ impl PageView {
         let mut y = at.y;
         if let Some(l) = lie.filter(|_| self.only.is_none()) {
             y += self.lie(ui, cx, p, l, pos2(at.x, y), wide, &mut done);
+            for k in done.clone() {
+                y += self.guests_at(ui, cx, Some(k), pos2(at.x, y), wide);
+            }
         }
         let mut hidden = 0..0;
         for b in cx.boxes {
@@ -226,6 +246,7 @@ impl PageView {
                 continue;
             }
             y += self.one(ui, cx, p, b, pos2(at.x, y), wide) + GAP;
+            y += self.guests_at(ui, cx, Some(b.key), pos2(at.x, y), wide);
             if self.is_folded(p, b.key) {
                 hidden = b.own.start..b.end;
             }
@@ -234,6 +255,29 @@ impl PageView {
         if now.len() != self.tall.len() || now.iter().any(|(k, h)| self.tall.get(k).is_none_or(|x| (x - h).abs() > 0.5)) {
             self.tall = now;
             ui.ctx().request_discard("boxes beside each other have other heights");
+        }
+        y
+    }
+
+    /// The guests below a box. None: all that are left.
+    fn guests_at(&mut self, ui: &mut Ui, cx: &mut Draw, below: Option<u64>, at: Pos2, wide: f32) -> f32 {
+        if self.guests.is_empty() || self.only.is_some() {
+            return 0.0;
+        }
+        let mut y = 0.0;
+        for g in std::mem::take(&mut self.guests) {
+            if !cx.shown.contains(&g.name) && (below.is_none() || g.after == below) {
+                let r = Rect::from_min_size(at + vec2(0.0, y), vec2(wide, g.size.y.max(80.0)));
+                if let Some(a) = guest::show(ui, cx.lend, &g, r, 1.0, false, cx.taken) {
+                    cx.did.push(BoxDid::Guest(g.name.clone(), a));
+                }
+                if self.to_guest.as_ref() == Some(&g.name) {
+                    cx.to = Some(r);
+                }
+                cx.shown.push(g.name.clone());
+                y += r.height() + GAP;
+            }
+            self.guests.push(g);
         }
         y
     }
@@ -283,7 +327,12 @@ impl PageView {
                 if !beside {
                     let mut y = 0.0;
                     for x in l.iter() {
+                        let n = done.len();
                         y += self.lie(ui, cx, p, x, at + vec2(0.0, y), wide, done);
+                        let inside = cx.inside;
+                        for k in done[n..].to_vec().into_iter().filter(|_| !inside) {
+                            y += self.guests_at(ui, cx, Some(k), at + vec2(0.0, y), wide);
+                        }
                     }
                     return y;
                 }
@@ -499,4 +548,7 @@ struct Draw<'a> {
     /// Whether it is in a row of boxes, and how high those are.
     inside: bool,
     tall: HashMap<u64, f32>,
+    /// Guests that have their place, and where the page goes to.
+    shown: Vec<String>,
+    to: Option<Rect>,
 }

@@ -20,8 +20,8 @@ impl Idex {
         b.view.snap = set.is_on("idex", "snap");
         b.view.far = set.get("idex", "far").as_f64().unwrap_or(30.0) as f32 / 100.0;
         let space = b.space.clone();
-        let mut s = space.borrow_mut();
-        let s = &mut *s;
+        let mut held = space.borrow_mut();
+        let s = &mut *held;
         if let Some((p, id)) = &b.to {
             let name = boxcore::space::rel(&s.root, p);
             let name = name.strip_suffix(".boxy").filter(|n| s.root.join(n).is_file()).map(str::to_string).unwrap_or(name);
@@ -35,7 +35,7 @@ impl Idex {
         }
         let room = ui.available_rect_before_wrap();
         let mut lend = Lent::new(&mut self.files, &s.root.clone(), &mut self.editors);
-        lend.area = Some(v.area);
+        (lend.area, lend.came) = (Some(v.area), b.came.clone());
         let did = b.view.show(ui, Id::unique(("canvas", v.area)), s, &mut self.docs, &mut lend);
         if let Some(s) = b.view.tiler.said.take() {
             cx.toast("circle-alert", s);
@@ -45,11 +45,12 @@ impl Idex {
         }
         // What is written down soon, and what others do to the folder.
         ui.ctx().request_repaint_after_secs(if s.is_changed() || did.contains(&Did::Changed) || b.view.text_has_focus() { 0.9 } else { 2.0 });
-        if b.view.items.is_empty() {
+        if b.view.items.is_empty() && b.view.guests.is_empty() {
             let mut one = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(room.center(), vec2(360.0, 120.0))));
             show::nothing(&mut one, "shapes", "An empty canvas", "Click twice to write a box. Files that are dragged in become boxes too.");
         }
         let mut later = vec![];
+        let mut asked = None;
         for d in did {
             match d {
                 Did::Menu(Some(n), _) if n.starts_with("fold ") => b.view.fold(s, &[n[5..].to_string()]),
@@ -65,6 +66,7 @@ impl Idex {
                 },
                 Did::Enter(p) => cx.say(Say::Become { area: v.area, kind: "canvas".into(), state: json!({ "path": p }) }),
                 Did::No(e) => cx.toast("circle-alert", e),
+                Did::Guest(n, what) => asked = Some((n, what)),
                 Did::Changed => cx.changed(v.area),
                 Did::Slide(n) => {
                     if let Some(n) = n { b.view.pick(&n) }
@@ -77,6 +79,10 @@ impl Idex {
             }
         }
         drop(lend);
+        drop(held);
+        if let Some((n, what)) = asked {
+            self.asked(ui, cx, v.area, &n, what);
+        }
         for (p, o) in later {
             match (p, o) {
                 (None, boxcore::edit::Out::Fill(0, "slide")) => return self.slide(cx, v.area, false),
@@ -104,16 +110,26 @@ impl Idex {
                 What::Space => cx.say(Say::Become { area, kind: "canvas".into(), state: json!({ "path": i.path }) }),
                 What::Box => self.slide(cx, area, true),
                 What::File | What::Other => cx.open_file(&i.path.to_string_lossy(), How::Best, Some(area)),
-                What::Ui | What::Frame => {
+                What::Ui => cx.say(Say::Run { app: String::new(), command: "dive-into".into(), args: Args(json!({ "area": area, "key": i.name })) }),
+                What::Frame => {
                     b.view.go(i.r.center(), (b.view.room.width() / i.r.width()).min(b.view.room.height() / i.r.height()));
                     b.view.inside = Some(i.name);
                 }
             }
             return;
         }
-        if let Some(p) = self.paper(area) {
-            p.view.only = p.view.active;
+        let Some(p) = self.paper(area) else { return };
+        let Some(k) = p.view.active else { return };
+        // A box with nothing but a part of an app: into that.
+        let l = p.page.borrow();
+        let page = &l.doc.page;
+        let part = page.boxes().iter().find(|b| b.key == k).map(|b| &page.blocks[b.own.start + 1..b.own.end]).and_then(|l| if let [b] = l { b.line.ui.as_ref().map(|_| b.key) } else { None });
+        drop(l);
+        match part {
+            Some(b) => cx.say(Say::Run { app: String::new(), command: "dive-into".into(), args: Args(json!({ "area": area, "key": format!("line {b}") })) }),
+            None => p.view.only = Some(k),
         }
+        cx.changed(area);
     }
 
     pub(super) fn tools(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {

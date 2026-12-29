@@ -28,12 +28,22 @@ pub struct Guest {
     pub scale: f32,
     /// The host has shown it in the last picture.
     pub here: bool,
+    /// It has gone just now.
+    left: bool,
     still: bool,
     /// Among all guests of the window, the later one is on top.
-    order: usize,
+    pub(crate) order: usize,
     /// Before which of its host's meshes it is painted.
     at: usize,
-    state: Value,
+    pub(crate) state: Value,
+    /// What its tab says, once it has one.
+    pub(crate) title: String,
+    pub(crate) icon: String,
+    /// The app area that it is part of, as it is written down, and whether it is only there for now.
+    pub(crate) whole: Value,
+    faint: bool,
+    /// Its host knows that somebody has written in it.
+    typed: bool,
     /// It is asked for its state then.
     save: Option<f64>,
     /// When it was last seen.
@@ -51,6 +61,7 @@ struct Shown {
     n: u64,
     at: Pos2,
     scale: f32,
+    strong: f32,
     clip: Option<Rect>,
 }
 
@@ -108,6 +119,7 @@ impl Shell {
         }
         for (k, g) in self.guests.iter_mut().filter(|(k, _)| k.0 == win) {
             let here = all.iter().any(|(_, e)| e.area == k.1 && e.key == k.2);
+            g.left = g.here && !here;
             if g.here && !here {
                 // What it shows is remembered before it goes.
                 g.save = Some(time);
@@ -124,17 +136,38 @@ impl Shell {
                 if let Some(old) = self.guests.remove(&k) {
                     self.leave(&old);
                 }
-                self.next_area += 1;
+                // It has another name now, because it was kept: it is still the same one.
+                let same = self.guests.iter().find(|(o, g)| o.0 == win && o.1 == e.area && g.left && g.app == e.app && g.kind == e.kind && g.section == e.section).map(|x| x.0.clone());
+                if let Some(mut g) = same.and_then(|o| self.guests.remove(&o)) {
+                    (g.left, g.save, g.state) = (false, None, e.state.clone());
+                    self.guests.insert(k.clone(), g);
+                }
+            }
+            if !self.guests.contains_key(&k) {
+                // What has jumped into it goes on in it. Anything else is opened.
+                let from = self.fly.as_mut().and_then(|f| f.adopts(&k, &e));
+                let new = from.is_none();
+                let (area, title, icon) = from.unwrap_or_else(|| {
+                    self.next_area += 1;
+                    (self.next_area, String::new(), String::new())
+                });
                 self.next_guest += 1;
                 let g = Guest {
-                    area: self.next_area, app: e.app.clone(), kind: e.kind.clone(), section: e.section.clone(), host: host.clone(), win: self.next_guest, rect: e.rect, clip: e.clip, scale: e.scale, here: true, still: e.still, order, at: e.at,
+                    left: false, title, icon, whole: serde_json::Value::Null, faint: e.faint, typed: false,
+                    area, app: e.app.clone(), kind: e.kind.clone(), section: e.section.clone(), host: host.clone(), win: self.next_guest, rect: e.rect, clip: e.clip, scale: e.scale, here: true, still: e.still, order, at: e.at,
                     state: e.state.clone(), save: None, seen: time, events: vec![], shown: Default::default(), base: vec![], over: vec![],
                 };
-                self.apps.say(&e.app, ToApp::Open(Opened { area: g.area, kind: e.kind.clone(), state: e.state.clone() }));
+                if new {
+                    self.apps.say(&e.app, ToApp::Open(Opened { area: g.area, kind: e.kind.clone(), state: e.state.clone() }));
+                }
                 self.guests.insert(k.clone(), g);
             }
             let g = self.guests.get_mut(&k).unwrap();
             (g.rect, g.clip, g.scale, g.here, g.still, g.order, g.at, g.seen) = (e.rect, e.clip, e.scale, true, e.still, order, e.at, time);
+            (g.faint, g.whole) = (e.faint, e.whole.clone());
+            if let Some((r, c, s)) = self.fly.as_mut().and_then(|f| f.place(&k, e.rect, e.clip, e.scale)) {
+                (g.rect, g.clip, g.scale) = (r, c, s);
+            }
             if g.kind != e.kind || g.state != e.state && g.save.is_none() {
                 // The host shows something else in it: another folder, or what undo brought back.
                 (g.kind, g.state) = (e.kind.clone(), e.state.clone());
@@ -185,7 +218,8 @@ impl Shell {
             // Its picture, at its place.
             let g = self.guests.get_mut(&k).unwrap();
             let Some(p) = self.apps.running.get(&app).and_then(|r| r.pictures.get(&g.win)) else { continue };
-            let now = Shown { n: p.n, at: g.rect.min, scale: g.scale, clip: Some(seen) };
+            let strong = if !g.faint { 1.0 } else { 0.72 + 0.28 * self.fly.as_ref().filter(|f| f.has(&k)).map_or(0.0, |f| f.strong()) };
+            let now = Shown { n: p.n, at: g.rect.min, scale: g.scale, strong, clip: Some(seen) };
             if g.shown != now {
                 g.shown = now;
                 let moved = |l: &[(Rect, Arc<Mesh>)], cut: Rect| -> Vec<(Rect, Arc<Mesh>)> {
@@ -197,6 +231,9 @@ impl Shell {
                             }
                             let mut m = (**m).clone();
                             m.vertices.iter_mut().for_each(|v| v.pos = g.rect.min + v.pos.to_vec2() * g.scale);
+                            if strong < 1.0 {
+                                m.vertices.iter_mut().for_each(|v| v.color = v.color.gamma_multiply(strong));
+                            }
                             Some((c, Arc::new(m)))
                         })
                         .collect()
@@ -256,9 +293,24 @@ impl Shell {
         true
     }
 
+    /// Somebody has written in it: its host may want to keep it.
+    pub(crate) fn guest_typed(&mut self, k: &Key) {
+        let Some(g) = self.guests.get_mut(k).filter(|g| g.faint && !g.typed) else { return };
+        g.typed = true;
+        let host = g.host.clone();
+        self.apps.say(&host, ToApp::Event { name: "typed".into(), with: json!({ "area": k.1, "key": k.2 }) });
+    }
+
+    /// What its tab would say.
+    pub(crate) fn guest_title(&mut self, area: Area, title: &str, icon: &str) {
+        let Some(k) = self.guest_of(area).map(|g| g.0.clone()) else { return };
+        let g = self.guests.get_mut(&k).unwrap();
+        (g.title, g.icon) = (title.into(), icon.into());
+    }
+
     /// The guests that are painted before one of the meshes of their host.
     pub(crate) fn guests_before(&self, win: Win, host: &str, n: usize, last: bool) -> impl Iterator<Item = &Guest> {
-        self.guests.iter().filter(move |(k, g)| k.0 == win && g.here && g.host == host && (g.at == n || last && g.at > n)).map(|(_, g)| g)
+        self.guests.iter().filter(move |(k, g)| k.0 == win && g.here && g.host == host && (g.at == n || last && g.at > n) && !self.flies(k)).map(|(_, g)| g)
     }
 
     /// The texts of guests, for tests.

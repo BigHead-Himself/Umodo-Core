@@ -10,7 +10,7 @@ use metalcore::widgets::toggle;
 use metalcore::{Btn, Field, Metal, Num, th};
 use serde_json::{Value, json};
 use tmec::Id;
-use umodo_sdk::{Args, Edge, How, Manifest, Shown, Win};
+use umodo_sdk::{Args, Edge, Manifest, Shown, Win};
 
 /// The workspaces that are saved of a window, an app or an area, and a way to save this one.
 pub fn saved(s: &Shell, ui: &mut Ui, win: Win, level: Level) {
@@ -660,23 +660,18 @@ impl Shell {
 
     /// Jumps to a page or a canvas, with an area in a box there.
     fn jump(&mut self, win: Win, group: Id, slot: Option<Id>, command: &str, new: bool) {
+        if !self.apps.known.contains_key("idex") {
+            return self.toast("circle-alert", "Idex isn't there, which has the pages and canvases", None);
+        }
         let Some(k) = self.window(win).map(|w| w.now()) else { return };
-        let known = |n: &str| self.apps.manifest(n);
-        let (from, ui) = match slot {
-            Some(x) => (k.inner[&x].now().area, serde_json::to_value(write_area(k, x, &known))),
-            None => (k.apps[&group].now().last.map_or(0, |x| k.inner[&x].now().area), serde_json::to_value(write_app_n(k, group, k.apps[&group].active, &known))),
-        };
-        let args = json!({ "to": command, "new": new, "holds": ui.unwrap_or_default(), "from": from });
-        if self.apps.known.contains_key("idex") {
-            if command == "pin" {
-                return self.run("idex", "pin-area", Args(args), Some(from));
+        let Some(from) = slot.or(k.apps[&group].now().last).and_then(|x| k.inner.get(&x)).map(|i| i.now().area) else { return };
+        match command {
+            "pin" => self.run("idex", "pin-area", Args(json!({ "from": from })), Some(from)),
+            "slide" => self.run("idex", "slide", Args::default(), Some(from)),
+            _ => {
+                let Some((geo, time)) = self.live.get(&win).map(|l| (l.geo.clone(), l.time)) else { return };
+                self.leap(&geo, group, slot, command, new, None, time);
             }
-            if command == "slide" {
-                return self.run("idex", "slide", Args(args), Some(from));
-            }
-            self.open("idex", command, How::Tab, Some(from), json!({ "jump": args }));
-        } else {
-            self.toast("circle-alert", "Idex isn't there, which has the pages and canvases", None);
         }
     }
 }

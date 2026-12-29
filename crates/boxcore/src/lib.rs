@@ -8,6 +8,7 @@ pub mod file;
 pub mod code;
 pub mod draw;
 pub mod edit;
+pub mod guest;
 pub mod tile;
 pub mod pageview;
 pub mod space;

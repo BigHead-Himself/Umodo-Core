@@ -93,6 +93,11 @@ impl Shell {
         let round = |n: usize, len: usize, by: i32| ((n as i32 + by).rem_euclid(len.max(1) as i32)) as usize;
         match command {
             "palette" => self.open_palette(win, false),
+            // From the page or canvas that shows it: into what is in one of its boxes.
+            "dive-into" => {
+                let (Some(a), Some(key)) = (args.0.get("area").and_then(serde_json::Value::as_u64), args.0.get("key").and_then(serde_json::Value::as_str)) else { return true };
+                self.dive_into(a, key);
+            }
             "cheat-sheet" => self.open_palette(win, true),
             "settings" => {
                 let app = self.work(win).map(|k| k.apps[&group].now().app.clone()).unwrap_or_default();

@@ -28,7 +28,7 @@ pub struct Shown {
 }
 
 /// The areas in it, from the first to the last.
-fn leaves_mut<'a>(u: &'a mut Uis, out: &mut Vec<&'a mut work::Area>) {
+pub(super) fn leaves_mut<'a>(u: &'a mut Uis, out: &mut Vec<&'a mut work::Area>) {
     fn areas<'a>(a: &'a mut Areas<work::Area>, out: &mut Vec<&'a mut work::Area>) {
         match a {
             Areas::One(a) => out.push(a),
@@ -179,7 +179,9 @@ impl Lent<'_> {
             // Under it, for the moment until it is there.
             icons::paint_in(ui.painter(), Rect::from_center_size(r.center(), vec2(26.0, 26.0) * z), &icon, t.c.faint.gamma_multiply(0.5));
             over |= !still && ui.rect_contains_pointer(r);
-            umodo_sdk::embed(ui, Embed { area: host, key: format!("{name}/{n}"), app: s.app, kind: s.kind, section: s.section, state: s.state, rect: r, clip: ui.clip_rect(), scale: z, still, at: 0 });
+            let from = self.came.as_ref().filter(|c| c.0 == name).map_or(0, |c| c.1);
+            let whole = if n == 0 { super::visit::whole(parts, &self.at) } else { Value::Null };
+            umodo_sdk::embed(ui, Embed { area: host, key: format!("{name}/{n}"), app: s.app, kind: s.kind, section: s.section, state: s.state, rect: r, clip: ui.clip_rect(), scale: z, still, faint: name.starts_with("guest "), from, whole, at: 0 });
         }
         over
     }
@@ -189,7 +191,9 @@ impl Idex {
     /// A part of an app in one of the boxes shows something else now.
     pub(super) fn part_is(&mut self, cx: &mut Cx, area: u64, key: &str, s: Shown) {
         let Some((name, n)) = key.rsplit_once('/').and_then(|(k, n)| Some((k, n.parse::<usize>().ok()?))) else { return };
-        if let Some(k) = name.strip_prefix("line ").and_then(|k| k.parse::<u64>().ok()) {
+        if name.starts_with("guest ") {
+            self.guest_shows(area, name, n, &s);
+        } else if let Some(k) = name.strip_prefix("line ").and_then(|k| k.parse::<u64>().ok()) {
             for l in self.docs.all() {
                 let mut l = l.borrow_mut();
                 let at = l.doc.folder().to_path_buf();

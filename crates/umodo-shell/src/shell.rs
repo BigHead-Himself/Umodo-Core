@@ -119,6 +119,10 @@ pub struct Live {
     pub held: Leads,
     /// A key was pressed while the right button was down: it opens no menu.
     right_used: bool,
+    /// A button went down while vkc0 or Esc was held.
+    pub(crate) pull: Option<crate::fly::Pull>,
+    /// Alt went down while Esc was held, and nothing else since: the sheet of hotkeys opens when it is let go.
+    sheet: bool,
     frame: Option<u64>,
     pub time: f64,
     pub modifiers: Modifiers,
@@ -151,7 +155,7 @@ pub struct Shell {
     /// It is used with fingers, and its one window covers the page.
     pub touch: bool,
     /// The areas that apps know of.
-    told: BTreeMap<Area, String>,
+    pub(crate) told: BTreeMap<Area, String>,
     /// Tabs that were closed, to open again: app tabs, and inner ones.
     closed: Vec<(Win, Id, AppTab)>,
     closed_inner: Vec<(Id, InnerTab)>,
@@ -180,12 +184,14 @@ pub struct Shell {
     /// Parts of apps in boxes of others.
     pub guests: BTreeMap<crate::guests::Key, crate::guests::Guest>,
     pub(crate) next_guest: Win,
+    /// An area on its way into a box, or out of it.
+    pub fly: Option<crate::fly::Fly>,
     /// What the core knows of where somebody is: the window, the area, the contexts.
     here: Option<(Win, String, BTreeSet<String>)>,
 }
 
 /// How long a key may be held and still do its own job when it is let go.
-const LEAD: f64 = 0.4;
+const LEAD: f64 = 0.3;
 
 impl Shell {
     pub fn new(hello: Hello, bell: link::Bell, desk: Arc<dyn Desk>) -> Shell {
@@ -223,6 +229,7 @@ impl Shell {
             first: None,
             guests: Default::default(),
             next_guest: Win::MAX / 2,
+            fly: None,
             here: None,
         }
     }
@@ -387,6 +394,9 @@ impl Shell {
                 now.insert(t.area, (t.app.clone(), t.kind.clone(), t.state.clone()));
             }
         }
+        for t in self.fly.iter().flat_map(|f| f.tabs()).filter(|t| !t.kind.is_empty()) {
+            now.entry(t.area).or_insert_with(|| (t.app.clone(), t.kind.clone(), t.state.clone()));
+        }
         let gone: Vec<(Area, String)> = self.told.iter().filter(|(a, app)| now.get(a).is_none_or(|n| n.0 != **app)).map(|(a, s)| (*a, s.clone())).collect();
         for (a, app) in gone {
             self.told.remove(&a);
@@ -412,7 +422,7 @@ impl Shell {
     }
 
     pub fn tab_mut(&mut self, area: Area) -> Option<&mut InnerTab> {
-        self.windows.iter_mut().flat_map(|w| w.works.iter_mut()).flat_map(|k| k.tabs_mut()).find(|t| t.area == area)
+        self.windows.iter_mut().flat_map(|w| w.works.iter_mut()).flat_map(|k| k.tabs_mut()).chain(self.fly.iter_mut().flat_map(|f| f.tabs_mut())).find(|t| t.area == area)
     }
 
     /// Shows an area and gives it the keyboard.
@@ -969,6 +979,7 @@ impl Shell {
         match s {
             Say::Title { area, title, icon } => {
                 let known = self.apps.known.get(app).cloned();
+                self.guest_title(area, &title, &icon);
                 if let Some(t) = self.tab_mut(area) {
                     t.title = title;
                     t.icon = if icon.is_empty() { known.and_then(|k| k.manifest.area(&t.kind).map(|a| a.icon.clone())).unwrap_or_default() } else { icon };
@@ -1106,6 +1117,9 @@ impl Shell {
         let bare = self.windows[at].bare;
         let head = Rect::from_min_max(all.min, pos2(all.max.x, all.min.y + HEAD));
         let area = Rect::from_min_max(pos2(all.min.x, head.max.y), all.max);
+        if first && self.fly.as_ref().is_some_and(|f| f.win == win) {
+            self.fly_on(ui, area);
+        }
         let plan = Plan { ui, t: &t, apps: &self.apps, bare, popup, touch: self.touch };
         let (groups, inner, placed) = plan.work(self.windows[at].now_mut(), area);
         let geo = Geo { win, all: Rect2(all), head: Rect2(head), work: Rect2(area), groups, inner, placed };
@@ -1304,7 +1318,7 @@ impl Shell {
     }
 
     /// The area that has the keyboard in a window, "explorer/contents", and what holds there without what the core knows of.
-    fn own_contexts(&self, win: Win) -> (String, BTreeSet<String>) {
+    pub(crate) fn own_contexts(&self, win: Win) -> (String, BTreeSet<String>) {
         let mut out = BTreeSet::new();
         let mut area = String::new();
         let Some(w) = self.window(win) else { return (area, out) };
@@ -1466,6 +1480,26 @@ impl Shell {
             // Whoever is in a box has the keyboard.
             let focus_app = in_box.map_or(focus_app, |b| b.0);
             match e {
+                Event::PointerMoved(p) if live.pull.is_some() => {
+                    live.at = Some(p);
+                    let (mut pull, alt) = (live.pull.unwrap(), live.modifiers.alt);
+                    self.live.insert(win, live);
+                    self.pulled(geo, &mut pull, p, alt, time);
+                    live = self.live.remove(&win).unwrap();
+                    live.pull = Some(pull);
+                    live.sheet &= !pull.on;
+                }
+                Event::PointerButton { pos, button, pressed: false, modifiers } if live.pull.is_some_and(|p| p.button == button) => {
+                    if live.pull.take().is_some_and(|p| !p.on) {
+                        // Nothing was dragged, so it is a click like any other.
+                        let to = owner.unwrap();
+                        give(&to, Event::PointerMoved(pos));
+                        for pressed in [true, false] {
+                            give(&to, Event::PointerButton { pos, button, pressed, modifiers });
+                        }
+                        live.seen.insert(to);
+                    }
+                }
                 Event::PointerMoved(p) => {
                     live.at = Some(p);
                     let owner = owner.unwrap();
@@ -1505,6 +1539,15 @@ impl Shell {
                 Event::PointerButton { pos, button, pressed, modifiers } => {
                     live.at = Some(pos);
                     let owner = owner.unwrap();
+                    if live.pull.is_some() {
+                        continue;
+                    }
+                    if pressed && live.grab.is_none() && let Some(p) = self.takes_hold(geo, &live, pos, button) {
+                        live.pull = Some(p);
+                        live.leads.iter_mut().for_each(|l| l.used = true);
+                        std::mem::take(&mut live.seen).iter().for_each(|a| give(a, Event::PointerGone));
+                        continue;
+                    }
                     if pressed {
                         if live.grab.is_none() {
                             live.grab = Some(owner.clone());
@@ -1602,7 +1645,8 @@ impl Shell {
                 }
                 Event::Key { key, physical_key, pressed, repeat, modifiers } => {
                     let lead = physical_key == Some(Key::Backtick) || key == Key::Backtick || key == Key::Escape;
-                    if lead && !shell_types && !modifiers.any() {
+                    // Alt before it asks for a new page or canvas.
+                    if lead && !shell_types && !modifiers.ctrl && !modifiers.command && !modifiers.shift {
                         if pressed {
                             if !live.leads.iter().any(|l| l.key == key) {
                                 live.leads.push(Lead { key, physical: physical_key, since: time, used: false });
@@ -1622,7 +1666,7 @@ impl Shell {
                                     give(&focus_app, Event::Text(key.symbol_or_name().into()));
                                 }
                                 self.live.insert(win, live);
-                                if key == Key::Escape {
+                                if key == Key::Escape && !modifiers.alt {
                                     self.escape(win);
                                 }
                                 live = self.live.remove(&win).unwrap();
@@ -1660,6 +1704,9 @@ impl Shell {
                     let was = std::mem::replace(&mut live.modifiers, m);
                     if m.alt && !was.alt && live.held.esc {
                         live.leads.iter_mut().for_each(|l| l.used = true);
+                        live.sheet = true;
+                    }
+                    if !m.alt && std::mem::take(&mut live.sheet) {
                         self.later(move |s| s.run("", "cheat-sheet", Args::default(), None));
                     }
                     if m.shift != was.shift {
@@ -1673,6 +1720,9 @@ impl Shell {
                 }
                 Event::Text(_) | Event::Ime(_) | Event::Copy | Event::Cut | Event::Paste(_) => {
                     if !shell_types {
+                        if let Some(k) = live.guest.clone().filter(|_| matches!(e, Event::Text(_) | Event::Paste(_)) && typing(self, &focus_app)) {
+                            self.guest_typed(&k);
+                        }
                         give(&focus_app, e);
                     }
                 }
@@ -1681,6 +1731,8 @@ impl Shell {
                         // Keys that are let go elsewhere.
                         live.leads.clear();
                         live.held = Leads::default();
+                        live.sheet = false;
+                        live.pull = None;
                     }
                     for a in out.values_mut() {
                         a.1.push(Event::WindowFocused(on));

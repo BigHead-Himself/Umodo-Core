@@ -192,8 +192,12 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
     for (name, r) in &s.apps.running {
         if let Some(p) = r.pictures.get(&win) {
             let guests = |n: usize, last: bool| {
-                for (clip, mesh) in s.guests_before(win, name, n, last).flat_map(|g| &g.base) {
-                    ui.painter().with_clip_rect(*clip).add(Shape::Mesh(mesh.clone()));
+                for g in s.guests_before(win, name, n, last).filter(|g| !g.base.is_empty()) {
+                    // What its host has there until it comes is under it.
+                    ui.painter().rect_filled(g.rect.intersect(g.clip), 0.0, t.c.panel);
+                    for (clip, mesh) in &g.base {
+                        ui.painter().with_clip_rect(*clip).add(Shape::Mesh(mesh.clone()));
+                    }
                 }
             };
             for (n, (clip, mesh)) in p.base.iter().enumerate() {
@@ -231,6 +235,9 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
     covers.extend(corners(s, ui, &t, geo));
     tiling(s, ui, &t, geo);
     carried(s, ui, &t, geo);
+    if let Some(f) = s.fly.as_ref().filter(|f| f.win == win) {
+        f.paint(s, ui, &t);
+    }
     // What pops up from the apps is over all that, and under what pops up from the shell.
     let over = ui.ctx().layer_painter(LayerId::new(Order::Middle, id("what apps pop up")));
     for r in s.apps.running.values() {

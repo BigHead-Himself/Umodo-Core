@@ -87,6 +87,8 @@ pub enum Did {
     /// A click with the right mouse button, on a box or on the canvas.
     Menu(Option<String>, Pos2),
     Enter(PathBuf),
+    /// A box that is only there for now.
+    Guest(String, crate::guest::Asked),
     /// Something can't be done: why.
     No(String),
     Changed,
@@ -186,6 +188,8 @@ pub struct CanvasView {
     over: Option<String>,
     /// Bullets and edges of the box that is active.
     pub tiler: crate::tile::Tiler,
+    /// Boxes that aren't part of the canvas.
+    pub guests: Vec<crate::guest::Guest>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -198,7 +202,7 @@ impl Default for CanvasView {
     fn default() -> Self {
         CanvasView {
             middle: Pos2::ZERO, zoom: 1.0, selected: vec![], active: None, wire: None, tool: Tool::Select, kind: Wires::Tree, trees: true, links: true, flows: true, plain: true, numbers: true, snap: false, only_read: false, far: 0.3,
-            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(),
+            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(), guests: vec![],
         }
     }
 }
@@ -675,6 +679,7 @@ impl CanvasView {
         for n in &all {
             self.one(ui, &t, *n, space, lend, far, &mut taken, &mut did);
         }
+        self.guests(ui, lend, &mut taken, &mut did);
         for s in &mut self.sheets {
             // Whoever has the keyboard says so in every picture.
             let me = Id::unique(("sheet", s.id));
@@ -701,6 +706,46 @@ impl CanvasView {
         self.acts(ui, &t, space, docs, mouse, &mut did);
         self.note(space);
         did
+    }
+
+    /// What isn't part of the canvas lies over all that is.
+    fn guests(&mut self, ui: &mut Ui, lend: &mut dyn Lend, taken: &mut bool, did: &mut Vec<Did>) {
+        for mut g in std::mem::take(&mut self.guests) {
+            if g.at.is_none() {
+                // As near to the middle as there is room, and all of it in sight.
+                // On a phone's page it is no wider than that, so that it can be read.
+                g.size = g.size.min(vec2(self.room.width() * 0.92, self.room.height() * 0.8).max(vec2(280.0, 220.0)));
+                let size = g.size;
+                self.zoom = self.zoom.max(0.3).min(self.room.width() * 0.92 / size.x).min(self.room.height() * 0.92 / size.y);
+                g.at = Some(self.free(Rect::from_center_size(self.middle, size)).min.round());
+                let seen = self.room.shrink(16.0);
+                let q = self.on_screen(g.rect());
+                let by = |a: f32, b: f32, from: f32, to: f32| if a < from { a - from } else if b > to { b - to } else { 0.0 };
+                self.middle += vec2(by(q.min.x, q.max.x, seen.min.x, seen.max.x), by(q.min.y, q.max.y, seen.min.y, seen.max.y)) / self.zoom;
+            }
+            let r = self.on_screen(g.rect());
+            let still = !matches!(self.act, Act::None) || self.tool != Tool::Select;
+            if r.intersects(self.room)
+                && let Some(a) = crate::guest::show(ui, lend, &g, r, self.zoom, still, taken)
+            {
+                if let crate::guest::Asked::Move(by) = &a {
+                    g.at = g.at.map(|p| p + *by / self.zoom);
+                } else {
+                    did.push(Did::Guest(g.name.clone(), a));
+                }
+            }
+            self.guests.push(g);
+        }
+    }
+
+    /// Looks at a place, at once.
+    pub fn look_at(&mut self, middle: Pos2, zoom: f32) {
+        (self.middle, self.zoom, self.fit, self.goal) = (middle, zoom.clamp(0.04, 4.0), None, None);
+    }
+
+    /// What lies at a place of the screen, the topmost.
+    pub fn item_at(&self, at: Pos2) -> Option<String> {
+        self.items.iter().enumerate().filter(|(n, i)| i.what != What::Frame && !self.is_hidden(*n) && self.on_screen(i.r).contains(at)).max_by_key(|(_, i)| i.order).map(|(_, i)| i.name.clone())
     }
 
     /// Steps of the canvas and of its pages, in the order that they were done.

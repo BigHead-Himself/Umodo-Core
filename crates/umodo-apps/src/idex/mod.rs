@@ -8,6 +8,7 @@ mod overview;
 mod paper;
 mod parts;
 mod side;
+mod visit;
 
 use boxcore::canvasview::CanvasView;
 use boxcore::edit::Editor;
@@ -34,6 +35,9 @@ pub(crate) struct Paper {
     pub back: Vec<PathBuf>,
     pub forth: Vec<PathBuf>,
     said: String,
+    /// The box that an area has jumped into, and the area; and the one whose part of an app has all the room.
+    pub came: Option<(String, Area)>,
+    pub full: Option<String>,
 }
 
 pub(crate) struct Board {
@@ -44,6 +48,8 @@ pub(crate) struct Board {
     said: String,
     /// Go to this box as soon as it is there: a file, and a box in it.
     pub to: Option<(PathBuf, Option<String>)>,
+    pub came: Option<(String, Area)>,
+    pub full: Option<String>,
 }
 
 pub(crate) enum Surface {
@@ -70,6 +76,11 @@ pub struct Idex {
     pub(crate) over: overview::Overview,
     /// The page or canvas that was used last.
     pub(crate) last: Option<Area>,
+    /// What was used, the last one first, and the boxes that areas have dived out of.
+    was: Vec<visit::Was>,
+    came: HashMap<Area, visit::Came>,
+    /// How many boxes there were that were only there for now.
+    count: usize,
 }
 
 pub(crate) const STYLES: [(&str, &str, &str, &str, Style); 6] = [
@@ -138,7 +149,7 @@ impl Idex {
     pub(crate) fn show_page(&mut self, cx: &mut Cx, area: Area, p: &Path) -> bool {
         match self.docs.get(p) {
             Ok(page) => {
-                self.all.insert(area, Surface::Page(Paper { page, view: PageView::default(), back: vec![], forth: vec![], said: String::new() }));
+                self.all.insert(area, Surface::Page(Paper { page, view: PageView::default(), back: vec![], forth: vec![], said: String::new(), came: None, full: None }));
                 self.said(cx, area);
                 cx.changed(area);
                 true
@@ -168,7 +179,7 @@ impl Idex {
         }
         match self.space(&root) {
             Ok(space) => {
-                self.all.insert(area, Surface::Canvas(Box::new(Board { space, view: CanvasView::default(), fresh, said: String::new(), to })));
+                self.all.insert(area, Surface::Canvas(Box::new(Board { space, view: CanvasView::default(), fresh, said: String::new(), to, came: None, full: None })));
                 self.said(cx, area);
                 cx.changed(area);
             }
@@ -501,6 +512,7 @@ impl App for Idex {
         m.start = "page".into();
         m.accepts = Accepts::Any;
         m.contexts = vec![
+            Context::new("in-box", "Inside a box", "Only one box is shown, as large as the area"),
             Context::new("several", "Several boxes", "More than one box is selected"),
             Context::new("caret-in-stak", "Caret in a text", "The caret is in the text of a page or a box"),
             Context::new("on-wire", "On a wire", "A wire is selected"),
@@ -545,6 +557,7 @@ impl App for Idex {
         m.settings = vec![
             Setting::new("Pages", "numbers", "Numbers on boxes", "1.2.3 before each title, as far as the boxes go", SetBy::Switch, json!(false)),
             Setting::new("Pages", "wide", "Width of the text", "How wide a page is at most", SetBy::Number { min: 400.0, max: 1600.0, step: 20.0, unit: "px".into() }, json!(760)),
+            Setting::new("Pages", "remember-scroll", "Remember scroll", "What jumps to a page gets its box where the page was read last. Without it, at the end", SetBy::Switch, json!(true)),
             Setting::new("Canvas", "canvas-numbers", "Numbers on boxes", "1.2.3 at the corner of boxes that belong together", SetBy::Switch, json!(true)),
             Setting::new("Canvas", "snap", "Snap to dots", "Boxes keep to the dots while they are dragged. Ctrl does the opposite", SetBy::Switch, json!(false)),
             Setting::new("Canvas", "far", "Icons from far away", "Below this zoom, all boxes together become an icon with a name", SetBy::Number { min: 5.0, max: 80.0, step: 5.0, unit: "%".into() }, json!(30)),
@@ -557,11 +570,15 @@ impl App for Idex {
         let get = |k: &str| state[k].as_str().filter(|s| !s.is_empty());
         let p = ["path", "file", "opens"].iter().find_map(|k| get(k)).map(PathBuf::from);
         self.last = Some(area);
+        if state["jump"].is_object() {
+            return self.jumped(cx, area, kind == "canvas", &state["jump"]);
+        }
         if kind == "canvas" {
             // A file stands for the space around it.
             let root = p.as_ref().and_then(|p| Space::of(p).or_else(|| if p.is_dir() { Some(p.clone()) } else { p.parent().map(Path::to_path_buf) }));
             let to = get("show").map(PathBuf::from).or(p.filter(|p| p.is_file()));
-            return self.show_canvas(cx, area, root.as_deref(), to.map(|t| (t, get("box").map(str::to_string))));
+            self.show_canvas(cx, area, root.as_deref(), to.map(|t| (t, get("box").map(str::to_string))));
+            return self.guests_from_json(area, &state["guests"]);
         }
         match p {
             Some(p) => {
@@ -575,13 +592,14 @@ impl App for Idex {
             None => {
                 let page = self.docs.put(Doc::new(&get("in").map_or(core().home.spaces(), PathBuf::from)));
                 cx.title(area, "Page", "file-text");
-                self.all.insert(area, Surface::Page(Paper { page, view: PageView::default(), back: vec![], forth: vec![], said: "Page".into() }));
+                self.all.insert(area, Surface::Page(Paper { page, view: PageView::default(), back: vec![], forth: vec![], said: "Page".into(), came: None, full: None }));
             }
         }
     }
 
     fn close(&mut self, cx: &mut Cx, area: Area) {
         self.keep(cx, true);
+        self.used(area, false);
         if let Some(Surface::Canvas(b)) = self.all.remove(&area)
             && b.fresh
         {
@@ -598,11 +616,19 @@ impl App for Idex {
     }
 
     fn save(&self, area: Area) -> Value {
-        match self.all.get(&area) {
+        let mut v = match self.all.get(&area) {
             Some(Surface::Page(a)) => a.page.borrow().doc.path.clone().map_or(Value::Null, |p| json!({ "path": p })),
             Some(Surface::Canvas(b)) => json!({ "path": b.space.borrow().root }),
             None => Value::Null,
+        };
+        // Boxes that are only there for now are kept with the window.
+        if let Some(l) = self.guests_as_json(area) {
+            if !v.is_object() {
+                v = json!({});
+            }
+            v["guests"] = l;
         }
+        v
     }
 
     fn tick(&mut self, cx: &mut Cx) {
@@ -620,6 +646,10 @@ impl App for Idex {
             return;
         }
         if v.is_main() {
+            self.used(v.area, v.focus);
+            if self.in_full(ui, cx, v) {
+                return;
+            }
             match self.all.get(&v.area) {
                 Some(Surface::Page(_)) => self.paper_view(ui, cx, v),
                 Some(Surface::Canvas(_)) => self.board_view(ui, cx, v),
@@ -636,6 +666,13 @@ impl App for Idex {
     }
 
     fn event(&mut self, cx: &mut Cx, name: &str, with: &Value) {
+        let area = with["area"].as_u64().unwrap_or(0);
+        let of = with["key"].as_str().and_then(|k| k.rsplit_once('/')).map_or("", |k| k.0);
+        match name {
+            "dived" => self.dived(area, of, with["into"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect()),
+            "typed" => self.keep_guest(None, cx, area, of),
+            _ => {}
+        }
         if name == "embed" {
             let get = |k: &str| with[k].as_str().unwrap_or("").to_string();
             let kind = get("kind");

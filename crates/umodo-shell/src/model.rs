@@ -769,6 +769,11 @@ pub fn write_app_n(w: &Work, group: Id, n: usize, known: Known) -> work::App {
     write_app(w, group, n, known)
 }
 
+/// A single tab, which says itself of which app it is.
+pub fn write_one(t: &InnerTab, known: Known) -> work::Area {
+    write_tab(t, known, "")
+}
+
 pub fn write_area(w: &Work, slot: Id, known: Known) -> work::Area {
     write_inner(&w.inner[&slot], known, &w.inner[&slot].now().app)
 }

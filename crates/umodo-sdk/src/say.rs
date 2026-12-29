@@ -160,6 +160,13 @@ pub struct Embed {
     pub scale: f32,
     /// It only shows: the mouse passes through.
     pub still: bool,
+    /// It isn't part of what shows it, only there for now.
+    pub faint: bool,
+    /// The area that has jumped into it. 0: none.
+    pub from: Area,
+    /// The box holds a whole app area, of which this is one: `{"app": …, "areas": …}`. The first of them says so.
+    #[serde(with = "crate::json_text")]
+    pub whole: Value,
     /// Before which of the meshes it is painted.
     pub at: usize,
 }

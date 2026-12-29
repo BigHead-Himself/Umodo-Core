@@ -394,7 +394,13 @@ impl Idex {
                 None => {}
             },
             "slide" => self.slide(cx, area, false),
-            "dive" => self.dive(cx, area),
+            "dive" => match (r.args.0["at"][0].as_f64(), r.args.0["at"][1].as_f64()) {
+                (Some(x), Some(y)) => self.dive_at(cx, area, egui::pos2(x as f32, y as f32)),
+                _ => self.dive(cx, area),
+            },
+            "out" => drop(self.out(cx, area)),
+            "fill" => self.fill(cx, area, r.args.0["key"].as_str().unwrap_or("")),
+            "pin-area" => self.pin(cx, r.args.0["from"].as_u64().unwrap_or(0)),
             "back" | "forth" => {
                 let Some(p) = self.paper(area) else { return false };
                 let Some(to) = (if r.command == "back" { p.back.pop() } else { p.forth.pop() }) else { return true };

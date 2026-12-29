@@ -102,6 +102,8 @@ pub struct Lent<'a> {
     pub area: Option<u64>,
     /// Parts of apps that are to be opened by themselves.
     pub opens: Vec<super::parts::Shown>,
+    /// The box that an area has jumped into, and the area.
+    pub came: Option<(String, u64)>,
 }
 
 /// One number for a file and a box.
@@ -114,7 +116,7 @@ fn key_of(p: &Path, key: u64) -> u64 {
 
 impl<'a> Lent<'a> {
     pub fn new(files: &'a mut Files, at: &Path, editors: &'a mut HashMap<u64, boxcore::edit::Editor>) -> Lent<'a> {
-        Lent { files, at: at.into(), editors, area: None, opens: vec![] }
+        Lent { files, at: at.into(), editors, area: None, opens: vec![], came: None }
     }
 }
 

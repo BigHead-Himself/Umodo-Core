@@ -47,7 +47,7 @@ impl Idex {
             let mut l = page.borrow_mut();
             let l = &mut *l;
             let mut lend = Lent::new(&mut self.files, l.doc.folder(), &mut self.editors);
-            lend.area = Some(v.area);
+            (lend.area, lend.came) = (Some(v.area), a.came.clone());
             let before = l.doc.page.version;
             let r = a.view.show(ui, Id::unique(("page", v.area)), &mut l.doc.page, &mut lend);
             if let Some(s) = a.view.tiler.said.take().or(a.view.first.said.take()) {
@@ -82,9 +82,10 @@ impl Idex {
                     self.menu.open(v.area, Some(k.to_string()), mouse);
                 }
                 BoxDid::Dive(k) => {
-                    (a.view.only, a.view.active) = (Some(k), Some(k));
-                    cx.changed(v.area);
+                    a.view.active = Some(k);
+                    self.dive(cx, v.area);
                 }
+                BoxDid::Guest(n, what) => self.asked(ui, cx, v.area, &n, what),
                 BoxDid::Slide(k) => {
                     a.view.active = Some(k);
                     return self.slide(cx, v.area, false);
@@ -192,6 +193,16 @@ impl Idex {
             cx.context("boxcore:caret-in-stak");
         } else if let Some(a) = active {
             cx.context(&format!("boxcore:active/{a}"));
+        }
+        let (inside, tiles) = match s {
+            Surface::Page(p) => (p.view.only.is_some(), p.view.tiler.hand.bullets || p.view.first.hand.bullets),
+            Surface::Canvas(b) => (false, b.view.tiler.hand.bullets),
+        };
+        if inside {
+            cx.context("in-box");
+        }
+        if tiles {
+            cx.context("core:tiling");
         }
         if several {
             cx.context("several");

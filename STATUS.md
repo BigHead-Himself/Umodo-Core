@@ -65,6 +65,7 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 - The core apps, boxcore and Idex run inside the core's process, as threads; the plan has them as programs of their own.
 - Pages and boxes are surfaces of the tiling mechanic, as windows and menus are. Idex is the only app that writes pages.
 - A part of an app in a box: the host leaves a marker among its shapes, and the shell paints a "guest" of the other app there. The mouse reaches it at once, the wheel after a click into it, keys while it is entered; Esc leaves it.
+- Jumping and diving (`umodo-shell/src/fly.rs`, `umodo-apps/src/idex/visit.rs`): vkc0 or Esc held and a drag of the mouse, or the menu of an area. The area keeps its number, so nothing is opened anew: as long as it flies, `Fly` has the workspace as it is with the area at full size, and the window shows the page or canvas with a guest that has taken the area over. The box on the page is one of `boxcore::guest`: kept with the window, not in the document, until it is moved, pinned or typed in.
 - What happens in time is a track of trakore (`<device>/<source>/<kind>`), what exists is an item of Umodex. Main apps reach both only through the core's services `track.*` and `item.*`.
 - What was said by hand about time is a record of the kind `tracker.project`. What Tracker's rules find is worked out when it is looked at, never stored.
 - A record holds what was true then: a meal what was in it, a set its target. Changing a food or an exercise later doesn't change the past.
@@ -90,7 +91,7 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 - macOS and iOS: everything compiles, nothing was ever started there. What macOS needs of its own for hotkeys, windows and menus isn't written (there `sys::Nothing` stands in).
 - Changing to another version of Umodo, removing it, and getting apps from a store are written in the plan and not here.
 - Main apps. Calendar: notes are plain text, invitations are missing, accounts are placeholders. Training: pictures and videos of exercises. Mofoods: a picture for recipes, steps are plain text, looking up barcodes on the web is a placeholder.
-- Idex: nodes and metal blocks in boxes, several boxes set at once in the panel, fonts and themes for a whole space, no animation when jumping and diving.
+- Idex: nodes and metal blocks in boxes, several boxes set at once in the panel, fonts and themes for a whole space, wires to a guest box before it is kept, boxes that move when sliding between page and canvas.
 
 - Settings: "only on this device", its key in the file, earlier values, "works after a restart". Launcher: its buttons as a menu of the Menus app, radial or in folders of one's own. Doos: a warning when two have the same name.
 - Explorer: contexts of its own (`explorer:item-type`, `explorer:view`, …), keys for views and previous searches, time presets, a grid of small previews for several selected things, "show the items too" in the folder tree.
