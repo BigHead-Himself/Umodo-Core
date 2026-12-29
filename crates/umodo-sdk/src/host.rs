@@ -18,6 +18,8 @@ pub struct Host {
     busy: Arc<AtomicBool>,
     /// The contexts that held in the last frame.
     held: BTreeMap<Win, BTreeSet<String>>,
+    /// Windows in which something had the keyboard after the last frame, and whether it was a text field.
+    wrote: BTreeMap<Win, bool>,
     drawn: bool,
 }
 
@@ -55,7 +57,7 @@ impl Host {
         let m = app.manifest();
         let s = say.clone();
         let cx = Cx::new(&m.name, services, Waker(Arc::new(move || s(FromApp::Wake))));
-        Host { app, cx, ctx, say, busy, held: Default::default(), drawn: false }
+        Host { app, cx, ctx, say, busy, held: Default::default(), wrote: Default::default(), drawn: false }
     }
 
     /// Does what a message says. False: it was the last one.
@@ -182,7 +184,10 @@ impl Host {
         d.commands = std::mem::take(&mut out.platform_output.commands);
         let field = self.ctx.text_edit_focused();
         d.typing = field || metalcore::is_writing(&self.ctx);
-        let busy = self.ctx.egui_wants_keyboard_input();
+        // A key that ended a field was still meant for it.
+        let before = if self.ctx.egui_wants_keyboard_input() { self.wrote.insert(d.window, field) } else { self.wrote.remove(&d.window) };
+        let busy = before.is_some() || self.wrote.contains_key(&d.window);
+        let field = field || before == Some(true);
         self.ctx.input_for(viewport, |i| {
             d.wheel = i.smooth_scroll_delta;
             for e in &i.events {

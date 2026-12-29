@@ -15,11 +15,18 @@ pub struct Series {
     pub name: String,
     pub color: Color32,
     pub points: Vec<[f64; 2]>,
+    /// Without a line between them.
+    pub dots: bool,
 }
 
 impl Series {
     pub fn new(name: impl Into<String>, color: Color32, points: Vec<[f64; 2]>) -> Series {
-        Series { name: name.into(), color, points }
+        Series { name: name.into(), color, points, dots: false }
+    }
+    /// Only dots, without a line between them.
+    pub fn dots(mut self) -> Series {
+        self.dots = true;
+        self
     }
 }
 
@@ -422,10 +429,12 @@ impl<'a> Graph<'a> {
                         }
                         c.add(Shape::mesh(m));
                     }
-                    if top.len() * 9 < r.width() as usize || top.len() == 1 {
+                    if s.dots || top.len() * 9 < r.width() as usize || top.len() == 1 {
                         top.iter().for_each(|q| { c.circle_filled(*q, 2.6, s.color); });
                     }
-                    c.add(Shape::line(top, Stroke::new(1.8, s.color)));
+                    if !s.dots {
+                        c.add(Shape::line(top, Stroke::new(1.8, s.color)));
+                    }
                 }
             }
         }
@@ -471,7 +480,12 @@ impl<'a> Graph<'a> {
 /// Beside the mouse: what is there, one line for each color.
 pub fn tooltip(_ui: &Ui, r: &Response, head: &str, rows: Vec<(Color32, String, String)>) {
     use super::Tips;
-    let _ = r.clone().tip_ui(|ui| {
+    let mut r = r.clone();
+    // Something large says it beside the mouse, not beside itself.
+    if let Some(p) = r.hover_pos().filter(|_| r.rect.width() > 90.0 || r.rect.height() > 60.0) {
+        r.rect = Rect::from_center_size(p, vec2(12.0, 14.0));
+    }
+    let _ = r.tip_ui(|ui| {
         let t = th(ui);
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.label(egui::RichText::new(head).font(t.strong()).color(t.c.text_strong));

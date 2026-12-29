@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use umodo_core::sys::Nothing;
 use umodo_core::{Core, Home};
 
+mod body;
 mod life;
 mod studio;
 
@@ -61,8 +62,8 @@ pub fn make(folder: &Path) -> Result<(), String> {
     let now = umodo_formats::time::Now::fixed(NOW).at;
     runs(&home, now)?;
     studio::make(&folder.join("studio"), now)?;
-    life::tracks(&home.stuff().join("tracks"), now)?;
-    life::items(&home.stuff().join("umodex"), now)?;
+    let done = life::items(&home.stuff().join("umodex"), now)?;
+    life::tracks(&home.stuff().join("tracks"), now, done)?;
     let core = Core::open(home, std::sync::Arc::new(Nothing), vec![]);
     core.settings.set("umodo", "stands-at", Some(json!(NOW)))?;
     core.settings.set("umodo", "hotkeys-on", Some(json!(false)))?;

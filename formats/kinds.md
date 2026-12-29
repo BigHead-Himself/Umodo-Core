@@ -81,7 +81,7 @@ Something was eaten. What is in it stands in the record, so that it stays true w
 {"t":1794981600000000,"v":{"name":"Breakfast","rows":[{"food":"0193f2a0-7c1e-7b3a-9d55-2f1e8c0a4b6d","title":"Rolled oats","amount":60,"unit":"g","in":{"energy":223,"protein":8.1}}]},"by":"user"}
 ```
 
-`in` holds the nutrients of the row by their names, for that amount: energy in kcal, everything else in grams.
+`in` holds the nutrients of the row by their names, for that amount: energy in kcal, everything else in grams. A row can stand for a portion of a recipe: it has `"recipe"` instead of `"food"`, and `"unit":"portion"`.
 
 ## Training
 

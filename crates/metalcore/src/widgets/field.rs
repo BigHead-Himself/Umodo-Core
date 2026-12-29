@@ -22,6 +22,7 @@ pub struct Field<'a> {
     clear: bool,
     focus: bool,
     bare: bool,
+    right: bool,
     secret: bool,
     wrong: bool,
     ink: Option<Color32>,
@@ -65,6 +66,7 @@ impl<'a> Field<'a> {
             clear: false,
             focus: false,
             bare: false,
+            right: false,
             secret: false,
             wrong: false,
             ink: None,
@@ -116,6 +118,11 @@ impl<'a> Field<'a> {
     /// Without an encasing, as in a table.
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+    /// The text stands at the right, as numbers do in a table.
+    pub fn right(mut self, on: bool) -> Self {
+        self.right = on;
         self
     }
     pub fn secret(mut self) -> Self {
@@ -174,6 +181,9 @@ impl<'a> Field<'a> {
         let hint = egui::RichText::new(self.faint).font(font.clone()).color(t.c.faint);
         let mut edit = if many { TextEdit::multiline(self.text).desired_rows(self.lines) } else { TextEdit::singleline(self.text) };
         edit = edit.id(id).frame(Frame::NONE).margin(Margin::ZERO).font(font).desired_width(room.width()).hint_text(hint).password(self.secret).text_color(self.ink.unwrap_or(t.c.text)).lock_focus(self.tab_types);
+        if self.right {
+            edit = edit.align(egui::Align2::RIGHT_TOP);
+        }
         let mut own;
         if let Some(mut f) = self.layouter {
             own = move |ui: &Ui, s: &dyn TextBuffer, w: f32| f(ui, s.as_str(), w);

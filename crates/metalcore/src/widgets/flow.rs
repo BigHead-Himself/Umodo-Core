@@ -34,7 +34,7 @@ pub fn ends<L, R>(ui: &mut Ui, left: impl FnOnce(&mut Ui) -> L, right: impl FnOn
             let mut l = ui.new_child(UiBuilder::new().id_salt("left").max_rect(Rect::from_min_max(all.min, pos2(mid, all.max.y))).layout(Layout::left_to_right(Align::Center)));
             l.shrink_clip_rect(Rect::from_min_max(pos2(all.min.x - 6.0, f32::MIN), pos2(mid + 1.0, f32::MAX)));
             out.0 = Some(left(&mut l));
-            let mut r = ui.new_child(UiBuilder::new().id_salt("right").max_rect(Rect::from_min_max(pos2((all.max.x - w).max(all.min.x), all.min.y), all.max)).layout(Layout::left_to_right(Align::Center)));
+            let mut r = ui.new_child(UiBuilder::new().id_salt("right").max_rect(Rect::from_min_size(pos2((all.max.x - w).max(all.min.x), all.min.y), all.size())).layout(Layout::left_to_right(Align::Center)));
             out.1 = Some(right(&mut r));
             let wide = r.min_rect().width();
             let high = l.min_rect().height().max(r.min_rect().height());

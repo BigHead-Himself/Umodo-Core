@@ -85,7 +85,7 @@ struct Today {
     ago: i64,
 }
 
-pub fn tracks(folder: &Path, now: i64) -> Result<(), String> {
+pub fn tracks(folder: &Path, now: i64, [sets, batteries, meals]: [Vec<Rec>; 3]) -> Result<(), String> {
     let t = Tracks::open(folder, DEVICE);
     let phone = Tracks::open(folder, "phone");
     let mut c = Chance::new(2026);
@@ -158,6 +158,9 @@ pub fn tracks(folder: &Path, now: i64) -> Result<(), String> {
     t.import("core", "media.play", songs, None)?;
     t.import("tracker", "tracker.project", by_hand, None)?;
     t.import("mofoods", "body.weight", weight, None)?;
+    t.import("mofoods", "food.meal", meals, None)?;
+    t.import("training", "training.set", sets, None)?;
+    t.import("training", "training.battery", batteries, None)?;
     let mood = slept.iter().rev().take(20).map(|(up, long)| Rec::new(up + 12 * MINUTE, 0, json!({"title": format!("Slept {}", if *long > 7 * HOUR + 20 * MINUTE { "well" } else if *long > 6 * HOUR + 50 * MINUTE { "all right" } else { "badly" }), "rating": (*long / (HOUR + 30 * MINUTE)).clamp(1, 5)})).by("user")).filter(|r| r.t < now).collect();
     t.import("tracker", "by-hand.how-did-i-sleep", mood, Some(&hand("How did I sleep", "bed", Shape::Event)))?;
     let out: Vec<Rec> = [(9, 5, 11, 2.5, "Scouting the pier"), (6, 9, 30, 1.2, "Boat ride with Otto"), (4, 15, 10, 2.0, "Recording the horn"), (2, 6, 40, 1.6, "Sunrise shoot"), (0, 8, 10, 0.6, "Walk along the quay")].iter().map(|(ago, h, m, long, title)| Rec::new(midnight - ago * DAY + h * HOUR + m * MINUTE, (long * HOUR as f64) as i64, json!({"title": title})).by("user")).collect();
@@ -252,7 +255,7 @@ fn day(c: &mut Chance, d: &Today, focus: &mut Vec<Rec>, active: &mut Vec<Rec>, k
 }
 
 /// Things that aren't files.
-struct Log {
+pub struct Log {
     lines: Vec<String>,
     at: i64,
     c: Chance,
@@ -264,7 +267,7 @@ impl Log {
     }
 
     /// Says that there is a thing of this kind. The answer is its id, the same every time.
-    fn thing(&mut self, kind: &str, infos: Value) -> String {
+    pub fn thing(&mut self, kind: &str, infos: Value) -> String {
         self.at += 1_000_003;
         let r = |c: &mut Chance, n: u32| (c.next() * (1u64 << n) as f64) as u64;
         let ms = (self.at / 1000) as u64;
@@ -275,7 +278,8 @@ impl Log {
     }
 }
 
-pub fn items(folder: &Path, now: i64) -> Result<(), String> {
+/// The answer: what was done and eaten with them.
+pub fn items(folder: &Path, now: i64) -> Result<[Vec<Rec>; 3], String> {
     let mut l = Log::new(now - 10 * DAY);
     for w in WORK {
         l.thing("project", json!({"title": w.project, "icon": w.icon, "hue": w.hue}));
@@ -285,9 +289,11 @@ pub fn items(folder: &Path, now: i64) -> Result<(), String> {
     }
     l.thing("project", json!({"title": "House and garden", "icon": "house", "hue": 320.0}));
     events(&mut l, now);
+    let done = crate::body::things(&mut l, now);
     let p = folder.join(DEVICE);
     std::fs::create_dir_all(&p).map_err(|e| e.to_string())?;
-    std::fs::write(p.join("2026-11.jsonl"), l.lines.join("\n") + "\n").map_err(|e| e.to_string())
+    std::fs::write(p.join("2026-11.jsonl"), l.lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+    Ok(done)
 }
 
 fn events(l: &mut Log, now: i64) {
@@ -359,5 +365,18 @@ pub fn settings() -> Vec<(&'static str, &'static str, Value)> {
         rule("folder", "studio/Field Guide", "Field Guide", ""),
         rule("site", "flora.example.org", "Field Guide", "Text"),
         rule("folder", "studio/Kiln & Co", "Kiln & Co", ""),
-    ]))]
+    ])),
+    ("mofoods", "goals", json!([
+        {"nutrient": "energy", "least": 1900, "most": 2250},
+        {"nutrient": "protein", "least": 125},
+        {"nutrient": "carb", "most": 260},
+        {"nutrient": "lipid", "least": 50, "most": 80},
+        {"nutrient": "fiber", "least": 30},
+        {"nutrient": "salt", "most": 6},
+        {"nutrient": "calcium", "least": 1.0},
+        {"nutrient": "magnesium", "least": 0.35},
+        {"nutrient": "vitamin-c", "least": 0.095},
+        {"nutrient": "vitamin-d", "least": 0.00002},
+    ])),
+    ("mofoods", "wanted", json!(76.5))]
 }

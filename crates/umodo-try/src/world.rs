@@ -37,6 +37,13 @@ impl World {
         let home = std::env::temp_dir().join(format!("umodo-{name}-test-{}", std::process::id()));
         umodo_demo::make(&home).unwrap();
         let core = Core::open(Home::open(&home).unwrap(), Arc::new(Bare) as Arc<dyn Sys>, apps.iter().map(|m| m().manifest()).collect()).share();
+        // What the index knows is there from the start on, as it is a moment after Umodo has started.
+        for _ in 0..1000 {
+            if core.index().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         World { home, core, apps }
     }
 

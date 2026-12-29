@@ -44,6 +44,13 @@ pub fn pictures(more: Vec<Make>) {
     }
     let apps: Vec<Make> = umodo_apps::all().into_iter().chain(more).collect();
     let core = Core::open(Home::open(&home).unwrap(), Arc::new(Fake), apps.iter().map(|m| m().manifest()).collect()).share();
+    // What the index knows is there from the start on, as it is a moment after Umodo has started.
+    for _ in 0..1000 {
+        if core.index().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     core.clips.add(&Clip::text("https://example.org/a/page"), "chrome.exe", core.now().at - 60_000_000);
     if scenes.is_empty() {
         scenes = core.apps.read().unwrap().iter().flat_map(|m| m.areas.iter().filter(|a| !a.hidden).map(|a| format!("{}/{}", m.name, a.name)).collect::<Vec<_>>()).collect();

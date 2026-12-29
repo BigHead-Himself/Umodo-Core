@@ -627,6 +627,10 @@ impl Explorer {
 
     /// Tells the shell which contexts hold.
     pub fn say_contexts(&self, cx: &mut Cx) {
+        // A view of the app's own has no results to move through.
+        if self.custom.is_some() {
+            return;
+        }
         if self.over.is_some() {
             cx.context("explorer:over-item");
         } else if self.results.is_some() {

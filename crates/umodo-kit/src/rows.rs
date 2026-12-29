@@ -39,6 +39,11 @@ impl<'a> Cell<'a> {
 /// Something that fits what is being typed: its icon, its name, and what stands behind it.
 pub type Fits = (String, String, String);
 
+/// The row under the mouse, of the rows with this id.
+pub fn under(ui: &Ui, id: Id) -> Option<usize> {
+    ui.data(|d| d.get_temp(id.with("under")))
+}
+
 pub struct Rows<'a> {
     pub id: Id,
     pub cells: &'a [Cell<'a>],
@@ -81,11 +86,13 @@ impl Rows<'_> {
             }
         }
         let nothing = vec![String::new(); self.cells.len()];
+        let mut under = None;
         for r in 0..=rows.len() {
             let row = rows.get(r).unwrap_or(&nothing);
             let (q, resp) = ui.allocate_exact_size(vec2(all, high), Sense::hover());
             let over = ui.rect_contains_pointer(q);
             if over {
+                under = Some(r).filter(|r| *r < rows.len());
                 ui.painter().rect_filled(q, t.round_small(), t.c.row_hover);
             }
             ui.painter().hline(q.x_range(), q.max.y - 0.5, Stroke::new(1.0, mix(t.c.panel, t.c.border, 0.5)));
@@ -107,7 +114,7 @@ impl Rows<'_> {
                 let mut text = typing.filter(|x| x.0 == id && here).map_or(row[n].clone(), |x| x.1);
                 let mut one = ui.new_child(UiBuilder::new().max_rect(b.shrink2(vec2(1.0, 1.0))).id_salt((r, n)));
                 let faint = if r == rows.len() && n == 0 { c.faint } else { "" };
-                let f = Field::new(&mut text).id(id).bare().wide(w - 2.0).faint(faint).show(&mut one);
+                let f = Field::new(&mut text).id(id).bare().right(c.right).wide(w - 2.0).faint(faint).show(&mut one);
                 if f.has_focus() {
                     ui.painter().rect_stroke(b.shrink(0.5), t.round_small(), Stroke::new(1.0, t.c.accent), egui::StrokeKind::Inside);
                     ui.data_mut(|d| d.insert_temp(kept, (id, text.clone())));
@@ -175,6 +182,8 @@ impl Rows<'_> {
             }
             let _ = resp;
         }
+        let kept_under = self.id.with("under");
+        ui.data_mut(|d| if let Some(n) = under { d.insert_temp(kept_under, n); } else { d.remove::<usize>(kept_under); });
         if let Some(l) = &self.total {
             let (q, _) = ui.allocate_exact_size(vec2(all, high), Sense::hover());
             let mut x = q.min.x;

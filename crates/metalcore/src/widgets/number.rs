@@ -74,6 +74,7 @@ pub struct Num<'a> {
     arrows: bool,
     endless: bool,
     mixed: bool,
+    typing: bool,
     bare: bool,
     name: &'a str,
 }
@@ -91,6 +92,7 @@ impl<'a> Num<'a> {
             arrows: false,
             endless: false,
             mixed: false,
+            typing: false,
             bare: false,
             name: "",
         }
@@ -100,7 +102,7 @@ impl<'a> Num<'a> {
         let mut zero = 0.0f64;
         let n = Num::new(&mut zero);
         let (step, wide) = (n.step, n.wide);
-        Num { value: Box::new(f), step, min: f64::MIN, max: f64::MAX, unit: "", tip: "", wide, arrows: false, endless: false, mixed: false, bare: false, name: "" }
+        Num { value: Box::new(f), step, min: f64::MIN, max: f64::MAX, unit: "", tip: "", wide, arrows: false, endless: false, mixed: false, typing: false, bare: false, name: "" }
     }
     pub fn step(mut self, s: f64) -> Self {
         self.step = s;
@@ -134,6 +136,11 @@ impl<'a> Num<'a> {
     /// Below the lowest value there is "∞", which is kept as 0.
     pub fn endless(mut self) -> Self {
         self.endless = true;
+        self
+    }
+    /// Its value is typed from now on, as after a click.
+    pub fn typing(mut self, now: bool) -> Self {
+        self.typing = now;
         self
     }
     /// Several items with different values: a dash instead of a number.
@@ -214,7 +221,7 @@ impl Widget for Num<'_> {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
             }
             let at = resp.interact_pointer_pos();
-            if resp.clicked() && at.is_none_or(|p| inner.contains(p)) || resp.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            if self.typing || resp.clicked() && at.is_none_or(|p| inner.contains(p)) || resp.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 let s = if self.mixed { String::new() } else { write(now, self.step) };
                 ui.data_mut(|d| {
                     d.insert_temp(id, s);
