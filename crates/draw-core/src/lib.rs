@@ -1,6 +1,7 @@
 //! draw-core: drawdoos as data, a core service of Umodo. The minimum for any app to read and write drawdoos
 //! programmatically: the data (`model`), the steps of its history (`ops`) and the files (`file`), which have the
-//! formats that all of Umodo uses (`umodo_formats`, `form`). Drawdoo, the app for drawing and editing them by hand
+//! formats that all of Umodo uses (`umodo_formats`, `form`); and how they look: their curves (`geom`, `shape`) and, with
+//! the feature `egui`, drawing them (`paint`). Drawdoo, the app for drawing and editing them by hand
 //! (the Umodo-Drawdoo repository), builds on it, as other apps can.
 //!
 //! Versioned twice (see README.md): the crate (semver, a git tag `draw-core-v<version>` in Umodo-Core, so an app
@@ -10,8 +11,12 @@
 
 pub mod file;
 pub mod form;
+pub mod geom;
 pub mod model;
 pub mod ops;
+#[cfg(feature = "egui")]
+pub mod paint;
+pub mod shape;
 
 /// This crate's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
