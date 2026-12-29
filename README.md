@@ -20,8 +20,9 @@ The main apps and Umodo Web live in repositories of their own. On this PC they a
 |---|---|
 | `apps/mindoo/` | [Umodo-Mindoo](https://github.com/BigHead-Himself/Umodo-Mindoo): **Mindoo**, tidydoo, markodoo and recodoo, your voice (and for recodoo your screen and actions) turned by Claude into text or a task. |
 | `apps/drawdoo/` | [Umodo-Drawdoo](https://github.com/BigHead-Himself/Umodo-Drawdoo): **Drawdoo**, drawing and editing drawdoos by hand over the screen (on draw-core). |
+| `apps/tracker/`, `apps/calendar/`, `apps/training/`, `apps/mofoods/` | [Umodo-Tracker](https://github.com/BigHead-Himself/Umodo-Tracker), [Umodo-Calendar](https://github.com/BigHead-Himself/Umodo-Calendar), [Umodo-Training](https://github.com/BigHead-Himself/Umodo-Training), [Umodo-Mofoods](https://github.com/BigHead-Himself/Umodo-Mofoods): the other main apps of the Alpha. |
 | `umodo_web/` | [Umodo-Web](https://github.com/BigHead-Himself/Umodo-Web): **Umodo Web**, the browser extension. |
-| `umobi/` | [Umobi-Core](https://github.com/BigHead-Himself/Umobi-Core): what only phones and tablets need (**Umobi**), for now the tests that its Alpha is built on. |
+| `umobi/` | [Umobi-Core](https://github.com/BigHead-Himself/Umobi-Core): **Umobi**, the same apps on phones and tablets. |
 
 Until 2026-12-03 Mindoo (`apps/mindoo`) and Drawdoo (`crates/drawdoo`, `crates/drawdoo-core`) were in this repository, then called Umodo; their history went with them.
 
