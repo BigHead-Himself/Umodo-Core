@@ -53,12 +53,24 @@ impl World {
         for (m, make) in self.core.apps.read().unwrap().iter().zip(&self.apps) {
             q.shell.add(Arc::new(services::For(self.core.clone(), m.name.clone())), *make);
         }
+        let wants = q.wants.clone();
+        self.core.listen(move |f| wants.lock().unwrap().push(f));
         q.shell.open_window(app);
         q.frame();
         let from = q.shell.window(q.win).and_then(|w| w.now().inner.values().next().and_then(|i| i.tabs.first().map(|t| t.area)));
         q.shell.open(app, kind, How::Here, from, state);
         rest(&mut q);
         q
+    }
+
+    /// Asks a service of the core, as an app does.
+    pub fn call(&self, who: &str, what: &str, with: serde_json::Value) -> serde_json::Value {
+        services::call(&self.core, who, what, with).unwrap_or_else(|e| panic!("{what}: {e}"))
+    }
+
+    /// The contexts that the core knows of now and that begin like this: "calendar:".
+    pub fn held(&self, begin: &str) -> Vec<String> {
+        self.core.world.read().unwrap().said.iter().filter(|c| c.starts_with(begin)).cloned().collect()
     }
 
     pub fn file(&self, p: &str) -> String {

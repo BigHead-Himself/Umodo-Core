@@ -2,8 +2,10 @@
 
 use crate::core::Core;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use umodo_formats::doc::File;
 use umodo_formats::keys::Keys;
 use umodo_formats::types::run::Does;
@@ -102,6 +104,21 @@ impl Desk for Of {
 
     fn setting(&self, name: &str) -> Value {
         self.0.settings.get("umodo", name)
+    }
+
+    fn here(&self, at: Option<(&str, &BTreeSet<String>)>) {
+        let c = &self.0;
+        c.in_front.store(at.is_some(), Ordering::Relaxed);
+        {
+            let mut w = c.world.write().unwrap();
+            w.area = at.map_or(String::new(), |a| a.0.to_string());
+            w.text_field = at.is_some_and(|a| a.1.contains("core:text-field"));
+        }
+        c.say("windows", at.map_or(vec![], |a| a.1.iter().cloned().collect()));
+    }
+
+    fn gone(&self, app: &str) {
+        self.0.say(app, vec![]);
     }
 }
 

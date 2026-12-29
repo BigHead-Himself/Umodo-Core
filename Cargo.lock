@@ -4510,6 +4510,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "umodo-pack"
+version = "0.0.1"
+dependencies = [
+ "egui",
+ "metalcore",
+ "serde_json",
+ "umodo-core",
+ "umodo-formats",
+ "umodo-sdk",
+ "umodo-try",
+]
+
+[[package]]
 name = "umodo-sdk"
 version = "0.0.1"
 dependencies = [

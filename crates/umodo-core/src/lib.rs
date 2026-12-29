@@ -23,6 +23,7 @@ pub mod packages;
 pub mod pictures;
 pub mod services;
 pub mod settings;
+pub mod sound;
 pub mod sys;
 pub mod tracks;
 pub mod triggers;

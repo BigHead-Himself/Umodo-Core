@@ -20,6 +20,8 @@ pub fn settings() -> Vec<Setting> {
         Setting::new("Windows", "restore", "Open as it was", "Windows, tabs and what was in them come back.", SetBy::Switch, true),
         Setting::new("Windows", "stay", "Keep running without windows", "Hotkeys, menus and triggers go on. An icon beside the clock ends it.", SetBy::Switch, true),
         Setting::new("Windows", "tips-bar", "Tips bar", "The line at the bottom that says what the mouse and the keys do here.", SetBy::Switch, true),
+        Setting::new("Windows", "messages", "Messages of the system", "Reminders come as messages of the system while another program is in front. Without them they wait in Umodo's window.", SetBy::Switch, true),
+        Setting::new("Windows", "sounds", "Sounds", "A pause that is over, a timer that has run out.", SetBy::Switch, true),
         Setting::new("Hotkeys", "hotkeys-on", "Hotkeys in all programs", "Without them, only those in Umodo's own windows work.", SetBy::Switch, true),
         Setting::new("Hotkeys", "hold-time", "Longest press", "A key that is held longer than this isn't tapped.", n(150.0, 800.0, 10.0, "ms"), 250),
         Setting::new("Menus", "menu-theme", "Theme of menus", "For menus that have none of their own. Empty: as everything else.", SetBy::Text, ""),
@@ -129,6 +131,8 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
     let path = || -> PathBuf { let p = t("path"); if Path::new(&p).is_absolute() { p.into() } else { core.home.stuff().join(p) } };
     Ok(match what {
         // Umodo was started once more: its window comes to the front, or there is a new one.
+        // Something has changed the files of the main folder: packages, settings, doos, hotkeys, menus.
+        "reload" => { core.read_again(); Value::Null }
         "front" => {
             core.window(|s| match s.windows.iter().rev().find(|w| !w.popup).map(|w| w.id) {
                 Some(w) => s.asks.push(umodo_shell::Ask::Front(w)),
@@ -198,6 +202,14 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
         "clip" => json!(core.sys.clip().and_then(|c| c.text)),
         "toast" => {
             core.toast(&t("icon"), t("text"));
+            Value::Null
+        }
+        "remind" => {
+            core.remind(&t("icon"), &t("title"), &t("text"));
+            Value::Null
+        }
+        "sound" => {
+            core.sound(&t("name"))?;
             Value::Null
         }
         "installed" => json!(core.installed().iter().map(|i| json!({"name": i.name, "kind": i.kind, "version": i.version, "off": i.off})).collect::<Vec<_>>()),

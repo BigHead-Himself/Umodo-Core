@@ -115,6 +115,8 @@ pub struct Packages {
     pub getting: RwLock<BTreeMap<String, Getting>>,
     /// Names whose download is to stop.
     stop: RwLock<Vec<String>>,
+    /// Apps that are programs of their own and that the windows know: their names and folders.
+    apps: RwLock<BTreeMap<String, PathBuf>>,
     denies: RwLock<BTreeMap<String, Vec<String>>>,
 }
 
@@ -192,12 +194,13 @@ impl Core {
         Ok(())
     }
 
-    pub fn switch_package(&self, name: &str, on: bool) -> Result<(), String> {
+    pub fn switch_package(self: &Arc<Core>, name: &str, on: bool) -> Result<(), String> {
         if !on {
             self.bridges.close(name);
         }
         self.alter_package(name, |u| u.off = !on)?;
         self.bridges.load(self);
+        self.look_at_apps();
         self.reload();
         Ok(())
     }
@@ -299,9 +302,10 @@ impl Core {
 
     /// Puts a package in the main folder. Placeholder: with a server, its files are downloaded and their signature
     /// checked; now a package is what came with the program, or only its manifest.
-    pub fn get_package(&self, kind: &str, name: &str) -> Result<(), String> {
+    pub fn get_package(self: &Arc<Core>, kind: &str, name: &str) -> Result<(), String> {
         let o = self.packages.offer(kind, name).ok_or("It isn't in the catalogue any more")?;
-        let up = self.home.packages().join(folder(kind)).join(name);
+        // Umodo's own apps are apart from those of others.
+        let up = self.home.packages().join(if kind == "app" && o.by == "Umodo" { "apps/main" } else { folder(kind) }).join(name);
         let to = up.join(if o.version.is_empty() { "1.0.0" } else { &o.version });
         // First beside it, so that nothing is there by half.
         let half = up.join(".getting");
@@ -324,6 +328,8 @@ impl Core {
                 return Err(e);
             }
         }
+        // A program that runs can't be replaced.
+        self.close_app(name);
         let _ = std::fs::remove_dir_all(&to);
         std::fs::rename(&half, &to).map_err(|e| format!("{}: {e}", to.display()))?;
         if !to.join("manifest.json").exists() {
@@ -339,18 +345,20 @@ impl Core {
         })?;
         self.look_at_packages();
         self.bridges.load(self);
+        self.look_at_apps();
         self.reload();
         Ok(())
     }
 
     /// Goes back to an older version, or on to a certain one, and stays there. Placeholder: with a server, that version
     /// is downloaded; now only what is written about it changes.
-    pub fn get_version(&self, name: &str, version: &str) -> Result<(), String> {
+    pub fn get_version(self: &Arc<Core>, name: &str, version: &str) -> Result<(), String> {
         let i = self.installed().into_iter().find(|i| i.name == name).ok_or("It isn't installed")?;
         if i.version == version {
             return Ok(());
         }
         let to = i.folder.parent().unwrap().join(version);
+        self.close_app(name);
         std::fs::rename(&i.folder, &to).map_err(|e| format!("{}: {e}", to.display()))?;
         let p = to.join("manifest.json");
         let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -358,6 +366,7 @@ impl Core {
         std::fs::write(&p, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
         self.alter_package(name, |u| u.keeps = true)?;
         self.bridges.load(self);
+        self.look_at_apps();
         self.reload();
         Ok(())
     }
@@ -379,9 +388,10 @@ impl Core {
     }
 
     /// Takes a package away; its settings stay unless `all`.
-    pub fn remove_package(&self, name: &str, all: bool) -> Result<(), String> {
+    pub fn remove_package(self: &Arc<Core>, name: &str, all: bool) -> Result<(), String> {
         let i = self.installed().into_iter().find(|i| i.name == name).ok_or("It isn't installed")?;
         self.bridges.close(name);
+        self.close_app(name);
         if let Some(b) = self.bridges.get(name) {
             self.bridges.take(self, &b);
         }
@@ -396,6 +406,7 @@ impl Core {
         })?;
         self.look_at_packages();
         self.bridges.load(self);
+        self.look_at_apps();
         self.reload();
         Ok(())
     }
@@ -408,6 +419,10 @@ impl Core {
     /// How an app runs that is installed as a package: as a process of its own.
     pub fn program(self: &Arc<Core>, i: &Installed) -> Option<(Manifest, Starter)> {
         let m = Core::app_of(i)?;
+        let link = std::fs::read_to_string(i.folder.join("app.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v["link"].as_u64());
+        if link != Some(umodo_sdk::LINK as u64) {
+            return Some((m, Arc::new(|_| Err("It was made for another version of Umodo. Moapps may have a newer one.".into()))));
+        }
         let runs = &i.manifest.runs;
         let sys = format!("{}-{}", std::env::consts::OS, if std::env::consts::ARCH == "x86_64" { "x64" } else { std::env::consts::ARCH });
         let words = runs.get(&sys).or(runs.get(std::env::consts::OS)).or(runs.get("any"))?.clone();
@@ -424,7 +439,61 @@ impl Core {
 
     /// The apps that are installed as packages and not switched off.
     pub fn programs(self: &Arc<Core>) -> Vec<(Manifest, Starter)> {
-        self.installed().iter().filter(|i| i.kind == "app" && !i.off).filter_map(|i| self.program(i)).collect()
+        let l = self.installed().into_iter().filter(|i| i.kind == "app" && !i.off).filter_map(|i| Some((i.folder.clone(), self.program(&i)?))).collect::<Vec<_>>();
+        *self.packages.apps.write().unwrap() = l.iter().map(|(f, (m, _))| (m.name.clone(), f.clone())).collect();
+        l.into_iter().map(|x| x.1).collect()
+    }
+
+    /// Reads the main folder again, after another program has changed something in it.
+    pub fn read_again(self: &Arc<Core>) {
+        self.settings.reload();
+        self.look_at_packages();
+        self.bridges.load(self);
+        self.look_at_apps();
+        self.reload();
+    }
+
+    /// Apps that came, went, or were switched on or off since the last time: the windows, the settings and the hotkeys follow.
+    fn look_at_apps(self: &Arc<Core>) {
+        let before = self.packages.apps.read().unwrap().clone();
+        let l = self.programs();
+        let now = self.packages.apps.read().unwrap().clone();
+        let gone: Vec<String> = before.keys().filter(|n| !now.contains_key(*n)).cloned().collect();
+        let new: Vec<(Manifest, Starter)> = l.into_iter().filter(|(m, _)| before.get(&m.name) != now.get(&m.name)).collect();
+        if gone.is_empty() && new.is_empty() {
+            return;
+        }
+        {
+            let mut all = self.apps.write().unwrap();
+            all.retain(|a| !gone.contains(&a.name) && !new.iter().any(|n| n.0.name == a.name));
+            all.extend(new.iter().map(|n| n.0.clone()));
+        }
+        for (m, _) in &new {
+            self.settings.define(&m.name, &m.title, m.settings.clone());
+        }
+        self.window(move |s| {
+            gone.iter().for_each(|n| s.uninstall(n));
+            for (m, start) in new {
+                s.uninstall(&m.name);
+                s.install(m, start);
+            }
+            s.apps.wake();
+        });
+    }
+
+    /// Ends the program of an app, so that its files can be replaced, and forgets it until [`Core::look_at_apps`] finds it again.
+    fn close_app(&self, name: &str) {
+        if self.packages.apps.write().unwrap().remove(name).is_none() {
+            return;
+        }
+        let (tell, done) = std::sync::mpsc::channel();
+        let n = name.to_string();
+        self.window(move |s| {
+            s.uninstall(&n);
+            let _ = tell.send(());
+        });
+        // Without windows nobody answers, and nothing runs.
+        let _ = done.recv_timeout(std::time::Duration::from_secs(3));
     }
 
     /// What there is newer than what is installed.

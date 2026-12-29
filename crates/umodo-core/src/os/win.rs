@@ -10,13 +10,14 @@ use serde_json::Map;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 use umodo_formats::types::run::Does;
 use windows_sys::Win32::Foundation as F;
 use windows_sys::Win32::Graphics::{Dwm, Gdi as G};
+use windows_sys::Win32::Media::Audio;
 use windows_sys::Win32::Storage::FileSystem as Fs;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::{Com, DataExchange as Cb, Memory as M, Threading as T};
@@ -527,6 +528,19 @@ impl Sys for Win {
         let ok = unsafe { R::RegGetValueW(R::HKEY_CURRENT_USER, wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").as_ptr(), wide("AppsUseLightTheme").as_ptr(), R::RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut v as *mut u32 as *mut _, &mut n) };
         (ok == 0).then_some(v == 1)
     }
+    fn notify(&self, title: &str, text: &str) -> bool {
+        message(title, text)
+    }
+    fn sound(&self, wav: Arc<[u8]>) {
+        // What plays has to stay where it is until the next one.
+        static PLAYS: Mutex<Option<Arc<[u8]>>> = Mutex::new(None);
+        let mut l = PLAYS.lock().unwrap();
+        unsafe {
+            Audio::PlaySoundW(null(), null_mut(), 0);
+            Audio::PlaySoundW(wav.as_ptr().cast(), null_mut(), Audio::SND_MEMORY | Audio::SND_ASYNC | Audio::SND_NODEFAULT);
+        }
+        *l = Some(wav);
+    }
     fn layout(&self, c: char) -> Option<Code> {
         let v = unsafe { K::VkKeyScanW(c.to_ascii_lowercase() as u16) };
         (v != -1).then(|| Code(v as u16 & 0xFF))
@@ -545,6 +559,8 @@ struct Hooked {
     /// Hotkeys are switched on, as the settings with this number say.
     on: bool,
     set: u64,
+    /// One of the hotkeys asks whether somebody is typing in a field.
+    asks_field: bool,
 }
 
 /// What the hook hands to the thread that runs things.
@@ -604,6 +620,13 @@ impl Hooked {
             return false;
         }
         let i = Input { code: Some(code), place, down, time: self.now(), mouse: (at.0 as f64, at.1 as f64), types };
+        // Umodo's own windows say it themselves.
+        if down && self.asks_field && !code.is_mouse() && !core.in_front.load(Ordering::Relaxed) {
+            let is = has_caret();
+            if core.world.read().unwrap().text_field != is {
+                core.world.write().unwrap().text_field = is;
+            }
+        }
         let now = core.now();
         let v = {
             let w = core.world.read().unwrap();
@@ -623,6 +646,15 @@ impl Hooked {
                 None => {}
             }
         }
+    }
+}
+
+/// Whether the caret stands in the window in front.
+fn has_caret() -> bool {
+    unsafe {
+        let mut g: W::GUITHREADINFO = std::mem::zeroed();
+        g.cbSize = size_of::<W::GUITHREADINFO>() as u32;
+        W::GetGUIThreadInfo(W::GetWindowThreadProcessId(W::GetForegroundWindow(), null_mut()), &mut g) != 0 && (!g.hwndCaret.is_null() || g.flags & W::GUI_CARETBLINKING != 0)
     }
 }
 
@@ -793,7 +825,7 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
         HOOK_THREAD.store(T::GetCurrentThreadId(), Ordering::Relaxed);
         front(&core);
         let mark = core.keys.mark();
-        HOOK.with(|h| *h.borrow_mut() = Some(Hooked { m: Matcher::new(core.keys.global()), mark, core: core.clone(), out, since: Instant::now(), on: true, set: u64::MAX }));
+        HOOK.with(|h| *h.borrow_mut() = Some(Hooked { m: Matcher::new(core.keys.global()), mark, core: core.clone(), out, since: Instant::now(), on: true, set: u64::MAX, asks_field: core.keys.asks_field() }));
         let m = GetModuleHandleW(null());
         let a = W::SetWindowsHookExW(W::WH_KEYBOARD_LL, Some(on_key), m, 0);
         let b = W::SetWindowsHookExW(W::WH_MOUSE_LL, Some(on_mouse), m, 0);
@@ -822,6 +854,7 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
                     if h.mark != h.core.keys.mark() {
                         h.mark = h.core.keys.mark();
                         h.m.set(h.core.keys.global());
+                        h.asks_field = h.core.keys.asks_field();
                     }
                     false
                 });
@@ -1001,6 +1034,8 @@ impl Stand for Desktop {
 // ----- the icon beside the clock --------------------------------------------------------------------------------------
 
 const TRAY: u32 = W::WM_APP + 9;
+/// The window that the icon belongs to. Messages come from it.
+static TRAY_WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 /// The icon beside the clock: a click brings the window, a right click shows the menu "Tray".
 struct Tray(F::HWND, W::HICON);
@@ -1009,7 +1044,7 @@ unsafe extern "system" fn on_tray(h: F::HWND, msg: u32, w: F::WPARAM, l: F::LPAR
     if msg == TRAY {
         let core = crate::core::core();
         match (l & 0xFFFF) as u32 {
-            W::WM_LBUTTONUP => {
+            W::WM_LBUTTONUP | S::NIN_BALLOONUSERCLICK => {
                 let _ = crate::services::call(core, "", "front", serde_json::Value::Null);
             }
             W::WM_RBUTTONUP => crate::menus::show(core, "Tray", Map::new()),
@@ -1032,10 +1067,37 @@ fn note(h: F::HWND, i: W::HICON, what: S::NOTIFY_ICON_MESSAGE) {
         d.cbSize = size_of::<S::NOTIFYICONDATAW>() as u32;
         (d.hWnd, d.uID, d.hIcon, d.uCallbackMessage) = (h, 1, i, TRAY);
         d.uFlags = S::NIF_ICON | S::NIF_MESSAGE | S::NIF_TIP | S::NIF_SHOWTIP;
-        for (o, c) in d.szTip.iter_mut().zip(wide("Umodo")) {
-            *o = c;
-        }
+        fill(&mut d.szTip, "Umodo");
         S::Shell_NotifyIconW(what, &d);
+    }
+}
+
+/// As much of a text as fits, with a zero at the end.
+fn fill(to: &mut [u16], s: &str) {
+    let l: Vec<u16> = s.encode_utf16().take(to.len() - 1).chain(std::iter::once(0)).collect();
+    to[..l.len()].copy_from_slice(&l);
+}
+
+/// A message beside the clock, from the icon there.
+fn message(title: &str, text: &str) -> bool {
+    let h = TRAY_WINDOW.load(Ordering::Relaxed) as F::HWND;
+    if h.is_null() {
+        return false;
+    }
+    unsafe {
+        let mut d: S::NOTIFYICONDATAW = std::mem::zeroed();
+        d.cbSize = size_of::<S::NOTIFYICONDATAW>() as u32;
+        (d.hWnd, d.uID, d.uFlags) = (h, 1, S::NIF_INFO);
+        // Umodo has sounds of its own.
+        d.dwInfoFlags = S::NIIF_USER | S::NIIF_LARGE_ICON | S::NIIF_NOSOUND;
+        d.hBalloonIcon = to_icon(&metalcore::logo(W::GetSystemMetrics(W::SM_CXICON).max(32) as u32));
+        // Without a text there is no message.
+        let (title, text) = if text.is_empty() { ("Umodo", title) } else { (title, text) };
+        fill(&mut d.szInfoTitle, title);
+        fill(&mut d.szInfo, text);
+        let ok = S::Shell_NotifyIconW(S::NIM_MODIFY, &d) != 0;
+        W::DestroyIcon(d.hBalloonIcon);
+        ok
     }
 }
 
@@ -1053,6 +1115,7 @@ impl Tray {
             let i = to_icon(&metalcore::logo(W::GetSystemMetrics(W::SM_CXSMICON).max(16) as u32));
             W::SetWindowLongPtrW(h, W::GWLP_USERDATA, i as isize);
             note(h, i, S::NIM_ADD);
+            TRAY_WINDOW.store(h as isize, Ordering::Relaxed);
             Some(Tray(h, i))
         }
     }
@@ -1060,6 +1123,7 @@ impl Tray {
 
 impl Drop for Tray {
     fn drop(&mut self) {
+        TRAY_WINDOW.store(0, Ordering::Relaxed);
         note(self.0, self.1, S::NIM_DELETE);
         unsafe {
             W::DestroyWindow(self.0);

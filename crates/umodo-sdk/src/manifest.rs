@@ -68,6 +68,8 @@ pub struct Manifest {
     pub tips: Vec<String>,
     /// How many of it can be open: Umodo opens the one there is instead of another.
     pub single: bool,
+    /// It runs as long as Umodo does, also while nothing of it is open: for reminders, contexts and the like (`App::beat`).
+    pub awake: bool,
 }
 
 impl Manifest {
@@ -118,6 +120,8 @@ pub struct AreaKind {
     /// What is in it is tiled too, as a menu or a page: a tap on Shift runs its command "tiling" instead of showing the
     /// bullets of the window.
     pub tiles: bool,
+    /// How large its window is, when it opens in one of its own. Without it, as large as others.
+    pub size: Option<[f32; 2]>,
 }
 
 impl AreaKind {
@@ -142,6 +146,10 @@ impl AreaKind {
     }
     pub fn tiles(mut self) -> Self {
         self.tiles = true;
+        self
+    }
+    pub fn sized(mut self, w: f32, h: f32) -> Self {
+        self.size = Some([w, h]);
         self
     }
 }
@@ -291,6 +299,8 @@ pub struct Command {
     pub group: String,
     /// Not in the palette.
     pub quiet: bool,
+    /// Its hotkeys work in every program, not only in the app's own areas.
+    pub everywhere: bool,
 }
 
 impl Command {
@@ -315,6 +325,10 @@ impl Command {
     }
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
+        self
+    }
+    pub fn everywhere(mut self) -> Self {
+        self.everywhere = true;
         self
     }
 }

@@ -11,7 +11,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::window::{CursorIcon, Fullscreen, Icon, ResizeDirection, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Icon, ResizeDirection, WindowId, WindowLevel};
 
 /// What other threads tell the one that the windows are on.
 pub enum Tell {
@@ -282,6 +282,11 @@ impl Desktop {
                 Ask::Full(w) => {
                     if let Some(o) = window(&w) {
                         o.set_fullscreen(if o.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) });
+                    }
+                }
+                Ask::Top(w, on) => {
+                    if let Some(o) = window(&w) {
+                        o.set_window_level(if on { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
                     }
                 }
                 Ask::Front(w) => {

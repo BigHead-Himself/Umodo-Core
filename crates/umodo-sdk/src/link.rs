@@ -62,12 +62,7 @@ pub fn start(name: &str, make: impl FnOnce() -> Box<dyn App> + Send + 'static, s
         .spawn(move || {
             let gone = say.clone();
             let run = catch_unwind(AssertUnwindSafe(move || {
-                let mut h = Host::new(make(), services, say);
-                while let Ok(m) = get.recv() {
-                    if !h.take(m) {
-                        break;
-                    }
-                }
+                Host::new(make(), services, say).run(get);
             }));
             let why = run.err().map(|e| e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or("It stopped".into()));
             gone(FromApp::Gone(why.unwrap_or_default()));
@@ -97,6 +92,17 @@ fn read<T: DeserializeOwned>(r: &mut impl Read) -> io::Result<T> {
 
 type Answer = Result<Value, String>;
 
+/// The number of the messages between Umodo and its apps. It is another one whenever something in them changes: a
+/// program that was made with others can't be understood. `<app> --manifest` says it as "link".
+pub const LINK: u32 = {
+    let (b, mut n, mut i) = (env!("UMODO_LINK").as_bytes(), 0u32, 0);
+    while i < b.len() {
+        n = n * 10 + (b[i] - b'0') as u32;
+        i += 1;
+    }
+    n
+};
+
 /// The services of the core, asked for over the link.
 struct Far {
     say: Arc<dyn Fn(FromApp) + Send + Sync>,
@@ -119,7 +125,9 @@ impl Services for Far {
 /// The main function of an app that is a program of its own.
 pub fn serve(make: impl FnOnce() -> Box<dyn App>) {
     if std::env::args().any(|a| a == "--manifest") {
-        println!("{}", serde_json::to_string_pretty(&make().manifest()).unwrap());
+        let mut m = serde_json::to_value(make().manifest()).unwrap();
+        m["link"] = LINK.into();
+        println!("{}", serde_json::to_string_pretty(&m).unwrap());
         return;
     }
     let out = Mutex::new(io::BufWriter::with_capacity(1 << 20, io::stdout()));
@@ -145,12 +153,7 @@ pub fn serve(make: impl FnOnce() -> Box<dyn App>) {
             }
         }
     });
-    let mut h = Host::new(make(), Arc::new(far), say);
-    while let Ok(m) = get.recv() {
-        if !h.take(m) {
-            break;
-        }
-    }
+    Host::new(make(), Arc::new(far), say).run(get);
 }
 
 /// Starts an app that is a program of its own. `services` answers what it asks for.
@@ -236,6 +239,47 @@ mod tests {
         write(&mut b, &FromApp::Say(Say::Open { app: "idex".into(), kind: "page".into(), how: How::Tab, from: None, state: json!({ "a": [1, null] }) })).unwrap();
         let FromApp::Say(Say::Open { state, .. }) = read(&mut &b[..]).unwrap() else { panic!() };
         assert_eq!(state["a"][0], 1);
+    }
+
+    /// What it does while nobody looks: every few milliseconds, and the core hears of its contexts.
+    #[test]
+    fn it_beats_without_a_window() {
+        struct Clock(u32);
+        impl App for Clock {
+            fn manifest(&self) -> Manifest {
+                Manifest { awake: true, ..Manifest::new("clock", "Clock", "clock", 0.0, "") }
+            }
+            fn view(&mut self, _: &mut Ui, _: &mut Cx, _: &View) {}
+            fn beat(&mut self, cx: &mut Cx) -> Option<f64> {
+                self.0 += 1;
+                cx.context(if self.0 < 3 { "early" } else { "late" });
+                if self.0 == 3 {
+                    cx.toast("bell", "It is late");
+                }
+                (self.0 < 4).then_some(0.05)
+            }
+        }
+        #[derive(Default)]
+        struct Hears(Mutex<Vec<Value>>);
+        impl Services for Hears {
+            fn call(&self, what: &str, with: Value) -> Answer {
+                assert_eq!(what, "say-contexts");
+                self.0.lock().unwrap().push(with["contexts"].clone());
+                Ok(Value::Null)
+            }
+        }
+        let core = Arc::new(Hears::default());
+        let l = start("clock", || Box::new(Clock(0)), core.clone(), Arc::new(|| ()));
+        l.say(ToApp::Hello(Hello::default()));
+        let says = |l: &Link| loop {
+            if let FromApp::Say(Say::Toast { text, .. }) = l.from.recv_timeout(Duration::from_secs(20)).unwrap() {
+                break text;
+            }
+        };
+        assert_eq!(says(&l), "It is late");
+        l.say(ToApp::Stop);
+        while !matches!(l.from.recv_timeout(Duration::from_secs(20)), Ok(FromApp::Gone(_)) | Err(_)) {}
+        assert_eq!(json!(*core.0.lock().unwrap()), json!([["clock:early"], ["clock:late"], []]));
     }
 
     #[test]

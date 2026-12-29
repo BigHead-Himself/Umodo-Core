@@ -344,6 +344,8 @@ pub struct Window {
     pub maximized: bool,
     /// Hides all panels, as vkc0+Tab does.
     pub bare: bool,
+    /// It stays above the windows of all programs.
+    pub top: bool,
 }
 
 impl Window {
@@ -897,6 +899,6 @@ impl Maker<'_> {
         if works.is_empty() {
             works.push(self.work(LAUNCHER, "", Value::Null));
         }
-        Window { id, active: (w.tab.unwrap_or(0) as usize).min(works.len() - 1), works, popup: false, maximized: w.state == Some(work::WindowState::Maximized), bare: false }
+        Window { id, active: (w.tab.unwrap_or(0) as usize).min(works.len() - 1), works, popup: false, maximized: w.state == Some(work::WindowState::Maximized), bare: false, top: false }
     }
 }

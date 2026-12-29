@@ -42,6 +42,10 @@ pub trait Desk: Send + Sync {
     fn setting(&self, _name: &str) -> Value {
         Value::Null
     }
+    /// Somebody is in this area of a window now, and these contexts hold there. None: in another program.
+    fn here(&self, _at: Option<(&str, &BTreeSet<String>)>) {}
+    /// An app has stopped by itself.
+    fn gone(&self, _app: &str) {}
 }
 
 pub struct NoDesk;
@@ -77,6 +81,8 @@ pub enum Ask {
     Drag(Win),
     Full(Win),
     Front(Win),
+    /// It stays above the windows of all programs, or doesn't any more.
+    Top(Win, bool),
     /// All windows are closed.
     Quit,
     /// The program ends, whatever is open.
@@ -170,6 +176,8 @@ pub struct Shell {
     /// Parts of apps in boxes of others.
     pub guests: BTreeMap<crate::guests::Key, crate::guests::Guest>,
     pub(crate) next_guest: Win,
+    /// What the core knows of where somebody is: the window, the area, the contexts.
+    here: Option<(Win, String, BTreeSet<String>)>,
 }
 
 /// How long a key may be held and still do its own job when it is let go.
@@ -209,12 +217,23 @@ impl Shell {
             first: None,
             guests: Default::default(),
             next_guest: Win::MAX / 2,
+            here: None,
         }
     }
 
     /// Adds an app that can be opened.
     pub fn install(&mut self, manifest: Manifest, start: crate::apps::Starter) {
         self.apps.known.insert(manifest.name.clone(), crate::apps::Known { manifest, start });
+        self.hot.clear();
+    }
+
+    /// Takes an app away. What was open in it stays, and says that it isn't installed.
+    pub fn uninstall(&mut self, app: &str) {
+        self.apps.stop(app);
+        self.apps.again(app);
+        self.apps.known.remove(app);
+        self.told.retain(|_, a| a != app);
+        self.desk.gone(app);
         self.hot.clear();
     }
 
@@ -265,7 +284,7 @@ impl Shell {
     pub fn add_window(&mut self, work: Work, popup: bool) -> Win {
         self.next_win += 1;
         let id = self.next_win;
-        self.windows.push(Window { id, works: vec![work], active: 0, popup, maximized: false, bare: false });
+        self.windows.push(Window { id, works: vec![work], active: 0, popup, maximized: false, bare: false, top: false });
         self.front = id;
         self.changed();
         id
@@ -478,6 +497,7 @@ impl Shell {
                 return Some(a);
             }
         }
+        let size = m.area(kind.split('/').next().unwrap_or("")).and_then(|k| k.size);
         let tab = self.make(|x| x.tab(app, &kind, state.clone()));
         let area = tab.area;
         let Some((win, work, slot, n)) = from.filter(|_| !matches!(how, How::Window | How::PopUp)) else {
@@ -486,7 +506,10 @@ impl Shell {
                 w.inner.values_mut().next().unwrap().tabs = vec![tab];
                 w
             });
-            self.add_window(w, how == How::PopUp);
+            let w = self.add_window(w, how == How::PopUp);
+            if let Some([x, y]) = size {
+                self.sizes.insert(w, Vec2::new(x, y));
+            }
             return Some(area);
         };
         let w = self.window(win)?;
@@ -890,6 +913,7 @@ impl Shell {
             }
             FromApp::Gone(why) => {
                 self.told.retain(|_, a| a != app);
+                self.desk.gone(app);
                 if !why.is_empty() {
                     let name = self.apps.known.get(app).map_or(app.to_string(), |k| k.manifest.title.clone());
                     eprintln!("{app} stopped: {why}");
@@ -1158,9 +1182,26 @@ impl Shell {
             let time = l.time;
             self.toasts.retain(|t| t.until > time);
         }
+        self.say_where(win, ctx.input(|i| i.focused) || self.apps.patient);
         if again {
             self.tell();
             ctx.request_repaint();
+        }
+    }
+
+    /// Lets the core know where somebody is, for hotkeys, triggers and menus.
+    fn say_where(&mut self, win: Win, focused: bool) {
+        if !focused {
+            if self.here.as_ref().is_some_and(|h| h.0 == win) {
+                self.here = None;
+                self.desk.here(None);
+            }
+            return;
+        }
+        let (area, held) = self.own_contexts(win);
+        if self.here.as_ref().is_none_or(|h| (h.0, &h.1, &h.2) != (win, &area, &held)) {
+            self.desk.here(Some((&area, &held)));
+            self.here = Some((win, area, held));
         }
     }
 
@@ -1213,8 +1254,16 @@ impl Shell {
 
     /// The contexts that hold now.
     pub fn contexts(&self, win: Win) -> BTreeSet<String> {
-        let mut out: BTreeSet<String> = self.desk.contexts().into_iter().collect();
-        let Some(w) = self.window(win) else { return out };
+        let mut out = self.own_contexts(win).1;
+        out.extend(self.desk.contexts());
+        out
+    }
+
+    /// The area that has the keyboard in a window, "explorer/contents", and what holds there without what the core knows of.
+    fn own_contexts(&self, win: Win) -> (String, BTreeSet<String>) {
+        let mut out = BTreeSet::new();
+        let mut area = String::new();
+        let Some(w) = self.window(win) else { return (area, out) };
         let k = w.now();
         let on = self.guest(win).map(|g| (g.app.clone(), g.kind.clone(), g.win)).or_else(|| k.focus.and_then(|s| k.inner.get(&s)).map(|i| (i.now().app.clone(), i.now().kind.clone(), win)));
         if let Some((app, kind, w)) = on {
@@ -1224,6 +1273,7 @@ impl Shell {
                     out.insert("core:text-field".into());
                 }
             }
+            area = format!("{app}/{kind}");
             out.insert(format!("{app}:{kind}"));
             out.insert(app);
         }
@@ -1233,7 +1283,7 @@ impl Shell {
         if self.carry.is_some() {
             out.insert("core:dragging".into());
         }
-        out
+        (area, out)
     }
 
     /// Which app gets which input, and where its parts are.

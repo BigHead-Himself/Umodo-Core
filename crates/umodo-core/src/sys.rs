@@ -106,7 +106,12 @@ pub trait Sys: Send + Sync {
     fn layout(&self, c: char) -> Option<Code> {
         c.is_ascii_alphanumeric().then(|| Code(c.to_ascii_uppercase() as u16))
     }
-    fn notify(&self, _title: &str, _text: &str) {}
+    /// Shows a message of the system. False: it has none.
+    fn notify(&self, _title: &str, _text: &str) -> bool {
+        false
+    }
+    /// Plays a sound, a WAV file, and goes on at once. Another one that still plays ends.
+    fn sound(&self, _wav: Arc<[u8]>) {}
     /// For how long neither the mouse nor a key was used. None: it doesn't say.
     fn idle(&self) -> Option<std::time::Duration> {
         None

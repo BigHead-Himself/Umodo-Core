@@ -22,6 +22,7 @@ umodo open <app>[/<area>]      opens an app, or the window that has it
 umodo run <doo> [name=value…]  runs a doo and says what it gives
 umodo menu <name>              shows a menu at the mouse
 umodo ask <service> [<json>]   asks the core for something, and says the answer
+umodo reload                   reads its folder again, after something else has changed files in it
 umodo quit                     ends it
 
 --home <folder>   another main folder than the usual one
@@ -60,6 +61,7 @@ fn wish(words: &[String]) -> Option<(String, Value)> {
     Some(match w(0).as_str() {
         "" => ("front".into(), Value::Null),
         "quit" => ("quit".into(), Value::Null),
+        "reload" => ("reload".into(), Value::Null),
         "open" => {
             let (app, area) = w(1).split_once('/').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((w(1), String::new()));
             ("open-app".into(), json!({"app": app, "area": area, "state": serde_json::from_str::<Value>(&w(2)).unwrap_or_default()}))
@@ -182,6 +184,12 @@ fn run(a: &Asked, root: PathBuf) -> Result<bool, String> {
             c.toast("circle-alert", e);
         }
         c.watch();
+        // Apps that are always there, such as the calendar with its reminders: once the first window can be used.
+        let later = t.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            later.with(|s| s.apps.wake());
+        });
         if !a.hidden {
             let before = c.settings.is_on("umodo", "restore").then(|| File::<Work>::load(&session).ok()).flatten();
             match before {

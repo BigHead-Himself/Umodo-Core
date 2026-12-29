@@ -20,7 +20,8 @@ Umodo's Alpha: the core with its core apps (Settings, Bridges, Plugins, Moapps, 
 | `boxcore` | Boxes: text as it is edited (`flat.rs`), pages (`page.rs`, `pageview.rs`), canvases (`canvasview.rs`), Markdown there and back (`md.rs`), files (`file.rs`), drawing (`draw.rs`), caret, keys and mouse (`edit.rs`), slots and panes by the tiling mechanic | works, 14 tests of its own, more in `umodo-apps/tests`; boxes that hold a doo and metal blocks do nothing yet |
 | `umodo-core` | The core: main folder, settings, doos, hotkeys, menus, automenus, triggers, bridges with their companions (`assets/bridges`), clipboard, catalogue of packages (`packages.rs`), index of files (`index.rs`), work on files with a way back (`files.rs`) | works on Windows; the Linux side of `os/` is missing |
 | `umodo-apps` | The core apps on threads of the core: Launcher, Settings, Hotkeys, Doos, Triggers, Menus, Moapps, Plugins, Themes, Bridges, Explorer, Omni, Idex | written and looked at in pictures; Idex has spaces, pages, canvases, tiling mode, and parts of other apps in boxes |
-| `umodo` | The program: `umodo help` (open, run, menu, ask, quit; `--home --hidden --shy --for`), icon in the tray | seen working on Windows |
+| `umodo` | The program: `umodo help` (open, run, menu, ask, reload, quit; `--home --hidden --shy --for`), icon in the tray | seen working on Windows, with four main apps as processes |
+| `umodo-pack` | `umodo-pack <program> --to <main folder>`: makes the package of an app that is a program of its own | done, with a test in which such an app comes and goes |
 | `trakore` | What happens in time: tracks of records, one file per month, summaries per year, pins | done, tested; the recorder (window in front, input, music) was never tried live |
 | `umodo-kit` | What the main apps share: things and tracks through the core's services, periods, goals, editable rows, quick add in plain words, stacks of blocks | done, 9 tests |
 | `umodo-try` | Uses apps without a screen, for tests (`World`, `Quiet`, `until`) and pictures (`pictures`) | done |
@@ -64,9 +65,15 @@ Then: Umobi, and the test installation (the made-up world, its clock pinned by `
 - Energy is in kcal and every nutrient in grams, also those that are shown in milligrams.
 - A key that ends a text field belongs to that field, also when it is a hotkey of the app.
 
+- An app that says `awake` in its manifest runs as long as Umodo does. `App::beat` is where it does what doesn't need a window: it says its contexts there, reminds, and answers when it wants to be asked again.
+- A command that says `everywhere` is a hotkey in every program, not only in its app.
+- Reminders are the service `remind`: a toast while Umodo is in front, else a message of the system. Sounds are the service `sound` (`done`, `start`, `message`, `wrong`).
+- Where somebody is in Umodo's windows, the shell tells the core (`Desk::here`), so hotkeys, menus and triggers can depend on it.
+- Messages between Umodo and an app of its own have a number (`umodo_sdk::LINK`, made from the files that define them). A package with another number isn't started and says so.
+
 ## Known gaps
 
-- Main apps: they run only while one of their areas is open, so reminders and contexts of closed ones don't come. Calendar: notes are plain text, invitations are missing, accounts are placeholders. Training: pictures and videos of exercises. Mofoods: a picture for recipes, steps are plain text, looking up barcodes on the web is a placeholder.
+- Main apps. Calendar: notes are plain text, invitations are missing, accounts are placeholders. Training: pictures and videos of exercises. Mofoods: a picture for recipes, steps are plain text, looking up barcodes on the web is a placeholder.
 - Idex: nodes and metal blocks in boxes, several boxes set at once in the panel, fonts and themes for a whole space, no animation when jumping and diving.
 
 - Settings: "only on this device", its key in the file, earlier values, "works after a restart". Launcher: workspaces and Quit in the right-click menu. Doos: a warning when two have the same name.

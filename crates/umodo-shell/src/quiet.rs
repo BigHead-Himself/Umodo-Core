@@ -3,7 +3,7 @@
 use crate::shell::{Ask, Desk, Shell};
 use egui::{Key, Modifiers, PointerButton, Rect, vec2};
 use metalcore::render::Stage;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use umodo_sdk::{Hello, Win};
 
 /// A window that is only drawn into memory.
@@ -13,7 +13,11 @@ pub struct Quiet {
     pub win: Win,
     /// What the shell asked the system for.
     pub asked: Vec<Ask>,
+    /// What other threads want of the shell, as the core does: done before the next frame.
+    pub wants: Wants,
 }
+
+pub type Wants = Arc<Mutex<Vec<Box<dyn FnOnce(&mut Shell) + Send>>>>;
 
 impl Quiet {
     pub fn new(w: f32, h: f32, mut hello: Hello, desk: Arc<dyn Desk>) -> Quiet {
@@ -21,10 +25,12 @@ impl Quiet {
         let mut shell = Shell::new(hello, Arc::new(|| ()), desk);
         shell.apps.patient = true;
         shell.texts = true;
-        Quiet { shell, stage: Stage::new(w, h), win: 0, asked: vec![] }
+        Quiet { shell, stage: Stage::new(w, h), win: 0, asked: vec![], wants: Default::default() }
     }
 
     fn pass(&mut self, after: f64, draw: bool) {
+        let wants = std::mem::take(&mut *self.wants.lock().unwrap());
+        wants.into_iter().for_each(|f| f(&mut self.shell));
         let (shell, stage) = (&mut self.shell, &mut self.stage);
         if self.win == 0 {
             self.win = shell.front;

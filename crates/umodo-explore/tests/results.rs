@@ -134,7 +134,13 @@ fn a_table_is_searched_sorted_and_written_in() {
     q.write("Spruce");
     q.hot("Enter");
     q.settle();
-    assert!(q.says("Spruce") && !q.says("Pine 9"));
+    // It has left this search with its new name, and is in the one that is for it.
+    assert!(!q.says("Pine 9") && !q.says("Spruce"));
+    q.click("pine");
+    q.hot("Ctrl+A");
+    q.write("spruce");
+    q.settle();
+    assert!(q.says("Spruce") && q.says("1 thing"), "{:?}", q.stage.texts.iter().map(|t| &t.0).collect::<Vec<_>>());
 }
 
 #[test]

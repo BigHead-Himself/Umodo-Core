@@ -64,6 +64,8 @@ pub struct Core {
     front: Mutex<Option<Bell>>,
     /// Demo installations stand still in time.
     clock: RwLock<Option<(String, Now)>>,
+    /// One of Umodo's windows has the keyboard.
+    pub in_front: AtomicBool,
     /// Runs end once this counts up.
     stop: AtomicI64,
     pub quiet: AtomicBool,
@@ -174,6 +176,7 @@ impl Core {
             opened: Default::default(),
             front: Mutex::new(None),
             clock: Default::default(),
+            in_front: AtomicBool::new(false),
             stop: AtomicI64::new(0),
             quiet: AtomicBool::new(false),
             quiet_until: AtomicI64::new(0),
@@ -269,6 +272,13 @@ impl Core {
     pub fn toast(&self, icon: &str, text: impl Into<String>) {
         let (i, t) = (icon.to_string(), text.into());
         self.window(move |s| s.toast(&i, t, None));
+    }
+
+    /// Something that shouldn't be missed: a line in Umodo's window if somebody is there, else a message of the system.
+    pub fn remind(&self, icon: &str, title: &str, text: &str) {
+        if self.in_front.load(Ordering::Relaxed) || !self.settings.is_on("umodo", "messages") || !self.sys.notify(title, text) {
+            self.toast(icon, if text.is_empty() { title.to_string() } else { format!("{title}, {text}") });
+        }
     }
 
     /// Asks something on a toast, with buttons that run commands of apps. Without a window, the system says it.
@@ -681,8 +691,7 @@ impl Core {
                 }
             }
             "notify" => {
-                self.toast("message-square", text("text"));
-                self.sys.notify("Umodo", &text("text"));
+                self.remind("message-square", "Umodo", &text("text"));
             }
             "setting" => {
                 let v = with.get("value").cloned().filter(|v| !v.is_null());

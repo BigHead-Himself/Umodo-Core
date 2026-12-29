@@ -104,6 +104,14 @@ impl Apps {
         self.running.get_mut(app)
     }
 
+    /// Starts the apps that run as long as Umodo does.
+    pub fn wake(&mut self) {
+        let l: Vec<String> = self.known.iter().filter(|(n, k)| k.manifest.awake && !self.running.contains_key(*n)).map(|(n, _)| n.clone()).collect();
+        for n in l {
+            self.run(&n);
+        }
+    }
+
     pub fn say(&mut self, app: &str, m: ToApp) {
         if let Some(r) = self.run(app) {
             r.link.say(m);

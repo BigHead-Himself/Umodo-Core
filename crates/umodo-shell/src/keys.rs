@@ -26,7 +26,7 @@ pub fn of(m: &Manifest) -> Vec<Hot> {
     for c in &m.commands {
         for k in &c.keys {
             match Keys::read(&plain(k)) {
-                Ok(keys) => out.push(Hot { keys, when: c.when.clone(), app: m.name.clone(), area: c.area.clone(), anywhere: false, command: c.name.clone(), args: Args::default() }),
+                Ok(keys) => out.push(Hot { keys, when: c.when.clone(), app: m.name.clone(), area: c.area.clone(), anywhere: c.everywhere, command: c.name.clone(), args: Args::default() }),
                 Err(e) => eprintln!("{}: {}: {e}", m.name, c.name),
             }
         }

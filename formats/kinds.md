@@ -83,6 +83,17 @@ Something was eaten. What is in it stands in the record, so that it stays true w
 
 `in` holds the nutrients of the row by their names, for that amount: energy in kcal, everything else in grams. A row can stand for a portion of a recipe: it has `"recipe"` instead of `"food"`, and `"unit":"portion"`.
 
+Foods (`per-100`), recipes and goals use the same names. A nutrient that isn't there isn't known; that is something else than 0.
+
+| | Names |
+|---|---|
+| Energy | `energy` |
+| Protein, and what it is made of | `protein` `histidine` `isoleucine` `leucine` `lysine` `methionine` `phenylalanine` `threonine` `tryptophan` `valine` |
+| Carbohydrates | `carb` `sugar` `starch` `fiber` |
+| Lipids | `lipid` `saturated` `monounsaturated` `polyunsaturated` `omega-3` |
+| Minerals | `salt` `calcium` `iron` `magnesium` `potassium` `zinc` `iodine` `selenium` |
+| Vitamins | `vitamin-a` `vitamin-b1` `vitamin-b2` `vitamin-b6` `folate` `vitamin-b12` `vitamin-c` `vitamin-d` `vitamin-e` `vitamin-k` |
+
 ## Training
 
 ### `training.battery/1`

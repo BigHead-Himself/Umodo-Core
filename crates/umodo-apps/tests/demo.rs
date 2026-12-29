@@ -34,7 +34,7 @@ fn the_apps_do_what_they_say() {
     run(&mut q, "menus", "down", serde_json::Value::Null);
     run(&mut q, "menus", "add", serde_json::Value::Null);
     q.write("count the");
-    rest(&mut q);
+    until(&mut q, "only what fits is offered", |q| q.says("Count the words") && !q.says("Tidy up the text"));
     q.double_click("Count the words");
     rest(&mut q);
     let f = w.file("assets/menus/New menu.umenu");

@@ -101,8 +101,8 @@ pub fn of_app(m: &Manifest) -> Set {
     for c in &m.commands {
         for (n, k) in c.keys.iter().enumerate() {
             let mut when: Vec<Context> = vec![];
-            // A command of the whole app works in all of its areas; one of Umodo itself everywhere.
-            if !c.area.is_empty() || m.name != "umodo" {
+            // A command of the whole app works in all of its areas; one of Umodo itself, or one that says so, everywhere.
+            if !c.everywhere && (!c.area.is_empty() || m.name != "umodo") {
                 let area = if c.area.is_empty() { m.name.clone() } else { format!("{}/{}", m.name, c.area) };
                 when.push(Context::Is(Box::new(umodo_formats::types::run::Holds { area: Some(area), ..Default::default() })));
             }
@@ -114,6 +114,12 @@ pub fn of_app(m: &Manifest) -> Set {
         }
     }
     Set { name: m.name.clone(), path: PathBuf::new(), user: false, keys }
+}
+
+/// Those of them that work in every program.
+fn everywhere(m: &Manifest) -> Option<Set> {
+    let l: Vec<umodo_sdk::Command> = m.commands.iter().filter(|c| c.everywhere).cloned().collect();
+    (!l.is_empty()).then(|| of_app(&Manifest { commands: l, ..m.clone() }))
 }
 
 impl HotKeys {
@@ -131,7 +137,7 @@ impl HotKeys {
                 if user { own.push(s) } else { sets.push(s) }
             }
         }
-        let mut global = Table::new(sets.iter().chain(&own).cloned().collect(), layout);
+        let mut global = Table::new(sets.iter().cloned().chain(apps.iter().filter_map(everywhere)).chain(own.iter().cloned()).collect(), layout);
         if self.tame.load(Ordering::Relaxed) {
             for b in &mut global.all {
                 b.off |= b.key.is_none_or(|k| !(0x7C..=0x87).contains(&k.0));
@@ -148,6 +154,10 @@ impl HotKeys {
     }
     pub fn global(&self) -> Arc<Table> {
         self.global.read().unwrap().clone()
+    }
+    /// Whether one of those that work everywhere depends on somebody typing in a field.
+    pub fn asks_field(&self) -> bool {
+        self.global().all.iter().any(|b| b.when.iter().any(|w| serde_json::to_string(w).is_ok_and(|s| s.contains("text-field"))))
     }
     pub fn mark(&self) -> u64 {
         self.mark.load(Ordering::Relaxed)

@@ -4,9 +4,12 @@ use crate::app::{App, Cx, Services, Waker};
 use crate::say::*;
 use egui::{Color32, Context, Event, Id, Key, LayerId, Modifiers, Order, RawInput, Rect, Shape, UiBuilder, Vec2, ViewportId};
 use metalcore::Theme;
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 use umodo_formats::doc::File;
 use umodo_formats::types::look;
 
@@ -18,6 +21,8 @@ pub struct Host {
     busy: Arc<AtomicBool>,
     /// The contexts that held in the last frame.
     held: BTreeMap<Win, BTreeSet<String>>,
+    /// Those that the core knows of, whatever is open.
+    known: BTreeSet<String>,
     /// Windows in which something had the keyboard after the last frame, and whether it was a text field.
     wrote: BTreeMap<Win, bool>,
     drawn: bool,
@@ -57,7 +62,55 @@ impl Host {
         let m = app.manifest();
         let s = say.clone();
         let cx = Cx::new(&m.name, services, Waker(Arc::new(move || s(FromApp::Wake))));
-        Host { app, cx, ctx, say, busy, held: Default::default(), wrote: Default::default(), drawn: false }
+        Host { app, cx, ctx, say, busy, held: Default::default(), known: Default::default(), wrote: Default::default(), drawn: false }
+    }
+
+    /// Takes messages until the last one, and lets the app do what it does while nobody looks.
+    pub fn run(mut self, get: Receiver<ToApp>) {
+        let mut due: Option<Instant> = None;
+        loop {
+            let m = match due.map(|d| get.recv_timeout(d.saturating_duration_since(Instant::now()))) {
+                Some(Err(RecvTimeoutError::Timeout)) => None,
+                Some(Err(RecvTimeoutError::Disconnected)) => break,
+                Some(Ok(m)) => Some(m),
+                None => match get.recv() {
+                    Ok(m) => Some(m),
+                    Err(_) => break,
+                },
+            };
+            let news = matches!(m, None | Some(ToApp::Hello(_) | ToApp::Event { .. } | ToApp::Run(_)));
+            if let Some(m) = m
+                && !self.take(m)
+            {
+                break;
+            }
+            if news || self.cx.due || due.is_some_and(|d| d <= Instant::now()) {
+                due = self.beat();
+            }
+        }
+        if !self.known.is_empty() {
+            let _ = self.cx.call("say-contexts", json!({ "contexts": [] }));
+        }
+    }
+
+    /// When the next one is due.
+    fn beat(&mut self) -> Option<Instant> {
+        self.cx.contexts.clear();
+        self.cx.due = false;
+        let next = self.app.beat(&mut self.cx);
+        if self.cx.contexts != self.known {
+            self.known = std::mem::take(&mut self.cx.contexts);
+            let _ = self.cx.call("say-contexts", json!({ "contexts": self.known }));
+        }
+        self.tell();
+        next.map(|s| Instant::now() + Duration::from_secs_f64(s.clamp(0.05, 86_400.0)))
+    }
+
+    /// Outside of a frame, what the app says goes at once.
+    fn tell(&mut self) {
+        for s in std::mem::take(&mut self.cx.says) {
+            (self.say)(FromApp::Say(s));
+        }
     }
 
     /// Does what a message says. False: it was the last one.
@@ -89,10 +142,7 @@ impl Host {
             ToApp::Save(area) => (self.say)(FromApp::Saved { area, state: self.app.save(area) }),
             ToApp::Stop => return false,
         }
-        // Outside of a frame, what the app says goes at once.
-        for s in std::mem::take(&mut self.cx.says) {
-            (self.say)(FromApp::Say(s));
-        }
+        self.tell();
         true
     }
 

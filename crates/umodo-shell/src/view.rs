@@ -300,6 +300,16 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
         if ico(ui, b, id(("dock", win)), "panel-top-close", t.c.accent, false, "Put it into the main window, as a tab").clicked() {
             s.later(move |s| dock(s, win));
         }
+        let b = cell(right - 54.0, 26.0);
+        if ico(ui, b, id(("top", win)), if w.top { "pin-off" } else { "pin" }, if w.top { t.c.accent } else { t.c.text_2 }, w.top, if w.top { "Other windows can cover it again" } else { "Stay above the windows of all programs" }).clicked() {
+            let on = !w.top;
+            s.later(move |s| {
+                if let Some(w) = s.window_mut(win) {
+                    w.top = on;
+                }
+                s.asks.push(Ask::Top(win, on));
+            });
+        }
         return;
     }
     let logo = pos2(r.min.x + 17.0, r.center().y);

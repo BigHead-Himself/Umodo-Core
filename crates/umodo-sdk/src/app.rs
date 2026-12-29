@@ -95,6 +95,12 @@ pub trait App {
         false
     }
     fn event(&mut self, _cx: &mut Cx, _name: &str, _with: &Value) {}
+    /// What it does while nobody looks: reminders, and the contexts that hold wherever somebody is (`cx.context`), which
+    /// the core then knows. It is called when the app has started, after an event or a command, after `cx.beat()`, and once
+    /// the seconds have passed that it gave the last time.
+    fn beat(&mut self, _cx: &mut Cx) -> Option<f64> {
+        None
+    }
 }
 
 /// The core's services, wherever the app runs. A call answers quickly; what takes long says so later with an event.
@@ -130,13 +136,15 @@ pub struct Cx {
     pub drag: Option<Load>,
     pub(crate) says: Vec<Say>,
     pub(crate) contexts: BTreeSet<String>,
+    /// `App::beat` is to be called now.
+    pub(crate) due: bool,
     now: Option<Now>,
     name: String,
 }
 
 impl Cx {
     pub fn new(name: &str, services: Arc<dyn Services>, waker: Waker) -> Cx {
-        Cx { hello: Hello::default(), services, waker, drag: None, says: vec![], contexts: Default::default(), now: None, name: name.into() }
+        Cx { hello: Hello::default(), services, waker, drag: None, says: vec![], contexts: Default::default(), due: false, now: None, name: name.into() }
     }
 
     pub(crate) fn greet(&mut self, h: Hello) {
@@ -189,6 +197,18 @@ impl Cx {
 
     pub fn toast(&mut self, icon: &str, text: impl Into<String>) {
         self.say(Say::Toast { icon: icon.into(), text: text.into(), undo: None });
+    }
+
+    /// Something that shouldn't be missed: a line in Umodo's window if somebody is there, else a message of the system.
+    pub fn remind(&mut self, icon: &str, title: &str, text: &str) {
+        if self.call("remind", json!({ "icon": icon, "title": title, "text": text })).is_err() {
+            self.toast(icon, if text.is_empty() { title.to_string() } else { format!("{title}, {text}") });
+        }
+    }
+
+    /// Something has changed that `App::beat` goes by: it is called right after this.
+    pub fn beat(&mut self) {
+        self.due = true;
     }
 
     /// Puts a text on the clipboard.
