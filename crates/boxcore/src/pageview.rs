@@ -121,7 +121,7 @@ impl PageView {
             }
             self.drop_box(ui, p, &t);
             let below = ui.input(|i| i.pointer.interact_pos()).is_some_and(|m| m.y > y + 4.0) && ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(room);
-            self.edit.mouse(ui, p, id.with("text"), Rect::from_min_max(pos2(r.min.x, top), pos2(r.max.x, end)).intersect(room), taken, &mut out);
+            self.edit.mouse(ui, p, id.with("text"), id.with("text"), Rect::from_min_max(pos2(r.min.x, top), pos2(r.max.x, end)).intersect(room), taken, &mut out);
             if below && !taken && !self.edit.only_read {
                 self.below(ui, p);
             }

@@ -96,7 +96,24 @@ pub struct Lent<'a> {
     pub files: &'a mut Files,
     /// The folder that addresses begin at.
     pub at: PathBuf,
+    /// By the file and the box that shows it.
     pub editors: &'a mut HashMap<u64, boxcore::edit::Editor>,
+    /// Parts of apps that are in sight, for the shell.
+    pub parts: Vec<(String, umodo_formats::types::metal::Tiles<umodo_formats::types::work::Ui>, Rect, f32, bool)>,
+}
+
+/// One number for a file and a box.
+fn key_of(p: &Path, key: u64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    (p, key).hash(&mut h);
+    h.finish()
+}
+
+impl<'a> Lent<'a> {
+    pub fn new(files: &'a mut Files, at: &Path, editors: &'a mut HashMap<u64, boxcore::edit::Editor>) -> Lent<'a> {
+        Lent { files, at: at.into(), editors, parts: vec![] }
+    }
 }
 
 impl Lent<'_> {
@@ -105,7 +122,17 @@ impl Lent<'_> {
         if let Some(n) = a.strip_prefix("name:") {
             return find(&self.at, n);
         }
-        umodo_formats::address::Address::read(&a).path(&self.at, &|_: &str| None::<PathBuf>)
+        umodo_formats::address::Address::read(&a).path(&self.at, &places).map(|p| boxcore::file::same_page(&p).unwrap_or(p))
+    }
+}
+
+/// Folders that addresses can begin with on every device.
+pub fn places(n: &str) -> Option<PathBuf> {
+    let h = &core().home;
+    match n {
+        "profile" => Some(h.stuff()),
+        "umodo" => Some(h.root.clone()),
+        _ => None,
     }
 }
 
@@ -124,6 +151,26 @@ pub fn find(at: &Path, name: &str) -> Option<PathBuf> {
 }
 
 impl Lend for Lent<'_> {
+    fn from(&mut self, folder: &Path) {
+        if self.at != folder {
+            self.at = folder.into();
+        }
+    }
+
+    fn wide(&mut self, b: &Block) -> f32 {
+        let Some(p) = self.path(b) else { return 240.0 };
+        match self.files.get(&p) {
+            Seen::Picture([w, h]) => (*w).min(300.0).max(if h > w { 170.0 } else { 220.0 }),
+            Seen::Text(page) => if page.blocks.iter().any(|b| b.kind == Kind::Table) { 360.0 } else { 340.0 },
+            _ => 220.0,
+        }
+    }
+
+    fn parts(&mut self, _: &mut Ui, id: &str, parts: &umodo_formats::types::metal::Tiles<umodo_formats::types::work::Ui>, r: Rect, z: f32, active: bool) -> bool {
+        self.parts.push((id.into(), parts.clone(), r, z, active));
+        active
+    }
+
     fn height(&mut self, ui: &Ui, b: &Block, wide: f32) -> f32 {
         if b.kind == Kind::Metal {
             return 40.0;
@@ -184,14 +231,14 @@ impl Lend for Lent<'_> {
                 let g = metalcore::draw::line(ui, &title, egui::FontId::new(t.small().size * z, t.small().family), t.c.text_2, r.width() - 40.0 * z);
                 ui.painter().galley(pos2(head.min.x + 28.0 * z, head.center().y - g.size().y / 2.0), g, t.c.text_2);
                 let inner = Rect::from_min_max(pos2(r.min.x + 10.0 * z, head.max.y), r.max - vec2(6.0, 4.0) * z);
-                let ed = self.editors.entry(b.key).or_default();
+                let ed = self.editors.entry(key_of(&p, b.key)).or_default();
                 ed.only_read = true;
                 ed.begin();
                 let clip = ui.clip_rect();
                 let all = page.boxes();
                 let mut none = Files::default();
                 let mut two = HashMap::new();
-                let mut lend = Lent { files: &mut none, at: p.parent().map(Path::to_path_buf).unwrap_or_default(), editors: &mut two };
+                let mut lend = Lent::new(&mut none, p.parent().unwrap_or(Path::new("")), &mut two);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                     ui.set_clip_rect(clip.intersect(inner));
                     ed.body(ui, &page, &all[0], inner.min, inner.width() / z, z, &mut lend, &mut false, &mut vec![]);

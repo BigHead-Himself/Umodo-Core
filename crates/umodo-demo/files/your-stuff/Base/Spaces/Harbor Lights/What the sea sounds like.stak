@@ -1,0 +1,10 @@
+{"umodo":"stak/1","title":"What the sea sounds like","theme":"panels"}
+{"text":"Three sounds, and where each one is needed. They are in the sound archive."}
+{"box":"Close","id":"cl0s","level":1,"tint":205}
+{"text":"Water against the wood of a boat. Under every talk on the quay, so quiet that nobody hears it until it stops."}
+{"box":"Far","id":"f4rr","level":1,"tint":265}
+{"text":"One long breath. Only at night, from the lighthouse."}
+{"box":"The horn","id":"h0rn","level":1,"tint":30}
+{"text":["Twice in the whole film. The second time, it has to ",{"bold":"answer"}," the first one."]}
+{"numbered":"When the boats leave","level":1}
+{"numbered":"When Mara puts out the last lamp","level":1}

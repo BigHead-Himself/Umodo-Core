@@ -2,7 +2,7 @@
 //! a folder with `_.boxy` in it, `my-stak.stak`, or a folder with `_.stak` in it.
 
 use crate::md;
-use crate::page::{Block, Kind, Page};
+use crate::page::{Block, Kind, Page, Sel};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -52,6 +52,10 @@ pub struct Doc {
     past: History,
     before: Value,
     seen: Option<(SystemTime, u64)>,
+    /// The title that its file was named after.
+    named: String,
+    /// What was in it is in another page now, or in the recycle bin.
+    pub dead: bool,
 }
 
 fn stamp(p: &Path) -> Option<(SystemTime, u64)> {
@@ -60,7 +64,7 @@ fn stamp(p: &Path) -> Option<(SystemTime, u64)> {
 
 /// Endings of texts that are shown and changed as they are.
 pub const TEXTS: &[&str] = &[
-    "txt", "log", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "ini", "cfg", "xml", "html", "htm", "css", "scss", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rs", "c", "h", "cpp", "hpp", "cs", "java", "kt", "go",
+    "txt", "log", "json", "jsonl", "yaml", "yml", "toml", "ini", "cfg", "xml", "html", "htm", "css", "scss", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rs", "c", "h", "cpp", "hpp", "cs", "java", "kt", "go",
     "rb", "php", "lua", "sh", "bash", "ps1", "bat", "cmd", "ahk", "sql", "r", "swift", "vue", "svelte", "tex", "bib", "srt", "vtt", "svg", "udoo", "umenu", "uwhen", "ulook", "ukeys", "seek", "uwork", "jinfo", "kiip", "ican",
 ];
 
@@ -69,6 +73,19 @@ pub fn ending(p: &Path) -> String {
 }
 
 /// The page that a path stands for: `_.stak` in a folder, the companion of a file.
+/// The file of a page that has another form by now: `Trip.boxy` may have become `Trip/_.stak`.
+pub fn same_page(p: &Path) -> Option<PathBuf> {
+    if p.exists() {
+        return Some(p.into());
+    }
+    if !matches!(ending(p).as_str(), "boxy" | "stak") {
+        return None;
+    }
+    let dir = if p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("_.")) { p.parent()?.parent()? } else { p.parent()? };
+    let stem = name_of(p);
+    [format!("{stem}.boxy"), format!("{stem}.stak"), format!("{stem}/_.stak"), format!("{stem}/_.boxy")].iter().map(|n| dir.join(n)).find(|p| p.is_file())
+}
+
 pub fn page_at(p: &Path) -> PathBuf {
     if p.is_dir() {
         for n in ["_.stak", "_.boxy"] {
@@ -123,6 +140,25 @@ pub fn free(dir: &Path, stem: &str, end: &str) -> PathBuf {
     dir.join(format!("{s}{end}"))
 }
 
+/// Files in the folder of a stak that it doesn't list go at its end, each in a box.
+fn strays(p: &Path, h: &PageHead, rows: &mut Vec<Block>) {
+    let dir = p.parent().unwrap_or(Path::new(""));
+    let mut l: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    l.sort_by(|a, b| crate::space::by_name(a, b));
+    let there: Vec<String> = rows.iter().filter_map(|b| b.line.file.as_ref().and_then(Link::address)).map(|a| a.trim_start_matches("./").to_lowercase()).collect();
+    for n in &l {
+        let low = n.to_lowercase();
+        if crate::space::is_beside(n, &l) || there.contains(&low) || h.hides.iter().any(|x| x.eq_ignore_ascii_case(n)) || rows.iter().any(|b| b.kind == Kind::Foreign && b.text.text().contains(n.as_str())) {
+            continue;
+        }
+        let mut t = Block::new(Kind::Box, name_of(Path::new(n)).as_str());
+        t.line.level = Some(1);
+        let mut b = Block::new(Kind::Embed, name_of(Path::new(n)).as_str());
+        b.line.file = Some(Link::At(n.clone()));
+        rows.extend([t, b]);
+    }
+}
+
 impl Doc {
     /// A page that isn't in a file yet. It gets one in this folder as soon as something is in it.
     pub fn new(home: &Path) -> Doc {
@@ -133,6 +169,10 @@ impl Doc {
     pub fn open(path: &Path) -> Result<Doc, String> {
         let p = page_at(path);
         let end = ending(&p);
+        // Texts of many megabytes are for other programs.
+        if !matches!(end.as_str(), "stak" | "boxy") && std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() > 2_000_000) {
+            return Ok(Doc::shown(&p));
+        }
         let home = p.parent().map(Path::to_path_buf).unwrap_or_default();
         let mut d = Doc { path: Some(p.clone()), home, seen: stamp(&p), ..Default::default() };
         match end.as_str() {
@@ -140,15 +180,51 @@ impl Doc {
             _ if p.is_dir() => return Err("This is a folder without a page in it".into()),
             "md" | "markdown" => d.read()?,
             e if TEXTS.contains(&e) || e.is_empty() && disk::read(&p).is_ok_and(|t| !t.contains('\0')) => d.read()?,
-            _ => {
-                let mut b = Block::new(Kind::Embed, name_of(&p).as_str());
-                b.line = Line { file: Some(Link::At(p.file_name().unwrap_or_default().to_string_lossy().into())), ..Default::default() };
-                d.form = Form::Shown;
-                d.page = Page::new(PageHead::default(), vec![Block::new(Kind::Box, name_of(&p).as_str()), b]);
-            }
+            _ => return Ok(Doc::shown(&p)),
         }
         d.saved = d.page.version;
+        d.named = d.page.title();
         Ok(d)
+    }
+
+    /// A page around a file that isn't one itself.
+    pub fn shown(p: &Path) -> Doc {
+        let mut b = Block::new(Kind::Embed, name_of(p).as_str());
+        b.line = Line { file: Some(Link::At(p.file_name().unwrap_or_default().to_string_lossy().into())), ..Default::default() };
+        let page = Page::new(PageHead::default(), vec![Block::new(Kind::Box, name_of(p).as_str()), b]);
+        Doc { path: Some(p.into()), home: p.parent().map(Path::to_path_buf).unwrap_or_default(), form: Form::Shown, seen: stamp(p), saved: page.version, named: page.title(), page, ..Default::default() }
+    }
+
+    /// Another page takes the place of this one, for all who show it.
+    pub fn become_of(&mut self, mut d: Doc) {
+        let by = self.page.version + 1;
+        let clean = !d.is_changed();
+        d.page.version += by;
+        if clean {
+            d.saved = d.page.version;
+        }
+        *self = d;
+    }
+
+    /// A folder above it has another name now.
+    pub fn moved_to(&mut self, was: &Path, now: &Path) {
+        for p in self.path.iter_mut().chain([&mut self.home]) {
+            if let Ok(r) = p.strip_prefix(was) {
+                *p = now.join(r);
+            }
+        }
+    }
+
+    /// What was in it isn't in this file any more.
+    pub fn gone(&mut self) {
+        let mut d = Doc::new(&self.home.clone());
+        d.dead = true;
+        self.become_of(d);
+    }
+
+    /// Its title was changed since its file got its name.
+    pub fn wants_name(&self) -> bool {
+        self.form == Form::Own && self.path.is_some() && self.page.blocks.first().is_some_and(|b| b.text.text() != self.named)
     }
 
     fn read(&mut self) -> Result<(), String> {
@@ -157,7 +233,11 @@ impl Doc {
             "stak" => {
                 let l = Lines::<Stak>::load(&p).map_err(|e| e.to_string())?;
                 let head = l.head().0.clone();
-                let mut page = Page::new(head.clone(), self.begin(&head, l.rows.iter().cloned().map(Block::from_row).collect()));
+                let mut rows: Vec<Block> = l.rows.iter().cloned().map(Block::from_row).collect();
+                if p.file_name().is_some_and(|n| n == "_.stak") {
+                    strays(&p, &head, &mut rows);
+                }
+                let mut page = Page::new(head.clone(), self.begin(&head, rows));
                 page.locked = if let Access::Look(why) = &l.access { Some(why.clone()) } else { None };
                 self.disk = Disk::Stak(l);
                 page
@@ -206,7 +286,7 @@ impl Doc {
 
     /// The page itself comes first, with its title.
     fn begin(&self, h: &PageHead, mut l: Vec<Block>) -> Vec<Block> {
-        let title = h.head.title.clone().unwrap_or_else(|| self.path.as_deref().map(name_of).unwrap_or_default());
+        let title = h.head.title.clone().unwrap_or_default();
         let mut b = Block::new(Kind::Box, title.as_str());
         b.line.level = Some(0);
         l.insert(0, b);
@@ -305,6 +385,9 @@ impl Doc {
 
     /// Writes it down. A page that holds other things than before may become another file.
     pub fn save(&mut self) -> Result<(), String> {
+        if self.dead {
+            return Ok(());
+        }
         if let Some(why) = &self.page.locked {
             return Err(why.clone());
         }
@@ -332,6 +415,8 @@ impl Doc {
                         return Err(format!("{f} can't be moved, probably because a program has it open: {e}"));
                     }
                 }
+                // Its links are said from another folder now.
+                self.page.everywhere(|b| crate::space::rebase(b, &old, &new));
             }
         }
         let head = self.head();
@@ -433,6 +518,7 @@ impl Doc {
 
     /// Its file or folder gets the name of its title. A title that can't be a name stays only a title.
     pub fn name_after_title(&mut self) -> Result<bool, String> {
+        self.named = self.page.title();
         let (Some(p), Form::Own) = (self.path.clone(), self.form) else { return Ok(false) };
         let Some(name) = file_name(&self.page.title()) else { return Ok(false) };
         let folder = p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("_."));
@@ -461,6 +547,29 @@ impl Doc {
     /// All that was done to it, the newest last.
     pub fn history(&self) -> &History {
         &self.past
+    }
+
+    /// Gives the page as it is now a name in its history.
+    pub fn name_version(&mut self, name: &str) -> Result<(), String> {
+        self.save()?;
+        let p = self.path.clone().ok_or("It has no file yet")?;
+        self.past.add(umodo_formats::types::track::Record { by: Some("user".into()), did: Some("named".into()), note: Some(name.into()), ..Default::default() });
+        self.past.save(&p).map(|_| ())
+    }
+
+    /// Makes the page what it was after this step. That is a change like any other.
+    pub fn bring_back(&mut self, seq: u64) {
+        let old = self.as_it_was(seq);
+        self.page.change("Bring back", Sel::default(), |p| {
+            p.head = old.head;
+            let keys: Vec<u64> = p.blocks.iter().map(|b| b.key).collect();
+            p.blocks.clear();
+            for (i, b) in old.blocks.into_iter().enumerate() {
+                let mut b = (*b).clone();
+                b.key = if i == 0 { keys[0] } else { 0 };
+                p.put(usize::MAX, b);
+            }
+        });
     }
 
     /// The page as it was after this step.

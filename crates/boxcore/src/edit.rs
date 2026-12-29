@@ -20,6 +20,17 @@ pub trait Lend {
     fn height(&mut self, ui: &Ui, b: &Block, wide: f32) -> f32;
     /// Draws it. True: it was used, so a click there isn't one on the page.
     fn draw(&mut self, ui: &mut Ui, b: &Block, r: Rect, z: f32, active: bool) -> bool;
+    /// From now on, addresses begin at this folder: another page is drawn.
+    fn from(&mut self, _folder: &std::path::Path) {}
+    /// How wide it likes to be, alone in its box.
+    fn wide(&mut self, _b: &Block) -> f32 {
+        300.0
+    }
+    /// Parts of apps in a box of a canvas that has no file.
+    fn parts(&mut self, ui: &mut Ui, id: &str, _parts: &Tiles<umodo_formats::types::work::Ui>, r: Rect, _z: f32, _active: bool) -> bool {
+        missing(ui, r, "panels-top-left", id, "The app that this belongs to isn't here.");
+        false
+    }
 }
 
 /// What came of it that the page can't do itself.
@@ -34,6 +45,8 @@ pub enum Out {
     Fill(u64, &'static str),
     /// Something that isn't text was opened with two clicks.
     Open(u64),
+    /// A click with the right mouse button, at the block of the caret.
+    Menu(u64),
 }
 
 struct Placed {
@@ -67,7 +80,11 @@ pub struct Editor {
     /// The block under the mouse.
     pub over: Option<u64>,
     pub only_read: bool,
+    /// Titles of boxes are small: there is no page around them.
+    pub small: bool,
     goal: Option<f32>,
+    /// Where the box that is drawn now begins in `placed`.
+    from: usize,
     placed: Vec<Placed>,
     last: Vec<Placed>,
     since: f64,
@@ -288,19 +305,28 @@ impl Editor {
     /// The place in the text that is nearest.
     fn nearest(&self, at: Pos2) -> Option<Spot> {
         let d = |r: &Rect| r.distance_sq_to_pos(at);
-        let o = self.placed.iter().min_by(|a, b| d(&a.rect).total_cmp(&d(&b.rect)))?;
+        let o = self.placed[self.from..].iter().min_by(|a, b| d(&a.rect).total_cmp(&d(&b.rect)))?;
         Some(Spot { block: o.block, cell: o.cell, at: o.galley.as_ref().map_or(0, |g| draw::letter(g, o.at, o.z, at)) })
     }
 
-    /// Clicks and drags, after all is drawn. `r`: the room of the page, or of the box on a canvas.
-    pub fn mouse(&mut self, ui: &Ui, p: &mut Page, id: Id, r: Rect, taken: bool, out: &mut Vec<Out>) {
-        let resp = ui.interact(r, id, Sense::click_and_drag());
+    /// What is drawn from here on belongs to another box of a canvas.
+    pub fn mark(&mut self) {
+        self.from = self.placed.len();
+    }
+
+    /// Clicks and drags, after all is drawn. `r`: the room of the page, or of the box on a canvas. `id`: who has the keyboard
+    /// then, and `spot`: what was clicked.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mouse(&mut self, ui: &Ui, p: &mut Page, id: Id, spot: Id, r: Rect, taken: bool, out: &mut Vec<Out>) {
+        let resp = ui.interact(r, spot, Sense::click_and_drag());
         let (now, at, shift, ctrl) = ui.input(|i| (i.time, i.pointer.interact_pos(), i.modifiers.shift, i.modifiers.ctrl));
         let t = th(ui);
         let ty = Type::new(&t);
         let at = at.unwrap_or_default();
-        let hit = self.placed.iter().find(|o| o.rect.contains(at));
-        self.over = hit.map(|o| o.block).filter(|_| resp.hovered());
+        let hit = self.placed[self.from..].iter().find(|o| o.rect.contains(at));
+        if resp.hovered() {
+            self.over = hit.map(|o| o.block);
+        }
         // A box to tick, a link, a button.
         let mut thing = None;
         let mut goes = None;
@@ -355,6 +381,17 @@ impl Editor {
                 self.drag = self.clicks.1 == 1;
             }
         }
+        if resp.secondary_clicked() {
+            ui.memory_mut(|m| m.request_focus(id));
+            if let Some(s) = self.nearest(at) {
+                // What is selected stays so if the click is on it.
+                let on = p.index(s.block).and_then(|i| p.selected(self.sel, i, s.cell)).is_some_and(|r| r.contains(&s.at) || r.end == s.at) && !self.sel.is_empty();
+                if !on {
+                    self.go(s, now);
+                }
+                out.push(Out::Menu(s.block));
+            }
+        }
         if resp.dragged_by(egui::PointerButton::Primary) && self.drag
             && let Some(s) = self.nearest(at)
         {
@@ -396,6 +433,8 @@ impl Editor {
     /// Has to be called before the first box is drawn.
     pub fn begin(&mut self) {
         self.last = std::mem::take(&mut self.placed);
+        self.from = 0;
+        self.over = None;
     }
 
     /// The caret, for the program that shows suggestions of Chinese and other scripts beside it, and for scrolling to it.
@@ -412,7 +451,7 @@ impl Editor {
 
     fn text(&mut self, ui: &mut Ui, t: &Theme, ty: &Type, p: &Page, i: usize, cell: usize, f: &Flat, at: Pos2, wide: f32, z: f32) -> f32 {
         let b = &p.blocks[i];
-        let job = if b.kind == Kind::Code { crate::code::colored(t, f.text(), crate::code::lang(b.line.language.as_deref().unwrap_or("")), wide) } else { draw::job(t, ty, b.kind, b.level(), f, wide) };
+        let job = if b.kind == Kind::Code { crate::code::colored(t, f.text(), crate::code::lang(b.line.language.as_deref().unwrap_or("")), wide) } else { draw::job(t, ty, b.kind, if self.small && b.kind == Kind::Box { (b.level() + 2).min(4) } else { b.level() }, f, wide) };
         let g = draw::lay(ui, job);
         let size = g.size() * z;
         let r = Rect::from_min_size(at, vec2(wide * z, size.y));
@@ -565,7 +604,12 @@ impl Editor {
             b.line.widths.iter().map(|w| (w / sum) as f32 * wide).collect()
         } else {
             let natural: Vec<f32> = (0..n)
-                .map(|c| b.cells.iter().take(60).map(|r| draw::lay(ui, draw::job(t, ty, Kind::Text, 1, &r[c], f32::INFINITY)).size().x + 2.0 * PAD + 1.0).fold(46.0, f32::max))
+                .map(|c| {
+                    let one = |f: &crate::flat::Flat| draw::lay(ui, draw::job(t, ty, Kind::Text, 1, f, f32::INFINITY)).size().x;
+                    let head = b.cells.first().filter(|_| b.line.header).map_or(0.0, |r| { let mut f = r[c].clone(); f.change(0..f.len(), |l| l.bold = true); one(&f) });
+                    // Letters aren't exactly as wide at every size.
+                    b.cells.iter().take(60).map(|r| one(&r[c])).fold(head, f32::max).max(30.0) * 1.05 + 2.0 * PAD + 2.0
+                })
                 .collect();
             let sum: f32 = natural.iter().sum();
             if sum <= wide {
@@ -705,7 +749,7 @@ impl Editor {
         let x = p.blocks[b.own.start].clone();
         let h = self.text(ui, &t, &ty, p, b.own.start, 0, &x.text, at, wide, z);
         if x.text.is_empty() && self.sel.to.block == x.key && self.focus {
-            let g = draw::lay(ui, draw::job(&t, &ty, Kind::Box, b.level, &"Title".into(), wide));
+            let g = draw::lay(ui, draw::job(&t, &ty, Kind::Box, if self.small { (b.level + 2).min(4) } else { b.level }, &"Title".into(), wide));
             draw::paint(ui, &ui.painter().clone().with_clip_rect(ui.clip_rect()), at, z, &faded(ui, &g, t.c.faint));
         }
         h

@@ -9,3 +9,5 @@ pub mod code;
 pub mod draw;
 pub mod edit;
 pub mod pageview;
+pub mod space;
+pub mod canvasview;

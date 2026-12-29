@@ -63,6 +63,26 @@ pub fn context_menu<R>(r: &Response, f: impl FnOnce(&mut Ui) -> R) -> Option<R> 
     Popup::context_menu(r).open_memory(set).frame(frame(&t)).close_behavior(PopupCloseBehavior::CloseOnClick).show(f).map(|r| r.inner)
 }
 
+/// The menu of the right mouse button for something that has no response of its own. It opens where `open` says.
+pub fn menu_at<R>(ui: &Ui, id: Id, open: Option<Pos2>, f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    let t = th(ui);
+    if let Some(p) = open {
+        ui.data_mut(|d| d.insert_temp(id, p));
+        Popup::open_id(ui.ctx(), id);
+    }
+    let at: Pos2 = ui.data(|d| d.get_temp(id))?;
+    Popup::new(id, ui.ctx().clone(), at, ui.layer_id())
+        .kind(egui::PopupKind::Menu)
+        .layout(egui::Layout::top_down_justified(egui::Align::Min))
+        .style(egui::containers::menu::menu_style)
+        .open_memory(None)
+        .frame(frame(&t))
+        .gap(0.0)
+        .close_behavior(PopupCloseBehavior::CloseOnClick)
+        .show(f)
+        .map(|r| r.inner)
+}
+
 /// A row of a menu: what it does, and the hotkey that does the same.
 pub fn menu_item(ui: &mut Ui, icon: &str, text: &str, hot: &str) -> Response {
     item(ui, icon, text, hot, None, false)

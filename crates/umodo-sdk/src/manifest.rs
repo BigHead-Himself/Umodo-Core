@@ -230,6 +230,11 @@ impl Division {
     pub fn bar(name: &str) -> Division {
         Division { active: vec![name.into()], stays: true, fixed: true, ..Default::default() }
     }
+    /// It isn't there until somebody asks for it.
+    pub fn off(mut self) -> Self {
+        self.inactive.append(&mut self.active);
+        self
+    }
 }
 
 /// What a division holds: a block with a header.

@@ -1,0 +1,7 @@
+{"umodo":"boxy/1","title":"Posters"}
+{"text":"Both go to the print shop on Friday. The left one is for the town, the right one for festivals."}
+{"panes":{"row":["town","fest"]}}
+{"embed":"For the town","slot":"town","file":"town.png"}
+{"embed":"For festivals","slot":"fest","file":"festival.png"}
+{"bullet":[{"checkbox":true}," Size: 50 × 70 cm"],"level":1}
+{"bullet":[{"checkbox":false}," Ask for the matte paper"],"level":1}

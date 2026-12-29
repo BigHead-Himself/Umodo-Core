@@ -556,6 +556,18 @@ pub fn make(to: &Path, now: i64) -> Result<(), String> {
     }
     l.push(("Notes/ideas.md".into(), day(0, 14, 2), text("# Ideas\n\n- A poster for the film from a plate of the book?\n- Sound of the kiln door for the horn. Try it slowed down.\n- Shop: show how many are left only below 5.\n\n#ideas\n")));
     l.push(("Notes/to do this week.md".into(), day(0, 8, 40), text("# To do this week\n\n- [x] Send invoice 1184\n- [ ] Draw the sweet flag again\n- [ ] Rough cut: 30 seconds shorter\n- [ ] Glaze test: moss at cone 8\n")));
+    // The space of the film has pictures of its own.
+    let space = "../your-stuff/Base/Spaces/Harbor Lights";
+    for (name, seed, sky, sea, night, d) in [
+        ("Production plan/first light.png", 44, ["6d8296", "b0a7a4", "f0cfa4"], "3d5a6c", 0.15, 26), ("Production plan/last lamp.png", 45, ["0a1024", "162348", "3a3f70"], "0d1832", 1.0, 26),
+        ("Posters/town.png", 46, ["203a6b", "c0687a", "ffb765"], "23395c", 0.5, 6), ("Posters/festival.png", 47, ["05070f", "10183a", "2b2c5c"], "080f22", 1.0, 6),
+        ("The old quay.png", 48, ["7fa7c4", "c3d5da", "f3e6cc"], "3f7386", 0.0, 31), ("References/fog.png", 49, ["98a3aa", "b9c0c3", "d3d5d4"], "5f7078", 0.05, 30), ("References/blue hour.png", 50, ["12204a", "38457c", "8a6f92"], "182a4e", 0.8, 30),
+    ] {
+        l.push((format!("{space}/{name}"), day(d, 11, 20), Box::new(move |p| harbor(seed, sky, sea, night).save(p))));
+    }
+    for (name, s) in [("Waves at the quay", plain(74.0, "waves", 3, "Waves at the quay")), ("Horn", plain(15.0, "horn", 4, "Fog horn"))] {
+        l.push((format!("{space}/Sound archive/{name}.wav"), day(20, 13, 5), bytes(wav(&s))));
+    }
     for (name, ..) in &l {
         std::fs::create_dir_all(to.join(name).parent().unwrap()).map_err(|e| e.to_string())?;
     }

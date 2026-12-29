@@ -475,6 +475,11 @@ impl Page {
         Some((s.what, s.sel))
     }
 
+    /// How many steps there are to take back.
+    pub fn steps(&self) -> usize {
+        self.undo.len()
+    }
+
     pub fn can_go_back(&self) -> Option<&str> {
         self.undo.last().map(|s| s.what.as_str())
     }
@@ -499,11 +504,55 @@ impl Page {
         self.change(what, sel, |p| f(p.at(i)));
     }
 
+    /// The text of a box goes below that of another one, and what was under it too. Its title becomes a line.
+    pub fn merge_into(&mut self, key: u64, into: u64) {
+        let boxes = self.boxes();
+        let (Some(a), Some(b)) = (boxes.iter().find(|b| b.key == key), boxes.iter().find(|b| b.key == into)) else { return };
+        if a.level == 0 || key == into {
+            return;
+        }
+        let (own, end, at, level) = (a.own.clone(), a.end, b.own.end, b.level);
+        let up = a.level;
+        self.change("Merge", Sel::default(), |p| {
+            for i in own.end..end {
+                if p.blocks[i].kind == Kind::Box {
+                    let l = p.blocks[i].level().saturating_sub(up) + level;
+                    p.at(i).line.level = Some(l.max(1));
+                }
+            }
+            let mut l: Vec<Arc<Block>> = p.blocks.drain(own.clone()).collect();
+            let title = Arc::make_mut(&mut l[0]);
+            if title.text.is_empty() {
+                l.remove(0);
+            } else {
+                (title.kind, title.line) = (Kind::Title, Line { level: Some(1), ..Default::default() });
+            }
+            let at = if at > own.start { at - own.len() } else { at };
+            p.blocks.splice(at..at, l);
+        });
+    }
+
+    /// Changes all lines, also those of steps that can be taken back, without a step of its own.
+    pub(crate) fn everywhere(&mut self, f: impl Fn(&mut Block)) {
+        let mut done: std::collections::HashMap<*const Block, Arc<Block>> = Default::default();
+        let steps = self.undo.iter_mut().chain(self.redo.iter_mut()).map(|s| &mut s.blocks);
+        for b in std::iter::once(&mut self.blocks).chain(steps).flatten() {
+            let was = Arc::as_ptr(b);
+            let new = done.entry(was).or_insert_with(|| {
+                let mut n = (**b).clone();
+                f(&mut n);
+                if n == **b { b.clone() } else { Arc::new(n) }
+            });
+            *b = new.clone();
+        }
+    }
+
     pub(crate) fn at(&mut self, i: usize) -> &mut Block {
         Arc::make_mut(&mut self.blocks[i])
     }
 
-    pub(crate) fn put(&mut self, i: usize, b: Block) -> u64 {
+    /// Puts a line there. Only inside of [`Page::change`], so that it can be taken back.
+    pub fn put(&mut self, i: usize, b: Block) -> u64 {
         let b = self.named(b);
         let key = b.key;
         self.blocks.insert(i.min(self.blocks.len()), Arc::new(b));

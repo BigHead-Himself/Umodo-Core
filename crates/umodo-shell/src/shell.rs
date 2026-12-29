@@ -1213,7 +1213,7 @@ impl Shell {
             let Some(known) = self.apps.known.get(&app) else { continue };
             let kind = slot.and_then(|s| geo.slot(s)).map_or(String::new(), |i| i.kind.clone());
             let about = known.manifest.section(&x.name);
-            let first = side.edge == Edge::Top && d.n == 0 && d.strip.is_none();
+            let first = side.edge == Edge::Top && side.divisions.first().is_some_and(|f| f.n == d.n) && d.strip.is_none();
             let room = if first { slot.and_then(|s| geo.slot(s)).map_or([0.0; 2], |i| i.room) } else { [0.0; 2] };
             let focus = front && slot.is_none_or(|s| focus == Some(s));
             if let (Some(h), Some(w)) = (x.head, about.map(|a| a.head).filter(|w| *w > 0.0)) {

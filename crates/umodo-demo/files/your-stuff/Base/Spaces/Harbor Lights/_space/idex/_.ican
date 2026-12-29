@@ -1,0 +1,21 @@
+{
+  "umodo": "ican/1",
+  "view": [760, 470, 0.8],
+  "grid": 24,
+  "things": [
+    {"frame": "The people", "id": "fr1p", "at": [-40, -56], "size": [800, 250], "tint": 45},
+    {"frame": "Light", "id": "fr2l", "at": [-40, 880], "size": [1010, 430], "tint": 215},
+    {"box": "Mara.boxy", "at": [0, 0], "size": [290, 0], "placed": true, "in": "fr1p"},
+    {"box": "Otto.boxy", "at": [430, 0], "size": [290, 0], "placed": true, "in": "fr1p"},
+    {"box": "Script.md", "at": [-40, 280], "size": [560, 0], "placed": true},
+    {"box": "Shots.csv", "at": [660, 280], "size": [400, 0], "placed": true},
+    {"box": "What the sea sounds like.stak", "at": [660, 660], "size": [280, 0], "placed": true},
+    {"box": "Production plan/_.stak", "at": [1460, -56], "size": [330, 0], "placed": true, "grows": "radial"},
+    {"box": "Posters/_.boxy", "at": [860, -56], "size": [420, 0], "placed": true},
+    {"box": "Sound archive", "at": [-260, 280], "placed": true}
+  ],
+  "wires": [
+    {"from": "Mara.boxy", "to": "Otto.boxy", "title": "his granddaughter", "arrow": "both"},
+    {"from": "Script.md", "to": "Shots.csv", "type": "link"}
+  ]
+}

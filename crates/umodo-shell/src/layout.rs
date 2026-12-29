@@ -285,7 +285,7 @@ impl Panelled<'_> {
                 continue;
             }
             let open = side.is_open() && !self.bare;
-            let there: Vec<usize> = (0..side.divisions.len()).filter(|i| (open && !side.divisions[*i].sections.is_empty()) || side.divisions[*i].stays).collect();
+            let there: Vec<usize> = (0..side.divisions.len()).filter(|i| if side.divisions[*i].stays { side.divisions[*i].active().next().is_some() } else { open && !side.divisions[*i].sections.is_empty() }).collect();
             let whole = *room;
             let length = if e.upright() { whole.height() } else { whole.width() };
             let mut sizes: Vec<f32> = there.iter().map(|i| self.across(&side.divisions[*i], e, length)).collect();

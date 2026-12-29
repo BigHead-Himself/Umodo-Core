@@ -89,6 +89,11 @@ fn main() {
                     "hold" => { let l: Vec<f32> = v.split(',').map(|x| x.trim().parse().unwrap()).collect(); q.hold((l[0], l[1]), (l[2], l[3])); }
                     "shift" => drop(q.tap_shift()),
                     "run" => { let (c, w) = v.split_once(' ').unwrap_or((v, "null")); let (a, c) = c.split_once(':').unwrap_or((app, c)); q.shell.run(a, c, umodo_sdk::Args(serde_json::from_str(w).unwrap()), None); q.settle(); }
+                    "show" => {
+                        let a = q.shell.window(q.win).and_then(|w| w.now().inner.values().next().map(|i| i.now().area)).unwrap();
+                        q.shell.section(a, v, Some(true));
+                        q.settle();
+                    }
                     "wait" => { std::thread::sleep(std::time::Duration::from_millis(v.parse().unwrap())); q.settle(); }
                     "says" => println!("{s}: {} \"{v}\"", if q.says(v) { "says" } else { "doesn't say" }),
                     "file" => println!("{v}: {}", std::fs::read_to_string(home.join(v)).unwrap_or_else(|e| e.to_string())),
