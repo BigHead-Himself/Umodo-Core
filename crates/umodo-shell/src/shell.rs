@@ -123,6 +123,8 @@ pub struct Live {
     pub(crate) pull: Option<crate::fly::Pull>,
     /// Alt went down while Esc was held, and nothing else since: the sheet of hotkeys opens when it is let go.
     sheet: bool,
+    /// The system's own key is held: Shift then belongs to it.
+    system: bool,
     frame: Option<u64>,
     pub time: f64,
     pub modifiers: Modifiers,
@@ -1437,7 +1439,7 @@ impl Shell {
     fn input(&mut self, ui: &Ui, geo: &Geo, out: &mut BTreeMap<String, (Vec<Place>, Vec<Event>)>) {
         let win = geo.win;
         let ctx = ui.ctx().clone();
-        let (mut events, time, focused) = ctx.input(|i| (i.events.clone(), i.time, i.focused));
+        let (mut events, time, focused, down) = ctx.input(|i| (i.events.clone(), i.time, i.focused, i.pointer.any_down()));
         if focused {
             self.front = win;
         }
@@ -1453,6 +1455,14 @@ impl Shell {
         live.time = time;
         let shell_types = ctx.text_edit_focused() || live.palette.is_some();
         for e in events {
+            // Shift, Ctrl and Alt come twice: as a change of what is held, and as keys of their own. Nobody needs the second,
+            // which would end a tap on Shift as if another key had been pressed, and would be taken for the key of a hotkey.
+            if let Event::Key { key, pressed, .. } = &e && modifier(*key) {
+                if matches!(key, Key::SuperLeft | Key::SuperRight) {
+                    live.system = *pressed;
+                }
+                continue;
+            }
             self.live.insert(win, live);
             if matches!(e, Event::Key { pressed: true, .. } | Event::PointerButton { pressed: true, .. } | Event::MouseWheel { .. }) {
                 self.tap(win, tmec::Key::Other, time, shell_types);
@@ -1709,9 +1719,11 @@ impl Shell {
                     if !m.alt && std::mem::take(&mut live.sheet) {
                         self.later(move |s| s.run("", "cheat-sheet", Args::default(), None));
                     }
-                    if m.shift != was.shift {
+                    // Shift with Ctrl, Alt or the system's key, or with a mouse button held, isn't a tap either.
+                    let more = m.ctrl || m.alt || m.command || m.mac_cmd || down || live.system;
+                    if more || m.shift != was.shift {
                         self.live.insert(win, live);
-                        self.tap(win, if m.shift { tmec::Key::Down } else { tmec::Key::Up }, time, shell_types);
+                        self.tap(win, if more { tmec::Key::Other } else if m.shift { tmec::Key::Down } else { tmec::Key::Up }, time, shell_types);
                         live = self.live.remove(&win).unwrap();
                     }
                     for a in out.values_mut() {
@@ -1732,6 +1744,7 @@ impl Shell {
                         live.leads.clear();
                         live.held = Leads::default();
                         live.sheet = false;
+                        live.system = false;
                         live.pull = None;
                     }
                     for a in out.values_mut() {
@@ -1894,6 +1907,12 @@ impl Shell {
     pub fn picture_texts(&self, win: Win) -> Vec<(String, Rect)> {
         self.apps.running.values().filter_map(|r| r.pictures.get(&win)).flat_map(|p| p.texts.iter().cloned()).chain(self.guest_texts(win)).collect()
     }
+}
+
+/// Keys that are only held for others.
+fn modifier(k: Key) -> bool {
+    use Key::*;
+    matches!(k, ShiftLeft | ShiftRight | ControlLeft | ControlRight | AltLeft | AltRight | SuperLeft | SuperRight)
 }
 
 /// Puts an app into a group that has nothing yet, or something that nobody needs.

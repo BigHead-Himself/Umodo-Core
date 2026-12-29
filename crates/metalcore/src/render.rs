@@ -412,8 +412,16 @@ impl Stage {
     }
 
     pub fn hold(&mut self, m: egui::Modifiers) -> &mut Stage {
-        self.modifiers = m;
-        self.event(Event::ModifiersChanged(m))
+        use egui::Key::*;
+        let was = std::mem::replace(&mut self.modifiers, m);
+        self.event(Event::ModifiersChanged(m));
+        // The keys themselves come too, on Windows after what they change.
+        for (before, now, key) in [(was.shift, m.shift, ShiftLeft), (was.ctrl, m.ctrl, ControlLeft), (was.alt, m.alt, AltLeft)] {
+            if before != now {
+                self.key(key, now);
+            }
+        }
+        self
     }
 
     pub fn event(&mut self, e: Event) -> &mut Stage {

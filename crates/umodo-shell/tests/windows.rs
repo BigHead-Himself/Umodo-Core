@@ -114,6 +114,31 @@ fn tiling() {
 }
 
 #[test]
+fn only_a_tap_on_shift_alone_is_one() {
+    use egui::{Key, Modifiers};
+    let mut q = open("trees");
+    q.at(500.0, 300.0);
+    let on = |q: &Quiet| q.shell.window(q.win).unwrap().now().hand.bullets;
+    q.tap_shift();
+    assert!(on(&q));
+    q.tap_shift();
+    assert!(!on(&q));
+    // With Ctrl, which changes the layout of the keyboard for some.
+    for m in [Modifiers::CTRL, Modifiers::CTRL | Modifiers::SHIFT, Modifiers::CTRL, Modifiers::NONE] {
+        q.stage.hold(m);
+        q.frame();
+    }
+    assert!(!on(&q));
+    // With the system's key, which takes a picture of the screen with S.
+    q.stage.key(Key::SuperLeft, true);
+    q.tap_shift();
+    assert!(!on(&q));
+    q.stage.key(Key::SuperLeft, false);
+    q.tap_shift();
+    assert!(on(&q));
+}
+
+#[test]
 fn panels() {
     let mut q = open("trees");
     q.at(600.0, 400.0);
