@@ -401,12 +401,16 @@ impl Bridges {
         let Some(a) = &b.addon else { return };
         let from = b.folder.join(&a.from);
         for to in self.places(core, b) {
-            for f in crate::home::files(&from, &[], &[]) {
-                let _ = std::fs::remove_file(to.join(f.strip_prefix(&from).unwrap()));
-            }
             let _ = std::fs::remove_file(to.join("umodo-place.json"));
-            // Only if nothing else is in it.
-            let _ = std::fs::remove_dir(&to);
+            for f in crate::home::files(&from, &[], &[]) {
+                let f = to.join(f.strip_prefix(&from).unwrap());
+                let _ = std::fs::remove_file(&f);
+                // Folders go too, but only if nothing else is in them.
+                for d in f.ancestors().skip(1).take_while(|d| d.starts_with(&to)) {
+                    let _ = std::fs::remove_dir(d);
+                }
+            }
+            let _ = switched(b, &to, false);
         }
     }
 
@@ -456,18 +460,27 @@ fn spread(core: &Core, p: &str) -> Vec<PathBuf> {
     l
 }
 
+/// Obsidian keeps a list of the plugins that are on.
+fn switched(b: &Bridge, to: &std::path::Path, on: bool) -> Result<(), String> {
+    if b.name != "obsidian" {
+        return Ok(());
+    }
+    let p = to.parent().and_then(|p| p.parent()).ok_or("The vault has no settings")?.join("community-plugins.json");
+    let mut l: Vec<String> = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let id = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if l.contains(&id) == on {
+        return Ok(());
+    }
+    l.retain(|x| *x != id);
+    if on {
+        l.push(id);
+    }
+    std::fs::write(&p, serde_json::to_string_pretty(&l).unwrap()).map_err(|e| e.to_string())
+}
+
 /// What some programs want besides files.
 fn after(b: &Bridge, to: &std::path::Path) -> Result<(), String> {
-    if b.name == "obsidian" {
-        // The list of the plugins that are on.
-        let p = to.parent().and_then(|p| p.parent()).ok_or("The vault has no settings")?.join("community-plugins.json");
-        let mut l: Vec<String> = std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        let id = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if !l.contains(&id) {
-            l.push(id);
-            std::fs::write(&p, serde_json::to_string_pretty(&l).unwrap()).map_err(|e| e.to_string())?;
-        }
-    }
+    switched(b, to, true)?;
     #[cfg(windows)]
     if b.name == "premiere" {
         crate::os::win::cep_without_signature()?;

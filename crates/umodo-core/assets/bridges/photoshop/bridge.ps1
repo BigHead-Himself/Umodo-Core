@@ -63,7 +63,8 @@ function Invoke-Doo($what, $w) {
             [void](Invoke-Js "var l = app.activeDocument.artLayers.add()$n")
             return @{}
         }
-        'layers' { return @{ layers = @(ConvertFrom-Json (Invoke-Js $layers)) } }
+        # One by one: a list that comes out of ConvertFrom-Json as a whole is written as an object with a Count.
+        'layers' { return @{ layers = @(ConvertFrom-Json (Invoke-Js $layers) | ForEach-Object { $_ }) } }
         'save-copy' {
             [void](Invoke-Js "app.activeDocument.saveAs(new File($(Quote $w.to)), new PNGSaveOptions(), true, Extension.LOWERCASE)")
             return @{}

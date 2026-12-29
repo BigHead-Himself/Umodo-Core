@@ -46,7 +46,7 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 - **On a phone**: see Umobi-Core's README.
 - **All of it as somebody would have it** (Windows): `tools/alpha.ps1 -To <folder> -Apps <folder with the checkouts>` builds the core and the six main apps and lays out a main folder with the made-up world in it. It only ever replaces a folder that it made itself.
 - **The real program**: `cargo run -p umodo-demo -- <folder>` makes the made-up world, `umodo --home <folder> --shy --for 60` runs in it, beside the screens and with F13 to F24 as its only keys, and ends by itself.
-- A bridge alone: `cargo run -p umodo-core --example bridge -- <main folder> <bridge> [seconds] [doo {json}]…`; `node --test crates/umodo-core/tests/bridges.mjs` uses the companions of Obsidian, Premiere Pro and After Effects with a stand-in for the program.
+- A bridge alone: `cargo run -p umodo-core --example bridge -- <main folder> <bridge> [seconds] [doo {json}]…` (with `UMODO_PUT` set, its add-on is in the program for the time of the try); `node --test crates/umodo-core/tests/bridges.mjs` uses the companions of Obsidian, Premiere Pro and After Effects with a stand-in for the program.
 - More steps: `show=<section>` `click-at=` `right-at=` `hold=` `wheel=x,y,by` `shift` `file=` `says=`.
 - Tests: `cargo test -p <crate>`. `umodo-apps/tests/demo.rs` opens every area of every app in the made-up world and builds, moves and undoes things in it.
 
@@ -97,4 +97,4 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 - Explorer: keys for views and previous searches, time presets, a grid of small previews for several selected things, "show the items too" in the folder tree.
 - Omni: the toast that offers to link areas that fit each other.
 - Menus: in a radial menu, an automenu always grows in its own band, also when it is set to grow in its group, and `category-first` isn't drawn.
-- The companions of Photoshop, Premiere Pro, After Effects and Obsidian were only tried with stand-ins, not inside the real programs.
+- All six bridges were tried inside the real programs on Windows (Excel, Blender, Obsidian 1.16, Photoshop 2024, Premiere Pro 2024, After Effects 2025). A script that keeps its program busy for more than 15 seconds, such as one that makes a new project in Premiere Pro, is reported as not answered though it goes on.

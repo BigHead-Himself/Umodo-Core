@@ -1,5 +1,5 @@
 //! Tries a bridge against the program that is open: `bridge <main folder> <bridge> [seconds] [doo {json}]…`
-//! The folder is made if it isn't there. Add-ons aren't put into programs; `UMODO_PLACE` prints where Umodo listens.
+//! The folder is made if it isn't there. With `UMODO_PUT` set, the add-on is put into the program for the time of the try.
 
 use serde_json::{Map, Value};
 use std::time::Duration;
@@ -14,10 +14,20 @@ fn main() {
     umodo_core::bridges::listen(&core).unwrap();
     let b = core.bridges.get(&a[1]).unwrap();
     println!("add-on goes to {:?}", core.bridges.places(&core, &b));
+    let put = std::env::var_os("UMODO_PUT").is_some();
+    if put {
+        println!("put into {:?}", core.bridges.put(&core, &b));
+    }
     if b.addon.is_none() {
         core.bridges.start(&b).unwrap();
     }
     let secs: f64 = a.get(2).and_then(|s| s.parse().ok()).unwrap_or(3.0);
+    // The program that is in front hears that it is, and says what goes on in it.
+    let c = core.clone();
+    std::thread::spawn(move || loop {
+        c.bridges.look(&c);
+        std::thread::sleep(Duration::from_millis(500));
+    });
     let t = std::time::Instant::now();
     while t.elapsed().as_secs_f64() < secs && !core.bridges.is_linked(&a[1]) {
         std::thread::sleep(Duration::from_millis(100));
@@ -35,4 +45,7 @@ fn main() {
     println!("contexts {:?}", core.world.read().unwrap().said);
     println!("variables {:?}", core.world.read().unwrap().variables);
     core.bridges.end();
+    if put {
+        core.bridges.take(&core, &b);
+    }
 }

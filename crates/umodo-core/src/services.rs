@@ -182,8 +182,8 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
         }
         // How things are now, for tries and for programs beside Umodo.
         "world" => {
-            let (app, window, field) = { let w = core.world.read().unwrap(); (w.app.clone(), w.window.clone(), w.text_field) };
-            json!({"app": app, "window": window, "text-field": field, "hotkeys": core.hooked.load(std::sync::atomic::Ordering::Relaxed), "menus": *core.menus.open.read().unwrap(), "mouse": core.sys.mouse(), "idle": core.sys.idle().map(|d| d.as_secs_f32()),
+            let (app, window, field, said) = { let w = core.world.read().unwrap(); (w.app.clone(), w.window.clone(), w.text_field, w.said.iter().cloned().collect::<std::collections::BTreeSet<_>>()) };
+            json!({"app": app, "window": window, "text-field": field, "contexts": said, "hotkeys": core.hooked.load(std::sync::atomic::Ordering::Relaxed), "menus": *core.menus.open.read().unwrap(), "mouse": core.sys.mouse(), "idle": core.sys.idle().map(|d| d.as_secs_f32()),
                 "windows": core.sys.windows().iter().map(|w| json!({"id": w.id, "app": w.app, "title": w.title, "rect": w.rect})).collect::<Vec<_>>()})
         }
         "contexts" => json!(core.contexts().into_iter().map(|c| json!({"name": c.0, "title": c.1, "about": c.2})).collect::<Vec<_>>()),
