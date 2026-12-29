@@ -25,8 +25,8 @@ enum To {
 
 impl Launcher {
     /// In the order that somebody has dragged them to.
-    fn apps(&self) -> Vec<Manifest> {
-        let mut l: Vec<Manifest> = core().apps.read().unwrap().iter().filter(|m| m.name != "launcher").cloned().collect();
+    fn apps(&self) -> Vec<std::sync::Arc<Manifest>> {
+        let mut l: Vec<std::sync::Arc<Manifest>> = core().apps.read().unwrap().iter().filter(|m| m.name != "launcher").cloned().collect();
         let order: Vec<String> = serde_json::from_value(core().settings.get("launcher", "order")).unwrap_or_default();
         l.sort_by_key(|m| order.iter().position(|o| *o == m.name).unwrap_or(999));
         l
@@ -119,12 +119,13 @@ impl Launcher {
         }
         let kinds = core().settings.text("launcher", "group") == "by-kind";
         let gone = hidden();
-        let apps: Vec<Manifest> = self.apps().into_iter().filter(|m| !gone.contains(&m.name)).collect();
+        let apps: Vec<std::sync::Arc<Manifest>> = self.apps().into_iter().filter(|m| !gone.contains(&m.name)).collect();
+        let apps: Vec<&Manifest> = apps.iter().map(|m| &**m).collect();
         flow::scroll_y(ui, "apps", |ui| {
             let groups: Vec<(&str, Vec<&Manifest>)> = if kinds {
                 let set = ["settings", "bridges", "plugins", "moapps", "themes"];
-                vec![("Main apps", apps.iter().filter(|m| m.kind == AppKind::Main).collect()), ("Core", apps.iter().filter(|m| m.kind == AppKind::Core && !set.contains(&m.name.as_str())).collect()), ("Set up", apps.iter().filter(|m| set.contains(&m.name.as_str())).collect()), ("Yours", apps.iter().filter(|m| m.kind == AppKind::User).collect())]
-            } else { vec![("", apps.iter().collect())] };
+                vec![("Main apps", apps.iter().copied().filter(|m| m.kind == AppKind::Main).collect()), ("Core", apps.iter().copied().filter(|m| m.kind == AppKind::Core && !set.contains(&m.name.as_str())).collect()), ("Set up", apps.iter().copied().filter(|m| set.contains(&m.name.as_str())).collect()), ("Yours", apps.iter().copied().filter(|m| m.kind == AppKind::User).collect())]
+            } else { vec![("", apps.clone())] };
             for (title, l) in groups.into_iter().filter(|g| !g.1.is_empty()) {
                 if !title.is_empty() {
                     ui.head("", title);

@@ -329,7 +329,7 @@ pub fn say_when(w: &When) -> String {
                 l.push(format!("Title has \"{w}\""));
             }
             if let Some(a) = &h.area {
-                l.push(match a.split_once('/') { Some((x, y)) => format!("{}: {}", core().app(x).map_or(theme::pretty(x), |m| m.title), core().app(x).and_then(|m| m.area(y).map(|a| a.title.clone())).unwrap_or(theme::pretty(y))), None => format!("In {}", core().app(a).map_or(theme::pretty(a), |m| m.title)) });
+                l.push(match a.split_once('/') { Some((x, y)) => format!("{}: {}", core().of(x, |m| m.title.clone()).unwrap_or_else(|| theme::pretty(x)), core().app(x).and_then(|m| m.area(y).map(|a| a.title.clone())).unwrap_or(theme::pretty(y))), None => format!("In {}", core().of(a, |m| m.title.clone()).unwrap_or_else(|| theme::pretty(a))) });
             }
             if let Some(v) = &h.variable {
                 l.push(format!("{v} is {}", h.is.as_ref().map_or("on".into(), |v| v.to_string())));
@@ -378,7 +378,7 @@ pub fn when_editor(ui: &mut Ui, id: &str, l: &mut Vec<When>) -> bool {
     }
     let all = || {
         let c = core();
-        let mut l: Vec<Pick> = c.contexts().into_iter().map(|x| { let g = x.0.split(':').next().unwrap_or("").to_string(); (x.0, x.1, "scan-search".to_string(), c.app(&g).map_or(theme::pretty(&g), |m| m.title)) }).collect();
+        let mut l: Vec<Pick> = c.contexts().into_iter().map(|x| { let g = x.0.split(':').next().unwrap_or("").to_string(); (x.0, x.1, "scan-search".to_string(), c.of(&g, |m| m.title.clone()).unwrap_or_else(|| theme::pretty(&g))) }).collect();
         let mut apps: Vec<String> = c.sys.windows().into_iter().map(|w| w.app).filter(|a| !a.is_empty()).collect();
         apps.sort();
         apps.dedup();
@@ -400,12 +400,12 @@ pub fn when_editor(ui: &mut Ui, id: &str, l: &mut Vec<When>) -> bool {
 /// The addresses of what has these contexts, for trees: "Programs/Blender".
 pub fn places(l: &[When]) -> Vec<String> {
     l.iter().map(|w| match w {
-        When::Name(n) => { let n = n.trim_start_matches('!'); let (a, b) = n.split_once(':').unwrap_or(("umodo", n)); format!("{}/{}", core().app(a).map_or(theme::pretty(a), |m| m.title), theme::pretty(b)) }
+        When::Name(n) => { let n = n.trim_start_matches('!'); let (a, b) = n.split_once(':').unwrap_or(("umodo", n)); format!("{}/{}", core().of(a, |m| m.title.clone()).unwrap_or_else(|| theme::pretty(a)), theme::pretty(b)) }
         When::Is(h) => match (&h.app, &h.area) {
             (Some(a), _) => format!("Programs/{}", theme::pretty(a.all().first().map_or("", |a| a.trim_end_matches(".exe")))),
             (_, Some(a)) => {
                 let (x, y) = a.split_once('/').unwrap_or((a, ""));
-                let of = core().app(x).map_or(theme::pretty(x), |m| m.title);
+                let of = core().of(x, |m| m.title.clone()).unwrap_or_else(|| theme::pretty(x));
                 if y.is_empty() { of } else { format!("{of}/{}", theme::pretty(y)) }
             }
             _ => say_when(w),
@@ -512,7 +512,7 @@ pub fn who(name: &str) -> (String, String) {
     match name {
         "" | "Mine" => ("Yours".into(), "user".into()),
         "umodo" | "Umodo" => ("Umodo".into(), "layout-grid".into()),
-        n => c.app(n).map(|m| (m.title, m.icon)).or_else(|| c.bridges.get(n).map(|b| (b.title, b.icon))).unwrap_or_else(|| (theme::pretty(n.rsplit('/').next().unwrap_or(n)), "package".into())),
+        n => c.of(n, |m| (m.title.clone(), m.icon.clone())).or_else(|| c.bridges.get(n).map(|b| (b.title, b.icon))).unwrap_or_else(|| (theme::pretty(n.rsplit('/').next().unwrap_or(n)), "package".into())),
     }
 }
 

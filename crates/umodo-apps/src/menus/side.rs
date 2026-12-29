@@ -674,7 +674,7 @@ impl Menus {
             for x in c.contexts() {
                 let p = kit::places(&[umodo_formats::types::run::Context::Name(x.0.clone())]).pop().unwrap_or_default();
                 let a = p.split('/').next().unwrap_or("").to_string();
-                bare.push((a, c.app(x.0.split(':').next().unwrap_or("")).map_or("layout-grid".into(), |m| m.icon)));
+                bare.push((a, c.of(x.0.split(':').next().unwrap_or(""), |m| m.icon.clone()).unwrap_or("layout-grid".into())));
                 bare.push((p, "crosshair".into()));
             }
             let mut apps: Vec<String> = c.bridges.all.read().unwrap().iter().flat_map(|b| b.programs.clone()).chain(c.sys.windows().into_iter().map(|w| w.app)).filter(|a| !a.is_empty()).map(|a| theme::pretty(a.trim_end_matches(".exe"))).collect();

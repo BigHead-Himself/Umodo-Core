@@ -21,7 +21,7 @@ impl Goods for Adds {
         if fits.is_empty() {
             return vec![("Umodo".into(), "layout-grid".into())];
         }
-        fits.iter().map(|f| core().app(f).map_or((theme::pretty(f), "puzzle".into()), |m| (m.title, m.icon))).collect()
+        fits.iter().map(|f| core().of(f, |m| (m.title.clone(), m.icon.clone())).unwrap_or_else(|| (theme::pretty(f), "puzzle".into()))).collect()
     }
     fn page(&mut self, ui: &mut Ui, _: &mut Cx, e: &Entry, _: Area) {
         crate::moapps::shows(ui, e);

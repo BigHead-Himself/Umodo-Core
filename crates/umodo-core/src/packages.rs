@@ -466,7 +466,7 @@ impl Core {
         {
             let mut all = self.apps.write().unwrap();
             all.retain(|a| !gone.contains(&a.name) && !new.iter().any(|n| n.0.name == a.name));
-            all.extend(new.iter().map(|n| n.0.clone()));
+            all.extend(new.iter().map(|n| Arc::new(n.0.clone())));
         }
         for (m, _) in &new {
             self.settings.define(&m.name, &m.title, m.settings.clone());

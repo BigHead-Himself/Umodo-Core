@@ -1311,7 +1311,7 @@ impl Shell {
             let rect = if bare { i.main } else { i.main.shrink2(egui::vec2(8.0, 6.0)) };
             let (area, part) = if i.part.is_empty() { (i.area, Part::Main) } else { (i.leads, Part::Section(i.part.clone())) };
             let alone = !i.part.is_empty() && !self.apps.known[&i.app].manifest.section(&i.part).is_some_and(|s| s.fills);
-            let p = Place { area, kind: i.kind.clone(), part, rect, clip: i.main, focus: front && focus == Some(i.slot), room: i.room, alone };
+            let p = Place { area, kind: i.kind.clone(), part, rect, clip: i.clear, focus: front && focus == Some(i.slot), room: i.room, alone };
             out.entry(i.app.clone()).or_default().0.push(p);
         }
         for (side, d, x, slot, group) in geo.sections() {

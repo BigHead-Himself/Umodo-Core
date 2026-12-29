@@ -54,7 +54,7 @@ pub struct Core {
     pub recorder: crate::keys::Recorder,
     /// Keys are caught before any window gets them.
     pub hooked: AtomicBool,
-    pub apps: RwLock<Vec<Manifest>>,
+    pub apps: RwLock<Vec<Arc<Manifest>>>,
     pub world: RwLock<World>,
     /// Which programs said which contexts: "excel" -> "excel:in-cell".
     pub said: RwLock<BTreeMap<String, Vec<String>>>,
@@ -196,7 +196,7 @@ impl Core {
         for m in &apps {
             c.settings.define(&m.name, &m.title, m.settings.clone());
         }
-        *c.apps.write().unwrap() = apps;
+        *c.apps.write().unwrap() = apps.into_iter().map(Arc::new).collect();
         c.stand_still(&c.settings.text("umodo", "stands-at"));
         if let Ok(s) = std::fs::read_to_string(c.home.local("settings").join("variables.json")) && let Ok(Value::Object(m)) = serde_json::from_str(&s) {
             c.world.write().unwrap().variables = m.into_iter().collect();
@@ -307,8 +307,14 @@ impl Core {
         l.push((word.into(), f));
     }
 
-    pub fn app(&self, name: &str) -> Option<Manifest> {
+    /// What an app says about itself.
+    pub fn app(&self, name: &str) -> Option<Arc<Manifest>> {
         self.apps.read().unwrap().iter().find(|m| m.name == name).cloned()
+    }
+
+    /// One thing of what it says, such as its title.
+    pub fn of<R>(&self, name: &str, f: impl FnOnce(&Manifest) -> R) -> Option<R> {
+        self.apps.read().unwrap().iter().find(|m| m.name == name).map(|m| f(m))
     }
 
     // ----- contexts -------------------------------------------------------------------------------------------------
@@ -519,7 +525,7 @@ impl Core {
             if who == "umodo" {
                 return self.built(what, with, depth);
             }
-            if self.app(who).is_some_and(|m| m.commands.iter().any(|c| c.name == what)) {
+            if self.of(who, |m| m.commands.iter().any(|c| c.name == what)).unwrap_or(false) {
                 let (w, c) = (who.to_string(), what.to_string());
                 self.window(move |s| s.run(&w, &c, Args(Value::Object(with)), None));
                 return Ok(Map::new());

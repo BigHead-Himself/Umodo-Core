@@ -34,7 +34,7 @@ pub struct SettingsApp {
 }
 
 fn icon_of(app: &str) -> String {
-    if app == "umodo" { "layout-grid".into() } else { core().app(app).map_or("puzzle".into(), |m| m.icon) }
+    if app == "umodo" { "layout-grid".into() } else { core().of(app, |m| m.icon.clone()).unwrap_or_else(|| "puzzle".into()) }
 }
 
 /// Something was set: whatever depends on it follows at once.

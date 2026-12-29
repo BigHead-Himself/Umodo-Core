@@ -591,7 +591,7 @@ impl Themes {
         if whole {
             ui.faint("Use it for");
             let c = core();
-            let l: Vec<Manifest> = c.apps.read().unwrap().clone();
+            let l: Vec<std::sync::Arc<Manifest>> = c.apps.read().unwrap().clone();
             let mut n = Some(self.app.as_ref().and_then(|a| l.iter().position(|m| m.name == *a)).map_or(0, |n| n + 1));
             let all: Vec<Choice> = std::iter::once(Choice::new("layout-grid", "Everything")).chain(l.iter().map(|m| Choice::new(m.icon.as_str(), m.title.as_str()))).collect();
             if Drop::new(all).wide(w).show(ui, &mut n).changed() {

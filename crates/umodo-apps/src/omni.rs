@@ -243,7 +243,7 @@ impl Omni {
             let mut from = 0;
             while from < l.len() {
                 let to = l[from..].iter().position(|f| f.app != l[from].app).map_or(l.len(), |n| from + n);
-                ui.head(&core().app(&l[from].app).map_or(String::new(), |m| m.icon), &l[from].of);
+                ui.head(&core().of(&l[from].app, |m| m.icon.clone()).unwrap_or_default(), &l[from].of);
                 row(ui, cx, &l[from..to].iter().collect::<Vec<_>>(), false);
                 from = to;
             }

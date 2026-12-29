@@ -62,6 +62,8 @@ pub struct DivGeo {
     pub sections: Vec<SecGeo>,
     /// The line to size it with.
     pub line: Option<Rect>,
+    /// It lies over the area, instead of pushing it aside.
+    pub lies: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -100,6 +102,8 @@ pub struct InnerGeo {
     pub bar: Option<Bar_>,
     pub sides: Vec<SideGeo>,
     pub main: Rect,
+    /// What of it no panel lies over.
+    pub clear: Rect,
     /// What the icons in the corners take of the first row of the main part, and of the panel at the top.
     pub room: [f32; 2],
     /// It has the corner of its app at the left, and at the right.
@@ -269,6 +273,8 @@ pub struct Panelled<'a> {
     pub blank: bool,
     /// All panels are put away.
     pub bare: bool,
+    /// There is no place beside a panel at the left or right: it lies over the area.
+    pub narrow: bool,
 }
 
 impl Panelled<'_> {
@@ -279,7 +285,9 @@ impl Panelled<'_> {
     /// Lays out the panels of an area, and leaves in `room` what is left for the rest.
     pub fn sides(&self, panels: &Panels, room: &mut Rect) -> Vec<SideGeo> {
         let mut out = vec![];
-        for e in Edge::ALL {
+        // Those that lie over the area lie between the other two.
+        let order = if self.narrow { [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] } else { Edge::ALL };
+        for e in order {
             let side = panels.side(e);
             if side.divisions.is_empty() {
                 continue;
@@ -290,7 +298,8 @@ impl Panelled<'_> {
             let length = if e.upright() { whole.height() } else { whole.width() };
             let mut sizes: Vec<f32> = there.iter().map(|i| self.across(&side.divisions[*i], e, length)).collect();
             // The area itself keeps some room, so in a small one they are smaller than they were made.
-            let most = (if e.upright() { whole.width() } else { whole.height() } - KEEP).max(20.0);
+            let lies = self.narrow && e.upright();
+            let most = (if e.upright() { whole.width() } else { whole.height() } - if lies { 44.0 } else { KEEP }).max(20.0);
             let sum: f32 = sizes.iter().sum();
             if sum > most {
                 sizes.iter_mut().for_each(|s| *s *= most / sum);
@@ -301,9 +310,9 @@ impl Panelled<'_> {
             for (i, size) in there.iter().zip(&sizes) {
                 let d = &side.divisions[*i];
                 let size = size.round();
-                let r = if d.hover { cut(&mut over, e, size) } else { let r = cut(room, e, size); over = *room; r };
+                let r = if d.hover || lies { cut(&mut over, e, size) } else { let r = cut(room, e, size); over = *room; r };
                 all = all.union(r);
-                divisions.push(self.division(d, *i, e, r));
+                divisions.push(DivGeo { lies: d.hover || lies, ..self.division(d, *i, e, r) });
             }
             let movable = side.divisions.iter().any(|d| !d.stays);
             let at = if divisions.is_empty() { side_of(whole, e) } else { side_of(all, e.other()) };
@@ -367,7 +376,7 @@ impl Panelled<'_> {
             let at = side_of(r, e.other());
             if e.upright() { Rect::from_min_max(pos2(at - 3.0, r.min.y), pos2(at + 3.0, r.max.y)) } else { Rect::from_min_max(pos2(r.min.x, at - 3.0), pos2(r.max.x, at + 3.0)) }
         });
-        let mut g = DivGeo { edge: e, n, rect: r, strip, shown: d.shown, body, long: 0.0, scroll: 0.0, sections: vec![], line };
+        let mut g = DivGeo { edge: e, n, rect: r, strip, shown: d.shown, body, long: 0.0, scroll: 0.0, sections: vec![], lies: false, line };
         let active: Vec<&Sec> = d.seen().collect();
         let about = |s: &Sec| self.manifest.and_then(|m| m.section(&s.name));
         let alone = active.len() == 1;
@@ -451,7 +460,7 @@ impl Plan<'_> {
         // Panels of an app are about the inner area that was used last.
         let last = a.now().last.and_then(|s| w.inner.get(&s)).or_else(|| w.surface.group.get(&id).and_then(|g| g.panes.leaves().first().copied()).and_then(|p| w.surface.pane.get(&p)).and_then(|p| w.inner.get(&p.line.leaves()[0])));
         let area = last.map_or(0, |i| i.now().area);
-        let p = Panelled { apps: self.apps, app: &a.now().app, manifest: m, area, blank: !matches!(&bar, Some(b) if b.edge == Edge::Top), bare: self.bare };
+        let p = Panelled { apps: self.apps, app: &a.now().app, manifest: m, area, blank: !matches!(&bar, Some(b) if b.edge == Edge::Top), bare: self.bare, narrow: false };
         let sides = p.sides(&a.now().panels, &mut room);
         GroupGeo { id, rect, bar, sides, tips, inside: room, few }
     }
@@ -478,11 +487,11 @@ impl Plan<'_> {
         if at_top {
             free = [0.0, 0.0];
         }
-        let p = Panelled { apps: self.apps, app: &now.app, manifest: m, area: now.area, blank: !at_top && !self.popup, bare: self.bare };
+        let p = Panelled { apps: self.apps, app: &now.app, manifest: m, area: now.area, blank: !at_top && !self.popup, bare: self.bare, narrow: self.touch && rect.width() < 520.0 };
         let sides = p.sides(&now.panels, &mut room);
         for s in &sides {
             // Panels at the sides have a blank row at their top, on which the icons are.
-            if !s.divisions.is_empty() && s.edge.upright() && s.divisions.iter().any(|d| !now.panels.side(s.edge).divisions[d.n].hover) {
+            if !s.divisions.is_empty() && s.edge.upright() && s.divisions.iter().any(|d| !d.lies) {
                 let n = if s.edge == Edge::Left { 0 } else { 1 };
                 free[n] = (free[n] - s.rect.width()).max(0.0);
             }
@@ -493,7 +502,16 @@ impl Plan<'_> {
             room.min.y += BAR - 1.0;
             // The row is there, but it is the shell's.
         }
-        InnerGeo { slot, group: g.id, area: now.area, app: now.app.clone(), kind: now.kind.clone(), part: now.part.clone(), leads: now.leads, rect, bar, sides, main: room, room: free, corner, few }
+        let mut clear = room;
+        for (s, d) in sides.iter().flat_map(|s| s.divisions.iter().filter(|d| d.lies).map(move |d| (s, d))) {
+            match s.edge {
+                Edge::Left => clear.min.x = clear.min.x.max(d.rect.max.x),
+                Edge::Right => clear.max.x = clear.max.x.min(d.rect.min.x),
+                Edge::Top => clear.min.y = clear.min.y.max(d.rect.max.y),
+                Edge::Bottom => clear.max.y = clear.max.y.min(d.rect.min.y),
+            }
+        }
+        InnerGeo { slot, group: g.id, area: now.area, app: now.app.clone(), kind: now.kind.clone(), part: now.part.clone(), leads: now.leads, rect, bar, sides, main: room, clear, room: free, corner, few }
     }
 
     /// Lays out what the window shows.
@@ -529,7 +547,7 @@ impl Plan<'_> {
                     }
                 };
                 let m = self.apps.known.get(&app).map(|k| &k.manifest);
-                let p = Panelled { apps: self.apps, app: &app, manifest: m, area, blank: false, bare: false };
+                let p = Panelled { apps: self.apps, app: &app, manifest: m, area, blank: false, bare: false, narrow: false };
                 if let Some(d) = panels.side(edge).divisions.get(n) {
                     let mut g = p.division(d, n, edge, at);
                     g.line = None;
@@ -537,7 +555,7 @@ impl Plan<'_> {
                     let kind = slot.map_or(String::new(), |s| w.inner[&s].now().kind.clone());
                     let nothing = Rect::from_min_size(at.min, Vec2::ZERO);
                     if let Some(s) = slot {
-                        let i = InnerGeo { slot: s, group, area, app, kind, part: String::new(), leads: area, rect: at, bar: None, sides: vec![side], main: nothing, room: [0.0; 2], corner: [false; 2], few: true };
+                        let i = InnerGeo { slot: s, group, area, app, kind, part: String::new(), leads: area, rect: at, bar: None, sides: vec![side], main: nothing, clear: nothing, room: [0.0; 2], corner: [false; 2], few: true };
                         return (vec![], vec![i], Placed::default());
                     }
                     return (vec![GroupGeo { id: group, rect: at, bar: None, sides: vec![side], tips: None, inside: nothing, few: true }], vec![], Placed::default());

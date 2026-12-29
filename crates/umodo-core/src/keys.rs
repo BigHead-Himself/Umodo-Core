@@ -123,9 +123,9 @@ fn everywhere(m: &Manifest) -> Option<Set> {
 }
 
 impl HotKeys {
-    pub fn load(&self, h: &Home, apps: &[Manifest], layout: &dyn Fn(char) -> Option<Code>) {
+    pub fn load(&self, h: &Home, apps: &[Arc<Manifest>], layout: &dyn Fn(char) -> Option<Code>) {
         *self.mine.write().unwrap() = h.assets("hotkeys").join(format!("{MINE}.ukeys"));
-        *self.apps.write().unwrap() = apps.iter().map(of_app).collect();
+        *self.apps.write().unwrap() = apps.iter().map(|m| of_app(m)).collect();
         let mut sets: Vec<Set> = vec![];
         let mut own: Vec<Set> = vec![];
         for (root, from) in h.all("hotkeys") {
@@ -137,7 +137,7 @@ impl HotKeys {
                 if user { own.push(s) } else { sets.push(s) }
             }
         }
-        let mut global = Table::new(sets.iter().cloned().chain(apps.iter().filter_map(everywhere)).chain(own.iter().cloned()).collect(), layout);
+        let mut global = Table::new(sets.iter().cloned().chain(apps.iter().filter_map(|m| everywhere(m))).chain(own.iter().cloned()).collect(), layout);
         if self.tame.load(Ordering::Relaxed) {
             for b in &mut global.all {
                 b.off |= b.key.is_none_or(|k| !(0x7C..=0x87).contains(&k.0));

@@ -146,7 +146,7 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
         }
         "open-app" => {
             let (a, k, state) = (t("app"), t("area"), with["state"].clone());
-            if core.app(&a).is_none() {
+            if core.of(&a, |_| ()).is_none() {
                 return Err(format!("There is no app \"{a}\""));
             }
             core.window(move |s| if state.is_null() { s.open_or_focus(&a, &k, "") } else { s.open(&a, &k, umodo_sdk::How::Best, None, state); });

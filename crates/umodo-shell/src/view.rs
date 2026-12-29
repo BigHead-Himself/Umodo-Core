@@ -210,6 +210,20 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
         }
     }
     for i in &geo.inner {
+        // A panel that took the place of the area on a phone: a tap beside it puts it away.
+        if s.touch && i.sides.iter().any(|x| x.open && x.edge.upright() && x.divisions.iter().any(|d| d.lies)) {
+            ui.painter().rect_filled(i.clear, 0.0, t.c.backdrop.gamma_multiply(0.45));
+            if ui.interact(i.clear, id(("beside", win, i.slot)), Sense::click_and_drag()).clicked() {
+                let (group, slot) = (i.group, i.slot);
+                s.later(move |s| {
+                    if let Some(p) = s.panels(win, group, Some(slot)) {
+                        [Edge::Left, Edge::Right].into_iter().filter(|e| p.side(*e).open).collect::<Vec<_>>().into_iter().for_each(|e| p.side_mut(e).turn(false));
+                    }
+                    s.changed();
+                });
+            }
+            covers.push(i.clear);
+        }
         for x in &i.sides {
             covers.extend(over_panel(s, ui, &t, geo, x, i.group, Some(i.slot)));
         }
@@ -634,7 +648,7 @@ fn sides(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, all: &[SideGeo], group: I
             let key = (win, group, slot, side.edge as u8, d.n);
             let p = ui.painter().clone();
             p.rect_filled(d.rect, 0.0, if d.n % 2 == 0 { t.c.panel } else { mix(t.c.panel, t.c.raised, 0.5) });
-            if model.hover {
+            if d.lies {
                 p.add(egui::Shadow { offset: [0, 0], blur: 10, spread: 0, color: Color32::from_black_alpha(90) }.as_shape(d.rect, 0));
                 p.rect_filled(d.rect, 0.0, t.c.raised);
             }
@@ -931,8 +945,12 @@ fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, grou
             let open = side.open;
             if resp.clicked() {
                 s.later(move |s| {
+                    let touch = s.touch;
                     if let Some(p) = s.panels(win, group, slot) {
                         p.side_mut(edge).turn(!open);
+                        if touch && upright && !open {
+                            p.side_mut(edge.other()).turn(false);
+                        }
                     }
                     s.changed();
                 });

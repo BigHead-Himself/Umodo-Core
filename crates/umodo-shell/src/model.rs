@@ -645,7 +645,7 @@ fn write_panels(p: &Panels, usual: &Panels) -> BTreeMap<String, Vec<work::Divisi
     let mut out = BTreeMap::new();
     for (i, side) in p.0.iter().enumerate() {
         // Only what differs from how the app has it.
-        if side == &usual.0[i] || side.divisions.is_empty() {
+        if side.divisions.is_empty() || (Side { away: false, ..side.clone() }) == usual.0[i] {
             continue;
         }
         let all = side.divisions.iter().map(|d| work::Division {

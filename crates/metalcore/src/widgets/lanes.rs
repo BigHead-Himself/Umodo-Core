@@ -535,6 +535,9 @@ impl<'a> Lanes<'a> {
             }
             let room = Rect::from_min_max(from + vec2(0.0, if long < small + 5.0 { (long - small) / 2.0 } else { 2.5 }), q.max - vec2(3.0, 1.0));
             let one = c.with_clip_rect(q.intersect(c.clip_rect()));
+            // An icon only where the first word has room beside it.
+            let word = s.text.split(' ').next().unwrap_or("");
+            let ic = if ic > 0.0 && line(ui, word, t.strong_small(), ink, f32::INFINITY).size().x + ic > room.width() { 0.0 } else { ic };
             let rows = ((room.height() + 2.0) / small).floor().max(1.0) as usize;
             let mut job = egui::text::LayoutJob::default();
             let f = |font: FontId, c: Color32| egui::TextFormat { font_id: font, color: c, line_height: Some(small), ..Default::default() };

@@ -179,6 +179,7 @@ impl Host {
         let mut used: BTreeMap<(Area, Part), Vec2> = Default::default();
         let (app, cx) = (&mut self.app, &mut self.cx);
         let between = LayerId::new(Order::Middle, Id::unique("between what is drawn and what pops up"));
+        let mut drags = false;
         let mut out = self.ctx.run_ui(raw, |ui| {
             for p in &f.places {
                 let id = Id::unique(("view", p.area, &p.part));
@@ -193,6 +194,7 @@ impl Host {
                 used.insert((p.area, p.part.clone()), one.min_rect().size());
             }
             ui.ctx().layer_painter(between).with_clip_rect(Rect::NOTHING).add(Shape::Noop);
+            drags = metalcore::fingers::drags(ui.ctx());
         });
         let shapes = std::mem::take(&mut out.shapes);
         let n = shapes.iter().position(|s| s.clip_rect == Rect::NOTHING && matches!(s.shape, Shape::Noop)).unwrap_or(shapes.len());
@@ -233,7 +235,7 @@ impl Host {
         d.used = used.into_iter().map(|((a, p), s)| (a, p, s)).collect();
         d.next = out.viewport_output.get(&viewport).map_or(f64::MAX, |v| v.repaint_delay.as_secs_f64());
         d.cursor = out.platform_output.cursor_icon;
-        d.drags = metalcore::fingers::drags(&self.ctx);
+        d.drags = drags;
         d.ime = out.platform_output.ime.as_ref().map(|i| (i.rect, i.cursor_rect));
         d.commands = std::mem::take(&mut out.platform_output.commands);
         let field = self.ctx.text_edit_focused();
