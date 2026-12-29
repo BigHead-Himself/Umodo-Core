@@ -14,6 +14,18 @@ pub mod theme;
 pub mod tiles;
 pub mod widgets;
 
+/// Said in every picture by a widget that isn't one of egui's text fields but in which somebody writes.
+pub fn writes(ctx: &egui::Context) {
+    let now = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("umodo writes"), now));
+}
+
+/// Whether somebody wrote in such a widget in the picture that was just made.
+pub fn is_writing(ctx: &egui::Context) -> bool {
+    let now = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(egui::Id::unique("umodo writes"))).is_some_and(|n| n + 1 >= now)
+}
+
 pub use render::logo;
 pub use theme::{Theme, th};
 pub use widgets::*;

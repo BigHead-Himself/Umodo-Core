@@ -175,6 +175,7 @@ impl Editor {
         if !self.focus {
             return;
         }
+        metalcore::writes(ui.ctx());
         let now = ui.input(|i| i.time);
         for e in ui.input(|i| i.events.clone()) {
             match e {

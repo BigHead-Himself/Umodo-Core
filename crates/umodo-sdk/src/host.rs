@@ -167,13 +167,14 @@ impl Host {
         d.cursor = out.platform_output.cursor_icon;
         d.ime = out.platform_output.ime.as_ref().map(|i| (i.rect, i.cursor_rect));
         d.commands = std::mem::take(&mut out.platform_output.commands);
-        d.typing = self.ctx.text_edit_focused();
+        let field = self.ctx.text_edit_focused();
+        d.typing = field || metalcore::is_writing(&self.ctx);
         let busy = self.ctx.egui_wants_keyboard_input();
         self.ctx.input_for(viewport, |i| {
             d.wheel = i.smooth_scroll_delta;
             for e in &i.events {
                 if let Event::Key { key, pressed: true, modifiers, .. } = e {
-                    if !busy || !typed(*key, *modifiers) {
+                    if !busy || !typed(*key, *modifiers, field) {
                         d.keys.push((*key, *modifiers));
                     }
                 }
@@ -190,13 +191,14 @@ impl Host {
     }
 }
 
-/// What a text field does something with.
-pub fn typed(k: Key, m: Modifiers) -> bool {
+/// What a text does something with. `field`: one of egui's text fields, which have a memory of their own; for all others,
+/// going back and forth is a command.
+pub fn typed(k: Key, m: Modifiers, field: bool) -> bool {
     if m.alt && !m.command {
         return false;
     }
     if m.command {
-        return matches!(k, Key::A | Key::C | Key::V | Key::X | Key::Z | Key::Y | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::Backspace | Key::Delete | Key::W | Key::K | Key::U);
+        return matches!(k, Key::A | Key::C | Key::V | Key::X | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::Backspace | Key::Delete) || field && matches!(k, Key::Z | Key::Y | Key::W | Key::K | Key::U);
     }
     !matches!(k, Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5 | Key::F6 | Key::F7 | Key::F8 | Key::F9 | Key::F10 | Key::F11 | Key::F12)
 }

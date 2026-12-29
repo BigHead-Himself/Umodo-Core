@@ -1,68 +1,15 @@
 //! The core apps in the made-up world, without a screen: every area opens, and a few things are done as people do them.
 //! One test, since a process has one core.
 
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
-use umodo_core::sys::Sys;
-use umodo_core::{Core, Home, desk, services};
-use umodo_sdk::{Args, Hello, How};
-use umodo_shell::quiet::Quiet;
+mod world;
 
-/// A system without windows, whose trash is really empty.
-struct Bare;
-
-impl Sys for Bare {
-    fn trash(&self, p: &Path) -> Result<(), String> {
-        assert!(p.starts_with(std::env::temp_dir()), "{} isn't part of the test", p.display());
-        if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }.map_err(|e| e.to_string())
-    }
-}
-
-struct World {
-    home: std::path::PathBuf,
-    core: Arc<Core>,
-}
-
-impl World {
-    fn window(&self, app: &str, kind: &str, state: serde_json::Value) -> Quiet {
-        let hello = Hello { folder: self.home.to_string_lossy().into_owned(), look: services::look(&self.core), now: self.core.stands_at(), ..Default::default() };
-        let mut q = Quiet::new(1400.0, 900.0, hello, Arc::new(desk::Of(self.core.clone())));
-        for (m, make) in self.core.apps.read().unwrap().iter().zip(umodo_apps::all()) {
-            q.shell.add(Arc::new(services::For(self.core.clone(), m.name.clone())), make);
-        }
-        q.shell.open_window(app);
-        q.frame();
-        let from = q.shell.window(q.win).and_then(|w| w.now().inner.values().next().and_then(|i| i.tabs.first().map(|t| t.area)));
-        q.shell.open(app, kind, How::Here, from, state);
-        rest(&mut q);
-        q
-    }
-
-    fn file(&self, p: &str) -> String {
-        std::fs::read_to_string(self.home.join("your-stuff").join(p)).unwrap_or_else(|e| panic!("{p}: {e}"))
-    }
-}
-
-/// What is read in threads is there a little later.
-fn rest(q: &mut Quiet) {
-    for _ in 0..8 {
-        std::thread::sleep(Duration::from_millis(8));
-        q.settle();
-    }
-}
-
-fn run(q: &mut Quiet, app: &str, c: &str, with: serde_json::Value) {
-    q.shell.run(app, c, Args(with), None);
-    rest(q);
-}
+use umodo_sdk::Args;
+use world::{World, look, rest, run, until};
 
 #[test]
 fn the_apps_do_what_they_say() {
-    let home = std::env::temp_dir().join(format!("umodo-apps-test-{}", std::process::id()));
-    umodo_demo::make(&home).unwrap();
-    let core = Core::open(Home::open(&home).unwrap(), Arc::new(Bare) as Arc<dyn Sys>, umodo_apps::all().iter().map(|m| m().manifest()).collect()).share();
-    let w = World { home: home.clone(), core: core.clone() };
+    let w = World::new("apps");
+    let (home, core) = (w.home.clone(), w.core.clone());
 
     // All files of the made-up world are right.
     let mut bad = vec![];
@@ -141,19 +88,4 @@ fn the_apps_do_what_they_say() {
 
     drop(q);
     let _ = std::fs::remove_dir_all(home);
-}
-
-/// Waits for what other threads do.
-fn until(q: &mut Quiet, what: &str, f: impl Fn(&Quiet) -> bool) {
-    let start = std::time::Instant::now();
-    while !f(q) {
-        assert!(start.elapsed() < Duration::from_secs(8), "never came true: {what}. There is {:?}", q.stage.texts.iter().map(|t| &t.0).collect::<Vec<_>>());
-        rest(q);
-    }
-}
-
-fn look(p: &Path, f: &mut dyn FnMut(&Path)) {
-    for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
-        if e.path().is_dir() { look(&e.path(), f) } else { f(&e.path()) }
-    }
 }
