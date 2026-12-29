@@ -21,5 +21,6 @@ use umodo_sdk::App;
 
 /// What makes each of them.
 pub fn all() -> Vec<fn() -> Box<dyn App>> {
+    umodo_core::pictures::also(&["draw"], |p, most| umodo_explore::pictures::read(&p.to_string_lossy(), most));
     vec![|| Box::new(launcher::Launcher::default()), || Box::new(settings::SettingsApp::default()), || Box::new(hotkeys::Hotkeys::default()), || Box::new(doos::Doos::default()), || Box::new(triggers::Triggers::default()), || Box::new(menus::Menus::default()), || Box::new(moapps::Moapps::default()), || Box::new(plugins::Plugins::default()), || Box::new(themes::Themes::default()), || Box::new(bridges::Bridges::default()), || Box::new(explorer::ExplorerApp::default()), || Box::new(omni::Omni::default()), || Box::new(idex::Idex::default())]
 }

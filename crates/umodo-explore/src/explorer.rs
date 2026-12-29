@@ -631,13 +631,17 @@ impl Explorer {
         if self.custom.is_some() {
             return;
         }
-        if self.over.is_some() {
-            cx.context("explorer:over-item");
+        if let Some(i) = &self.over {
+            cx.context(&format!("explorer:over-item/{}", i.kind));
         } else if self.results.is_some() {
             cx.context("explorer:over-empty");
         }
         if !self.selected.is_empty() {
             cx.context("explorer:selection");
+            // Which types of items, as far as a hotkey can want to know.
+            for k in self.selected.iter().take(200).filter_map(|id| self.source.get(id)).map(|i| i.kind).collect::<BTreeSet<_>>() {
+                cx.context(&format!("explorer:selection/{k}"));
+            }
         }
         cx.context("explorer:here");
     }
@@ -737,8 +741,8 @@ pub fn commands(areas: &[&str]) -> Vec<Command> {
 pub fn contexts() -> Vec<Context> {
     vec![
         Context::new("explorer:here", "Over results", "The mouse is over an area with results"),
-        Context::new("explorer:over-item", "Over an item", "The mouse is over a result"),
+        Context::new("explorer:over-item", "Over an item", "The mouse is over a result. explorer:over-item/doo: over one of this type"),
         Context::new("explorer:over-empty", "Over an empty place", "The mouse is over results, but on none of them"),
-        Context::new("explorer:selection", "Something is selected", "One or more results are selected"),
+        Context::new("explorer:selection", "Something is selected", "One or more results are selected. explorer:selection/image: one of this type"),
     ]
 }

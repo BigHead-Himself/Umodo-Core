@@ -836,7 +836,7 @@ fn given(ui: &mut Ui, k: &str, v: &Value) {
         ui.add(egui::Label::new(egui::RichText::new(text.chars().take(2000).collect::<String>()).color(t.c.text)).selectable(true).wrap());
     });
     let pic = std::path::Path::new(&text);
-    if pic.extension().is_some_and(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(&e.to_string_lossy().to_ascii_lowercase().as_str())) && pic.exists() && let Some(x) = kit::texture(ui, &text, 256.0) {
+    if umodo_core::pictures::is_picture(pic) && pic.exists() && let Some(x) = kit::texture(ui, &text, 256.0) {
         let s = x.size_vec2();
         let k = (ui.available_width() / s.x).min(200.0 / s.y).min(1.0);
         let (r, _) = ui.allocate_exact_size(s * k, Sense::hover());

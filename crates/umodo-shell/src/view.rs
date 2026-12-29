@@ -303,30 +303,6 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
         s.later(move |s| s.asks.push(Ask::Maximize(win)));
     }
     let cell = |x: f32, w: f32| Rect::from_min_max(pos2(x, r.min.y + 4.0), pos2(x + w, r.max.y - 5.0));
-    if s.touch && !w.popup {
-        // The page is the window, so there is nothing to make smaller, and what is rarely wanted is behind the logo.
-        let b = Rect::from_min_max(r.min, pos2(r.min.x + 36.0, r.max.y));
-        let logo = ui.interact(b, id(("logo", win)), Sense::click());
-        if logo.is_pointer_button_down_on() {
-            p.rect_filled(b.shrink(3.0), t.round_small(), t.c.hover);
-        }
-        metalcore::show::logo(ui, b.center(), 20.0);
-        pop::menu(&logo, |ui| {
-            for (icon, title, command) in [("settings", "Settings", "settings"), ("bug", "Report a bug", "report-bug"), ("heart", "Support the creators of Umodo", "support")] {
-                if pop::menu_item(ui, icon, title, "").clicked() {
-                    s.later(move |s| match command {
-                        "settings" => {
-                            s.open("settings", "", How::PopUp, None, serde_json::Value::Null);
-                        }
-                        _ => s.run("", command, Args::default(), None),
-                    });
-                }
-            }
-            ui.separator();
-            menus::saved(s, ui, win, Level::Window);
-        });
-        return works(s, ui, t, geo, b.max.x + 2.0, r.max.x - 4.0);
-    }
     let mut right = r.max.x - 4.0;
     for (icon, tip, ask) in [("x", "Close", None), (if w.maximized { "minimize-2" } else { "square" }, if w.maximized { "Smaller" } else { "As large as the screen" }, Some(Ask::Maximize(win))), ("minus", "Put away", Some(Ask::Minimize(win)))] {
         if s.touch {
@@ -337,6 +313,35 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
             s.later(move |s| match ask { None => s.close_window(win), Some(a) => s.asks.push(a) });
         }
         right -= 30.0;
+    }
+    if !w.popup && (s.touch || r.width() < 600.0) {
+        // What is rarely wanted is behind the logo.
+        let b = Rect::from_min_max(r.min, pos2(r.min.x + 36.0, r.max.y));
+        let logo = ui.interact(b, id(("logo", win)), Sense::click());
+        if logo.is_pointer_button_down_on() || logo.hovered() && !s.touch {
+            p.rect_filled(b.shrink(3.0), t.round_small(), t.c.hover);
+        }
+        metalcore::show::logo(ui, b.center(), 20.0);
+        pop::menu(&logo, |ui| {
+            for (icon, title, command) in [("settings", "Settings", "settings"), ("copy-plus", "New window", "new-window"), ("bug", "Report a bug", "report-bug"), ("heart", "Support the creators of Umodo", "support")] {
+                // The page of a phone is the only window there is.
+                if (command != "new-window" || !s.touch) && pop::menu_item(ui, icon, title, "").clicked() {
+                    s.later(move |s| match command {
+                        "settings" => {
+                            s.open("settings", "", How::PopUp, None, serde_json::Value::Null);
+                        }
+                        _ => s.run("", command, Args::default(), None),
+                    });
+                }
+            }
+            if !s.touch {
+                ui.separator();
+                alone(s, ui);
+            }
+            ui.separator();
+            menus::saved(s, ui, win, Level::Window);
+        });
+        return works(s, ui, t, geo, b.max.x + 2.0, right);
     }
     if w.popup {
         let i = w.now().inner.values().next().map(|i| i.now());
@@ -399,19 +404,22 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
         });
     }
     let star = next(ui, "star", t.c.star, "Open something in a window of its own");
-    pop::menu(&star, |ui| {
-        for name in ["launcher", "moapps", "plugins", "bridges", "themes", "hotkeys"] {
-            if let Some(k) = s.apps.known.get(name) {
-                if pop::menu_item(ui, &k.manifest.icon, &k.manifest.title, "").clicked() {
-                    let name = name.to_string();
-                    s.later(move |s| {
-                        s.open(&name, "", How::PopUp, None, serde_json::Value::Null);
-                    });
-                }
+    pop::menu(&star, |ui| alone(s, ui));
+    works(s, ui, t, geo, x + 8.0, right);
+}
+
+/// Apps that are opened in a window of their own.
+fn alone(s: &Shell, ui: &mut Ui) {
+    for name in ["launcher", "moapps", "plugins", "bridges", "themes", "hotkeys"] {
+        if let Some(k) = s.apps.known.get(name) {
+            if pop::menu_item(ui, &k.manifest.icon, &k.manifest.title, "").clicked() {
+                let name = name.to_string();
+                s.later(move |s| {
+                    s.open(&name, "", How::PopUp, None, serde_json::Value::Null);
+                });
             }
         }
-    });
-    works(s, ui, t, geo, x + 8.0, right);
+    }
 }
 
 /// The workspaces: one row, as long as their titles, or narrower if there are many.

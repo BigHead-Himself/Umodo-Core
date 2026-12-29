@@ -371,6 +371,7 @@ impl Front {
         o.window.hide();
         let id = o.window.id();
         o.back = None;
+        self.dimmed(&o);
         self.spare.push((o.window, o.ctx, o.raster, o.icons));
         while let Some(n) = self.open.iter().position(|c| c.parent.is_some_and(|p| p.0 == id)) {
             self.close(n);
@@ -378,6 +379,13 @@ impl Front {
         self.tell();
         if self.open.is_empty() {
             let _ = std::fs::write(self.core.home.local("settings").join("menu-values.json"), serde_json::to_string(&self.values).unwrap_or_default());
+        }
+    }
+
+    /// The menu that has opened this one is painted anew, if this one dims it.
+    fn dimmed(&mut self, o: &Open) {
+        if let Some((id, _)) = o.parent.filter(|_| o.file.doc.place.as_ref().is_some_and(|p| p.dim.is_some())) {
+            self.open.iter_mut().filter(|x| x.window.id() == id).for_each(|x| x.again = Some(Instant::now()));
         }
     }
 
@@ -442,6 +450,7 @@ impl Front {
                 o.back = Some(o.ctx.load_texture("behind", fitted(&img, size), egui::TextureOptions::LINEAR));
             }
         }
+        self.dimmed(&o);
         self.open.push(o);
         let n = self.open.len() - 1;
         self.draw(n);
@@ -609,9 +618,15 @@ impl Front {
             }
             let prims = o.ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
             let px = [(o.size.x * o.scale).ceil().max(1.0) as usize, (o.size.y * o.scale).ceil().max(1.0) as usize];
-            let img = o.raster.paint(px, o.scale, Color32::TRANSPARENT, &prims);
+            let mut img = o.raster.paint(px, o.scale, Color32::TRANSPARENT, &prims);
             o.raster.free(&out.textures_delta);
             out.textures_delta.clear();
+            // Menus that it has opened can want it dimmer.
+            let id = o.window.id();
+            let dim = self.open.iter().filter(|c| c.parent.is_some_and(|p| p.0 == id)).filter_map(|c| c.file.doc.place.as_ref()?.dim).fold(0.0, f64::max).clamp(0.0, 1.0);
+            if dim > 0.0 {
+                img.pixels.iter_mut().for_each(|p| *p = p.gamma_multiply(1.0 - dim as f32));
+            }
             o.window.show(&img, o.at);
             let wait = out.viewport_output.values().map(|v| v.repaint_delay).min().unwrap_or(Duration::MAX);
             if o.icons.waits() {
