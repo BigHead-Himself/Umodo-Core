@@ -1,10 +1,8 @@
 //! The core apps in the made-up world, without a screen: every area opens, and a few things are done as people do them.
 //! One test, since a process has one core.
 
-mod world;
-
 use umodo_sdk::Args;
-use world::{World, look, rest, run, until};
+use umodo_try::{World, look, rest, run, until};
 
 #[test]
 fn the_apps_do_what_they_say() {

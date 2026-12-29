@@ -107,6 +107,10 @@ pub trait Sys: Send + Sync {
         c.is_ascii_alphanumeric().then(|| Code(c.to_ascii_uppercase() as u16))
     }
     fn notify(&self, _title: &str, _text: &str) {}
+    /// For how long neither the mouse nor a key was used. None: it doesn't say.
+    fn idle(&self) -> Option<std::time::Duration> {
+        None
+    }
     /// Whether the system wants its programs light. None: it doesn't say.
     fn light(&self) -> Option<bool> {
         None

@@ -27,6 +27,9 @@ umodo-apps = { path = "crates/umodo-apps" }
 umodo-desktop = { path = "crates/umodo-desktop" }
 umodo-demo = { path = "crates/umodo-demo" }
 umodex = { path = "crates/umodex" }
+trakore = { path = "crates/trakore" }
+umodo-kit = { path = "crates/umodo-kit" }
+umodo-try = { path = "crates/umodo-try" }
 umodo-formats = { path = "crates/umodo-formats" }
 seekore = { path = "crates/seekore" }
 

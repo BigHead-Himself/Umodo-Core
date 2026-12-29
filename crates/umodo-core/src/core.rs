@@ -48,6 +48,8 @@ pub struct Core {
     pub uses: crate::uses::Uses,
     pub undo: crate::undo::Undo,
     pub index: crate::index::Index,
+    pub tracks: trakore::Tracks,
+    pub recorder_of_tracks: crate::tracks::Recorder,
     /// For fields that set a hotkey.
     pub recorder: crate::keys::Recorder,
     /// Keys are caught before any window gets them.
@@ -153,6 +155,8 @@ impl Core {
             uses: Default::default(),
             undo: Default::default(),
             index: Default::default(),
+            tracks: trakore::Tracks::open(home.stuff().join("tracks"), &home.device()),
+            recorder_of_tracks: Default::default(),
             recorder: Default::default(),
             hooked: AtomicBool::new(false),
             sys,
@@ -180,6 +184,10 @@ impl Core {
             home,
         };
         c.settings.define("umodo", "Umodo", crate::services::settings());
+        c.settings.define("trakore", "Tracking", crate::tracks::settings());
+        c.track_rules();
+        c.serve("track", Arc::new(crate::tracks::serve));
+        c.serve("item", Arc::new(crate::items::serve));
         let mut apps = apps;
         apps.extend(c.installed().iter().filter(|i| i.kind == "app" && !i.off).filter_map(Core::app_of).filter(|m| !apps.iter().any(|a| a.name == m.name)).collect::<Vec<_>>());
         for m in &apps {
@@ -206,6 +214,7 @@ impl Core {
     pub fn end(&self) {
         self.stop_all();
         self.menus.ask(crate::menus::Ask::End);
+        self.track_no_more();
         self.bridges.end();
         self.counts.keep();
         self.index.close();

@@ -133,6 +133,7 @@ fn run(a: &Asked, root: PathBuf) -> Result<bool, String> {
         core.reload_keys();
     }
     bridges::listen(&core)?;
+    core.track();
     let session = root.join("local/settings/session.uwork");
     let to = session.clone();
     let c = core.clone();

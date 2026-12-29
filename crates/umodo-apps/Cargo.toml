@@ -23,6 +23,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]
 umodo-demo.workspace = true
+umodo-try.workspace = true
 
 [lib]
 doctest = false

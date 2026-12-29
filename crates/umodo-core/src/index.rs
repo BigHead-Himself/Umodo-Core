@@ -78,9 +78,12 @@ impl Core {
             let c = self.clone();
             std::thread::spawn(move || {
                 let weak = Arc::downgrade(&c);
-                let tell = move |_: &News| {
+                let tell = move |n: &News| {
                     if let Some(c) = weak.upgrade() {
                         c.index.mark.fetch_add(1, Relaxed);
+                        if let News::Items(_) = n {
+                            c.window(|s| s.apps.say_all(&umodo_sdk::ToApp::Event { name: "items".into(), with: Value::Null }));
+                        }
                         c.wake_apps();
                     }
                 };
@@ -92,6 +95,7 @@ impl Core {
                     Err(e) => *c.index.trouble.write().unwrap() = e,
                 }
                 c.index.mark.fetch_add(1, Relaxed);
+                c.window(|s| s.apps.say_all(&umodo_sdk::ToApp::Event { name: "items".into(), with: Value::Null }));
                 c.wake_apps();
             });
         }

@@ -1,9 +1,7 @@
 //! Parts of apps in boxes: a folder of Explorer on a canvas and in a page.
 
-mod world;
-
 use serde_json::json;
-use world::{World, rest, run, until};
+use umodo_try::{World, rest, run, until};
 
 #[test]
 fn parts_of_apps_in_boxes() {

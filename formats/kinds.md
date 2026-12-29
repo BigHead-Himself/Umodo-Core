@@ -7,6 +7,106 @@ Where they lie: `tracks/<device>/<program>/<kind>/2026-12.jsonl`, one folder per
 - `"shape": "state"`: each record says how something is from then on, until the next one. `"v": null` means that nobody knows, such as after the program has ended.
 - `"shape": "event"` (the usual): something happened at that moment, or during `d`.
 
+## Umodo itself
+
+The core writes these as long as somebody's rule for the kind allows it ("What isn't tracked" in the settings).
+
+### `app.focus/1`
+
+A state: which program is in front. A new record comes when another window, title or document comes to the front; `"v": null` stands where nobody was there, or where tracking was paused.
+
+```json
+{"t":1793610410886032,"v":{"app":"Blender","program":"blender.exe","title":"lighthouse.blend","document":"C:/studio/Harbor Lights/3D/lighthouse.blend"}}
+```
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `app` | text | The name of the program, as people say it. |
+| `program` | text | The name of its file. |
+| `title` | text | What the title bar says, without the name of the program. |
+| `document` | path | The file that it shows, where a bridge or the program tells. |
+| `site` | text | In a browser: the site, such as "example.org". |
+
+### `device.active/1`
+
+A state: `true` while somebody uses the device, `false` once nothing was touched for some minutes (the setting "Away after").
+
+### `input.activity/1`
+
+Samples, one for each minute in which something was touched: how many `keys` were pressed, how many `clicks` were made, how many `turns` the wheel made. Never which ones.
+
+```json
+{"t":1793610420000000,"d":60000000,"v":{"keys":112,"clicks":4,"turns":9}}
+```
+
+### `web.page/1`
+
+A state: the page that is open in the browser, with its `site`, `title` and `address`. The extension for browsers writes it.
+
+### `media.play/1`
+
+A state: what is playing, with its `title`, `artist` and `album`. `null`: nothing.
+
+### `body.weight/1`, `body.steps/1`, `body.heart-rate/1`
+
+Samples with a number as their value: kilograms; steps in the time that the record lasts; beats per minute.
+
+### `body.sleep/1`
+
+A span from falling asleep to waking up. `v` can hold how much of it was `deep`, from 0 to 1.
+
+## Tracker
+
+### `tracker.project/1`
+
+A span that somebody attributed by hand. What Tracker's rules find out isn't written down: they are tried again whenever they change.
+
+```json
+{"t":1793696520000000,"d":2520000000,"v":{"project":"Harbor Lights","task":"Edit","tags":["film"],"rating":4,"comment":"The horn comes earlier now."},"by":"user"}
+```
+
+`project` can be `""`: this time doesn't count. Of two that lie over each other, the later one in the file counts.
+
+### `by-hand.<name>/1`
+
+A lane that somebody fills in by hand, with its title, its icon and its shape in the first line of the file. `v` holds a `title`, and the infos that the lane asks for: `rating`, `comment`, `tags`.
+
+## Mofoods
+
+### `food.meal/1`
+
+Something was eaten. What is in it stands in the record, so that it stays true when a food is changed later.
+
+```json
+{"t":1794981600000000,"v":{"name":"Breakfast","rows":[{"food":"0193f2a0-7c1e-7b3a-9d55-2f1e8c0a4b6d","title":"Rolled oats","amount":60,"unit":"g","in":{"energy":223,"protein":8.1}}]},"by":"user"}
+```
+
+`in` holds the nutrients of the row by their names, for that amount: energy in kcal, everything else in grams.
+
+## Training
+
+### `training.battery/1`
+
+A span from the first set to the last, with the `routine` and the `regime` that it belongs to, the `body` weight in kg, and `notes`.
+
+### `training.set/1`
+
+A span: the time under tension of one set.
+
+```json
+{"t":1794937442120000,"d":38400000,"v":{"exercise":"Goblet squat","n":2,"reps":12,"weight":24,"target":{"reps":12,"weight":24,"pause":90},"guess":["d"]},"by":"user"}
+```
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `exercise` | text | The title of the exercise. |
+| `n` | whole number | Which set of the exercise it was, from 1. |
+| `reps` | whole number | How many repetitions. |
+| `weight` | number | In kg. |
+| `side` | text | "left" or "right", for exercises that take turns. |
+| `target` | whole | What was aimed at: `reps`, `weight`, and the `pause` after it, in seconds. |
+| `guess` | list | What nobody measured, and Training guessed: `t` its beginning, `d` its length. |
+
 ## Drawdoo
 
 ### `draw.op`

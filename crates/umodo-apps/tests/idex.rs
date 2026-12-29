@@ -1,11 +1,9 @@
 //! Idex as people use it: a page that is written, and a canvas on which boxes are made, moved, wired, and brought back. One
 //! test, since a process has one core.
 
-mod world;
-
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use world::{World, rest, until};
+use umodo_try::{World, rest, until};
 
 /// Waits until a file is there and has something in it.
 fn has(q: &mut umodo_shell::quiet::Quiet, p: &std::path::Path, what: &str) {

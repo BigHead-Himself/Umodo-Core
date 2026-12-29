@@ -1,7 +1,6 @@
 //! What the tests of the apps share: the made-up world, with windows that nobody sees.
 
-#![allow(dead_code)]
-
+use crate::Make;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,22 +22,29 @@ impl Sys for Bare {
 pub struct World {
     pub home: std::path::PathBuf,
     pub core: Arc<Core>,
+    apps: Vec<Make>,
 }
 
 impl World {
     /// A home of its own, with a core.
     pub fn new(name: &str) -> World {
+        World::with(name, vec![])
+    }
+
+    /// The same with apps that aren't in the core's program.
+    pub fn with(name: &str, more: Vec<Make>) -> World {
+        let apps: Vec<Make> = umodo_apps::all().into_iter().chain(more).collect();
         let home = std::env::temp_dir().join(format!("umodo-{name}-test-{}", std::process::id()));
         umodo_demo::make(&home).unwrap();
-        let core = Core::open(Home::open(&home).unwrap(), Arc::new(Bare) as Arc<dyn Sys>, umodo_apps::all().iter().map(|m| m().manifest()).collect()).share();
-        World { home, core }
+        let core = Core::open(Home::open(&home).unwrap(), Arc::new(Bare) as Arc<dyn Sys>, apps.iter().map(|m| m().manifest()).collect()).share();
+        World { home, core, apps }
     }
 
     pub fn window(&self, app: &str, kind: &str, state: serde_json::Value) -> Quiet {
         let hello = Hello { folder: self.home.to_string_lossy().into_owned(), look: services::look(&self.core), now: self.core.stands_at(), ..Default::default() };
         let mut q = Quiet::new(1400.0, 900.0, hello, Arc::new(desk::Of(self.core.clone())));
-        for (m, make) in self.core.apps.read().unwrap().iter().zip(umodo_apps::all()) {
-            q.shell.add(Arc::new(services::For(self.core.clone(), m.name.clone())), make);
+        for (m, make) in self.core.apps.read().unwrap().iter().zip(&self.apps) {
+            q.shell.add(Arc::new(services::For(self.core.clone(), m.name.clone())), *make);
         }
         q.shell.open_window(app);
         q.frame();

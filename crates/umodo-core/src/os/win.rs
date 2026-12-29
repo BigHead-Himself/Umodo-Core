@@ -515,6 +515,12 @@ impl Sys for Win {
         }
     }
 
+    fn idle(&self) -> Option<std::time::Duration> {
+        let mut l = K::LASTINPUTINFO { cbSize: size_of::<K::LASTINPUTINFO>() as u32, dwTime: 0 };
+        let ok = unsafe { K::GetLastInputInfo(&mut l) };
+        (ok != 0).then(|| std::time::Duration::from_millis(unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(l.dwTime) as u64))
+    }
+
     fn light(&self) -> Option<bool> {
         use windows_sys::Win32::System::Registry as R;
         let (mut v, mut n) = (0u32, 4u32);
@@ -634,6 +640,9 @@ unsafe extern "system" fn on_key(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::LR
             let c = Code(if k.vkCode == 0x0D && far { 0x0F02 } else { k.vkCode as u16 });
             let place = (!far && k.scanCode < 0x80).then(|| Code(0x1000 + k.scanCode as u16));
             let types = down.then(|| typed(k)).flatten();
+            if down {
+                hooked(|h| { h.core.recorder_of_tracks.keys.fetch_add(1, Ordering::Relaxed); false });
+            }
             if hooked(|h| h.feed(c, place, down, (0, 0), types)) {
                 return 1;
             }
@@ -690,6 +699,9 @@ unsafe extern "system" fn on_mouse(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::
         if m.dwExtraInfo != OURS {
             match c {
                 Some((c, down)) => {
+                    if down {
+                        hooked(|h| { let r = &h.core.recorder_of_tracks; if c < 0x0F00 { &r.clicks } else { &r.turns }.fetch_add(1, Ordering::Relaxed); false });
+                    }
                     // The keyboard's owner notices clicks beside a menu.
                     if down && c < 0x0F00 && !on_menu(at) {
                         hooked(|h| {
@@ -743,6 +755,7 @@ fn front(core: &Arc<Core>) {
     let Some(w) = Win.front() else { return };
     let mut world = core.world.write().unwrap();
     let new = world.app != w.app;
+    core.recorder_of_tracks.front(&w.app, &w.title);
     (world.app, world.window) = (w.app, w.title);
     drop(world);
     if new {

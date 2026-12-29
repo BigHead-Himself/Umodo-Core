@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use umodo_core::sys::Nothing;
 use umodo_core::{Core, Home};
 
+mod life;
 mod studio;
 
 include!(concat!(env!("OUT_DIR"), "/shipped.rs"));
@@ -45,6 +46,12 @@ impl Chance {
 
 /// Fills `folder`. What is there already with the same name is replaced.
 pub fn make(folder: &Path) -> Result<(), String> {
+    // It has the same name on any computer.
+    let name = folder.join("umodo.json");
+    if !name.exists() {
+        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+        std::fs::write(&name, json!({"umodo": "main/1", "device": life::DEVICE, "core": umodo_core::home::VERSION, "keep": 3}).to_string()).map_err(|e| e.to_string())?;
+    }
     let home = Home::open(folder)?;
     for (name, data) in FILES {
         let to = folder.join(name);
@@ -54,11 +61,16 @@ pub fn make(folder: &Path) -> Result<(), String> {
     let now = umodo_formats::time::Now::fixed(NOW).at;
     runs(&home, now)?;
     studio::make(&folder.join("studio"), now)?;
+    life::tracks(&home.stuff().join("tracks"), now)?;
+    life::items(&home.stuff().join("umodex"), now)?;
     let core = Core::open(home, std::sync::Arc::new(Nothing), vec![]);
     core.settings.set("umodo", "stands-at", Some(json!(NOW)))?;
     core.settings.set("umodo", "hotkeys-on", Some(json!(false)))?;
     core.settings.set("umodo", "clipboard-history", Some(json!(false)))?;
     core.settings.set("umodo", "updates", Some(json!(false)))?;
+    for (app, name, v) in life::settings() {
+        core.settings.set(app, name, Some(v))?;
+    }
     for b in ["blender", "excel", "obsidian", "photoshop"] {
         core.get_package("bridge", b)?;
     }
