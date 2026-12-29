@@ -161,7 +161,8 @@ impl<'a> Field<'a> {
         let wide = self.wide.unwrap_or(ui.available_width()).max(24.0);
         let id = self.id.unwrap_or_else(|| ui.next_auto_id().with("field"));
         ui.skip_ahead_auto_ids(1);
-        if self.focus {
+        // With fingers, a field to search in waits until it is touched: the letters would cover half of what is there.
+        if self.focus && !(self.icon == "search" && crate::fingers::are_used(ui.ctx())) {
             ui.memory_mut(|m| m.request_focus(id));
         }
         let start = ui.available_rect_before_wrap().min;
@@ -191,6 +192,7 @@ impl<'a> Field<'a> {
         }
         let out = edit.show(&mut inner);
         let mut resp = out.response.response.clone();
+        crate::fingers::held_first(&resp);
         let high = if many { inner.min_rect().height() + 2.0 * above } else { row };
         let all = Rect::from_min_size(start, vec2(wide, high));
         ui.allocate_rect(all, Sense::hover());

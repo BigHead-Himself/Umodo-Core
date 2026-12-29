@@ -1,7 +1,6 @@
 //! The operating systems.
 
-#[cfg(any(windows, target_os = "linux"))]
-mod hot;
+pub mod hot;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]

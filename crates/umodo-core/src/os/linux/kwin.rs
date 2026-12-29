@@ -13,8 +13,9 @@ struct Ears(Mutex<Sender<(u32, String)>>);
 
 #[zbus::interface(name = "app.umodo.Ears")]
 impl Ears {
-    fn answer(&self, n: u32, json: String) {
-        let _ = self.0.lock().unwrap().send((n, json));
+    /// Numbers of a script come as whatever KWin takes them for, so everything is a text.
+    fn answer(&self, n: String, json: String) {
+        let _ = self.0.lock().unwrap().send((n.parse().unwrap_or(0), json));
     }
     fn front(&self, json: String) {
         // Not on the connection's own thread: whoever listens may ask the desktop something.
@@ -106,8 +107,8 @@ impl Kwin {
     fn ask<T: serde::de::DeserializeOwned>(&self, code: &str) -> Result<T, String> {
         let mut a = self.asks.lock().unwrap();
         a.0 = a.0.wrapping_add(1);
-        let (n, name) = (a.0, format!("umodo-ask-{}", a.0));
-        self.load(&name, &format!("const answer = v => say(\"Answer\", {n}, JSON.stringify(v));\n{code}"))?;
+        let (n, name) = (a.0, format!("umodo-ask-{}-{}", std::process::id(), a.0));
+        self.load(&name, &format!("const answer = v => say(\"Answer\", \"{n}\", JSON.stringify(v));\n{code}"))?;
         let said = loop {
             match a.1.recv_timeout(Duration::from_secs(1)) {
                 Ok((m, s)) if m == n => break Ok(s),

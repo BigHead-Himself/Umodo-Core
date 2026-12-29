@@ -46,6 +46,8 @@ pub struct Hello {
     pub look: Look,
     /// No GPU, no waiting: every frame is wanted whole.
     pub quiet: bool,
+    /// It is used with fingers on a small page.
+    pub touch: bool,
 }
 
 /// The theme: the files it is made of, the last one on top, as JSON.
@@ -179,6 +181,8 @@ pub struct Drawn {
     /// What is left of the wheel after the app has used it.
     pub wheel: Vec2,
     pub cursor: CursorIcon,
+    /// What is under the pointer takes a finger's drag at once, instead of scrolling.
+    pub drags: bool,
     pub ime: Option<(Rect, Rect)>,
     pub commands: Vec<OutputCommand>,
     /// In how many seconds the next frame is wanted, however little happens.

@@ -336,6 +336,7 @@ impl Editor {
     #[allow(clippy::too_many_arguments)]
     pub fn mouse(&mut self, ui: &Ui, p: &mut Page, id: Id, spot: Id, r: Rect, taken: bool, out: &mut Vec<Out>) {
         let resp = ui.interact(r, spot, Sense::click_and_drag());
+        metalcore::fingers::held_first(&resp);
         let (now, at, shift, ctrl) = ui.input(|i| (i.time, i.pointer.interact_pos(), i.modifiers.shift, i.modifiers.ctrl));
         let t = th(ui);
         let ty = Type::new(&t);

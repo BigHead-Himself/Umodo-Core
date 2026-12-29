@@ -174,6 +174,9 @@ impl<'a> Btn<'a> {
         let id = ui.next_auto_id();
         ui.skip_ahead_auto_ids(1);
         let r = ui.interact(all, id, self.sense);
+        if self.sense.senses_drag() {
+            crate::fingers::held_first(&r);
+        }
         let l = look(&t, "round-button", &r, self.on.unwrap_or(false));
         let p = ui.painter();
         if let Some(g) = text {
@@ -248,6 +251,9 @@ impl Btn<'_> {
         let content = used + text.as_ref().map_or(0.0, |g| g.size().x);
         let wide = if self.fill { room } else { content.ceil().max(self.wide).max(high) };
         let (rect, r) = ui.allocate_exact_size(vec2(wide, high), self.sense);
+        if self.sense.senses_drag() {
+            crate::fingers::held_first(&r);
+        }
         if !ui.is_rect_visible(rect) {
             return r;
         }

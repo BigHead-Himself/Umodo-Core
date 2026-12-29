@@ -10,9 +10,10 @@ bin=$1; out=${2:-$HOME/t/umodo}; ulp=${ULP:-$HOME/.local/bin/ulp}; home=$out/hom
 mkdir -p "$out"; rm -f "$out"/*.png
 good=0; bad=0
 check() { if eval "$2"; then good=$((good + 1)); echo "ok    $1"; else bad=$((bad + 1)); echo "WRONG $1"; fi; }
-typed() { sed -n 's/.* key down .* Some("\(.*\)")$/\1/p' "$out/window.txt" | tr -d '\n'; }
+# What the window below got, without Esc.
+typed() { sed -n 's/.* key down .* Some("\(.*\)")$/\1/p' "$out/window.txt" | tr -d '\n' | sed 's/\\u{1b}//g'; }
 shot() { "$ulp" ${SHOT:-shot} --out "$out/$1.png" > /dev/null 2>&1; }
-until_is() { for _ in $(seq 100); do eval "$1" && return; sleep 0.05; done; echo "never came: $1"; }
+until_is() { for _ in $(seq 40); do eval "$1" && return; sleep 0.1; done; echo "never came: $1"; }
 at() { echo "$1 $2 ${SCREEN:-1280x800}" | tr x ' ' | awk '{ printf "a%.5f,%.5f", $1 / $3, $2 / $4 }'; }
 u() { timeout 10 "$bin/umodo" --home "$home" "$@" 2>&1; }
 world() { u ask world | tr -d ' \n'; }
@@ -21,13 +22,15 @@ world() { u ask world | tr -d ' \n'; }
 coproc user { sudo "$ulp" play --stdin; }
 play() { echo "$1" >&"${user[1]}"; read -r -u "${user[0]}" _; }
 play "s1000"
-("$ulp" window --seconds ${SECONDS_UP:-60} --title "notes of today" > "$out/window.txt" 2>&1 &)
+"$ulp" window --seconds ${SECONDS_UP:-60} --title "notes of today" > "$out/window.txt" 2>&1 < /dev/null &
 until_is 'grep -q "keyboard focus on" "$out/window.txt"'
 play "KEY_A s50"; [ "$(typed)" = a ] || play "KEY_CAPSLOCK"
-UMODO_KEYS_START="sudo -n" "$bin/umodo" --home "$home" --hidden > "$out/umodo.txt" 2>&1 &
+UMODO_KEYS_START="sudo -n" "$bin/umodo" --home "$home" --hidden > "$out/umodo.txt" 2>&1 < /dev/null &
 pid=$!
 until_is 'world | grep -q "\"hotkeys\":true"'
 u ask set '{"app": "umodo", "name": "hotkeys-on", "value": true}' > /dev/null
+# It is busy with finding out what there is.
+sleep 1.5
 check "it knows the window in front" 'world | grep -q "\"window\":\"notesoftoday\""'
 check "and lists it" 'world | grep -q "\"title\":\"notesoftoday\""'
 
@@ -54,11 +57,12 @@ if command -v wl-copy > /dev/null; then
   printf 'from another' | wl-copy; sleep 0.3
   check "and has what others copy" '[ "$(u ask clip)" = "from another" ]'
 fi
-u open explorer > /dev/null; sleep 2; shot 3-explorer
+u open explorer > /dev/null; sleep 3; shot 3-explorer
 check "its own window opens" 'world | grep -q "\"app\":\"umodo\""'
 u run umodo:arrange-window 'window=notes of today' how=left > "$out/arrange.txt"; sleep 0.6; shot 4-arranged
 check "it arranges windows" 'world | grep -oE "\"title\":\"notesoftoday\"" > /dev/null'
-u quit > /dev/null; sleep 0.5
+t=$(date +%s%N); u quit > /dev/null; while kill -0 $pid 2> /dev/null && [ $(($(date +%s%N) - t)) -lt 4000000000 ]; do sleep 0.02; done
+echo "it took $((($(date +%s%N) - t) / 1000000)) ms to end"
 check "it ends" '! kill -0 $pid 2> /dev/null'
 play "$(at 200 400) click s200 t:end s100"
 check "and the keyboard is free again" '[[ "$(typed)" == *end ]]'

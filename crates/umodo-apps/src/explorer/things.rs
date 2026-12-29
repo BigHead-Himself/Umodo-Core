@@ -75,9 +75,16 @@ impl Things {
         for (name, title, _) in umodo_core::services::themes(c) {
             l.push(Item::new("theme", format!("theme/{name}"), title, "palette").info("name", name));
         }
+        let mut used: std::collections::HashMap<String, usize> = Default::default();
+        for b in &c.keys.all().all {
+            let mut l: Vec<&str> = b.when.iter().filter_map(|w| match w { umodo_formats::types::run::Context::Name(n) => Some(n.trim_start_matches('!')), _ => None }).collect();
+            l.sort();
+            l.dedup();
+            l.into_iter().for_each(|n| *used.entry(n.to_string()).or_default() += 1);
+        }
         for (name, title, about) in c.contexts() {
             let (of, icon) = kit::who(name.split(':').next().unwrap_or(""));
-            let n = c.keys.all().all.iter().filter(|b| kit::places(&b.when).iter().any(|w| *w == name)).count();
+            let n = used.get(&name).copied().unwrap_or(0);
             l.push(Item::new("context", format!("context/{name}"), title, &icon).at(of.clone()).info("name", name).info("of", of).info("about", about).info("used", json!(n)));
         }
         for (app, title, s) in c.settings.all() {

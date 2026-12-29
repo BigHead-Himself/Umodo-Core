@@ -120,6 +120,7 @@ impl<'a> Nest<'a> {
         // The header itself is under the controls at its right end.
         let sense = if self.drag { Sense::click_and_drag() } else { Sense::click() };
         let r = whole.interact(hr, id.with("head"), if self.fixed && !self.drag { Sense::hover() } else { sense });
+        crate::fingers::held_first(&r);
         if r.clicked() && !self.fixed {
             open = !open;
             ui.data_mut(|d| d.insert_persisted(id, open));

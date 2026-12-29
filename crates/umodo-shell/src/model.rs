@@ -225,6 +225,11 @@ impl Panels {
                 left += n;
             }
         }
+        // On a page as narrow as a phone's, those above and below would show only a part of what they have.
+        for e in [Edge::Top, Edge::Bottom] {
+            let s = self.side_mut(e);
+            s.away = wide < 520.0 && size(s) > 0.0;
+        }
     }
 }
 

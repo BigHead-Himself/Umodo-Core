@@ -117,6 +117,9 @@ impl Host {
     pub fn take(&mut self, m: ToApp) -> bool {
         match m {
             ToApp::Hello(h) => {
+                if h.touch {
+                    metalcore::fingers::expect(&self.ctx);
+                }
                 self.look(&h.look);
                 self.cx.greet(h);
                 self.app.start(&mut self.cx);
@@ -230,6 +233,7 @@ impl Host {
         d.used = used.into_iter().map(|((a, p), s)| (a, p, s)).collect();
         d.next = out.viewport_output.get(&viewport).map_or(f64::MAX, |v| v.repaint_delay.as_secs_f64());
         d.cursor = out.platform_output.cursor_icon;
+        d.drags = metalcore::fingers::drags(&self.ctx);
         d.ime = out.platform_output.ime.as_ref().map(|i| (i.rect, i.cursor_rect));
         d.commands = std::mem::take(&mut out.platform_output.commands);
         let field = self.ctx.text_edit_focused();

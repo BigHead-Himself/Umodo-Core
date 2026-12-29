@@ -112,6 +112,11 @@ pub fn scroll_x<R>(ui: &mut Ui, id: impl egui::AsIdSalt, f: impl FnOnce(&mut Ui)
     ScrollArea::horizontal().id_salt(id).auto_shrink([false, true]).show(ui, |ui| ui.horizontal(f).inner).inner
 }
 
+/// A row that goes on below when it is full, or beyond the edge if there is only place for `one`.
+pub fn wrap_or_scroll<R>(ui: &mut Ui, id: impl egui::AsIdSalt, one: bool, f: impl FnOnce(&mut Ui) -> R) -> R {
+    if one { scroll_x(ui, id, f) } else { ui.horizontal_wrapped(f).inner }
+}
+
 /// Runs `f` in a part of the place that a `Ui` has.
 pub fn within<R>(ui: &mut Ui, r: Rect, salt: impl egui::AsIdSalt, f: impl FnOnce(&mut Ui) -> R) -> R {
     let mut one = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(r).layout(Layout::top_down(Align::Min)));

@@ -715,6 +715,7 @@ pub fn tree(ui: &mut Ui, id: &str, find: &str, all: &[Leaf], bare: &[(String, St
                     let l = &all[*i];
                     let r = r.with_min_x(r.min.x + *depth as f32 * 13.0 + 14.0);
                     let resp = ui.interact(r, ui.scope_id().with(("leaf", id, &l.at, &l.id)), Sense::click_and_drag());
+                    metalcore::fingers::held_first(&resp);
                     if l.on {
                         ui.painter().rect_filled(r, t.round_small(), theme::mix(t.c.panel, t.c.accent, 0.42));
                     } else if resp.hovered() {

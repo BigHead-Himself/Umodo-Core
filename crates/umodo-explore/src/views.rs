@@ -281,6 +281,7 @@ impl Explorer {
             let o = ui.min_rect().min;
             let all = Rect::from_min_size(o, vec2(wide.max(seen.width()), (high + 40.0).max(seen.height())));
             let bg = ui.interact(all, menu.with("ground"), Sense::click_and_drag());
+            metalcore::fingers::held_first(&bg);
             self.drop_on(cx, &bg);
             if let Some(r) = reveal {
                 ui.scroll_to_rect(r.translate(o.to_vec2()), None);
@@ -513,6 +514,7 @@ impl Explorer {
                 continue;
             }
             let resp = ui.interact(r.shrink2(vec2(3.0, 0.0)).intersect(head), id.with(("head", &k.name)), Sense::click_and_drag());
+            metalcore::fingers::held_first(&resp);
             if resp.hovered() {
                 clip.rect_filled(r, t.round_small(), t.c.hover);
             }
@@ -595,6 +597,7 @@ impl Explorer {
     pub(crate) fn one(&mut self, ui: &mut Ui, cx: &mut Cx, t: &Theme, now: &Now, style: Style, r: Rect, n: usize, i: &Item, cols: &[(InfoKind, f32)], title: f32) {
         let q = match style { Style::Row | Style::List => r.shrink2(vec2(0.0, 0.5)), _ => r.shrink(3.0) };
         let resp = ui.interact(q, Id::unique(("item", ui.scope_id(), &i.id, n)), Sense::click_and_drag());
+        metalcore::fingers::held_first(&resp);
         self.behave(ui, cx, &resp, n, i, cols, if style == Style::Row { Some((r, title)) } else { None });
         if style == Style::Row {
             ui.ctx().data_mut(|d| d.insert_temp(Id::unique("explorer-left"), r.min.x));
@@ -1084,6 +1087,7 @@ impl Explorer {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fold(&mut self, ui: &mut Ui, cx: &mut Cx, t: &Theme, r: Rect, tree: Tree, f: &crate::item::Fold, inline: bool) -> Response {
         let resp = ui.interact(r.shrink2(vec2(0.0, 0.5)), Id::unique(("fold", ui.scope_id(), tree as usize, &f.path)), Sense::click_and_drag());
+        metalcore::fingers::held_first(&resp);
         let open = self.open_folds.contains(&f.path);
         let here = !inline && self.ask.tree == tree && self.ask.at == f.path;
         if here || resp.hovered() {

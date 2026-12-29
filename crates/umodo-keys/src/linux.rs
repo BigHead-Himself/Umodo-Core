@@ -335,6 +335,7 @@ pub fn run(socket: &str) -> Result<(), String> {
         if asked.as_ref().is_some_and(|a| a.0.elapsed() >= PATIENCE) {
             let (_, i) = asked.take().unwrap();
             out.pass(&i);
+            eprintln!("umodo-keys: Umodo took too long to say what a key does, so it went on");
             late += 1;
             if late > 20 {
                 return Err("Umodo doesn't answer any more".into());

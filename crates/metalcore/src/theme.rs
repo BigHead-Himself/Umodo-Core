@@ -491,7 +491,13 @@ impl Theme {
             o.theme_preference = if self.dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light };
             o.zoom_with_keyboard = false;
         });
-        ctx.all_styles_mut(|s| self.style(s));
+        let touch = crate::fingers::are_used(ctx);
+        ctx.all_styles_mut(|s| {
+            self.style(s);
+            if touch {
+                crate::fingers::style(s);
+            }
+        });
     }
 
     fn style(&self, s: &mut egui::Style) {

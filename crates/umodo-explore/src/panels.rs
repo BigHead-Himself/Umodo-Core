@@ -485,7 +485,8 @@ impl Explorer {
         let mut later: Option<Box<dyn FnOnce(&mut Explorer)>> = None;
         let v = self.view();
         let infos = self.source.infos(&self.ask.kind);
-        ui.horizontal_wrapped(|ui| {
+        let narrow = metalcore::fingers::are_used(ui.ctx()) && ui.available_width() < 640.0;
+        metalcore::widgets::flow::wrap_or_scroll(ui, "how", narrow, |ui| {
             ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
             for (n, (k, title, icon)) in ALL.iter().take(9).enumerate() {
                 if ui.add(Btn::new("").icon(*icon).on(self.custom.is_none() && kind == *k).tip(*title).hot(format!("Alt+{}", n + 1))).clicked() {

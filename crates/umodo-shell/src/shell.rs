@@ -146,6 +146,10 @@ pub struct Shell {
     pub(crate) next_area: Area,
     next_toast: u64,
     pub(crate) later: RefCell<Vec<Later>>,
+    /// What is under the pointer takes a finger's drag at once, instead of scrolling.
+    pub drags: std::cell::Cell<bool>,
+    /// It is used with fingers, and its one window covers the page.
+    pub touch: bool,
     /// The areas that apps know of.
     told: BTreeMap<Area, String>,
     /// Tabs that were closed, to open again: app tabs, and inner ones.
@@ -187,6 +191,7 @@ impl Shell {
     pub fn new(hello: Hello, bell: link::Bell, desk: Arc<dyn Desk>) -> Shell {
         Shell {
             look: hello.look.clone(),
+            touch: hello.touch,
             apps: Apps::new(hello, bell),
             windows: vec![],
             desk,
@@ -201,6 +206,7 @@ impl Shell {
             next_area: 0,
             next_toast: 0,
             later: Default::default(),
+            drags: Default::default(),
             told: Default::default(),
             closed: vec![],
             closed_inner: vec![],
@@ -1031,6 +1037,9 @@ impl Shell {
     /// Before the windows are drawn: what the apps have said, and textures that nobody needs any more.
     pub fn before(&mut self, ctx: &Context) {
         if !self.dressed {
+            if self.touch {
+                metalcore::fingers::expect(ctx);
+            }
             Arc::new(host::theme(&self.look)).apply(ctx);
             self.dressed = true;
         }
@@ -1054,7 +1063,8 @@ impl Shell {
     pub fn show(&mut self, ui: &mut Ui, win: Win) {
         let ctx = ui.ctx().clone();
         let t = Theme::of(&ctx);
-        let all = ui.max_rect();
+        // Clear of what the system or a keyboard has on the page.
+        let all = ui.max_rect().intersect(ctx.content_rect());
         let first = self.live.entry(win).or_default().frame != Some(ctx.cumulative_frame_nr());
         let Some(at) = self.windows.iter().position(|w| w.id == win) else { return };
         // Where things are. In a second pass of the same frame, with the sizes that the first one found.
@@ -1062,7 +1072,7 @@ impl Shell {
         let bare = self.windows[at].bare;
         let head = Rect::from_min_max(all.min, pos2(all.max.x, all.min.y + HEAD));
         let area = Rect::from_min_max(pos2(all.min.x, head.max.y), all.max);
-        let plan = Plan { ui, t: &t, apps: &self.apps, bare, popup };
+        let plan = Plan { ui, t: &t, apps: &self.apps, bare, popup, touch: self.touch };
         let (groups, inner, placed) = plan.work(self.windows[at].now_mut(), area);
         let geo = Geo { win, all: Rect2(all), head: Rect2(head), work: Rect2(area), groups, inner, placed };
         let asks = self.route(ui, &geo, first);

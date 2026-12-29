@@ -455,5 +455,7 @@ impl ApplicationHandler<Tell> for Desktop {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.keep();
         self.painter.destroy();
+        // On Wayland, their clipboard needs the connection that the loop of events is about to close.
+        self.windows.clear();
     }
 }

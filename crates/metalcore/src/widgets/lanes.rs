@@ -327,6 +327,7 @@ impl<'a> Lanes<'a> {
             (vec2(ui.available_width().max(80.0), across + highs.iter().sum::<f32>() + 2.0), self.left.min(ui.available_width() * 0.35))
         };
         let (all, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        crate::fingers::held_first(&resp);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::GraphicsDocument, true, format!("lanes {}", self.id)));
         let name_high = if self.names { across + 4.0 } else { 0.0 };
         let area = if self.down { Rect::from_min_max(all.min + vec2(Self::RULER, name_high), all.max) } else { Rect::from_min_max(all.min + vec2(left, across), all.max) };

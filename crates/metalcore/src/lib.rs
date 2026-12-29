@@ -7,6 +7,7 @@
 //! - [`render`]: draws without a GPU.
 
 pub mod files;
+pub mod fingers;
 pub mod fonts;
 pub mod icons;
 pub mod render;

@@ -493,6 +493,7 @@ impl Idex {
             for n in range {
                 let row = &o.rows[n];
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), high), Sense::click_and_drag());
+                metalcore::fingers::held_first(&resp);
                 let on = o.chosen.as_ref() == Some(&row.name);
                 if on || resp.hovered() {
                     ui.painter().rect_filled(r.shrink2(vec2(1.0, 1.0)), 4.0, if on { t.c.hover } else { t.c.row_hover });

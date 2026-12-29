@@ -243,6 +243,7 @@ fn pass_on(s: &Shell, ui: &Ui, geo: &Geo) {
     let ctx = ui.ctx();
     let Some(w) = s.window(geo.win) else { return };
     let l = &s.live[&geo.win];
+    s.drags.set(metalcore::fingers::drags(ctx));
     // Whoever the mouse is over says how it looks.
     if let Some(at) = l.at.filter(|p| !l.covers.iter().any(|c| c.contains(*p)) && !ctx.layer_id_at(*p).is_some_and(|l| l.order > Order::Middle)) {
         let app = geo.sections().find(|(_, _, x, _, _)| x.clip.contains(at)).and_then(|(_, _, _, slot, g)| s.about(geo, slot, g)).map(|a| a.0).or_else(|| geo.inner.iter().find(|i| i.main.contains(at)).map(|i| i.app.clone()));
@@ -253,6 +254,7 @@ fn pass_on(s: &Shell, ui: &Ui, geo: &Geo) {
             if p.cursor != CursorIcon::Default && s.carry.is_none() {
                 ctx.set_cursor_icon(p.cursor);
             }
+            s.drags.set(p.drags);
         }
     }
     let k = w.now();
@@ -280,8 +282,35 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
         s.later(move |s| s.asks.push(Ask::Maximize(win)));
     }
     let cell = |x: f32, w: f32| Rect::from_min_max(pos2(x, r.min.y + 4.0), pos2(x + w, r.max.y - 5.0));
+    if s.touch && !w.popup {
+        // The page is the window, so there is nothing to make smaller, and what is rarely wanted is behind the logo.
+        let b = Rect::from_min_max(r.min, pos2(r.min.x + 36.0, r.max.y));
+        let logo = ui.interact(b, id(("logo", win)), Sense::click());
+        if logo.is_pointer_button_down_on() {
+            p.rect_filled(b.shrink(3.0), t.round_small(), t.c.hover);
+        }
+        metalcore::show::logo(ui, b.center(), 20.0);
+        pop::menu(&logo, |ui| {
+            for (icon, title, command) in [("settings", "Settings", "settings"), ("bug", "Report a bug", "report-bug"), ("heart", "Support the creators of Umodo", "support")] {
+                if pop::menu_item(ui, icon, title, "").clicked() {
+                    s.later(move |s| match command {
+                        "settings" => {
+                            s.open("settings", "", How::PopUp, None, serde_json::Value::Null);
+                        }
+                        _ => s.run("", command, Args::default(), None),
+                    });
+                }
+            }
+            ui.separator();
+            menus::saved(s, ui, win, Level::Window);
+        });
+        return works(s, ui, t, geo, b.max.x + 2.0, r.max.x - 4.0);
+    }
     let mut right = r.max.x - 4.0;
     for (icon, tip, ask) in [("x", "Close", None), (if w.maximized { "minimize-2" } else { "square" }, if w.maximized { "Smaller" } else { "As large as the screen" }, Some(Ask::Maximize(win))), ("minus", "Put away", Some(Ask::Minimize(win)))] {
+        if s.touch {
+            break;
+        }
         let b = cell(right - 28.0, 28.0);
         if ico(ui, b, id(("control", win, icon)), icon, if icon == "x" { t.c.danger } else { t.c.text_2 }, false, tip).clicked() {
             s.later(move |s| match ask { None => s.close_window(win), Some(a) => s.asks.push(a) });
@@ -291,14 +320,25 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
     if w.popup {
         let i = w.now().inner.values().next().map(|i| i.now());
         let (icon, title) = i.map_or(("app-window".into(), "Umodo".into()), |i| (i.icon.clone(), i.title.clone()));
-        for n in 0..3 {
-            p.circle_filled(pos2(r.min.x + 10.0, r.center().y - 5.0 + n as f32 * 5.0), 1.3, t.c.faint);
+        if s.touch {
+            // Back to the page that it was opened from.
+            if ico(ui, Rect::from_min_max(r.min, pos2(r.min.x + 40.0, r.max.y)), id(("back", win)), "arrow-left", t.c.text_2, false, "Back").clicked() {
+                s.later(move |s| s.close_window(win));
+            }
+        } else {
+            for n in 0..3 {
+                p.circle_filled(pos2(r.min.x + 10.0, r.center().y - 5.0 + n as f32 * 5.0), 1.3, t.c.faint);
+            }
         }
+        let r = if s.touch { r.with_min_x(r.min.x + 28.0) } else { r };
         icons::paint(&p, pos2(r.min.x + 26.0, r.center().y), &icon, 15.0, t.c.accent_light);
         p.text(pos2(r.min.x + 40.0, r.center().y), Align2::LEFT_CENTER, title, t.strong(), t.c.text_strong);
         let b = cell(right - 26.0, 26.0);
         if ico(ui, b, id(("dock", win)), "panel-top-close", t.c.accent, false, "Put it into the main window, as a tab").clicked() {
             s.later(move |s| dock(s, win));
+        }
+        if s.touch {
+            return;
         }
         let b = cell(right - 54.0, 26.0);
         if ico(ui, b, id(("top", win)), if w.top { "pin-off" } else { "pin" }, if w.top { t.c.accent } else { t.c.text_2 }, w.top, if w.top { "Other windows can cover it again" } else { "Stay above the windows of all programs" }).clicked() {
@@ -350,8 +390,13 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
             }
         }
     });
-    // The workspaces: one row, as long as their titles, or narrower if there are many.
-    let from = x + 8.0;
+    works(s, ui, t, geo, x + 8.0, right);
+}
+
+/// The workspaces: one row, as long as their titles, or narrower if there are many.
+fn works(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, from: f32, right: f32) {
+    let (win, r) = (geo.win, *geo.head);
+    let Some(w) = s.window(win) else { return };
     let known = |n: &str| s.apps.manifest(n);
     let says: Vec<(String, String)> = w.works.iter().map(|k| k.says(&known)).collect();
     let sizes: Vec<f32> = says.iter().map(|(_, title)| 18.0 + wide(ui, t.font(), title).min(190.0) + 30.0).collect();
@@ -362,6 +407,7 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
         let b = Rect::from_min_max(pos2(x, r.min.y + 3.0), pos2(x + size * fit - 2.0, r.max.y - 4.0));
         x += size * fit;
         let resp = ui.interact(b, id(("work", win, n)), Sense::click_and_drag());
+        metalcore::fingers::held_first(&resp);
         let look = TabLook { pinned: k.pinned, ..Default::default() };
         let close = tab(ui, t, b, &resp, &TabView { icon, title, hue: 220.0, look: &look, active: n == w.active, level: None, upright: false });
         if close || middle(&resp) {
@@ -438,27 +484,32 @@ fn zone(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, b: &Bar_, group: Id, slot:
     let z = b.zone;
     let (one, two) = if b.edge.upright() { (Rect::from_min_size(z.min + vec2(2.0, 0.0), vec2(20.0, 20.0)), Rect::from_min_size(z.min + vec2(2.0, 20.0), vec2(20.0, 20.0))) } else { (Rect::from_center_size(pos2(z.min.x + 10.0, z.center().y), vec2(19.0, 20.0)), Rect::from_center_size(pos2(z.min.x + 29.0, z.center().y), vec2(19.0, 20.0))) };
     let key = (win, group, slot);
-    let mv = ui.interact(one, id(("move bar", key)), Sense::click_and_drag());
-    icons::paint(ui.painter(), one.center(), "move", 13.0, if mv.hovered() || mv.dragged() { h.main } else { mix(t.c.muted, h.main, 0.3) });
-    if mv.dragged() {
-        // It goes to the edge that the mouse is nearest to.
-        let r = slot.and_then(|x| geo.slot(x)).map(|i| i.rect).or_else(|| geo.group(group).map(|g| g.rect)).unwrap_or(b.rect);
-        if let Some(at) = ui.ctx().input(|i| i.pointer.latest_pos()) {
-            let e = nearest(r, at);
-            if e != b.edge {
-                s.later(move |s| {
-                    let Some(k) = s.work(win) else { return };
-                    let bar = match slot { Some(x) => k.inner.get_mut(&x).map(|i| &mut i.bar), None => k.apps.get_mut(&group).map(|a| &mut a.bar) };
-                    if let Some(b) = bar {
-                        b.edge = e;
-                    }
-                    s.changed();
-                });
+    // Fingers have only the menu, which has the edges too.
+    let touch = metalcore::fingers::are_used(ui.ctx());
+    let two = if touch { one } else { two };
+    if !touch {
+        let mv = ui.interact(one, id(("move bar", key)), Sense::click_and_drag());
+        icons::paint(ui.painter(), one.center(), "move", 13.0, if mv.hovered() || mv.dragged() { h.main } else { mix(t.c.muted, h.main, 0.3) });
+        if mv.dragged() {
+            // It goes to the edge that the mouse is nearest to.
+            let r = slot.and_then(|x| geo.slot(x)).map(|i| i.rect).or_else(|| geo.group(group).map(|g| g.rect)).unwrap_or(b.rect);
+            if let Some(at) = ui.ctx().input(|i| i.pointer.latest_pos()) {
+                let e = nearest(r, at);
+                if e != b.edge {
+                    s.later(move |s| {
+                        let Some(k) = s.work(win) else { return };
+                        let bar = match slot { Some(x) => k.inner.get_mut(&x).map(|i| &mut i.bar), None => k.apps.get_mut(&group).map(|a| &mut a.bar) };
+                        if let Some(b) = bar {
+                            b.edge = e;
+                        }
+                        s.changed();
+                    });
+                }
             }
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
-        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        mv.tip("Drag it to put the tabs on another edge");
     }
-    mv.tip("Drag it to put the tabs on another edge");
     let gear = ico(ui, two, id(("bar menu", key)), "settings-2", h.main, false, "How the tabs are");
     pop::panel(&gear, |ui| menus::bar(s, ui, geo, group, slot));
     if b.rows.0 > b.rows.1 {
@@ -476,7 +527,9 @@ fn zone(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, b: &Bar_, group: Id, slot:
             });
         }
         let p = ui.painter();
-        p.text(pos2(z.min.x - 4.0, b.rect.max.y - 7.0), Align2::RIGHT_CENTER, format!("{} rows", b.rows.0), t.small(), t.c.muted);
+        if !touch {
+            p.text(pos2(z.min.x - 4.0, b.rect.max.y - 7.0), Align2::RIGHT_CENTER, format!("{} rows", b.rows.0), t.small(), t.c.muted);
+        }
     }
 }
 
@@ -497,6 +550,7 @@ fn app_bar(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, b: &Bar_)
         let x = &a.tabs[n];
         let m = s.apps.known.get(&x.app).map(|k| &k.manifest);
         let resp = ui.interact(r, id(("app tab", win, group, n)), Sense::click_and_drag());
+        metalcore::fingers::held_first(&resp);
         let v = TabView { icon: m.map_or("circle-help", |m| &m.icon), title: m.map_or(&x.app, |m| &m.title), hue: m.map_or(0.0, |m| m.hue), look: &x.look, active: n == a.active, level: Some(true), upright: b.edge.upright() };
         let close = tab(ui, t, r, &resp, &v);
         if close || middle(&resp) {
@@ -535,6 +589,7 @@ fn inner_bar(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &InnerGeo, b: &Bar
         let m = s.apps.known.get(&x.app).map(|k| &k.manifest);
         let own = m.and_then(|m| m.area(&x.kind)).and_then(|a| a.hue).or(m.map(|m| m.hue)).unwrap_or(0.0);
         let resp = ui.interact(r, id(("inner tab", win, slot, n)), Sense::click_and_drag());
+        metalcore::fingers::held_first(&resp);
         let v = TabView { icon: &x.icon, title: &x.title, hue: own, look: &x.look, active: n == i.active, level: Some(false), upright: b.edge.upright() };
         let close = tab(ui, t, r, &resp, &v);
         if close || middle(&resp) {
@@ -729,6 +784,7 @@ fn section_head(s: &Shell, ui: &mut Ui, t: &Theme, v: SectionOf) {
     }
     let name = &v.x.name;
     let resp = ui.interact(clip, id(("section", win, group, slot, name)), Sense::click_and_drag());
+    metalcore::fingers::held_first(&resp);
     let lit = s.lit(ui, win, name);
     let base = mix(t.c.raised, v.h.main, 0.1 + lit * 0.5);
     let fill = if resp.hovered() { mix(base, v.h.main, 0.12) } else { base };

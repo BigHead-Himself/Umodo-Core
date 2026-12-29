@@ -502,6 +502,7 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
         }
         Control::Category => {
             let (r, resp) = ui.allocate_exact_size(vec2(w, t.row()), Sense::click_and_drag());
+            crate::fingers::held_first(&resp);
             let c = hue.unwrap_or(t.c.accent_2_light);
             ui.painter().rect_filled(r, t.round_small(), theme::mix(t.c.panel, c, 0.13));
             let mut x = r.min.x + 7.0;
@@ -515,6 +516,7 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
         Control::Picture | Control::Video => {
             let high = m.height.map_or(w * 0.6, |h| h as f32);
             let (r, resp) = ui.allocate_exact_size(vec2(w, high), Sense::click_and_drag());
+            crate::fingers::held_first(&resp);
             match now.as_str().and_then(|p| b.picture(ui.ctx(), p, w)) {
                 Some(tx) => {
                     let s = tx.size_vec2();
@@ -669,6 +671,7 @@ fn card(ui: &mut Ui, t: &Theme, p: &Part, text: &str, icon: &str, b: &mut dyn Be
     let shown = if pic.is_some() { pic.as_ref().and_then(|p| p.as_ref()).map_or(60.0, |tx| { let s = tx.size_vec2(); (inner * s.y / s.x).min(96.0) }) } else { g.size().y };
     let high = shown + 12.0 + if note.is_empty() { 0.0 } else { t.size.small + 5.0 };
     let (r, resp) = ui.allocate_exact_size(vec2(w, high), Sense::click_and_drag());
+    crate::fingers::held_first(&resp);
     let round = t.round_small();
     let over = resp.hovered();
     ui.painter().rect_filled(r, round, if resp.is_pointer_button_down_on() { t.c.inset } else if over { t.c.hover } else { t.c.raised });

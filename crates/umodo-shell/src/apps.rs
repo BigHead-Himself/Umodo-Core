@@ -26,6 +26,7 @@ pub struct Picture {
     pub over: Vec<(Rect, Arc<Mesh>)>,
     pub over_at: Vec<Rect>,
     pub cursor: egui::CursorIcon,
+    pub drags: bool,
     pub ime: Option<(Rect, Rect)>,
     pub typing: bool,
     pub wheel: Vec2,
@@ -184,7 +185,7 @@ impl Apps {
                 let p = r.pictures.entry(d.window).or_default();
                 p.n = d.n;
                 (p.base, p.over, p.over_at) = (base, over, d.over_at);
-                (p.cursor, p.ime, p.typing, p.wheel) = (d.cursor, d.ime, d.typing, d.wheel);
+                (p.cursor, p.drags, p.ime, p.typing, p.wheel) = (d.cursor, d.drags, d.ime, d.typing, d.wheel);
                 p.keys.extend(d.keys);
                 p.commands.extend(d.commands);
                 p.texts = d.texts;
