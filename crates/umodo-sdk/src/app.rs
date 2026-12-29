@@ -67,7 +67,8 @@ impl View<'_> {
         let all = ui.available_rect_before_wrap();
         let at = Rect::from_min_max(pos2(all.min.x + l, all.min.y), pos2((all.max.x - r).max(all.min.x + l), all.max.y));
         let mut one = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::left_to_right(egui::Align::Min)));
-        let out = f(&mut one);
+        // On a phone, what doesn't fit goes on beyond the icons at its end.
+        let out = if metalcore::fingers::are_used(one.ctx()) { metalcore::flow::scroll_x(&mut one, "first-row", f) } else { f(&mut one) };
         let used = one.min_rect();
         // As wide as all of it, so that what comes below isn't moved in.
         ui.advance_cursor_after_rect(Rect::from_min_max(pos2(all.min.x, used.min.y), pos2(used.max.x.max(all.min.x), used.max.y)));

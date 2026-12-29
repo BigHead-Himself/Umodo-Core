@@ -72,7 +72,8 @@ impl Explorer {
         let kinds = self.source.kinds();
         let trees = self.source.trees();
         let mut has_at = !trees.is_empty();
-        let one_row = wide > 760.0 || !has_at && wide > 430.0;
+        // The search is in the first row too where nothing else would be, which would lie under the icons of the corners.
+        let one_row = wide > 760.0 || !has_at && (wide > 430.0 || self.new.is_none() && kinds.len() < 2);
         ui.spacing_mut().item_spacing.y = 3.0;
         v.first_row(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 3.0;

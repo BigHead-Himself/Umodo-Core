@@ -43,7 +43,7 @@ check "the window below never lost the keyboard" '! grep -q "focus off" "$out/wi
 check "and got none of these keys" '[ "$(typed | tr A a)" = a ]'
 play "KEY_CAPSLOCK t:abc KEY_CAPSLOCK t:d s100"
 check "Caps Lock alone still does its own job" '[[ "$(typed)" == *ABCd ]]'
-play "$menu s300 $(at 384 700) click s200 t:x s100"
+play "$menu s300 $(at 400 500) click s200 t:x s100"
 check "a click elsewhere closes the menu" 'world | grep -q "\"menus\":\[\]" && [[ "$(typed)" == *x ]]'
 play "$(at 512 320) +KEY_CAPSLOCK KEY_W -KEY_CAPSLOCK s500"; shot 2-windows
 check "the open windows are a menu" 'world | grep -q "\"menus\":\[\"Windows\""'
