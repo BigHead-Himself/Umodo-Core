@@ -166,7 +166,11 @@ mod system {
             image::write_buffer_with_format(&mut b, &bytes, p.size[0] as u32, p.size[1] as u32, image::ExtendedColorType::Rgba8, image::ImageFormat::Png).map_err(|e| e.to_string())?;
             put(&folder("XDG_DATA_HOME", ".local/share")?.join("icons/hicolor/256x256/apps/umodo.png"), &b.into_inner())?;
         }
-        put(&to, new.1.as_bytes()).map(|_| new)
+        put(&to, new.1.as_bytes())?;
+        if !login {
+            crate::os::linux::icons_changed();
+        }
+        Ok(new)
     }
 
     pub fn remove(e: &Entry) -> Result<(), String> {

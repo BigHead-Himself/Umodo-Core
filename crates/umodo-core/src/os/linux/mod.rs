@@ -229,6 +229,13 @@ fn session() -> Result<zbus::blocking::Connection, String> {
     BUS.get_or_init(|| zbus::blocking::Connection::session().map_err(|e| format!("the session's D-Bus: {e}"))).clone()
 }
 
+/// KDE's taskbar remembers which icons there aren't, until it is told that there are others.
+pub fn icons_changed() {
+    if let Ok(c) = session() {
+        let _ = c.emit_signal(None::<&str>, "/KIconLoader", "org.kde.KIconLoader", "iconChanged", &(0i32,));
+    }
+}
+
 impl Linux {
     fn clipboard(&self) -> Option<&clip::Clipboard> {
         self.clip.get_or_init(|| clip::Clipboard::connect().map_err(|e| eprintln!("the clipboard: {e}")).ok()).as_ref()
