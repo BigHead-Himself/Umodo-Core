@@ -85,6 +85,12 @@ impl Home {
         if !main.exists() {
             let m = Main { head: Head::new("main", 1), device: device(), core: VERSION.into(), machine: None, packages: Default::default(), keep: Some(3), profiles: vec![], profile: None };
             File::new(m).save(&main)?;
+        } else if let Ok(mut f) = File::<Main>::load(&main)
+            && f.data.device.is_empty()
+        {
+            // It came in a package for any computer.
+            f.data.device = device();
+            f.save(&main)?;
         }
         let setup = h.stuff().join("setup/setup.json");
         if !setup.exists() {
@@ -218,6 +224,19 @@ mod tests {
         std::fs::create_dir_all(&code).unwrap();
         std::fs::write(code.join(name), "").unwrap();
         assert_eq!(Home::chosen(&root), Some(code.join(name)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_main_folder_without_a_name_gets_the_one_of_this_computer() {
+        let root = std::env::temp_dir().join(format!("umodo-name-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("umodo.json"), r#"{"umodo":"main/1","core":"0.1.0","keep":5}"#).unwrap();
+        assert_eq!(Home::open(&root).unwrap().device(), device());
+        let s = std::fs::read_to_string(root.join("umodo.json")).unwrap();
+        assert!(s.contains(&device()) && s.contains("\"keep\": 5"), "{s}");
+        std::fs::write(root.join("umodo.json"), s.replace(&device(), "another")).unwrap();
+        assert_eq!(Home::open(&root).unwrap().device(), "another", "a name that it has stays");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
