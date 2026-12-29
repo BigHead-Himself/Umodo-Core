@@ -39,7 +39,7 @@ impl Home {
         let h = Home { root: root.into(), off: Default::default() };
         let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
         let mut dirs: Vec<PathBuf> = KINDS.iter().map(|k| h.assets(k)).collect();
-        dirs.extend([h.settings_folder(), h.stuff().join("setup/theme"), h.spaces(), h.base().join("Drafts"), h.drawdoos(), h.packages(), h.local("cache"), h.local("index"), h.local("logs"), h.local("settings"), h.local("tools")]);
+        dirs.extend([h.settings_folder(), h.stuff().join("setup/theme"), h.spaces(), h.base().join("Drafts"), h.drawdoos(), h.recodoos(), h.packages(), h.local("cache"), h.local("index"), h.local("logs"), h.local("settings"), h.local("tools")]);
         dirs.extend(["global"].map(|w| h.assets("workspaces").join(w)));
         for d in &dirs {
             std::fs::create_dir_all(d).map_err(|e| err(d, e))?;
@@ -94,6 +94,9 @@ impl Home {
     }
     pub fn drawdoos(&self) -> PathBuf {
         self.base().join("Drawdoos")
+    }
+    pub fn recodoos(&self) -> PathBuf {
+        self.base().join("Mindoos/Recodoos")
     }
     pub fn packages(&self) -> PathBuf {
         self.root.join("packages")

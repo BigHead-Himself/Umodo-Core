@@ -10,6 +10,7 @@ use umodo_core::{Core, Home};
 mod body;
 mod draw;
 mod life;
+mod mindoos;
 mod studio;
 
 include!(concat!(env!("OUT_DIR"), "/shipped.rs"));
@@ -64,6 +65,7 @@ pub fn make(folder: &Path) -> Result<(), String> {
     runs(&home, now)?;
     studio::make(&folder.join("studio"), now)?;
     draw::make(&home.drawdoos(), now)?;
+    mindoos::make(&home.recodoos(), now)?;
     let done = life::items(&home.stuff().join("umodex"), now)?;
     life::tracks(&home.stuff().join("tracks"), now, done)?;
     let core = Core::open(home, std::sync::Arc::new(Nothing), vec![]);

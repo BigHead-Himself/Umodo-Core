@@ -181,7 +181,7 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
             core.triggers.heard(core, &t("event"), with["with"].as_object().unwrap_or(&Map::new()));
             Value::Null
         }
-        "folder" => json!(match t("of").as_str() { "spaces" => core.home.spaces(), "drawdoos" => core.home.drawdoos(), "stuff" | "" => core.home.stuff(), "local" => core.home.local(who), k => core.home.assets(k) }.to_string_lossy()),
+        "folder" => json!(match t("of").as_str() { "spaces" => core.home.spaces(), "drawdoos" => core.home.drawdoos(), "recodoos" => core.home.recodoos(), "stuff" | "" => core.home.stuff(), "local" => core.home.local(who), k => core.home.assets(k) }.to_string_lossy()),
         "read" => json!(std::fs::read_to_string(path()).map_err(|e| e.to_string())?),
         "write" => {
             let p = path();

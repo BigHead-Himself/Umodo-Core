@@ -171,6 +171,7 @@ pub struct Lanes<'a> {
     share: bool,
     within: bool,
     hours: bool,
+    played: bool,
     names: bool,
     long: f32,
     least: f32,
@@ -236,7 +237,7 @@ impl<'a> Lanes<'a> {
 
     /// `view` is the stretch of time that is seen. It changes as one looks closer or moves along.
     pub fn new(id: &'a str, lanes: &'a [Lane], view: &'a mut (f64, f64), all: (f64, f64)) -> Lanes<'a> {
-        Lanes { id, lanes, view, all, now: None, head: None, chosen: None, range: None, left: 130.0, edit: false, snap: 0.0, near: false, down: false, share: false, within: false, hours: false, names: true, long: 0.0, least: 60.0 }
+        Lanes { id, lanes, view, all, now: None, head: None, chosen: None, range: None, left: 130.0, edit: false, snap: 0.0, near: false, down: false, share: false, within: false, hours: false, played: false, names: true, long: 0.0, least: 60.0 }
     }
     pub fn now(mut self, at: f64) -> Self {
         self.now = Some(at);
@@ -288,6 +289,11 @@ impl<'a> Lanes<'a> {
     /// The ruler only says the time of the day.
     pub fn hours(mut self) -> Self {
         self.hours = true;
+        self
+    }
+    /// The ruler says how far everything is from the beginning, as in a film.
+    pub fn played(mut self) -> Self {
+        (self.hours, self.played) = (true, true);
         self
     }
     /// The app writes the names of the lanes itself.
@@ -384,7 +390,7 @@ impl<'a> Lanes<'a> {
             let at = g.place(m.at).round() + 0.5;
             let strong = m.strong && !self.hours;
             let c = if strong { t.c.border_strong } else { faint };
-            let text = if self.hours { hour(m.at, false) } else { m.text.clone() };
+            let text = if self.played { super::time::clock((m.at / 1000.0) as i64, false) } else if self.hours { hour(m.at, false) } else { m.text.clone() };
             let l = line(ui, &text, t.small(), if strong { t.c.text } else { t.c.muted }, 90.0);
             if self.down {
                 p.hline(r.min.x - if strong { bar.width() } else { 5.0 }..=r.max.x, at, Stroke::new(1.0, c));
