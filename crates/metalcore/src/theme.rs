@@ -440,6 +440,9 @@ impl Theme {
         FontId::proportional(self.size.small)
     }
 
+    pub fn strong_small(&self) -> FontId {
+        FontId { size: self.size.small, ..self.strong() }
+    }
     pub fn strong(&self) -> FontId {
         FontId::new(self.size.text, fonts::strong())
     }

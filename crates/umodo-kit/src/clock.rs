@@ -36,3 +36,18 @@ pub fn ms_of_day(t: i64, now: &Now) -> i64 {
     let l = local(t, now).time();
     l.hour() as i64 * 3_600_000 + l.minute() as i64 * 60_000 + l.second() as i64 * 1000 + l.millisecond() as i64
 }
+
+/// Microseconds by the clock on the wall.
+pub fn wall(t: i64, now: &Now) -> f64 {
+    let d = local(t, now);
+    let days = metalcore::widgets::graph::days(d.year() as i64, d.month() as u32, d.day() as u32);
+    (days * trakore::DAY + ms_of_day(t, now) * 1000 + t.rem_euclid(1000)) as f64
+}
+
+/// And back.
+pub fn real(w: f64, now: &Now) -> i64 {
+    let us = w.round() as i64;
+    let guess = us - (wall(us, now) as i64 - us);
+    // Where a clock was put forward or back in between.
+    guess - (wall(guess, now) as i64 - us)
+}

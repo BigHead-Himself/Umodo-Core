@@ -242,9 +242,9 @@ impl<'a> Pop<'a> {
             None => area.pivot(if self.top { Align2::CENTER_TOP } else { Align2::CENTER_CENTER }).default_pos(if self.top { pos2(all.center().x, all.min.y + all.height() * 0.12) } else { all.center() }),
         };
         let mut ended = None;
+        let now = ctx.cumulative_pass_nr();
         let first = ctx.data_mut(|d| {
             let last: Option<u64> = d.get_temp(self.id.with("frame"));
-            let now = ctx.cumulative_pass_nr();
             d.insert_temp(self.id.with("frame"), now);
             last.is_none_or(|l| l + 2 < now)
         });

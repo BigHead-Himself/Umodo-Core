@@ -65,7 +65,7 @@ A span that somebody attributed by hand. What Tracker's rules find out isn't wri
 {"t":1793696520000000,"d":2520000000,"v":{"project":"Harbor Lights","task":"Edit","tags":["film"],"rating":4,"comment":"The horn comes earlier now."},"by":"user"}
 ```
 
-`project` can be `""`: this time doesn't count. Of two that lie over each other, the later one in the file counts.
+`project` can be `""`: this time doesn't count. They don't lie over each other: Tracker cuts the one that was there before.
 
 ### `by-hand.<name>/1`
 

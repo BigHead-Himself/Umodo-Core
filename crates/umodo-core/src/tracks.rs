@@ -84,10 +84,10 @@ impl Core {
         }
     }
 
-    /// Says to all apps that there is something new in tracks.
-    fn tracks_new(&self, track: &str) {
+    /// Says to all apps that there is something new in tracks. `from`: everything before that moment is as it was.
+    fn tracks_new(&self, track: &str, from: Option<i64>) {
         let t = track.to_string();
-        self.window(move |s| s.apps.say_all(&ToApp::Event { name: "tracks".into(), with: json!({"track": t}) }));
+        self.window(move |s| s.apps.say_all(&ToApp::Event { name: "tracks".into(), with: json!({"track": t, "from": from}) }));
     }
 
     pub fn tracking_paused(&self) -> Option<i64> {
@@ -226,7 +226,7 @@ impl Watch {
             }
         }
         if self.front != was && now - self.told > 2 * SECOND {
-            c.tracks_new("app.focus");
+            c.tracks_new("app.focus", Some(self.told));
         }
         self.told = now;
     }
@@ -267,13 +267,13 @@ pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Val
             for r in with["records"].as_array().map(|a| a.iter().filter_map(Rec::of_json).collect()).unwrap_or_else(|| vec![rec()]) {
                 l.push(json!(t.add(who, &text("kind"), r, Some(&head))?));
             }
-            core.tracks_new(&text("kind"));
+            core.tracks_new(&text("kind"), None);
             if with["records"].is_array() { Value::Array(l) } else { l.pop().unwrap_or_default() }
         }
         "track.put" | "track.drop" => {
             let at = number("at").ok_or("Which record? `at` says when it began")?;
             let n = t.put(&text("track"), at, (what == "track.put").then(rec))?;
-            core.tracks_new(&text("track"));
+            core.tracks_new(&text("track"), None);
             json!(n)
         }
         "track.alter" => {
@@ -284,20 +284,20 @@ pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Val
                     }
                 }
             })?;
-            core.tracks_new(&text("track"));
+            core.tracks_new(&text("track"), None);
             Value::Null
         }
         "track.forget" => {
             let n = t.forget(&named("tracks"), from, to, now)?;
             t.look();
-            core.tracks_new("");
+            core.tracks_new("", None);
             json!(n)
         }
         "track.pause" => {
             // `until` as a moment; true: until somebody goes on; null: it goes on.
             let until = match &with["until"] { Value::Bool(true) => i64::MAX, v => v.as_i64().unwrap_or(0) };
             core.recorder_of_tracks.paused.store(until, Relaxed);
-            core.tracks_new("");
+            core.tracks_new("", None);
             Value::Null
         }
         "track.paused" => json!(core.tracking_paused()),

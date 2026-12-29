@@ -1239,7 +1239,7 @@ impl Explorer {
                 j => local_us(&j, now).unwrap_or(a + 60e6),
             };
             let hue = i.hue.or(color.as_ref().map(|c| hue_of(&plain(&i.get(c))))).unwrap_or(hue_of(&i.kind));
-            Some(Span { id: n as u64, from: a, to: b, text: i.title.clone(), icon: i.icon.clone(), color: t.hue(hue), about: i.text("about").chars().take(160).collect(), faint: i.dim })
+            Some(Span { id: n as u64, from: a, to: b, text: i.title.clone(), icon: i.icon.clone(), color: t.hue(hue), about: i.text("about").chars().take(160).collect(), faint: i.dim, ..Default::default() })
         };
         let lanes: Vec<Lane> = if groups.is_empty() {
             vec![Lane { title: "All".into(), spans: l.iter().enumerate().filter_map(|(n, i)| span(i, n)).collect(), ..Default::default() }]
@@ -1261,7 +1261,7 @@ impl Explorer {
             if edit {
                 w = w.edit(300e6);
             }
-            w.show(ui).0
+            w.share().show(ui).did
         }).inner;
         self.lanes = Some(view);
         let _ = cx;

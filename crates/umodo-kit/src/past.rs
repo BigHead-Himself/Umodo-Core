@@ -48,10 +48,20 @@ pub struct Past {
 
 impl Past {
     /// To be told of every event of the app.
-    pub fn event(&mut self, name: &str) {
-        if name == "tracks" {
-            self.again();
+    pub fn event(&mut self, name: &str, with: &Value) {
+        if name != "tracks" {
+            return;
         }
+        match with["from"].as_i64() {
+            // What came before that moment is as it was.
+            Some(from) => {
+                let mut k = self.kept.borrow_mut();
+                k.read.retain(|(_, _, to), _| *to <= from);
+                k.hours.retain(|(_, _, to), _| *to <= from);
+            }
+            None => *self.kept.borrow_mut() = Kept::default(),
+        }
+        self.mark += 1;
     }
 
     pub fn again(&mut self) {
@@ -113,6 +123,7 @@ impl Past {
 
     fn call(&mut self, cx: &mut Cx, what: &str, with: Value) -> Option<Value> {
         let r = cx.call(what, with);
+        // The event that comes of it is this app's own doing, but others hear of it too.
         self.again();
         match r {
             Ok(v) => Some(v),

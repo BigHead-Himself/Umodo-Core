@@ -5,6 +5,7 @@ mod pictures;
 mod world;
 
 pub use pictures::pictures;
+pub use umodo_shell::quiet::Quiet;
 pub use world::{Bare, World, look, rest, run, until};
 
 /// What makes an app.

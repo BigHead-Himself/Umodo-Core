@@ -21,7 +21,7 @@ pub use button::Btn;
 pub use field::{Field, Tags};
 pub use flow::{Flow, ends, fill_row, row, tight};
 pub use graph::{Form, Graph, Series};
-pub use lanes::{Lane, LaneDid, Lanes, Span};
+pub use lanes::{Lane, LaneDid, LaneOver, Lanes, LanesShown, Span};
 pub use nest::{Nest, Seg, Tabs, divider, nest, seg};
 pub use number::{Num, Slide};
 pub use pick::{Choice, Drop, color_button, hotkey_button, key_cap, key_caps};

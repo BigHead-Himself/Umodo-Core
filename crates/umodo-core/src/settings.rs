@@ -125,6 +125,10 @@ impl Settings {
         for (a, _, s) in self.defs.read().unwrap().iter().filter(|d| d.0 == app) {
             m.insert(s.name.clone(), self.get(a, &s.name));
         }
+        // What an app keeps for itself, without a row in Settings.
+        for (k, v) in self.set.read().unwrap().get(app).into_iter().flatten() {
+            m.entry(k.clone()).or_insert_with(|| v.clone());
+        }
         json!(m)
     }
 }
