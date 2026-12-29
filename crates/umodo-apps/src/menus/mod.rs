@@ -965,90 +965,88 @@ impl Menus {
         let name = self.eds.get(&area).map_or(String::new(), |e| e.menu.clone());
         let wide = ui.available_width();
         let tight = wide < 860.0;
+        let narrow = wide < 700.0;
         v.first_row(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-            ui.set_width(ui.available_width());
-            ui.horizontal_wrapped(|ui| {
-                let all = || c.menus.all.read().unwrap().iter().map(|m| (format!("{}.umenu", m.name), m.title.clone(), m.icon.clone(), if m.from.is_empty() { "Yours".to_string() } else { kit::who(&m.from).0 })).collect::<Vec<_>>();
-                let now = if name.is_empty() { String::new() } else { format!("{name}.umenu") };
-                if let Some(n) = kit::picker(ui, "menu", &now, "Choose a menu", 170.0, all) {
-                    self.choose(cx, area, n.trim_end_matches(".umenu"));
-                }
-                if let Some((_, m, slot)) = self.now(area).filter(|_| !name.is_empty()) {
-                    let l = slots(&m);
-                    let at = l.iter().position(|s| s.0 == slot);
-                    let (text, icon) = at.map_or(("No item".into(), "square-dashed".into()), |n| say_part(&l[n].1));
-                    let b = ui.add(Btn::new(text).icon(icon).left().wide(150.0).arrow().tip("The chosen item"));
-                    pop::menu(&b, |ui| {
-                        egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                            let mut group = String::new();
-                            for (p, s) in &l {
-                                let g = band_title(p);
-                                if g != group {
-                                    pop::menu_title(ui, &g);
-                                    group = g;
-                                }
-                                let (text, icon) = say_part(s);
-                                if pop::menu_item(ui, &icon, &text, "").clicked() && let Some(e) = self.eds.get_mut(&area) {
-                                    e.slot = p.clone();
-                                    e.more.clear();
-                                }
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let all = || c.menus.all.read().unwrap().iter().map(|m| (format!("{}.umenu", m.name), m.title.clone(), m.icon.clone(), if m.from.is_empty() { "Yours".to_string() } else { kit::who(&m.from).0 })).collect::<Vec<_>>();
+            let now = if name.is_empty() { String::new() } else { format!("{name}.umenu") };
+            if let Some(n) = kit::picker(ui, "menu", &now, "Choose a menu", if narrow { 126.0 } else { 170.0 }, all) {
+                self.choose(cx, area, n.trim_end_matches(".umenu"));
+            }
+            if !name.is_empty() && ui.add(Btn::new(if tight { "" } else { "Try it" }).icon("play").main().tip("Opens it as its hotkey would").hot("Ctrl+Enter")).clicked() {
+                self.try_it(&name);
+            }
+            if let Some((_, m, slot)) = self.now(area).filter(|_| !name.is_empty()) {
+                let l = slots(&m);
+                let at = l.iter().position(|s| s.0 == slot);
+                let (text, icon) = at.map_or(("No item".into(), "square-dashed".into()), |n| say_part(&l[n].1));
+                let b = ui.add(Btn::new(text).icon(icon).left().wide(if narrow { 106.0 } else { 150.0 }).arrow().tip("The chosen item"));
+                pop::menu(&b, |ui| {
+                    egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
+                        let mut group = String::new();
+                        for (p, s) in &l {
+                            let g = band_title(p);
+                            if g != group {
+                                pop::menu_title(ui, &g);
+                                group = g;
                             }
-                        });
+                            let (text, icon) = say_part(s);
+                            if pop::menu_item(ui, &icon, &text, "").clicked() && let Some(e) = self.eds.get_mut(&area) {
+                                e.slot = p.clone();
+                                e.more.clear();
+                            }
+                        }
                     });
-                }
-                let b = ui.add(Btn::new(if tight { "" } else { "New menu" }).icon("plus").tip("Another menu").hot("Ctrl+Alt+N"));
-                pop::menu(&b, |ui| {
-                    for (k, title, icon, tip) in TYPES {
-                        if pop::menu_item(ui, icon, title, "").tip(*tip).clicked() {
-                            self.new_one(cx, area, *k, None);
-                        }
-                    }
-                    if let Some(f) = c.menus.get(&name) {
-                        pop::menu_line(ui);
-                        if pop::menu_item(ui, "copy", "A copy of this one", "").clicked() {
-                            self.new_one(cx, area, type_of(&f.doc).0, Some(f));
-                        }
-                    }
                 });
-                if name.is_empty() {
-                    return;
+            }
+            let b = ui.add(Btn::new(if tight { "" } else { "New menu" }).icon("plus").tip("Another menu").hot("Ctrl+Alt+N"));
+            pop::menu(&b, |ui| {
+                for (k, title, icon, tip) in TYPES {
+                    if pop::menu_item(ui, icon, title, "").tip(*tip).clicked() {
+                        self.new_one(cx, area, *k, None);
+                    }
                 }
-                let Some(e) = self.eds.get_mut(&area) else { return };
-                ui.div();
-                toggle::segments(ui, &mut e.mode, &[(Mode::Screen, "monitor", if tight { "" } else { "Screen" }, "Where it opens on the screen `F3`"), (Mode::Real, "scan", if tight { "" } else { "Real" }, "In its real size `F4`"), (Mode::Fit, "maximize", if tight { "" } else { "Fit" }, "As large as fits here `F5`")]);
-                ui.div();
-                ui.lit(&mut e.hand.bullets, "layout-dashboard", if tight { "" } else { "Tiling mode" }, "Bullets add and split slots, panes and groups `Shift`");
-                let on = !e.slot.is_empty();
-                ui.only_if(on, |ui| {
-                    if ui.ico("equal", "All slots of this band alike `E`").clicked() {
-                        cx.run(NAME, "even", Value::Null);
+                if let Some(f) = c.menus.get(&name) {
+                    pop::menu_line(ui);
+                    if pop::menu_item(ui, "copy", "A copy of this one", "").clicked() {
+                        self.new_one(cx, area, type_of(&f.doc).0, Some(f));
                     }
-                    if ui.ico("fold-horizontal", "Each slot as large as its item `F`").clicked() {
-                        cx.run(NAME, "fit", Value::Null);
-                    }
-                });
-                ui.div();
-                let under = e.under.clone();
-                let b = ui.add(Btn::new("").icon("layers").on(!under.is_empty()).tip("Shows another menu under this one, to line them up"));
-                let mut to = None;
-                pop::menu(&b, |ui| {
-                    if pop::menu_check(ui, under.is_empty(), "None", "").clicked() {
-                        to = Some(String::new());
-                    }
-                    for m in c.menus.all.read().unwrap().iter().filter(|m| m.name != name) {
-                        if pop::menu_check(ui, under == m.name, &m.title, "").clicked() {
-                            to = Some(m.name.clone());
-                        }
-                    }
-                });
-                if let Some(u) = to && let Some(e) = self.eds.get_mut(&area) {
-                    e.under = u;
-                }
-                if ui.add(Btn::new(if tight { "" } else { "Try it" }).icon("play").main().tip("Opens it as its hotkey would").hot("Ctrl+Enter")).clicked() {
-                    self.try_it(&name);
                 }
             });
+            if name.is_empty() {
+                return;
+            }
+            let Some(e) = self.eds.get_mut(&area) else { return };
+            ui.div();
+            toggle::segments(ui, &mut e.mode, &[(Mode::Screen, "monitor", if tight { "" } else { "Screen" }, "Where it opens on the screen `F3`"), (Mode::Real, "scan", if tight { "" } else { "Real" }, "In its real size `F4`"), (Mode::Fit, "maximize", if tight { "" } else { "Fit" }, "As large as fits here `F5`")]);
+            ui.div();
+            ui.lit(&mut e.hand.bullets, "layout-dashboard", if tight { "" } else { "Tiling mode" }, "Bullets add and split slots, panes and groups `Shift`");
+            let on = !e.slot.is_empty();
+            ui.only_if(on, |ui| {
+                if ui.ico("equal", "All slots of this band alike `E`").clicked() {
+                    cx.run(NAME, "even", Value::Null);
+                }
+                if ui.ico("fold-horizontal", "Each slot as large as its item `F`").clicked() {
+                    cx.run(NAME, "fit", Value::Null);
+                }
+            });
+            ui.div();
+            let under = e.under.clone();
+            let b = ui.add(Btn::new("").icon("layers").on(!under.is_empty()).tip("Shows another menu under this one, to line them up"));
+            let mut to = None;
+            pop::menu(&b, |ui| {
+                if pop::menu_check(ui, under.is_empty(), "None", "").clicked() {
+                    to = Some(String::new());
+                }
+                for m in c.menus.all.read().unwrap().iter().filter(|m| m.name != name) {
+                    if pop::menu_check(ui, under == m.name, &m.title, "").clicked() {
+                        to = Some(m.name.clone());
+                    }
+                }
+            });
+            if let Some(u) = to && let Some(e) = self.eds.get_mut(&area) {
+                e.under = u;
+            }
         });
     }
 }

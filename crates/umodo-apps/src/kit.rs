@@ -278,7 +278,7 @@ pub fn does_editor(ui: &mut Ui, id: &str, d: &mut Option<Does>) -> bool {
             let mut v = with.get(&i.input).or(i.value.default.as_ref()).cloned().unwrap_or(Value::Null);
             let title = i.value.title.clone().unwrap_or(theme::pretty(&i.input));
             let w = ui.available_width();
-            ui.horizontal(|ui| {
+            ui.push_id((id, n, &i.input), |ui| ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let t = th(ui);
                 let (r, l) = ui.allocate_exact_size(vec2((w * 0.36).min(110.0), t.row()), Sense::hover());
@@ -291,7 +291,7 @@ pub fn does_editor(ui: &mut Ui, id: &str, d: &mut Option<Does>) -> bool {
                     with.insert(i.input.clone(), v);
                     new = true;
                 }
-            });
+            }));
         }
         if new {
             *x = does_of(&name, with);

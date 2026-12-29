@@ -80,10 +80,24 @@ impl World {
 
 /// What is read in threads is there a little later.
 pub fn rest(q: &mut Quiet) {
+    settle(q);
+    if let Some(s) = clash(q) {
+        panic!("{s}");
+    }
+}
+
+pub(crate) fn settle(q: &mut Quiet) {
     for _ in 0..8 {
         std::thread::sleep(Duration::from_millis(8));
         q.settle();
     }
+}
+
+/// Two parts with the same ID: what is written in one field would go into both.
+pub fn clash(q: &Quiet) -> Option<String> {
+    let (what, at) = q.stage.texts.iter().find(|t| t.0.contains("use of widget ID"))?;
+    let near: Vec<&str> = q.stage.texts.iter().filter(|t| t.1.expand2(egui::vec2(260.0, 26.0)).intersects(*at) && !t.0.contains("widget ID")).map(|t| t.0.as_str()).collect();
+    Some(format!("two parts have the same ID ({}), near {near:?}", what.trim()))
 }
 
 pub fn run(q: &mut Quiet, app: &str, c: &str, with: serde_json::Value) {

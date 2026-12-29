@@ -118,6 +118,9 @@ pub fn pictures(more: Vec<Make>) {
         }));
         let name = get("name").map(str::to_string).unwrap_or_else(|| what.replace('/', "-"));
         q.save(&to.join(format!("{n:02}-{name}.png")).to_string_lossy());
+        if let Some(c) = crate::clash(&q) {
+            println!("{name}: {c}");
+        }
     }
     if std::env::var_os("UMODO_HOME").is_none() {
         let _ = std::fs::remove_dir_all(home);
