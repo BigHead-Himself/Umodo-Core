@@ -93,7 +93,6 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 - Changing to another version of Umodo, removing it, and getting apps from a store are written in the plan and not here.
 - Main apps. Calendar: notes are plain text, invitations are missing, accounts are placeholders. Training: pictures and videos of exercises. Mofoods: a picture for recipes, steps are plain text, looking up barcodes on the web is a placeholder.
 - Idex: nodes and metal blocks in boxes, several boxes set at once in the panel, fonts and themes for a whole space, wires to a guest box before it is kept, boxes that move when sliding between page and canvas.
-
 - Settings: "only on this device", its key in the file, earlier values, "works after a restart". Launcher: its buttons as a menu of the Menus app, radial or in folders of one's own.
 - Explorer: keys for views and previous searches, time presets, a grid of small previews for several selected things, "show the items too" in the folder tree.
 - Omni: the toast that offers to link areas that fit each other.
