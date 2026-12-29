@@ -10,13 +10,14 @@ use umodo_sdk::{Look, Services, SetBy, Setting};
 pub fn settings() -> Vec<Setting> {
     let c = |l: &[&str]| SetBy::Choice(l.iter().map(|s| s.to_string()).collect());
     let n = |min, max, step, unit: &str| SetBy::Number { min, max, step, unit: unit.into() };
-    vec![
+    let mut l = vec![
         Setting::new("Look", "mode", "Light or dark", "The look of all windows and menus.", c(&["dark", "light", "system", "time"]), "dark"),
         Setting::new("Look", "light-hours", "Light between", "For the choice \"time\": the hours of the day that are light.", SetBy::Text, "7-19"),
         Setting::new("Look", "theme", "Theme", "The theme that everything follows. The app Themes has more of them.", SetBy::Text, "Umodo"),
         Setting::new("Look", "zoom", "Size of everything", "Text, buttons and the space between them.", n(60.0, 200.0, 5.0, "%"), 100),
         Setting::new("Look", "tips", "Tips", "What a tooltip shows: only the name, or also what it is for and its hotkey.", c(&["full", "short", "off"]), "full"),
         Setting::new("Windows", "start-with-system", "Start with the computer", "Umodo is there as soon as somebody logs in.", SetBy::Switch, true),
+        Setting::new("Windows", "in-programs", "In the menu of programs", "The Start menu on Windows. On Linux the icon of Umodo's windows comes from there too.", SetBy::Switch, true),
         Setting::new("Windows", "restore", "Open as it was", "Windows, tabs and what was in them come back.", SetBy::Switch, true),
         Setting::new("Windows", "stay", "Keep running without windows", "Hotkeys, menus and triggers go on. An icon beside the clock ends it.", SetBy::Switch, true),
         Setting::new("Windows", "tips-bar", "Tips bar", "The line at the bottom that says what the mouse and the keys do here.", SetBy::Switch, true),
@@ -36,7 +37,11 @@ pub fn settings() -> Vec<Setting> {
         Setting::new("Privacy", "ask-permissions", "Ask before a package may do more", "Packages say what they need; new needs are asked for once.", SetBy::Switch, true),
         Setting::new("Privacy", "catalog", "Look for updates", "Once a day, the catalogue is asked for newer versions.", SetBy::Switch, true),
         Setting::new("Privacy", "updates", "Install updates by themselves", "Those that ask for something new wait until somebody has allowed it.", SetBy::Switch, true),
-    ]
+    ];
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        l.retain(|s| !["start-with-system", "in-programs", "stay", "tips-bar", "hotkeys-on", "menu-moves-mouse"].contains(&s.name.as_str()));
+    }
+    l
 }
 
 /// Whether everything is light now: as it is set, as the system wants it, or by the time of the day.
@@ -155,6 +160,9 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
         "setting" => core.settings.get(&app(), &t("name")),
         "set" => {
             core.settings.set(&app(), &t("name"), Some(with["value"].clone()).filter(|v| !v.is_null()))?;
+            if app() == "umodo" {
+                crate::os::entries::follow(core, &t("name"));
+            }
             Value::Null
         }
         "settings" => core.settings.json(&app()),

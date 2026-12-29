@@ -10,6 +10,7 @@ mod icons;
 mod keyboard;
 mod kwin;
 mod menus;
+mod tray;
 
 use super::hot;
 use crate::core::Core;
@@ -417,7 +418,14 @@ pub fn start(core: &Arc<Core>, tray: bool) -> Result<(), String> {
     here();
     let h = HERE.get().expect("asked just now").as_ref().map_err(Clone::clone)?;
     let _ = CORE.set(core.clone());
-    let _ = tray;
+    if tray {
+        let c = core.clone();
+        let _ = std::thread::Builder::new().name("tray".into()).spawn(move || {
+            if let Err(e) = tray::show(c) {
+                eprintln!("no icon in the tray: {e}");
+            }
+        });
+    }
     in_front(h.look().and_then(|l| l.window));
     let (tx, rx) = channel();
     core.menus.listen(tx, || BELL.ring());

@@ -70,7 +70,9 @@ pub fn make(folder: &Path) -> Result<(), String> {
     life::tracks(&home.stuff().join("tracks"), now, done)?;
     let core = Core::open(home, std::sync::Arc::new(Nothing), vec![]);
     core.settings.set("umodo", "stands-at", Some(json!(NOW)))?;
-    core.settings.set("umodo", "hotkeys-on", Some(json!(false)))?;
+    for name in ["hotkeys-on", "start-with-system", "in-programs"] {
+        core.settings.set("umodo", name, Some(json!(false)))?;
+    }
     core.settings.set("umodo", "clipboard-history", Some(json!(false)))?;
     core.settings.set("umodo", "updates", Some(json!(false)))?;
     for (app, name, v) in life::settings() {

@@ -1,5 +1,6 @@
 //! The operating systems.
 
+pub mod entries;
 pub mod hot;
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -24,6 +25,9 @@ pub fn sys() -> Arc<dyn Sys> {
 
 /// Catches hotkeys and shows menus from now on, with an icon beside the clock if it is wanted.
 pub fn start(core: &Arc<Core>, tray: bool) -> Result<(), String> {
+    if tray {
+        entries::start(core.clone());
+    }
     #[cfg(windows)]
     return win::start(core, tray);
     #[cfg(target_os = "linux")]

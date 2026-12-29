@@ -112,11 +112,19 @@ fn go(a: Asked) -> Result<(), String> {
     if a.words.first().is_some_and(|w| w == "quit") {
         return Ok(());
     }
-    let again = run(&a, root)?;
+    // At the top of the main folder it only starts the version that is chosen, so nothing has to follow when versions change.
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    if me.parent() == Some(&root)
+        && let Some(p) = Home::chosen(&root)
+    {
+        drop(lock);
+        return std::process::Command::new(&p).args(std::env::args_os().skip(1)).spawn().map(|_| ()).map_err(|e| format!("{}: {e}", p.display()));
+    }
+    let again = run(&a, root.clone())?;
     drop(lock);
     if again {
-        let me = std::env::current_exe().map_err(|e| e.to_string())?;
-        let mut c = std::process::Command::new(me);
+        // Another version may have been chosen.
+        let mut c = std::process::Command::new(Home::chosen(&root).unwrap_or(me));
         if let Some(h) = &a.home {
             c.arg("--home").arg(h);
         }

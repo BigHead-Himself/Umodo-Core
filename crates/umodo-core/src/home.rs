@@ -26,9 +26,22 @@ pub fn shipped(below: &str) -> impl Iterator<Item = (&'static str, &'static [u8]
 }
 
 impl Home {
-    /// `UMODO_HOME`, or `Umodo` in the person's own folder.
+    /// The main folder that this program is in: at its top, where it only starts the version that `umodo.json` names, or as
+    /// one of the versions in `core/<version>/code`.
+    pub fn around(me: &Path) -> Option<PathBuf> {
+        let d = me.parent()?;
+        std::iter::once(d).chain(d.ancestors().nth(3).filter(|_| d.ends_with("code"))).find(|r| r.join("umodo.json").is_file()).map(Path::to_path_buf)
+    }
+
+    /// The program of the version that `umodo.json` names.
+    pub fn chosen(root: &Path) -> Option<PathBuf> {
+        let v = File::<Main>::load(&root.join("umodo.json")).ok()?.data.core;
+        Some(root.join("core").join(v).join("code").join(if cfg!(windows) { "umodo.exe" } else { "umodo" })).filter(|p| p.is_file())
+    }
+
+    /// `UMODO_HOME`, the main folder that this program is in, or `Umodo` in the person's own folder.
     pub fn usual() -> PathBuf {
-        std::env::var_os("UMODO_HOME").map(PathBuf::from).unwrap_or_else(|| {
+        std::env::var_os("UMODO_HOME").map(PathBuf::from).or_else(|| Home::around(&std::env::current_exe().ok()?)).unwrap_or_else(|| {
             let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default();
             home.join("Umodo")
         })
@@ -174,4 +187,25 @@ pub fn files(root: &Path, ends: &[&str], without: &[String]) -> Vec<PathBuf> {
     let mut out = vec![];
     go(root, ends, without, &mut out, 0);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_finds_the_main_folder_that_it_is_in() {
+        let root = std::env::temp_dir().join(format!("umodo-home-{}", std::process::id()));
+        Home::open(&root).unwrap();
+        let name = if cfg!(windows) { "umodo.exe" } else { "umodo" };
+        let code = root.join("core").join(VERSION).join("code");
+        assert_eq!(Home::around(&root.join(name)), Some(root.clone()));
+        assert_eq!(Home::around(&code.join(name)), Some(root.clone()));
+        assert_eq!(Home::around(&root.join("local").join(name)), None);
+        assert_eq!(Home::chosen(&root), None, "its program isn't there yet");
+        std::fs::create_dir_all(&code).unwrap();
+        std::fs::write(code.join(name), "").unwrap();
+        assert_eq!(Home::chosen(&root), Some(code.join(name)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

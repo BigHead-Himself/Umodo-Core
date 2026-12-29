@@ -13,12 +13,13 @@ Umodo's Alpha: the core with its core apps (Settings, Bridges, Plugins, Moapps, 
 | `tmec` | The tiling mechanic, without drawing | done, 77 tests; `examples/demo` is the demo it comes from |
 | `metalcore` | Default metal: theme, fonts, icons, controls, graphs, lanes, tables of settings; draws without a GPU too | done, 18 tests; `files.rs` draws metal that is described in files (`umodo_formats::types::metal`), without tests so far |
 | `umodo-sdk` | What an app is (`App`, `Cx`, `Manifest`), on a thread or as a process | done |
-| `umodo-shell` | Windows made of areas of any app, or of a single section of an area: tabs, tiling, panels, palette, cheat sheet, workspaces; `quiet::Quiet` uses them without a screen | works, 10 tests |
+| `umodo-shell` | Windows made of areas of any app, or of a single section of an area: tabs, tiling, panels, palette, cheat sheet, workspaces; `quiet::Quiet` uses them without a screen | works, 10 tests; with `Plan.touch` it is the shell of a phone: one narrow page, a small head, panels that lie over the area |
 | `umodo-desktop` | Puts the shell's windows on the screen (winit, wgpu) | seen working on Windows and KDE |
 | `bindcore` | What a key press means: contexts, sets of hotkeys, hotstrings | done, 9 tests |
 | `umodo-explore` | Results of anything in sixteen views, with filters, trees and saved searches | done, 3 tests |
 | `boxcore` | Boxes: text as it is edited (`flat.rs`), pages (`page.rs`, `pageview.rs`), canvases (`canvasview.rs`), Markdown there and back (`md.rs`), files (`file.rs`), drawing (`draw.rs`), caret, keys and mouse (`edit.rs`), slots and panes by the tiling mechanic | works, 14 tests of its own, more in `umodo-apps/tests`; boxes that hold a doo and metal blocks do nothing yet |
-| `umodo-core` | The core: main folder, settings, doos, hotkeys, menus, automenus, triggers, bridges with their companions (`assets/bridges`), clipboard, catalogue of packages (`packages.rs`), index of files (`index.rs`), work on files with a way back (`files.rs`) | works on Windows; the Linux side of `os/` is missing |
+| `umodo-core` | The core: main folder, settings, doos, hotkeys, menus, automenus, triggers, bridges with their companions (`assets/bridges`), clipboard, catalogue of packages (`packages.rs`), index of files (`index.rs`), work on files with a way back (`files.rs`); `os/win.rs` and `os/linux/` are all it has of a system | works on Windows and KDE |
+| `umodo-keys` | Linux only: the small program that the administrator lets have the keyboard. It decides nothing: it asks Umodo about each key, and passes it on after 250 ms if no answer came | works on KDE; `umodo-keys --install` once, or the desktop asks for the password at each start |
 | `umodo-apps` | The core apps on threads of the core: Launcher, Settings, Hotkeys, Doos, Triggers, Menus, Moapps, Plugins, Themes, Bridges, Explorer, Omni, Idex | written and looked at in pictures; Idex has spaces, pages, canvases, tiling mode, and parts of other apps in boxes |
 | `umodo` | The program: `umodo help` (open, run, menu, ask, reload, quit; `--home --hidden --shy --for`), icon in the tray | seen working on Windows, with four main apps as processes |
 | `umodo-pack` | `umodo-pack <program> --to <main folder>`: makes the package of an app that is a program of its own | done, with a test in which such an app comes and goes |
@@ -27,11 +28,13 @@ Umodo's Alpha: the core with its core apps (Settings, Bridges, Plugins, Moapps, 
 | `umodo-try` | Uses apps without a screen, for tests (`World`, `Quiet`, `until`) and pictures (`pictures`) | done |
 | `umodo-demo` | A main folder of a made-up person with everything in it (`files/`, `studio.rs` makes pictures, sound, films, documents) at a pinned time, `NOW` | made in 1.4 s; it grows with every app |
 | `umodo-formats`, `seekore`, `umodex` | File formats, index of files, searches | done before the Alpha |
-| `umodo-daemon` | Hooks, menu windows and Linux parts of the prototype; they move into `umodo-core` | to be taken apart |
+| `umodo-daemon` | The prototype's daemon. Everything it did is in `umodo-core` and `umodo-keys` now | to be removed once the Alpha is in `main` |
 
-The main apps have private repositories of their own, each with one crate, on their branch `umodo-alpha`: Umodo-Tracker, Umodo-Calendar, Umodo-Training and Umodo-Mofoods (first versions with everything in the plan but what stands under "Known gaps", each with a test that uses it), Umodo-Drawdoo and Umodo-Mindoo (older programs that aren't brought in yet). They pin one commit of this repository.
+The main apps have private repositories of their own, each with one crate, on their branch `umodo-alpha`: Umodo-Tracker, Umodo-Calendar, Umodo-Training and Umodo-Mofoods (first versions with everything in the plan but what stands under "Known gaps", each with a test that uses it), Umodo-Drawdoo and Umodo-Mindoo. These two were programs before the Alpha and still are: `umodo-drawdoo` and `umodo-mindoo` are apps of Umodo around the same code, and start the older program beside them for what happens over the whole screen (drawing on it, recording). `pack.ps1` in their repositories makes a package of both. All six pin one commit of this repository.
 
-Then: Umobi, and the test installation (the made-up world, its clock pinned by `Hello.now`, so it looks the same on any day).
+**Umobi** has its repository too (Umobi-Core): the crate `umobi` puts the core and the shell on the one page of a phone, with fingers instead of a mouse and Umokey instead of a keyboard; its `apps/` say which apps are in each of the eight phone apps (Core, Dev, and one for each main app).
+
+The messages between Umodo and an app of its own, and their numbers, changed with the phones: a main app has to be built against the commit that Umodo was built from, or one with the same `umodo_sdk::LINK`.
 
 ## How to look at it
 
@@ -39,6 +42,8 @@ Then: Umobi, and the test installation (the made-up world, its clock pinned by `
 
 - **Any app in the made-up world, without a screen**: `cargo run -p umodo-apps --example apps -- <folder> "app/area;step;step"…` writes one picture per scene. Steps: `state={json}` (`{umodo}` is the main folder) `size=900x600` `light` `name=x` `click=Text` `over=` `right=` `double=` `hot=Ctrl+F` `write=` `at=x,y` `drag=x,y,x2,y2` `run=[app:]command {json}` `wait=ms` `texts`.
 - Other pictures: `cargo run -p umodo-explore --example results -- <folder>`, `cargo run -p umodo-shell --example look -- <folder>`, `cargo run -p metalcore --example gallery -- <folder>`, `cargo run -p umodo-core --example menus -- <folder> [names]` (menus that ship with Umodo, and how long each took).
+- **On Linux**: `tools/try/linux.sh <folder with umodo, umodo-keys, umodo-demo>` uses the real program on a desktop like a person does (keys and mouse through `ulp`, from `tools/linux-companion`), only for test machines. `tools/linux-build.sh -p umodo -p umodo-keys` makes programs that start on every distribution since 2021. GNOME needs the extension in `extras/gnome`.
+- **On a phone**: see Umobi-Core's README.
 - **The real program**: `cargo run -p umodo-demo -- <folder>` makes the made-up world, `umodo --home <folder> --shy --for 60` runs in it, beside the screens and with F13 to F24 as its only keys, and ends by itself.
 - A bridge alone: `cargo run -p umodo-core --example bridge -- <main folder> <bridge> [seconds] [doo {json}]…`; `node --test crates/umodo-core/tests/bridges.mjs` uses the companions of Obsidian, Premiere Pro and After Effects with a stand-in for the program.
 - More steps: `show=<section>` `click-at=` `right-at=` `hold=` `wheel=x,y,by` `shift` `file=` `says=`.
@@ -70,6 +75,10 @@ Then: Umobi, and the test installation (the made-up world, its clock pinned by `
 - Reminders are the service `remind`: a toast while Umodo is in front, else a message of the system. Sounds are the service `sound` (`done`, `start`, `message`, `wrong`).
 - Where somebody is in Umodo's windows, the shell tells the core (`Desk::here`), so hotkeys, menus and triggers can depend on it.
 - Messages between Umodo and an app of its own have a number (`umodo_sdk::LINK`, made from the files that define them). A package with another number isn't started and says so.
+
+- Linux gives a program neither keys nor windows of its own accord. Keys go through `umodo-keys`; windows, the pointer and the keyboard's layout come from KWin's scripts or from GNOME's extension; menus are layer-shell windows, which GNOME doesn't have, so there the extension shows them. On other desktops menus work, and what needs the desktop's word doesn't.
+- On a phone there are no buttons of the window and no tips at the bottom, what is rarely wanted is behind the logo, and a panel at the side takes the place of the area until a tap beside it.
+- What an app says of itself is shared, not copied (`Core::of`): copying it for every row was seven seconds on a phone.
 
 ## Known gaps
 

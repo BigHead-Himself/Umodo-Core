@@ -442,7 +442,7 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "bindcore"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde_json",
  "umodo-formats",
@@ -573,7 +573,7 @@ checksum = "dc0b364ead1874514c8c2855ab558056ebfeb775653e7ae45ff72f28f8f3166c"
 
 [[package]]
 name = "boxcore"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "egui",
  "metalcore",
@@ -4293,7 +4293,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tmec"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "eframe",
  "egui",
@@ -4401,7 +4401,7 @@ dependencies = [
 
 [[package]]
 name = "trakore"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "ruzstd",
  "serde",
@@ -4474,7 +4474,7 @@ dependencies = [
 
 [[package]]
 name = "umodo"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "embed-resource",
  "metalcore",
@@ -4490,7 +4490,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-apps"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bindcore",
  "boxcore",
@@ -4512,7 +4512,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bindcore",
  "egui",
@@ -4539,7 +4539,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-daemon"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "evdev",
  "libc",
@@ -4556,7 +4556,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-demo"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "draw-core",
  "egui",
@@ -4570,7 +4570,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-desktop"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "egui",
  "egui-wgpu",
@@ -4585,7 +4585,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-explore"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "draw-core",
  "egui",
@@ -4615,7 +4615,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-keys"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "evdev",
  "libc",
@@ -4625,7 +4625,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-kit"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "egui",
  "jiff",
@@ -4640,7 +4640,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-pack"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "egui",
  "metalcore",
@@ -4653,7 +4653,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-sdk"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bytemuck",
  "egui",
@@ -4667,7 +4667,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-shell"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "egui",
  "epaint",
@@ -4681,7 +4681,7 @@ dependencies = [
 
 [[package]]
 name = "umodo-try"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bindcore",
  "egui",

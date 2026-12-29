@@ -62,6 +62,8 @@ struct Shown {
     size: (i32, i32),
     scale: i32,
     configured: bool,
+    /// The desktop has answered for the first time: before that, it takes no picture.
+    ready: bool,
     painted: bool,
 }
 
@@ -165,7 +167,7 @@ impl Wayland {
                     window.set_anchor(Anchor::TOP | Anchor::LEFT);
                     window.set_exclusive_zone(-1);
                     window.set_keyboard_interactivity(KeyboardInteractivity::None);
-                    self.state.shown.push(Shown { id, window, at, size: (0, 0), scale, configured: false, painted: false });
+                    self.state.shown.push(Shown { id, window, at, size: (0, 0), scale, configured: false, ready: false, painted: false });
                     self.state.shown.len() - 1
                 }
             };
@@ -175,11 +177,15 @@ impl Wayland {
             s.window.set_margin(at.1 - corner.1, 0, 0, at.0 - corner.0);
             s.window.set_size((w / scale) as u32, (h / scale) as u32);
             s.window.commit();
-            // KDE only answers when the size really changes, so this doesn't wait for ever.
-            self.until(|s| s.shown.iter().find(|s| s.id == id).is_none_or(|s| s.configured), Duration::from_millis(60));
+            // A new one has to be answered. Later KDE only answers when the size really changes.
+            let limit = if s.ready { 60 } else { 3000 };
+            self.until(|s| s.shown.iter().find(|s| s.id == id).is_none_or(|s| s.configured), Duration::from_millis(limit));
         }
         let state = &mut self.state;
         let Some(s) = state.shown.iter_mut().find(|s| s.id == id) else { return Err("the desktop closed the window".into()) };
+        if !s.ready {
+            return Err("the desktop doesn't answer".into());
+        }
         let (buffer, canvas) = state.pool.create_buffer(w, h, w * 4, wl_shm::Format::Argb8888).map_err(|e| e.to_string())?;
         for (to, p) in canvas.chunks_exact_mut(4).zip(&img.pixels) {
             to.copy_from_slice(&[p.b(), p.g(), p.r(), p.a()]);
@@ -309,7 +315,11 @@ pub fn run(core: Arc<Core>, rx: Receiver<Ask>) {
     let mut wait = None;
     loop {
         if !way.borrow_mut().wait(wait) {
-            return;
+            // The desktop has started anew, or it closed the connection. Menus that are open are shown again.
+            match Wayland::connect() {
+                Ok(w) => *way.borrow_mut() = w,
+                Err(e) => return eprintln!("no menus any more: {e}"),
+            }
         }
         while let Ok(a) = rx.try_recv() {
             let end = matches!(a, Ask::End);
@@ -385,7 +395,7 @@ impl LayerShellHandler for State {
     }
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, l: &LayerSurface, _: LayerSurfaceConfigure, _: u32) {
         if let Some(s) = self.shown.iter_mut().find(|s| s.window.wl_surface() == l.wl_surface()) {
-            s.configured = true;
+            (s.configured, s.ready) = (true, true);
         }
     }
 }
