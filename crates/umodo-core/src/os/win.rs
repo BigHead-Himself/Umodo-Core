@@ -4,17 +4,16 @@ use crate::core::Core;
 use crate::menus::Ask;
 use crate::menus::front::{Front, Happened, Overlay, Stand};
 use crate::sys::{Clip, Screen, Sys, Window};
-use bindcore::{Code, Fire, Input, Matcher, Phase, Verdict};
+use super::hot::{Heard, Hooked, front, run};
+use bindcore::Code;
 use egui::{Color32, ColorImage, PointerButton};
-use serde_json::Map;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant};
-use umodo_formats::types::run::Does;
+use std::time::Duration;
 use windows_sys::Win32::Foundation as F;
 use windows_sys::Win32::Graphics::{Dwm, Gdi as G};
 use windows_sys::Win32::Media::Audio;
@@ -549,26 +548,6 @@ impl Sys for Win {
 
 // ----- hotkeys --------------------------------------------------------------------------------------------------------
 
-struct Hooked {
-    core: Arc<Core>,
-    m: Matcher,
-    /// The number of the hotkeys that it has.
-    mark: u64,
-    out: Sender<Heard>,
-    since: Instant,
-    /// Hotkeys are switched on, as the settings with this number say.
-    on: bool,
-    set: u64,
-    /// One of the hotkeys asks whether somebody is typing in a field.
-    asks_field: bool,
-}
-
-/// What the hook hands to the thread that runs things.
-enum Heard {
-    Fire(Fire, Arc<bindcore::Table>),
-    Send(Vec<(Code, bool)>),
-}
-
 thread_local! {
     static HOOK: RefCell<Option<Hooked>> = const { RefCell::new(None) };
 }
@@ -576,77 +555,17 @@ thread_local! {
 static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
 static MENU_THREAD: AtomicU32 = AtomicU32::new(0);
 
-impl Hooked {
-    fn now(&self) -> f64 {
-        self.since.elapsed().as_secs_f64() * 1000.0
+/// Wakes the thread when a hotkey waits for something not to happen.
+fn clock(h: &Hooked) {
+    if let Some(n) = h.next() {
+        unsafe { W::SetTimer(null_mut(), 0, n.clamp(1.0, 1000.0) as u32, None) };
     }
+}
 
-    fn give(&mut self, v: &Verdict) {
-        if !v.send.is_empty() {
-            let _ = self.out.send(Heard::Send(v.send.clone()));
-        }
-        for f in &v.fires {
-            let _ = self.out.send(Heard::Fire(f.clone(), self.core.keys.global()));
-        }
-    }
-
-    /// Whether the key goes no further.
-    fn feed(&mut self, code: Code, place: Option<Code>, down: bool, at: (i32, i32), types: Option<char>) -> bool {
-        let core = self.core.clone();
-        if self.set != core.settings.mark() {
-            self.set = core.settings.mark();
-            let on = core.settings.is_on("umodo", "hotkeys-on");
-            if self.on && !on {
-                self.m.reset();
-            }
-            self.on = on;
-        }
-        if code.any_side() == Code::SHIFT {
-            core.menus.shift.store(down, Ordering::Relaxed);
-        }
-        if !core.menus.open.read().unwrap().is_empty() && !code.is_mouse() {
-            let bare = ![0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C].iter().any(|v| self.m.is_down(Code(*v)));
-            if bare && core.menus.taken.read().unwrap().contains(&code) {
-                if down {
-                    core.menus.ask(Ask::Key(code));
-                }
-                return true;
-            }
-        }
-        if core.recorder.feed(code, place, down) {
-            return true;
-        }
-        if !self.on {
-            return false;
-        }
-        let i = Input { code: Some(code), place, down, time: self.now(), mouse: (at.0 as f64, at.1 as f64), types };
-        // Umodo's own windows say it themselves.
-        if down && self.asks_field && !code.is_mouse() && !core.in_front.load(Ordering::Relaxed) {
-            let is = has_caret();
-            if core.world.read().unwrap().text_field != is {
-                core.world.write().unwrap().text_field = is;
-            }
-        }
-        let now = core.now();
-        let v = {
-            let w = core.world.read().unwrap();
-            self.m.feed(i, |b| b.when.iter().all(|c| w.holds(c, &now)))
-        };
-        self.give(&v);
-        self.clock();
-        !v.pass
-    }
-
-    /// Wakes the thread when a hotkey waits for something not to happen.
-    fn clock(&mut self) {
-        let next = self.m.next();
-        unsafe {
-            match next {
-                Some(n) => { W::SetTimer(null_mut(), 0, (n - self.now()).clamp(1.0, 1000.0) as u32, None); }
-                None => {}
-            }
-        }
-    }
+fn feed(h: &mut Hooked, code: Code, place: Option<Code>, down: bool, at: (i32, i32), types: Option<char>) -> bool {
+    let taken = h.feed(code, place, down, at, types);
+    clock(h);
+    taken
 }
 
 /// Whether the caret stands in the window in front.
@@ -675,7 +594,7 @@ unsafe extern "system" fn on_key(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::LR
             if down {
                 hooked(|h| { h.core.recorder_of_tracks.keys.fetch_add(1, Ordering::Relaxed); false });
             }
-            if hooked(|h| h.feed(c, place, down, (0, 0), types)) {
+            if hooked(|h| feed(h, c, place, down, (0, 0), types)) {
                 return 1;
             }
         }
@@ -743,14 +662,13 @@ unsafe extern "system" fn on_mouse(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::
                             false
                         });
                     }
-                    if !on_menu(at) && hooked(|h| h.feed(Code(c), None, down, at, None)) {
+                    if !on_menu(at) && hooked(|h| feed(h, Code(c), None, down, at, None)) {
                         return 1;
                     }
                 }
                 None => {
                     hooked(|h| {
-                        let v = h.m.moved(at.0 as f64, at.1 as f64);
-                        h.give(&v);
+                        h.moved(at.0 as f64, at.1 as f64);
                         false
                     });
                 }
@@ -776,23 +694,11 @@ unsafe extern "system" fn on_front(_: A::HWINEVENTHOOK, event: u32, h: F::HWND, 
     HOOK.with(|k| {
         if let Ok(k) = k.try_borrow()
             && let Some(k) = k.as_ref()
+            && let Some(w) = Win.front()
         {
-            front(&k.core);
+            front(&k.core, w);
         }
     });
-}
-
-/// The window in front is another one, or has another title.
-fn front(core: &Arc<Core>) {
-    let Some(w) = Win.front() else { return };
-    let mut world = core.world.write().unwrap();
-    let new = world.app != w.app;
-    core.recorder_of_tracks.front(&w.app, &w.title);
-    (world.app, world.window) = (w.app, w.title);
-    drop(world);
-    if new {
-        core.triggers.look(core);
-    }
 }
 
 /// Catches keys and the mouse, runs what hotkeys do, and shows menus.
@@ -823,9 +729,10 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
         D::SetThreadDpiAwarenessContext(D::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         T::SetThreadPriority(T::GetCurrentThread(), T::THREAD_PRIORITY_TIME_CRITICAL);
         HOOK_THREAD.store(T::GetCurrentThreadId(), Ordering::Relaxed);
-        front(&core);
-        let mark = core.keys.mark();
-        HOOK.with(|h| *h.borrow_mut() = Some(Hooked { m: Matcher::new(core.keys.global()), mark, core: core.clone(), out, since: Instant::now(), on: true, set: u64::MAX, asks_field: core.keys.asks_field() }));
+        if let Some(w) = Win.front() {
+            front(&core, w);
+        }
+        HOOK.with(|h| *h.borrow_mut() = Some(Hooked::new(&core, out, has_caret)));
         let m = GetModuleHandleW(null());
         let a = W::SetWindowsHookExW(W::WH_KEYBOARD_LL, Some(on_key), m, 0);
         let b = W::SetWindowsHookExW(W::WH_MOUSE_LL, Some(on_mouse), m, 0);
@@ -842,20 +749,13 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
             if msg.message == W::WM_TIMER {
                 W::KillTimer(null_mut(), msg.wParam);
                 hooked(|h| {
-                    if h.m.next().is_some_and(|n| n <= h.now() + 1.0) {
-                        let v = h.m.tick(h.now() + 1.0);
-                        h.give(&v);
-                    }
-                    h.clock();
+                    h.tick();
+                    clock(h);
                     false
                 });
             } else if msg.message == WAKE {
                 hooked(|h| {
-                    if h.mark != h.core.keys.mark() {
-                        h.mark = h.core.keys.mark();
-                        h.m.set(h.core.keys.global());
-                        h.asks_field = h.core.keys.asks_field();
-                    }
+                    h.again();
                     false
                 });
             } else {
@@ -869,45 +769,6 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
         A::UnhookWinEvent(e2);
         HOOK.with(|h| *h.borrow_mut() = None);
         core.hooked.store(false, Ordering::Relaxed);
-    }
-}
-
-fn run(core: Arc<Core>, rx: Receiver<Heard>) {
-    for h in rx {
-        match h {
-            Heard::Send(l) => {
-                let l: Vec<K::INPUT> = l.iter().filter_map(|(c, d)| stroke(*c, *d)).collect();
-                send(&l);
-            }
-            Heard::Fire(f, t) => {
-                let Some(b) = t.all.get(f.n) else { continue };
-                core.counts.add(&format!("hotkey/{}", b.id), core.now().at);
-                if f.erase > 0 {
-                    let l: Vec<K::INPUT> = (0..f.erase).flat_map(|_| [key(8, 0x0E, 0), key(8, 0x0E, K::KEYEVENTF_KEYUP)]).collect();
-                    send(&l);
-                }
-                let does: Option<Does> = match f.phase { Phase::Twice => b.hotkey.does_twice.clone(), Phase::End => None, _ => b.hotkey.does.clone() };
-                let mut with = Map::new();
-                with.insert("round".into(), serde_json::json!(match f.phase { Phase::Again(n) => n, _ => 0 }));
-                if let Some(d) = does {
-                    match &d {
-                        // What is typed or shown goes in order with what is typed by hand.
-                        Does::With(c) if c.types.is_some() || c.menu.is_some() || c.send.is_some() => {
-                            if let Err(e) = core.run_now(&d, &with) {
-                                core.toast("circle-alert", e);
-                            }
-                        }
-                        Does::Doo(n) if n.ends_with(".umenu") => {
-                            let _ = core.run_now(&d, &with);
-                        }
-                        _ => core.run(&d, with),
-                    }
-                }
-                if let Some(c) = f.after {
-                    Win.types(&c.to_string());
-                }
-            }
-        }
     }
 }
 
@@ -1047,7 +908,7 @@ unsafe extern "system" fn on_tray(h: F::HWND, msg: u32, w: F::WPARAM, l: F::LPAR
             W::WM_LBUTTONUP | S::NIN_BALLOONUSERCLICK => {
                 let _ = crate::services::call(core, "", "front", serde_json::Value::Null);
             }
-            W::WM_RBUTTONUP => crate::menus::show(core, "Tray", Map::new()),
+            W::WM_RBUTTONUP => crate::menus::show(core, "Tray", serde_json::Map::new()),
             _ => {}
         }
         return 0;

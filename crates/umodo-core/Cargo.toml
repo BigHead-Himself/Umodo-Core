@@ -42,5 +42,15 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+umodo-keys = { path = "../umodo-keys" }
+libc = "0.2"
+resvg = { version = "0.45", default-features = false }
+smithay-client-toolkit = "0.21"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+xkbcommon = "0.9"
+zbus = "5"
+
 [lib]
 doctest = false

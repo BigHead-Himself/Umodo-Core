@@ -1,10 +1,14 @@
 //! The operating systems.
 
+#[cfg(any(windows, target_os = "linux"))]
+mod hot;
+#[cfg(target_os = "linux")]
+pub mod linux;
 #[cfg(windows)]
 pub mod win;
 
 use crate::core::Core;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use crate::sys::Nothing;
 use crate::sys::Sys;
 use std::sync::Arc;
@@ -13,7 +17,9 @@ use std::sync::Arc;
 pub fn sys() -> Arc<dyn Sys> {
     #[cfg(windows)]
     return Arc::new(win::Win);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return linux::sys();
+    #[cfg(not(any(windows, target_os = "linux")))]
     Arc::new(Nothing)
 }
 
@@ -21,7 +27,9 @@ pub fn sys() -> Arc<dyn Sys> {
 pub fn start(core: &Arc<Core>, tray: bool) -> Result<(), String> {
     #[cfg(windows)]
     return win::start(core, tray);
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    return linux::start(core, tray);
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (core, tray);
         Err("Hotkeys and menus in front of other programs aren't there on this system yet".into())
