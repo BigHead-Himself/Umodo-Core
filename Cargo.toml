@@ -34,9 +34,8 @@ seekore = { path = "crates/seekore" }
 
 # Debug builds: light optimisation for our code, full for dependencies,
 # so the interface stays smooth while compile times stay short.
-# What is handed out: smaller, and a little faster.
+# What is handed out. Link-time optimisation made it no smaller, and three times as long to build.
 [profile.release]
-lto = "thin"
 strip = true
 
 [profile.dev]
