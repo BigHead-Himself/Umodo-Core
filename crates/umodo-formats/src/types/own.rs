@@ -266,6 +266,8 @@ form! {
         time: Option<Moment>,
         /// What it is for.
         about: Option<String>,
+        /// What Umodo wrote there.
+        holds: Option<Value>,
         /// What was there before.
         was: Option<Value>,
         /// The package that it belongs to.

@@ -158,6 +158,16 @@ impl Launcher {
                                     self.go(cx, &To::App(m.name.clone(), a.name.clone()), How::Here, v.area);
                                 }
                             }
+                            let works = umodo_core::home::files(&core().home.assets("workspaces").join(&m.name), &["uwork"], &[]);
+                            if !works.is_empty() {
+                                pop::menu_line(ui);
+                            }
+                            for p in works {
+                                let n = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                                if pop::menu_item(ui, "panels-top-left", &n, "").clicked() {
+                                    cx.run("", "load-workspace", json!({"what": m.name, "name": n}));
+                                }
+                            }
                             pop::menu_line(ui);
                             if pop::menu_item(ui, "eye-off", "Hide from here", "").clicked() {
                                 let mut l = hidden();
@@ -171,6 +181,9 @@ impl Launcher {
                             if pop::menu_item(ui, "settings", "Settings", "").clicked() {
                                 cx.open_in("settings", "main", How::Here, Some(v.area), json!({"app": m.name}));
                             }
+                            if running.contains(&m.name) && pop::menu_item(ui, "power", "Quit", "").clicked() {
+                                cx.run("", "quit-app", json!({"app": m.name}));
+                            }
                         });
                     }
                 });
@@ -182,8 +195,35 @@ impl Launcher {
                 }
                 ui.add_space(6.0);
             }
+            let others = others();
+            if !others.is_empty() {
+                ui.head("smartphone", "Other Umobi apps");
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
+                    for (title, icon, about, link, hue) in others {
+                        if tile(ui, &icon, title.trim_start_matches("Umobi "), &about, hue, false, vec2(92.0, 82.0)).clicked()
+                            && let Err(e) = core().sys.open(&link)
+                        {
+                            cx.toast("circle-alert", e);
+                        }
+                    }
+                });
+            }
         });
     }
+}
+
+/// On a phone, the apps beside this one that have the same main folder: title, icon, what it is, the link that opens it, and its hue.
+fn others() -> Vec<(String, String, String, String, f32)> {
+    use umodo_formats::doc::File;
+    use umodo_formats::types::own::Package;
+    let h = &core().home;
+    if h.who.is_empty() {
+        return vec![];
+    }
+    let hue = |app: &str| core().of(app, |m| m.hue).unwrap_or(215.0);
+    let all = umodo_core::home::files(&h.root.join("apps"), &["json"], &[]).into_iter().filter_map(|p| Some(File::<Package>::load(&p).ok()?.data));
+    all.filter(|p| p.package != h.who).filter_map(|p| Some((p.head.title.clone().unwrap_or(p.package.clone()), p.head.icon.clone().unwrap_or("smartphone".into()), p.head.about.clone().unwrap_or_default(), p.runs.get("phone")?.first()?.clone(), hue(&p.package)))).collect()
 }
 
 /// Apps that somebody doesn't want to see here.

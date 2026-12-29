@@ -3,10 +3,13 @@
 //! they can be taken away again.
 
 use crate::core::Core;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use umodo_formats::types::common::Head;
+use umodo_formats::types::own::{Entry, EntryHead};
+use umodo_formats::types::track::Moment;
 
 /// Not in tries and tests, which leave the system as it is.
 static ON: AtomicBool = AtomicBool::new(false);
@@ -37,10 +40,11 @@ pub fn starter(root: &Path) -> Option<(PathBuf, Vec<String>)> {
 fn keep(core: &Core) {
     let list = core.home.local("os-entries.jsonl");
     let old = std::fs::read_to_string(&list).unwrap_or_default();
-    let was: Vec<Value> = old.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
-    let mut now = vec![];
-    for (what, setting) in [("programs", "in-programs"), ("login", "start-with-system")] {
-        let before = was.iter().find(|e| e["what"] == what);
+    let was: Vec<Entry> = old.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    // What others wrote there stays as it is.
+    let mut now: Vec<Entry> = was.iter().filter(|e| ![PROGRAMS, LOGIN].contains(&e.about.as_deref().unwrap_or_default())).cloned().collect();
+    for (what, setting) in [(PROGRAMS, "in-programs"), (LOGIN, "start-with-system")] {
+        let before = was.iter().rev().find(|e| e.about.as_deref() == Some(what) && !e.gone);
         let there = || starter(&core.home.root).ok_or("this program doesn't know where it is".to_string());
         let r = match (core.settings.is_on("umodo", setting), before) {
             (true, _) => there().and_then(|(p, a)| system::write(what, &p, &a, before)).map(Some),
@@ -48,7 +52,10 @@ fn keep(core: &Core) {
             (false, None) => Ok(None),
         };
         match r {
-            Ok(Some(at)) => now.push(json!({"what": what, "at": at.0, "is": at.1})),
+            Ok(Some(new)) => now.push(match before {
+                Some(e) if is_same(before, &new) => e.clone(),
+                _ => Entry { entry: system::kind(what).into(), at: new.0, holds: Some(json!(new.1)), about: Some(what.into()), time: Some(Moment::Micros(umodo_formats::time::now())), was: None, package: None, gone: false, systems: None },
+            }),
             Ok(None) => {}
             Err(e) => {
                 eprintln!("the system doesn't take the entry \"{what}\": {e}");
@@ -56,17 +63,21 @@ fn keep(core: &Core) {
             }
         }
     }
-    let new: String = now.iter().map(|e| format!("{e}\n")).collect();
+    let head = EntryHead { head: Head::new("entries", 1) };
+    let new: String = if now.is_empty() { String::new() } else { std::iter::once(serde_json::to_string(&head)).chain(now.iter().map(serde_json::to_string)).filter_map(|l| Some(l.ok()? + "\n")).collect() };
     if new != old {
         let _ = std::fs::write(&list, new);
     }
 }
 
-/// Where an entry is, and what is in it.
-type Entry = (String, String);
+const PROGRAMS: &str = "Umodo in the menu of programs";
+const LOGIN: &str = "Starts Umodo at login";
 
-fn is_same(e: Option<&Value>, new: &Entry) -> bool {
-    e.is_some_and(|e| e["at"] == *new.0 && e["is"] == *new.1)
+/// Where an entry is, and what is in it.
+type Written = (String, String);
+
+fn is_same(e: Option<&Entry>, new: &Written) -> bool {
+    e.is_some_and(|e| e.at == new.0 && e.holds == Some(json!(new.1)))
 }
 
 #[cfg(windows)]
@@ -74,6 +85,10 @@ mod system {
     use super::*;
     use std::os::windows::process::CommandExt;
     use std::process::Command;
+
+    pub fn kind(what: &str) -> &'static str {
+        if what == LOGIN { "registry" } else { "shortcut" }
+    }
 
     const RUN: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
@@ -87,8 +102,8 @@ mod system {
         std::iter::once(program.to_string_lossy().into_owned()).chain(args.iter().cloned()).map(|a| if a.starts_with("--") { a } else { format!("\"{a}\"") }).collect::<Vec<_>>().join(" ")
     }
 
-    pub fn write(what: &str, program: &Path, args: &[String], before: Option<&Value>) -> Result<Entry, String> {
-        if what == "login" {
+    pub fn write(what: &str, program: &Path, args: &[String], before: Option<&Entry>) -> Result<Written, String> {
+        if what == LOGIN {
             let new = (RUN.to_string(), format!("{} --hidden", line(program, args)));
             let mut c = Command::new("reg");
             c.args(["add", RUN, "/v", "Umodo", "/t", "REG_SZ", "/f", "/d", &new.1]);
@@ -106,8 +121,8 @@ mod system {
         done(c).map(|_| new)
     }
 
-    pub fn remove(e: &Value) -> Result<(), String> {
-        if e["what"] == "login" {
+    pub fn remove(e: &Entry) -> Result<(), String> {
+        if e.about.as_deref() == Some(LOGIN) {
             let mut c = Command::new("reg");
             c.args(["delete", RUN, "/v", "Umodo", "/f"]);
             return done(c);
@@ -120,6 +135,10 @@ mod system {
 mod system {
     use super::*;
 
+    pub fn kind(_: &str) -> &'static str {
+        "shortcut"
+    }
+
     /// A desktop entry's way to write a word with spaces and signs in it.
     fn quoted(s: &str) -> String {
         format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$").replace('`', "\\`").replace('%', "%%"))
@@ -129,8 +148,8 @@ mod system {
         std::env::var_os(variable).map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(usual))).ok_or("there is no home folder".into())
     }
 
-    pub fn write(what: &str, program: &Path, args: &[String], before: Option<&Value>) -> Result<Entry, String> {
-        let login = what == "login";
+    pub fn write(what: &str, program: &Path, args: &[String], before: Option<&Entry>) -> Result<Written, String> {
+        let login = what == LOGIN;
         let to = if login { folder("XDG_CONFIG_HOME", ".config")?.join("autostart/umodo.desktop") } else { folder("XDG_DATA_HOME", ".local/share")?.join("applications/umodo.desktop") };
         let mut words: Vec<String> = std::iter::once(quoted(&program.to_string_lossy())).chain(args.iter().map(|a| quoted(a))).collect();
         words.push(if login { "--hidden".into() } else { "%f".into() });
@@ -150,8 +169,8 @@ mod system {
         put(&to, new.1.as_bytes()).map(|_| new)
     }
 
-    pub fn remove(e: &Value) -> Result<(), String> {
-        if e["what"] == "programs"
+    pub fn remove(e: &Entry) -> Result<(), String> {
+        if e.about.as_deref() == Some(PROGRAMS)
             && let Ok(f) = folder("XDG_DATA_HOME", ".local/share")
         {
             let _ = std::fs::remove_file(f.join("icons/hicolor/256x256/apps/umodo.png"));
@@ -164,17 +183,20 @@ mod system {
 mod system {
     use super::*;
 
-    pub fn write(_: &str, _: &Path, _: &[String], _: Option<&Value>) -> Result<Entry, String> {
+    pub fn kind(_: &str) -> &'static str {
+        "file"
+    }
+    pub fn write(_: &str, _: &Path, _: &[String], _: Option<&Entry>) -> Result<Written, String> {
         Err("not on this system yet".into())
     }
-    pub fn remove(e: &Value) -> Result<(), String> {
+    pub fn remove(e: &Entry) -> Result<(), String> {
         gone(e)
     }
 }
 
 /// A file that was written, and may have been deleted by hand.
-fn gone(e: &Value) -> Result<(), String> {
-    match std::fs::remove_file(e["at"].as_str().unwrap_or_default()) {
+fn gone(e: &Entry) -> Result<(), String> {
+    match std::fs::remove_file(&e.at) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
         _ => Ok(()),
     }

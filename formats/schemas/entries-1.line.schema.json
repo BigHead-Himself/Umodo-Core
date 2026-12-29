@@ -12,6 +12,7 @@
     "at": {"type": "string", "description": "Where it is."},
     "time": {"$ref": "#/$defs/Moment"},
     "about": {"type": "string", "description": "What it is for."},
+    "holds": {"description": "What Umodo wrote there."},
     "was": {"description": "What was there before."},
     "package": {"type": "string", "description": "The package that it belongs to."},
     "gone": {"type": "boolean", "description": "It has been taken away."},

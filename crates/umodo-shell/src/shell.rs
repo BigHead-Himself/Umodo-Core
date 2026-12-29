@@ -703,6 +703,34 @@ impl Shell {
         self.changed();
     }
 
+    /// Closes everything of an app, wherever it is, and ends it. It starts again when something of it is opened.
+    pub fn quit_app(&mut self, app: &str) {
+        for win in self.windows.iter().map(|w| w.id).collect::<Vec<_>>() {
+            let Some((was, all)) = self.window(win).map(|w| (w.active, w.works.len())) else { continue };
+            for n in 0..all {
+                match self.window_mut(win) {
+                    Some(w) if n < w.works.len() => w.active = n,
+                    _ => break,
+                }
+                while let Some(k) = self.window(win).map(|w| w.now()) {
+                    let outer = k.apps.iter().find_map(|(g, a)| Some((*g, a.tabs.iter().position(|t| t.app == app)?)));
+                    let inner = k.inner.iter().find_map(|(s, i)| Some((*s, i.tabs.iter().position(|t| t.app == app)?)));
+                    match (outer, inner) {
+                        (Some((g, n)), _) => self.close_app(win, g, n),
+                        (_, Some((s, n))) => self.close_inner(win, s, n),
+                        _ => break,
+                    }
+                }
+            }
+            if let Some(w) = self.window_mut(win) {
+                w.active = was.min(w.works.len() - 1);
+            }
+        }
+        self.apps.stop(app);
+        self.apps.again(app);
+        self.changed();
+    }
+
     /// Closes a workspace; the last one closes the window.
     pub fn close_work(&mut self, win: Win, n: Option<usize>) {
         let Some(w) = self.window_mut(win) else { return };

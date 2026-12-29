@@ -238,6 +238,7 @@ impl Shell {
             }
             "tell-hotkeys" => self.new_hotkeys(),
             "quit" => self.asks.push(Ask::End),
+            "quit-app" => self.quit_app(args.text("app")),
             _ => {
                 if let Some((level, n)) = command.split_once("-saved-") {
                     let what = self.what(win, if level == "app" { Level::App(group) } else { Level::Inner(slot) });

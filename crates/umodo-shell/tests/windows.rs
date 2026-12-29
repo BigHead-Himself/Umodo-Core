@@ -49,6 +49,19 @@ fn app_tabs() {
 }
 
 #[test]
+fn an_app_is_quit_wherever_it_is() {
+    let mut q = open("trees");
+    q.at(500.0, 400.0).hot("Ctrl+N");
+    q.shell.quit_app("trees");
+    q.settle();
+    assert_eq!(areas(&q), ["*launcher/main"]);
+    assert_eq!(q.shell.window(q.win).unwrap().now().apps.values().next().unwrap().tabs.len(), 1);
+    q.shell.open_or_focus("trees", "", "");
+    q.settle();
+    assert!(q.says("Beech"), "it starts again");
+}
+
+#[test]
 fn tiling() {
     let mut q = open("trees");
     q.at(500.0, 300.0).tap_shift();

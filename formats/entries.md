@@ -15,7 +15,7 @@ Everything that Umodo wrote outside of its main folder, so that it can be taken 
 ```json
 {"umodo":"entries/1"}
 {"entry":"registry","at":"HKCU/Software/Classes/.stak","time":"2026-12-26T09:12:03Z","about":"Opens staks with Umodo"}
-{"entry":"shortcut","at":"~/.config/autostart/umodo.desktop","time":"2026-12-26T09:12:03Z","about":"Starts Umodo at login","gone":true}
+{"entry":"shortcut","at":"~/.config/autostart/umodo.desktop","holds":"[Desktop Entry]\nExec=…","time":"2026-12-26T09:12:03Z","about":"Starts Umodo at login","gone":true}
 ```
 
 ## Keys of the first line
@@ -28,6 +28,7 @@ Everything that Umodo wrote outside of its main folder, so that it can be taken 
 | `at` (needed) | text | Where it is. |
 | `time` | [Moment](#moment) |  |
 | `about` | text | What it is for. |
+| `holds` | any | What Umodo wrote there. |
 | `was` | any | What was there before. |
 | `package` | text | The package that it belongs to. |
 | `gone` | yes or no | It has been taken away. |

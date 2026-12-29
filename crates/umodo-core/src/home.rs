@@ -16,6 +16,11 @@ pub const KINDS: &[&str] = &["automenus", "doos", "mindoos", "hotkeys", "menus",
 #[derive(Clone, Debug)]
 pub struct Home {
     pub root: PathBuf,
+    /// What can be made again, or is only about this machine: `local`, or on a phone, where several apps share the main folder,
+    /// the app's own folder.
+    pub machine: PathBuf,
+    /// What this app adds to the name of the device, so that no two apps write the same file.
+    pub who: String,
     /// Folders of packages that are switched off: what they bring isn't there.
     pub off: Arc<RwLock<Vec<PathBuf>>>,
 }
@@ -49,7 +54,13 @@ impl Home {
 
     /// Makes what isn't there yet. What came with an older version is replaced; what is somebody's own is never touched.
     pub fn open(root: impl Into<PathBuf>) -> Result<Home, String> {
-        let h = Home { root: root.into(), off: Default::default() };
+        let root = root.into();
+        Home::open_shared(root.join("local"), root, "")
+    }
+
+    /// The same for one of several programs that share a main folder: `machine` is its own.
+    pub fn open_shared(machine: PathBuf, root: PathBuf, who: &str) -> Result<Home, String> {
+        let h = Home { root, machine, who: who.into(), off: Default::default() };
         let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
         let mut dirs: Vec<PathBuf> = KINDS.iter().map(|k| h.assets(k)).collect();
         dirs.extend([h.settings_folder(), h.stuff().join("setup/theme"), h.spaces(), h.base().join("Drafts"), h.drawdoos(), h.recodoos(), h.packages(), h.local("cache"), h.local("index"), h.local("logs"), h.local("settings"), h.local("tools")]);
@@ -84,7 +95,8 @@ impl Home {
 
     /// The name of this computer in the main folder.
     pub fn device(&self) -> String {
-        File::<Main>::load(&self.root.join("umodo.json")).map(|f| f.data.device).unwrap_or_else(|_| device())
+        let d = File::<Main>::load(&self.root.join("umodo.json")).map(|f| f.data.device).unwrap_or_else(|_| device());
+        if self.who.is_empty() { d } else { format!("{d}-{}", self.who) }
     }
     pub fn stuff(&self) -> PathBuf {
         self.root.join("your-stuff")
@@ -116,7 +128,7 @@ impl Home {
     }
     /// What can be made again, or is only about this computer.
     pub fn local(&self, what: &str) -> PathBuf {
-        self.root.join("local").join(what)
+        self.machine.join(what)
     }
 
     /// The folders that hold a kind of asset: what is somebody's own, what packages bring, and what came with the program.
