@@ -6,6 +6,7 @@ mod board;
 mod menu;
 mod overview;
 mod paper;
+mod parts;
 mod side;
 
 use boxcore::canvasview::CanvasView;
@@ -398,8 +399,8 @@ impl Idex {
                 }
             }
             Some(Surface::Canvas(c)) => {
-                let mid = at.unwrap_or(c.view.middle - egui::vec2(140.0, 40.0));
                 let wide = if matches!(b.as_ref().map(|b| b.kind), Some(Kind::Table | Kind::Embed)) { 380.0 } else { 280.0 };
+                let mid = at.unwrap_or_else(|| c.view.free(egui::Rect::from_min_size(c.view.middle - egui::vec2(wide / 2.0, 40.0), egui::vec2(wide, 0.0))).min);
                 c.view.new_box(ui, &c.space.borrow(), &mut self.docs, egui::Rect::from_min_size(mid, egui::vec2(wide, 0.0)));
                 if let (Some(b), Some((e, p))) = (b, c.view.editor()) {
                     e.does(&mut p.borrow_mut().doc.page, Do::Insert(vec![b]), now);
@@ -437,11 +438,20 @@ impl Idex {
     pub(crate) fn add_part(&mut self, ui: &Ui, cx: &mut Cx, area: Area, app: &str, kind: &str, state: &Value, at: Option<egui::Pos2>) {
         use umodo_formats::types::work::{Area as Part, Ui as Uis};
         let title = core().app(app).map_or(app.to_string(), |m| m.area(kind.split('/').next().unwrap_or("")).map_or(m.title.clone(), |a| a.title.clone()));
-        let part = Uis::Area(Box::new(Part { app: Some(app.into()), area: Some(kind.split('/').next().unwrap_or("").into()), part: kind.split_once('/').map(|k| k.1.to_string()), state: state.as_object().cloned().unwrap_or_default().into_iter().collect(), ..Default::default() }));
+        let from = match self.all.get(&area) {
+            Some(Surface::Page(a)) => a.page.borrow().doc.folder().to_path_buf(),
+            Some(Surface::Canvas(c)) => c.space.borrow().root.clone(),
+            None => return,
+        };
+        let mut part = Part::default();
+        let (k, s) = kind.split_once('/').unwrap_or((kind, ""));
+        parts::write(&mut part, &parts::Shown { app: app.into(), kind: k.into(), section: s.into(), state: state.clone() }, &from);
+        let part = Uis::Area(Box::new(part));
         match self.all.get_mut(&area) {
             Some(Surface::Canvas(c)) => {
-                let mid = at.unwrap_or(c.view.middle - egui::vec2(260.0, 170.0)).round();
-                c.view.new_parts(&mut c.space.borrow_mut(), part, egui::Rect::from_min_size(mid, egui::vec2(520.0, 340.0)));
+                let size = egui::vec2(520.0, 340.0);
+                let mid = at.unwrap_or_else(|| c.view.free(egui::Rect::from_min_size(c.view.middle - size / 2.0, size)).min).round();
+                c.view.new_parts(&mut c.space.borrow_mut(), part, egui::Rect::from_min_size(mid, size));
             }
             Some(Surface::Page(_)) => {
                 let mut b = Block::new(Kind::Embed, title.as_str());
@@ -623,5 +633,14 @@ impl App for Idex {
 
     fn run(&mut self, cx: &mut Cx, r: &Run) -> bool {
         self.does(cx, r)
+    }
+
+    fn event(&mut self, cx: &mut Cx, name: &str, with: &Value) {
+        if name == "embed" {
+            let get = |k: &str| with[k].as_str().unwrap_or("").to_string();
+            let kind = get("kind");
+            let (kind, section) = kind.split_once('/').map_or((kind.clone(), get("section")), |(k, s)| (k.into(), s.into()));
+            self.part_is(cx, with["area"].as_u64().unwrap_or(0), &get("key"), parts::Shown { app: get("app"), kind, section, state: with["state"].clone() });
+        }
     }
 }

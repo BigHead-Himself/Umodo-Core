@@ -32,9 +32,17 @@ pub struct Picture {
     pub keys: Vec<(egui::Key, egui::Modifiers)>,
     pub commands: Vec<egui::OutputCommand>,
     pub texts: Vec<(String, Rect)>,
+    /// Parts of apps that it shows in its boxes.
+    pub embeds: Vec<Embed>,
+    /// The contexts that held when it was made.
+    pub contexts: Vec<String>,
     /// When it wants to draw again.
     pub again: f64,
     asked: u64,
+    /// Up to which change of the app it is.
+    knows: u64,
+    /// Nothing of the app is in this window now.
+    idle: bool,
     places: Vec<Place>,
 }
 
@@ -44,9 +52,8 @@ pub struct Running {
     /// Its textures, by the numbers they have in the app.
     textures: HashMap<TextureId, TextureId>,
     pub used: HashMap<(Area, Part), Vec2>,
-    pub contexts: Vec<String>,
-    /// It has something new to draw.
-    woken: bool,
+    /// How often it has said that it has something new to draw.
+    woken: u64,
 }
 
 pub struct Apps {
@@ -86,7 +93,7 @@ impl Apps {
                         h.own = format!("{}/{app}", h.own);
                     }
                     link.say(ToApp::Hello(h));
-                    self.running.insert(app.into(), Running { link, pictures: Default::default(), textures: Default::default(), used: Default::default(), contexts: vec![], woken: true });
+                    self.running.insert(app.into(), Running { link, pictures: Default::default(), textures: Default::default(), used: Default::default(), woken: 1 });
                 }
                 Err(e) => {
                     self.gone.insert(app.into(), e);
@@ -100,7 +107,7 @@ impl Apps {
     pub fn say(&mut self, app: &str, m: ToApp) {
         if let Some(r) = self.run(app) {
             r.link.say(m);
-            r.woken = true;
+            r.woken += 1;
         }
     }
 
@@ -108,14 +115,14 @@ impl Apps {
     pub fn say_all(&mut self, m: &ToApp) {
         for r in self.running.values_mut() {
             r.link.say(m.clone());
-            r.woken = true;
+            r.woken += 1;
         }
     }
 
     pub fn look(&mut self, l: Look) {
         for (name, r) in &mut self.running {
             r.link.say(ToApp::Look(l.of(name)));
-            r.woken = true;
+            r.woken += 1;
         }
         self.hello.look = l;
     }
@@ -173,13 +180,13 @@ impl Apps {
                 p.keys.extend(d.keys);
                 p.commands.extend(d.commands);
                 p.texts = d.texts;
+                p.embeds = d.embeds;
                 p.again = ctx.input(|i| i.time) + d.next;
                 for s in d.says {
-                    if let Say::Contexts(c) = s { r.contexts = c } else { out.push((app.into(), FromApp::Say(s))) }
+                    if let Say::Contexts(c) = s { p.contexts = c } else { out.push((app.into(), FromApp::Say(s))) }
                 }
             }
-            FromApp::Wake => r.woken = true,
-            FromApp::Say(Say::Contexts(c)) => r.contexts = c,
+            FromApp::Wake => r.woken += 1,
             FromApp::Gone(why) => {
                 let r = self.running.remove(app).unwrap();
                 self.free.extend(r.textures.into_values());
@@ -211,7 +218,7 @@ impl Apps {
         // Those that have nothing in this window any more.
         for (_, r) in self.running.iter_mut().filter(|(name, _)| !asks.contains_key(*name)) {
             if let Some(p) = r.pictures.get_mut(&frame.window) {
-                *p = Picture { n: p.n, asked: p.asked, again: f64::MAX, ..Default::default() };
+                *p = Picture { n: p.n, asked: p.asked, again: f64::MAX, idle: true, contexts: std::mem::take(&mut p.contexts), ..Default::default() };
             }
         }
         let mut waits: Vec<String> = vec![];
@@ -221,12 +228,13 @@ impl Apps {
             let Some(r) = self.run(&app) else { continue };
             let p = r.pictures.entry(frame.window).or_default();
             let new = p.places != places;
-            if !(new || !events.is_empty() || r.woken || frame.time >= p.again || p.n == 0 || frame.drag.is_some() || (texts && p.texts.is_empty())) {
+            if !(new || !events.is_empty() || p.knows != r.woken || frame.time >= p.again || p.n == 0 || frame.drag.is_some() || (texts && p.texts.is_empty())) {
                 continue;
             }
             p.asked = n;
             p.places = places.clone();
-            r.woken = false;
+            p.knows = r.woken;
+            p.idle = false;
             r.link.say(ToApp::Frame(Frame { n, events, places, ..frame.clone() }));
             waits.push(app);
         }
@@ -258,7 +266,7 @@ impl Apps {
 
     /// Whether everything that was asked for has come.
     pub fn done(&self) -> bool {
-        self.running.values().all(|r| !r.woken && r.pictures.values().all(|p| p.n >= p.asked))
+        self.running.values().all(|r| r.pictures.values().all(|p| p.idle || p.knows == r.woken && p.n >= p.asked))
     }
 
     /// Forgets the pictures of a window that is gone.
@@ -283,10 +291,10 @@ impl Apps {
 
     /// All apps draw themselves again.
     pub fn nudge(&mut self) {
-        self.running.values_mut().for_each(|r| r.woken = true);
+        self.running.values_mut().for_each(|r| r.woken += 1);
     }
 
     pub fn woken(&self) -> bool {
-        self.running.values().any(|r| r.woken)
+        self.running.values().any(|r| r.pictures.values().any(|p| !p.idle && p.knows != r.woken))
     }
 }

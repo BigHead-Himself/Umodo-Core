@@ -35,12 +35,13 @@ impl Idex {
         }
         let room = ui.available_rect_before_wrap();
         let mut lend = Lent::new(&mut self.files, &s.root.clone(), &mut self.editors);
+        lend.area = Some(v.area);
         let did = b.view.show(ui, Id::unique(("canvas", v.area)), s, &mut self.docs, &mut lend);
         if let Some(s) = b.view.tiler.said.take() {
             cx.toast("circle-alert", s);
         }
-        for (id, u, r, z, on) in std::mem::take(&mut lend.parts) {
-            self.side.parts.push((v.area, id, u, r, z, on));
+        for s in std::mem::take(&mut lend.opens) {
+            cx.open_in(&s.app, &s.kind, How::PopUp, Some(v.area), s.state);
         }
         // What is written down soon, and what others do to the folder.
         ui.ctx().request_repaint_after_secs(if s.is_changed() || did.contains(&Did::Changed) || b.view.text_has_focus() { 0.9 } else { 2.0 });

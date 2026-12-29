@@ -17,7 +17,7 @@ pub struct Host {
     say: Arc<dyn Fn(FromApp) + Send + Sync>,
     busy: Arc<AtomicBool>,
     /// The contexts that held in the last frame.
-    held: BTreeSet<String>,
+    held: BTreeMap<Win, BTreeSet<String>>,
     drawn: bool,
 }
 
@@ -149,12 +149,24 @@ impl Host {
             d.texts = metalcore::render::texts(&base);
             d.texts.extend(metalcore::render::texts(&over));
         }
-        let cuts = |shapes| self.ctx.tessellate(shapes, ppp).into_iter().filter_map(|p| match p.primitive {
-            epaint::Primitive::Mesh(mesh) if !mesh.is_empty() => Some(Cut { clip: Some(p.clip_rect), mesh }),
-            _ => None,
-        });
-        d.base = cuts(base).collect();
-        d.over = cuts(over).collect();
+        let embeds = &mut d.embeds;
+        let mut cuts = |shapes| {
+            let mut out = vec![];
+            for p in self.ctx.tessellate(shapes, ppp) {
+                match p.primitive {
+                    epaint::Primitive::Mesh(mesh) if !mesh.is_empty() => out.push(Cut { clip: Some(p.clip_rect), mesh }),
+                    epaint::Primitive::Callback(c) => {
+                        if let Some(m) = c.callback.downcast_ref::<Mark>() {
+                            embeds.push(Embed { clip: p.clip_rect, at: out.len(), ..m.0.clone() });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            out
+        };
+        d.base = cuts(base);
+        d.over = cuts(over);
         d.over_at = self.ctx.memory(|m| {
             let mut all: Vec<_> = m.areas().visible_layer_ids().into_iter().filter(|l| l.order > Order::Background && l.order != Order::Tooltip).collect();
             all.sort_by_key(|l| (l.order, l.id.value()));
@@ -182,14 +194,22 @@ impl Host {
             }
         });
         d.says = std::mem::take(&mut self.cx.says);
-        if self.cx.contexts != self.held || !self.drawn {
-            self.held = self.cx.contexts.clone();
-            d.says.push(Say::Contexts(self.held.iter().cloned().collect()));
+        if self.held.get(&d.window) != Some(&self.cx.contexts) {
+            self.held.insert(d.window, self.cx.contexts.clone());
+            d.says.push(Say::Contexts(self.cx.contexts.iter().cloned().collect()));
         }
         self.drawn = true;
         self.busy.store(false, SeqCst);
         d
     }
+}
+
+/// Stands among the shapes of an app where a part of another one is painted.
+struct Mark(Embed);
+
+/// Shows a part of an app here. The shell paints it over what was painted before, and under what comes after.
+pub fn embed(ui: &egui::Ui, e: Embed) {
+    ui.painter().add(Shape::Callback(epaint::PaintCallback { rect: e.rect, callback: Arc::new(Mark(e)) }));
 }
 
 /// What a text does something with. `field`: one of egui's text fields, which have a memory of their own; for all others,

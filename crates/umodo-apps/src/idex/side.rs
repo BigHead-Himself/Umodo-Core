@@ -16,8 +16,7 @@ use std::rc::Rc;
 use std::time::Instant;
 use umodo_core::core;
 use umodo_formats::fold::Exact;
-use umodo_formats::types::metal::{Fold, Tiles};
-use umodo_formats::types::work::Ui as Uis;
+use umodo_formats::types::metal::Fold;
 use umodo_sdk::*;
 
 #[derive(Default)]
@@ -40,8 +39,6 @@ pub(crate) struct Side {
     differs: bool,
     /// The name for a version, while it is typed.
     pub name: Option<String>,
-    /// Parts of apps that boxes show, in this frame: the area, the box, what it is, where, how large, and entered.
-    pub parts: Vec<(Area, String, Tiles<Uis>, Rect, f32, bool)>,
 }
 
 impl Side {
@@ -215,7 +212,7 @@ impl Idex {
                     e.does(p, Do::Turn(KINDS[i].0, KINDS[i].1), now);
                 }
                 let looks = e.looks(p);
-                for s in STYLES.iter().take(if room < 380.0 { 2 } else { 6 }) {
+                for s in STYLES.iter().take(if room < 270.0 { 0 } else if room < 385.0 { 2 } else { 6 }) {
                     let mut on = looks.has(s.4);
                     if ui.lit(&mut on, s.1, "", &format!("{} ({})", s.2, s.3)).clicked() {
                         e.toggle(p, s.4, now);
@@ -225,7 +222,7 @@ impl Idex {
                 if r.clicked() {
                     link = Some(r.rect.left_bottom());
                 }
-                if room > 330.0 {
+                if room > 450.0 {
                     ui.separator();
                     for (k, icon, tip) in [(Kind::Bullet, "list", "Bullets"), (Kind::Numbered, "list-ordered", "Numbers")] {
                         let mut on = kind.0 == k;
@@ -234,21 +231,21 @@ impl Idex {
                         }
                     }
                 }
-                if room > 440.0 {
+                if room > 535.0 {
                     if ui.ico("list-checks", "Checkboxes").clicked() {
                         tick(p, e.sel, now);
                     }
                     if ui.ico("indent-decrease", "Out (Shift+Tab)").clicked() { e.does(p, Do::Indent(-1), now) }
                     if ui.ico("indent-increase", "In (Tab)").clicked() { e.does(p, Do::Indent(1), now) }
                 }
-                if kind.0 == Kind::Table && room > 560.0 {
+                if kind.0 == Kind::Table && room > 630.0 {
                     ui.separator();
                     for (icon, tip, what) in [("between-horizontal-end", "A row below", TableDo::Row { after: true }), ("between-vertical-end", "A column to the right", TableDo::Column { after: true }), ("trash-2", "Delete this row", TableDo::RemoveRow)] {
                         if ui.ico(icon, tip).clicked() { e.does(p, Do::Table(what), now) }
                     }
                 }
                 ui.separator();
-                let m = ui.add(Btn::new(if room > 700.0 { "Insert" } else { "" }).icon("plus").arrow().tip("A small table, a line, a date, a control"));
+                let m = ui.add(Btn::new(if room > 750.0 { "Insert" } else { "" }).icon("plus").arrow().tip("A small table, a line, a date, a control"));
                 pop::menu(&m, |ui| {
                     if pop::menu_item(ui, "table", "Small table", "").clicked() { e.does(p, Do::Insert(vec![super::paper::small_table()]), now) }
                     if pop::menu_item(ui, "minus", "Divider", "---").clicked() { e.does(p, Do::Insert(vec![Block::new(Kind::Divider, "")]), now) }
@@ -262,7 +259,7 @@ impl Idex {
                         if pop::menu_item(ui, icon, name, "").clicked() { insert = Some((w, m.rect.left_bottom())) }
                     }
                 });
-                if ui.btn("scissors", if room > 700.0 { "Divide here" } else { "" }, "What follows the caret becomes a box of its own (Ctrl+Shift+D)").clicked() { e.does(p, Do::Divide, now) }
+                if ui.btn("scissors", if room > 750.0 { "Divide here" } else { "" }, "What follows the caret becomes a box of its own (Ctrl+Shift+D)").clicked() { e.does(p, Do::Divide, now) }
             });
             if shown.is_none() {
                 ui.faint(if on { "There is no text in it" } else { "Click a text to change how it looks" });
@@ -474,7 +471,9 @@ impl Idex {
         let own = p.boxes().iter().find(|x| x.key == at.key).map(|x| x.own.clone()).unwrap_or(0..0);
         let embed = p.blocks[own.clone()].iter().find(|b| b.kind == Kind::Embed).cloned();
         let mut e2 = embed.as_deref().cloned();
-        nest("ruler", "Size").show(ui, |ui| {
+        // On a page, only the page itself and what isn't text have a size of their own.
+        let sized = root || embed.is_some() || self.board(area).is_some();
+        if sized { nest("ruler", "Size").show(ui, |ui| {
             if let Some(Surface::Canvas(c)) = self.all.get_mut(&area) {
                 if let Some(i) = c.view.active.as_deref().and_then(|n| c.view.item(n)).cloned() {
                     let mut s = c.space.borrow_mut();
@@ -513,7 +512,7 @@ impl Idex {
                     x.line.height = (high > 0.0).then_some(high);
                 }
             }
-        });
+        }); }
         let mut act = None;
         if let Some(x) = &mut e2 {
             nest("image", "Embed").show(ui, |ui| {

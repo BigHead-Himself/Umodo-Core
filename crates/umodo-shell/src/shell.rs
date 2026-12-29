@@ -105,6 +105,10 @@ pub struct Live {
     grab: Option<String>,
     /// The apps that know where the mouse is.
     seen: BTreeSet<String>,
+    /// The part of an app in a box that has the keyboard.
+    pub guest: Option<crate::guests::Key>,
+    /// The one that has the mouse while a button is down.
+    guest_grab: Option<String>,
     leads: Vec<Lead>,
     pub held: Leads,
     /// A key was pressed while the right button was down: it opens no menu.
@@ -133,7 +137,7 @@ pub struct Shell {
     /// The window that is used now.
     pub front: Win,
     next_win: Win,
-    next_area: Area,
+    pub(crate) next_area: Area,
     next_toast: u64,
     pub(crate) later: RefCell<Vec<Later>>,
     /// The areas that apps know of.
@@ -163,6 +167,9 @@ pub struct Shell {
     pub wants: HashMap<Win, (usize, Option<[f64; 2]>, Option<[f64; 2]>)>,
     /// How long it took until the first window could be seen.
     pub first: Option<std::time::Duration>,
+    /// Parts of apps in boxes of others.
+    pub guests: BTreeMap<crate::guests::Key, crate::guests::Guest>,
+    pub(crate) next_guest: Win,
 }
 
 /// How long a key may be held and still do its own job when it is let go.
@@ -200,6 +207,8 @@ impl Shell {
             monitors: vec![],
             wants: Default::default(),
             first: None,
+            guests: Default::default(),
+            next_guest: Win::MAX / 2,
         }
     }
 
@@ -277,6 +286,7 @@ impl Shell {
         self.windows.retain(|x| x.id != w);
         self.live.remove(&w);
         self.apps.forget(w);
+        self.no_guests(|k| k.0 == w);
         if self.front == w {
             self.front = self.windows.last().map_or(0, |w| w.id);
         }
@@ -868,6 +878,9 @@ impl Shell {
         match m {
             FromApp::Say(s) => self.said(app, s),
             FromApp::Saved { area, state } => {
+                if self.guest_is(area, None, None, state.clone()) {
+                    return;
+                }
                 if let Some(t) = self.tab_mut(area) {
                     if t.state != state {
                         t.state = state;
@@ -899,6 +912,16 @@ impl Shell {
             }
             Say::Open { app: other, kind, how, from, state } => {
                 let other = if other.is_empty() { app.to_string() } else { other };
+                // From a box: in place of what is in it, or beside the area that the box is in.
+                let mut from = from;
+                if let Some((k, _)) = from.and_then(|a| self.guest_of(a)) {
+                    let of = k.1;
+                    if how == How::Here {
+                        self.guest_is(from.unwrap(), Some(&other), Some(kind), state);
+                        return;
+                    }
+                    from = Some(of);
+                }
                 self.open(&other, &kind, how, from, state);
             }
             Say::Close(a) => {
@@ -910,6 +933,9 @@ impl Shell {
                 }
             }
             Say::Become { area, kind, state } => {
+                if self.guest_is(area, None, Some(kind.clone()), state.clone()) {
+                    return;
+                }
                 if let Some((w, k, s, n)) = self.find(area) {
                     let new = self.make(|m| m.tab(app, &kind, state));
                     if let Some(x) = self.window_mut(w) {
@@ -929,6 +955,7 @@ impl Shell {
             }
             Say::Drag(l) => self.carry = Some(Carry::Load(l)),
             Say::Copy(s) => self.copied = Some(s),
+            Say::Changed(a) if self.guest_changed(a) => (),
             Say::Changed(a) => self.apps.say(app, ToApp::Save(a)),
             Say::Wire { area, name, value } => {
                 let Some((w, k, _, _)) = self.find(area) else { return };
@@ -1038,7 +1065,8 @@ impl Shell {
             texts: self.texts,
             vkc0: self.live.get(&win).is_some_and(|l| l.held.vkc0),
         };
-        let said = self.apps.draw(&ctx, &frame, asks);
+        let mut said = self.apps.draw(&ctx, &frame, asks);
+        said.extend(self.guests(&ctx, &geo, &frame));
         // Sections that turned out higher or lower than they were taken for: once more, with the right sizes.
         if self.heights(&geo) != was {
             ctx.request_discard("the sections of panels have other heights");
@@ -1105,6 +1133,22 @@ impl Shell {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.0)));
             }
         }
+        // The same of parts of apps in boxes.
+        let now = ctx.input(|i| i.time);
+        let guests: Vec<(crate::guests::Key, String, Win, Option<f64>)> = self.guests.iter().filter(|(k, g)| k.0 == win && g.here).map(|(k, g)| (k.clone(), g.app.clone(), g.win, g.saves())).collect();
+        for (_, app, w, saves) in guests {
+            let Some(p) = self.apps.running.get_mut(&app).and_then(|r| r.pictures.get_mut(&w)) else { continue };
+            let (keys, commands) = (std::mem::take(&mut p.keys), std::mem::take(&mut p.commands));
+            p.wheel = Vec2::ZERO;
+            let next = p.again.min(saves.unwrap_or(f64::MAX));
+            commands.into_iter().for_each(|c| ctx.output_mut(|o| o.commands.push(c)));
+            for (k, m) in keys {
+                again |= self.key(win, k, None, m, Leads::default());
+            }
+            if next - now < 3600.0 {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64((next - now).max(0.0)));
+            }
+        }
         // What the mouse carries is let go. The app under it was told in this frame.
         if self.carry.is_some() && ctx.input(|i| !i.pointer.any_down()) {
             crate::view::drop_carried(self, ctx, win);
@@ -1156,6 +1200,7 @@ impl Shell {
             let t = k.inner[&s].now();
             (t.app.clone(), t.kind.clone(), Some(t.area))
         });
+        let (app, kind, area) = self.guest(win).map_or((app, kind, area), |g| (g.app.clone(), g.kind.clone(), Some(g.area)));
         let held = self.contexts(win);
         let hot = {
             let holds = |h: &Hot| h.is(key, physical, m, leads) && (h.anywhere || h.app.is_empty() || h.app == app) && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|c| held.contains(&if c.contains(':') || h.app.is_empty() { c.clone() } else { format!("{}:{c}", h.app) }));
@@ -1171,16 +1216,16 @@ impl Shell {
         let mut out: BTreeSet<String> = self.desk.contexts().into_iter().collect();
         let Some(w) = self.window(win) else { return out };
         let k = w.now();
-        if let Some(i) = k.focus.and_then(|s| k.inner.get(&s)) {
-            let t = i.now();
-            if let Some(r) = self.apps.running.get(&t.app) {
-                out.extend(r.contexts.iter().cloned());
-                if r.pictures.get(&win).is_some_and(|p| p.typing) {
+        let on = self.guest(win).map(|g| (g.app.clone(), g.kind.clone(), g.win)).or_else(|| k.focus.and_then(|s| k.inner.get(&s)).map(|i| (i.now().app.clone(), i.now().kind.clone(), win)));
+        if let Some((app, kind, w)) = on {
+            if let Some(p) = self.apps.running.get(&app).and_then(|r| r.pictures.get(&w)) {
+                out.extend(p.contexts.iter().cloned());
+                if p.typing {
                     out.insert("core:text-field".into());
                 }
             }
-            out.insert(t.app.clone());
-            out.insert(format!("{}:{}", t.app, t.kind));
+            out.insert(format!("{app}:{kind}"));
+            out.insert(app);
         }
         if k.hand.bullets {
             out.insert("core:tiling".into());
@@ -1229,7 +1274,14 @@ impl Shell {
             out.entry(app).or_default().0.push(Place { area, kind, part: Part::Section(x.name.clone()), rect: x.body, clip: x.clip, focus, room, alone: false });
         }
         if first {
+            let guests: Vec<(crate::guests::Key, String)> = self.guests.iter().filter(|(k, g)| k.0 == win && g.here).map(|(k, g)| (k.clone(), g.name())).collect();
+            guests.iter().for_each(|(_, n)| drop(out.insert(n.clone(), Default::default())));
             self.input(ui, geo, &mut out);
+            for (k, n) in guests {
+                if let (Some((_, l)), Some(g)) = (out.remove(&n), self.guests.get_mut(&k)) {
+                    g.events = l.iter().map(|e| crate::guests::mapped(g, e)).collect();
+                }
+            }
         }
         out
     }
@@ -1310,8 +1362,15 @@ impl Shell {
                     x.1.push(e);
                 }
             };
-            let typing = |s: &Shell, app: &str| s.apps.running.get(app).and_then(|r| r.pictures.get(&win)).is_some_and(|p| p.typing);
+            let in_box = live.guest.as_ref().and_then(|k| self.guests.get(k)).filter(|g| g.here).map(|g| (g.name(), g.app.clone(), g.win));
+            let boxed = in_box.clone();
+            let typing = move |s: &Shell, app: &str| {
+                let (app, win) = boxed.as_ref().filter(|b| b.0 == app).map_or((app, win), |b| (b.1.as_str(), b.2));
+                s.apps.running.get(app).and_then(|r| r.pictures.get(&win)).is_some_and(|p| p.typing)
+            };
             let focus_app = self.window(win).and_then(|w| w.now().focus.and_then(|s| w.now().inner.get(&s))).map(|i| i.now().app.clone()).unwrap_or_default();
+            // Whoever is in a box has the keyboard.
+            let focus_app = in_box.map_or(focus_app, |b| b.0);
             match e {
                 Event::PointerMoved(p) => {
                     live.at = Some(p);
@@ -1331,8 +1390,10 @@ impl Shell {
                         Some(g) if self.carry.is_none() => g.clone(),
                         _ => owner,
                     };
+                    // The part of an app in the box under it.
+                    let guest = live.guest_grab.clone().or_else(|| if live.grab.is_none() || self.carry.is_some() { self.guest_at(win, &to, p).map(|k| self.guests[&k].name()) } else { None });
                     for a in std::mem::take(&mut live.seen) {
-                        if a != to && live.grab.as_deref() != Some(&a) {
+                        if a != to && live.grab.as_deref() != Some(&a) && guest.as_ref() != Some(&a) {
                             give(&a, Event::PointerGone);
                         } else if a != to {
                             live.seen.insert(a);
@@ -1341,6 +1402,10 @@ impl Shell {
                     if !to.is_empty() {
                         give(&to, Event::PointerMoved(p));
                         live.seen.insert(to);
+                    }
+                    if let Some(g) = guest {
+                        give(&g, Event::PointerMoved(p));
+                        live.seen.insert(g);
                     }
                 }
                 Event::PointerButton { pos, button, pressed, modifiers } => {
@@ -1366,6 +1431,23 @@ impl Shell {
                             give(&a, Event::PointerGone);
                         }
                     }
+                    if pressed {
+                        let under = self.guest_at(win, &owner, pos);
+                        if live.guest_grab.is_none() {
+                            live.guest_grab = under.as_ref().map(|k| self.guests[k].name());
+                        }
+                        // The one that was left closes what it has popped up.
+                        if let Some(old) = live.guest.take().filter(|k| under.as_ref() != Some(k)).and_then(|k| self.guests.get(&k)).map(|g| g.name()) {
+                            for pressed in [true, false] {
+                                give(&old, Event::PointerButton { pos, button, pressed, modifiers });
+                            }
+                            give(&old, Event::PointerGone);
+                        }
+                        live.guest = under;
+                    }
+                    if let Some(g) = &live.guest_grab {
+                        give(g, Event::PointerButton { pos, button, pressed, modifiers });
+                    }
                     let to = live.grab.clone().unwrap_or(owner.clone());
                     let used = button == egui::PointerButton::Secondary && !pressed && live.right_used;
                     let pos = if used { pos2(-9999.0, -9999.0) } else { pos };
@@ -1388,6 +1470,7 @@ impl Shell {
                             live.seen.insert(owner);
                         }
                         if !ctx.input(|i| i.pointer.any_down()) {
+                            live.guest_grab = None;
                             live.grab = None;
                         }
                     }
@@ -1411,11 +1494,16 @@ impl Shell {
                             live = self.live.remove(&win).unwrap();
                         }
                     } else {
-                        give(&owner, e);
+                        // It scrolls in a box only after a click into it, so that a page or a canvas never gets stuck there.
+                        let k = live.at.and_then(|p| self.guest_at(win, &owner, p)).filter(|k| live.guest.as_ref() == Some(k));
+                        give(&k.map_or(owner, |k| self.guests[&k].name()), e);
                     }
                 }
                 Event::Touch { .. } => {
                     let owner = live.grab.clone().unwrap_or(owner.unwrap());
+                    if let Some(g) = &live.guest_grab {
+                        give(g, e.clone());
+                    }
                     give(&owner, e);
                 }
                 Event::Key { key, physical_key, pressed, repeat, modifiers } => {
@@ -1529,6 +1617,9 @@ impl Shell {
 
     /// Esc by itself: out of whatever is open.
     fn escape(&mut self, win: Win) {
+        if let Some(l) = self.live.get_mut(&win) && l.guest.take().is_some() {
+            return;
+        }
         if let Some(k) = self.work(win) {
             if k.hand.bullets || k.hand.menu.is_some() {
                 k.hand.bullets = false;
@@ -1655,7 +1746,7 @@ impl Shell {
     }
 
     pub fn picture_texts(&self, win: Win) -> Vec<(String, Rect)> {
-        self.apps.running.values().filter_map(|r| r.pictures.get(&win)).flat_map(|p| p.texts.iter().cloned()).collect()
+        self.apps.running.values().filter_map(|r| r.pictures.get(&win)).flat_map(|p| p.texts.iter().cloned()).chain(self.guest_texts(win)).collect()
     }
 }
 

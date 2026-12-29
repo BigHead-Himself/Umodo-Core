@@ -47,6 +47,7 @@ impl Idex {
             let mut l = page.borrow_mut();
             let l = &mut *l;
             let mut lend = Lent::new(&mut self.files, l.doc.folder(), &mut self.editors);
+            lend.area = Some(v.area);
             let before = l.doc.page.version;
             let r = a.view.show(ui, Id::unique(("page", v.area)), &mut l.doc.page, &mut lend);
             if let Some(s) = a.view.tiler.said.take().or(a.view.first.said.take()) {
@@ -61,9 +62,8 @@ impl Idex {
             if l.doc.is_changed() || l.doc.wants_name() {
                 ui.ctx().request_repaint_after_secs(0.9);
             }
-            let parts = lend.parts;
-            for (id, u, r, z, on) in parts {
-                self.side.parts.push((v.area, id, u, r, z, on));
+            for s in std::mem::take(&mut lend.opens) {
+                cx.open_in(&s.app, &s.kind, How::PopUp, Some(v.area), s.state);
             }
             r
         };

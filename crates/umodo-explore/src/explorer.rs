@@ -646,7 +646,16 @@ impl Explorer {
     // ---- Saving.
 
     pub fn save(&self) -> Json {
-        json!({ "seek": self.seek, "find": self.ask.find, "kind": self.ask.kind, "tree": self.ask.tree as usize, "at": self.ask.at, "levels": self.ask.levels, "custom": self.custom, "active": self.active.as_ref().map(|a| a.id.clone()) })
+        let a = &self.ask;
+        // What is in the folder is named from there on, so that all of it can be somewhere else one day.
+        let active = self.active.as_ref().map(|x| x.id.as_str()).filter(|id| *id != a.at).map(|id| match id.strip_prefix(&a.at).and_then(|r| r.strip_prefix('/')) {
+            Some(r) if !a.at.is_empty() => format!("./{r}"),
+            _ => id.to_string(),
+        });
+        let mut out = json!({ "seek": self.seek, "find": a.find, "kind": a.kind, "tree": a.tree as usize, "at": a.at, "levels": a.levels, "custom": self.custom, "active": active });
+        // Only what isn't as usual.
+        out.as_object_mut().unwrap().retain(|k, v| k == "seek" || k == "levels" && !v.is_null() || !(v.is_null() || *v == json!("") || *v == json!(0)));
+        out
     }
 
     pub fn load(&mut self, j: &Json) {
@@ -659,7 +668,7 @@ impl Explorer {
             self.custom = j["custom"].as_str().map(String::from);
         }
         if let Some(a) = j["active"].as_str() {
-            self.pick(a);
+            self.pick(&a.strip_prefix("./").map_or(a.to_string(), |r| format!("{}/{r}", self.ask.at)));
         }
         if let Some(f) = j["search"].as_str() {
             self.ask.find = f.into();

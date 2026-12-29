@@ -26,8 +26,8 @@ pub trait Lend {
     fn wide(&mut self, _b: &Block) -> f32 {
         300.0
     }
-    /// Parts of apps in a box of a canvas that has no file.
-    fn parts(&mut self, ui: &mut Ui, id: &str, _parts: &Tiles<umodo_formats::types::work::Ui>, r: Rect, _z: f32, _active: bool) -> bool {
+    /// Parts of apps in a box of a canvas that has no file. Still: the mouse is for the canvas now. True: the mouse is over one.
+    fn parts(&mut self, ui: &mut Ui, id: &str, _parts: &Tiles<umodo_formats::types::work::Ui>, r: Rect, _z: f32, _still: bool) -> bool {
         missing(ui, r, "panels-top-left", id, "The app that this belongs to isn't here.");
         false
     }
@@ -84,6 +84,8 @@ pub struct Editor {
     pub top: f32,
     /// Titles of boxes are small: there is no page around them.
     pub small: bool,
+    /// By how many levels titles are larger than they are written: in a box that is shown by itself.
+    pub lift: u32,
     goal: Option<f32>,
     /// Where the box that is drawn now begins in `placed`.
     from: usize,
@@ -104,6 +106,16 @@ static CLIP: Mutex<(String, Vec<Block>)> = Mutex::new((String::new(), vec![]));
 const GAP: f32 = crate::tile::GAP;
 
 impl Editor {
+    /// The level that a title looks like.
+    fn level(&self, k: Kind, l: u32) -> u32 {
+        match k {
+            Kind::Box if self.small => (l + 2).min(4),
+            Kind::Box => l.saturating_sub(self.lift),
+            Kind::Title => l.saturating_sub(self.lift).max(1),
+            _ => l,
+        }
+    }
+
     pub fn go(&mut self, s: impl Into<Sel>, now: f64) {
         self.sel = s.into();
         self.look = None;
@@ -457,7 +469,7 @@ impl Editor {
 
     fn text(&mut self, ui: &mut Ui, t: &Theme, ty: &Type, p: &Page, i: usize, cell: usize, f: &Flat, at: Pos2, wide: f32, z: f32) -> f32 {
         let b = &p.blocks[i];
-        let job = if b.kind == Kind::Code { crate::code::colored(t, f.text(), crate::code::lang(b.line.language.as_deref().unwrap_or("")), wide) } else { draw::job(t, ty, b.kind, if self.small && b.kind == Kind::Box { (b.level() + 2).min(4) } else { b.level() }, f, wide) };
+        let job = if b.kind == Kind::Code { crate::code::colored(t, f.text(), crate::code::lang(b.line.language.as_deref().unwrap_or("")), wide) } else { draw::job(t, ty, b.kind, self.level(b.kind, b.level()), f, wide) };
         let g = draw::lay(ui, job);
         let size = g.size() * z;
         let r = Rect::from_min_size(at, vec2(wide * z, size.y));
@@ -558,6 +570,9 @@ impl Editor {
                     let active = self.sel.is_empty() && self.sel.to.block == b.key;
                     if lend.draw(ui, &b, r, z, active) {
                         *taken = true;
+                        if b.line.ui.is_some() && ui.input(|i| i.pointer.any_pressed()) {
+                            self.go(Spot::new(b.key, 0), ui.input(|i| i.time));
+                        }
                     }
                 }
                 self.solid(ui, t, &b, r, z);
@@ -785,7 +800,7 @@ impl Editor {
         let x = p.blocks[b.own.start].clone();
         let h = self.text(ui, &t, &ty, p, b.own.start, 0, &x.text, at, wide, z);
         if x.text.is_empty() && self.sel.to.block == x.key && self.focus {
-            let g = draw::lay(ui, draw::job(&t, &ty, Kind::Box, if self.small { (b.level + 2).min(4) } else { b.level }, &"Title".into(), wide));
+            let g = draw::lay(ui, draw::job(&t, &ty, Kind::Box, self.level(Kind::Box, b.level), &"Title".into(), wide));
             draw::paint(ui, &ui.painter().clone().with_clip_rect(ui.clip_rect()), at, z, &faded(ui, &g, t.c.faint));
         }
         h

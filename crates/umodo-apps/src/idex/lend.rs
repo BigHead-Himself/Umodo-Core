@@ -98,8 +98,10 @@ pub struct Lent<'a> {
     pub at: PathBuf,
     /// By the file and the box that shows it.
     pub editors: &'a mut HashMap<u64, boxcore::edit::Editor>,
-    /// Parts of apps that are in sight, for the shell.
-    pub parts: Vec<(String, umodo_formats::types::metal::Tiles<umodo_formats::types::work::Ui>, Rect, f32, bool)>,
+    /// The area that shows the boxes. Without one, parts of apps in them only say what they are.
+    pub area: Option<u64>,
+    /// Parts of apps that are to be opened by themselves.
+    pub opens: Vec<super::parts::Shown>,
 }
 
 /// One number for a file and a box.
@@ -112,7 +114,7 @@ fn key_of(p: &Path, key: u64) -> u64 {
 
 impl<'a> Lent<'a> {
     pub fn new(files: &'a mut Files, at: &Path, editors: &'a mut HashMap<u64, boxcore::edit::Editor>) -> Lent<'a> {
-        Lent { files, at: at.into(), editors, parts: vec![] }
+        Lent { files, at: at.into(), editors, area: None, opens: vec![] }
     }
 }
 
@@ -166,14 +168,16 @@ impl Lend for Lent<'_> {
         }
     }
 
-    fn parts(&mut self, _: &mut Ui, id: &str, parts: &umodo_formats::types::metal::Tiles<umodo_formats::types::work::Ui>, r: Rect, z: f32, active: bool) -> bool {
-        self.parts.push((id.into(), parts.clone(), r, z, active));
-        active
+    fn parts(&mut self, ui: &mut Ui, id: &str, parts: &umodo_formats::types::metal::Tiles<umodo_formats::types::work::Ui>, r: Rect, z: f32, still: bool) -> bool {
+        self.shell(ui, id, parts, r, z, still)
     }
 
     fn height(&mut self, ui: &Ui, b: &Block, wide: f32) -> f32 {
         if b.kind == Kind::Metal {
             return 40.0;
+        }
+        if b.line.ui.is_some() {
+            return 340.0;
         }
         let Some(p) = self.path(b) else { return 64.0 };
         match self.files.get(&p) {
@@ -205,9 +209,12 @@ impl Lend for Lent<'_> {
             missing(ui, r, "sliders-horizontal", "Controls", "");
             return false;
         }
+        if let Some(u) = &b.line.ui {
+            ui.painter().rect(r, t.round(), t.c.panel, egui::Stroke::new(1.0, t.c.border), egui::StrokeKind::Inside);
+            return self.shell(ui, &format!("line {}", b.key), &umodo_formats::types::metal::Tiles::Slot(u.clone()), r.shrink(2.0 * z), z, false);
+        }
         let Some(p) = self.path(b) else {
-            let what = b.line.ui.as_ref().map_or("file", |_| "panels-top-left");
-            missing(ui, r, what, b.text.text(), "It isn't there. It comes back with its file.");
+            missing(ui, r, "file", b.text.text(), "It isn't there. It comes back with its file.");
             return false;
         };
         let title = p.file_name().unwrap_or_default().to_string_lossy().to_string();

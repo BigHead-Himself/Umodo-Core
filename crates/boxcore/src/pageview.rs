@@ -114,6 +114,7 @@ impl PageView {
             };
             let end = boxes[first].end;
             let root = boxes[first].clone();
+            self.edit.lift = root.level;
             // The page itself: its title, and what is right under it.
             y += self.root(ui, &t, p, &root, first == 0, pos2(x, y), wide, lend, &mut taken, &mut out);
             let kids: Vec<Boxed> = boxes.iter().skip(first + 1).filter(|b| b.own.start < end).cloned().collect();

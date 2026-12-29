@@ -12,7 +12,7 @@ pub mod manifest;
 pub mod say;
 
 pub use app::{App, Args, Cx, NoServices, Run, Services, View, Waker};
-pub use host::Host;
+pub use host::{Host, embed};
 pub use link::{Link, serve, spawn, start};
 pub use manifest::*;
 pub use say::*;

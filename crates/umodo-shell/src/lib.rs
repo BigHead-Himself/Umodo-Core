@@ -11,6 +11,7 @@
 
 pub mod apps;
 pub mod commands;
+pub mod guests;
 pub mod keys;
 pub mod layout;
 pub mod menus;

@@ -495,7 +495,13 @@ impl App for ExplorerApp {
     }
 
     fn open(&mut self, _: &mut Cx, area: Area, kind: &str, state: &Value) {
-        self.ex.open(area, kind, state);
+        let mut state = state.clone();
+        // As it was saved: the folder, and how it is looked at.
+        if state["seek"].is_object() && let Some(p) = state["path"].as_str() {
+            state["at"] = p.replace('\\', "/").into();
+            state.as_object_mut().unwrap().shift_remove("path");
+        }
+        self.ex.open(area, kind, &state);
         let Some(e) = self.ex.get(area) else { return };
         if let Some(p) = state["path"].as_str() {
             let p = p.replace('\\', "/");
@@ -528,7 +534,13 @@ impl App for ExplorerApp {
     }
 
     fn save(&self, area: Area) -> Value {
-        self.ex.save(area)
+        let mut v = self.ex.save(area);
+        // A folder is a path, so that whoever keeps it can write it down as an address.
+        if v.get("tree").is_none() && let Some(p) = v["at"].as_str().filter(|p| !p.is_empty()).map(str::to_string) {
+            v["path"] = p.into();
+            v.as_object_mut().unwrap().shift_remove("at");
+        }
+        v
     }
 
     fn tick(&mut self, cx: &mut Cx) {

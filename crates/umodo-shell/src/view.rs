@@ -189,11 +189,18 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
         }
     }
     // What the apps have drawn goes over the surfaces, and under what the shell has on top.
-    for r in s.apps.running.values() {
+    for (name, r) in &s.apps.running {
         if let Some(p) = r.pictures.get(&win) {
-            for (clip, mesh) in &p.base {
+            let guests = |n: usize, last: bool| {
+                for (clip, mesh) in s.guests_before(win, name, n, last).flat_map(|g| &g.base) {
+                    ui.painter().with_clip_rect(*clip).add(Shape::Mesh(mesh.clone()));
+                }
+            };
+            for (n, (clip, mesh)) in p.base.iter().enumerate() {
+                guests(n, false);
                 ui.painter().with_clip_rect(*clip).add(Shape::Mesh(mesh.clone()));
             }
+            guests(p.base.len(), true);
         }
     }
     let quiet = s.live.get(&win).is_some_and(|l| l.palette.is_some());
@@ -219,6 +226,9 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
             }
         }
     }
+    for (clip, mesh) in s.guests.iter().filter(|(k, g)| k.0 == win && g.here).flat_map(|(_, g)| &g.over) {
+        over.with_clip_rect(*clip).add(Shape::Mesh(mesh.clone()));
+    }
     if quiet {
         ui.ctx().layer_painter(LayerId::new(Order::Middle, id("shade"))).rect_filled(*geo.all, 0.0, t.c.backdrop.gamma_multiply(0.45));
     }
@@ -237,7 +247,9 @@ fn pass_on(s: &Shell, ui: &Ui, geo: &Geo) {
     if let Some(at) = l.at.filter(|p| !l.covers.iter().any(|c| c.contains(*p)) && !ctx.layer_id_at(*p).is_some_and(|l| l.order > Order::Middle)) {
         let app = geo.sections().find(|(_, _, x, _, _)| x.clip.contains(at)).and_then(|(_, _, _, slot, g)| s.about(geo, slot, g)).map(|a| a.0).or_else(|| geo.inner.iter().find(|i| i.main.contains(at)).map(|i| i.app.clone()));
         let over = s.apps.running.iter().find(|(_, r)| r.pictures.get(&geo.win).is_some_and(|p| p.over_at.iter().any(|o| o.contains(at)))).map(|x| x.0.clone());
-        if let Some(p) = over.or(app).and_then(|a| s.apps.running.get(&a)).and_then(|r| r.pictures.get(&geo.win)) {
+        let app = over.or(app).unwrap_or_default();
+        let (app, win) = s.guest_at(geo.win, &app, at).map_or((app, geo.win), |k| (s.guests[&k].app.clone(), s.guests[&k].win));
+        if let Some(p) = s.apps.running.get(&app).and_then(|r| r.pictures.get(&win)) {
             if p.cursor != CursorIcon::Default && s.carry.is_none() {
                 ctx.set_cursor_icon(p.cursor);
             }

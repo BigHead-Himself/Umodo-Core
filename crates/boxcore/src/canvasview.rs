@@ -382,7 +382,7 @@ impl CanvasView {
         };
         for (n, t) in c.things.each().filter(|t| t.1.r#box.is_none()) {
             let id = t.id.clone().unwrap_or_else(|| format!("thing {n}"));
-            let mut i = Item { name: id.clone(), wire: id.clone(), id: Some(id), title: t.title.clone().or(t.frame.clone()).unwrap_or_default(), order: n + 1, ..Default::default() };
+            let mut i = Item { name: id.clone(), wire: id.clone(), id: Some(id), title: t.title.clone().or(t.frame.clone()).or_else(|| t.ui.as_ref().map(shows)).unwrap_or_default(), order: n + 1, ..Default::default() };
             i.what = if t.frame.is_some() { What::Frame } else if t.ui.is_some() { What::Ui } else { What::Other };
             if !t.draws.is_empty() {
                 continue;
@@ -969,11 +969,24 @@ impl CanvasView {
             self.grabbed(ui, &whole, n, did);
         } else if i.what == What::Ui {
             let shown = space.canvas().things.good().find(|x| x.id == i.id).and_then(|x| x.ui.clone());
-            let active = self.inside.as_deref() == Some(&i.name);
-            if let Some(u) = shown {
-                *taken |= lend.parts(ui, &i.name, &u, r, z, active);
-            }
             self.grabbed(ui, &whole, n, did);
+            // Its edges and the strip above it belong to the canvas, and all of it while something is drawn or wired there.
+            let q = Rect::from_min_max(r.min + vec2(5.0, 11.0) * z, r.max - vec2(5.0, 5.0) * z);
+            let still = !matches!(self.act, Act::None) || self.tool != Tool::Select || ui.input(|x| x.key_down(Key::V) || x.key_down(Key::B));
+            lend.from(&space.root);
+            if let Some(u) = shown.filter(|_| q.is_positive()) {
+                if !still {
+                    let g = ui.interact(q, id.with("part"), Sense::click_and_drag());
+                    if g.contains_pointer() && ui.input(|x| x.pointer.any_pressed()) {
+                        self.pick(&i.name);
+                        self.inside = Some(i.name.clone());
+                    }
+                }
+                ui.scope_builder(egui::UiBuilder::new().max_rect(q), |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(q));
+                    *taken |= lend.parts(ui, &i.name, &u, q, z, still);
+                });
+            }
         } else {
             self.grabbed(ui, &whole, n, did);
             let Some(page) = self.sheets[i.sheet].page.clone() else { return };
@@ -1367,6 +1380,27 @@ impl CanvasView {
     }
 
     /// A box for text. It gets its file with the first letter.
+    /// The place nearest to this one where nothing lies yet.
+    pub fn free(&self, r: Rect) -> Rect {
+        let full = |r: Rect| self.items.iter().enumerate().any(|(n, i)| i.what != What::Frame && !self.is_hidden(n) && i.r.intersects(r.expand(10.0)));
+        let size = vec2(r.width(), r.height().max(120.0));
+        let r = Rect::from_min_size(r.min, size);
+        let step = 32.0;
+        let steps = (0..60i32).flat_map(|k| (-k..=k).flat_map(move |a| [(a, -k), (a, k), (-k, a), (k, a)]));
+        let mut best: Option<(f32, Rect)> = None;
+        for (x, y) in steps {
+            let by = vec2(x as f32, y as f32) * step;
+            // Rings are squares: once one has a place, the next few may still have a nearer one.
+            if best.is_some_and(|b| x.abs().max(y.abs()) as f32 * step > b.0) {
+                break;
+            }
+            if best.is_none_or(|b| by.length() < b.0) && !full(r.translate(by)) {
+                best = Some((by.length(), r.translate(by)));
+            }
+        }
+        best.map_or(r, |b| b.1)
+    }
+
     pub fn new_box(&mut self, ui: &Ui, space: &Space, docs: &mut Docs, r: Rect) -> String {
         let p = docs.put(Doc::new(&space.root));
         let id = self.next;
@@ -1972,4 +2006,21 @@ fn tip(p: &Painter, c: &[Pos2; 4], color: Color32, size: f32) {
     }
     let n = vec2(-d.y, d.x);
     p.add(Shape::convex_polygon(vec![c[3], c[3] - d * size + n * size * 0.42, c[3] - d * size - n * size * 0.42], color, Stroke::NONE));
+}
+
+/// What a part of an app shows, in a word: the file or folder that it has open, or else its area.
+fn shows(t: &umodo_formats::types::metal::Tiles<umodo_formats::types::work::Ui>) -> String {
+    use umodo_formats::types::metal::Tiles::*;
+    use umodo_formats::types::work::Ui;
+    match t {
+        Row(x) => x.row.first().map(|u| shows(&Slot(u.clone()))).unwrap_or_default(),
+        Column(x) => x.column.first().map(|u| shows(&Slot(u.clone()))).unwrap_or_default(),
+        Beside(x) => x.beside.first().map(shows).unwrap_or_default(),
+        Stacked(x) => x.stacked.first().map(shows).unwrap_or_default(),
+        Slot(Ui::App(a)) => metalcore::theme::pretty(a.app.as_deref().unwrap_or_default()),
+        Slot(Ui::Area(a)) => {
+            let named = |p: &str| umodo_formats::address::Address::read(p).name().to_string();
+            a.opens.as_ref().and_then(|l| l.address()).map(named).unwrap_or_else(|| metalcore::theme::pretty(a.area.as_deref().unwrap_or_default()))
+        }
+    }
 }

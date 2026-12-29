@@ -624,8 +624,8 @@ impl Idex {
                                 v.new_box(ui, &s, &mut self.docs, egui::Rect::from_min_size(at, vec2(r.width().clamp(220.0, 480.0), 0.0)));
                             }
                             _ => {
-                                let at = v.middle - vec2(140.0, 30.0);
-                                v.new_box(ui, &s, &mut self.docs, egui::Rect::from_min_size(at, vec2(280.0, 0.0)));
+                                let r = v.free(egui::Rect::from_min_size(v.middle - vec2(140.0, 30.0), vec2(280.0, 0.0)));
+                                v.new_box(ui, &s, &mut self.docs, egui::Rect::from_min_size(r.min, vec2(280.0, 0.0)));
                             }
                         }
                     }

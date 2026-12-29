@@ -151,6 +151,13 @@ impl Quiet {
         self.settle()
     }
 
+    /// Turns the wheel where the mouse is.
+    pub fn wheel(&mut self, by: f32) -> &mut Quiet {
+        let source = egui::MouseWheelSource::Wheel;
+        self.stage.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, by), phase: egui::TouchPhase::Move, source, modifiers: Modifiers::NONE });
+        self.settle()
+    }
+
     /// Presses a hotkey: "Ctrl+Shift+P", "`+W", "Esc+Alt", "F2".
     pub fn hot(&mut self, keys: &str) -> &mut Quiet {
         let mut m = Modifiers::NONE;

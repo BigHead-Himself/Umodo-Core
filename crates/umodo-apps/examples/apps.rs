@@ -94,6 +94,7 @@ fn main() {
                         q.shell.section(a, v, Some(true));
                         q.settle();
                     }
+                    "wheel" => { let l: Vec<f32> = v.split(',').map(|x| x.trim().parse().unwrap()).collect(); q.at(l[0], l[1]); q.wheel(l[2]); }
                     "wait" => { std::thread::sleep(std::time::Duration::from_millis(v.parse().unwrap())); q.settle(); }
                     "says" => println!("{s}: {} \"{v}\"", if q.says(v) { "says" } else { "doesn't say" }),
                     "file" => println!("{v}: {}", std::fs::read_to_string(home.join(v)).unwrap_or_else(|e| e.to_string())),

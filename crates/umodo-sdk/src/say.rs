@@ -139,6 +139,29 @@ pub struct Cut {
     pub mesh: Mesh,
 }
 
+/// A part of an app that another one, or the same, shows in one of its boxes. The shell opens it, gives it its input, and
+/// paints it at its place among what the app draws.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Embed {
+    /// The area that shows it, and a name for it there. As long as both stay, it is the same one.
+    pub area: Area,
+    pub key: String,
+    pub app: String,
+    pub kind: String,
+    /// One of its sections instead of the area itself.
+    pub section: String,
+    #[serde(with = "crate::json_text")]
+    pub state: Value,
+    pub rect: Rect,
+    pub clip: Rect,
+    /// How large a point of it is: 0.5 when a canvas is seen at half its size.
+    pub scale: f32,
+    /// It only shows: the mouse passes through.
+    pub still: bool,
+    /// Before which of the meshes it is painted.
+    pub at: usize,
+}
+
 /// What an app gives back for a frame.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Drawn {
@@ -166,6 +189,8 @@ pub struct Drawn {
     pub keys: Vec<(Key, Modifiers)>,
     pub texts: Vec<(String, Rect)>,
     pub says: Vec<Say>,
+    /// Parts of apps in its boxes.
+    pub embeds: Vec<Embed>,
 }
 
 /// What the shell gets.
