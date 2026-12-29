@@ -10,7 +10,7 @@ use egui::{Color32, ColorImage, PointerButton};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
@@ -913,7 +913,7 @@ unsafe extern "system" fn on_tray(h: F::HWND, msg: u32, w: F::WPARAM, l: F::LPAR
         }
         return 0;
     }
-    static AGAIN: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    static AGAIN: OnceLock<u32> = OnceLock::new();
     if msg == *AGAIN.get_or_init(|| unsafe { W::RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) }) {
         // The taskbar has started anew.
         let i = unsafe { W::GetWindowLongPtrW(h, W::GWLP_USERDATA) } as W::HICON;
@@ -951,14 +951,14 @@ fn message(title: &str, text: &str) -> bool {
         (d.hWnd, d.uID, d.uFlags) = (h, 1, S::NIF_INFO);
         // Umodo has sounds of its own.
         d.dwInfoFlags = S::NIIF_USER | S::NIIF_LARGE_ICON | S::NIIF_NOSOUND;
-        d.hBalloonIcon = to_icon(&metalcore::logo(W::GetSystemMetrics(W::SM_CXICON).max(32) as u32));
+        // Windows reads it after the call, and shows nothing if it is gone by then. So there is one that stays.
+        static ICON: OnceLock<isize> = OnceLock::new();
+        d.hBalloonIcon = *ICON.get_or_init(|| to_icon(&metalcore::logo(W::GetSystemMetrics(W::SM_CXICON).max(32) as u32)) as isize) as W::HICON;
         // Without a text there is no message.
         let (title, text) = if text.is_empty() { ("Umodo", title) } else { (title, text) };
         fill(&mut d.szInfoTitle, title);
         fill(&mut d.szInfo, text);
-        let ok = S::Shell_NotifyIconW(S::NIM_MODIFY, &d) != 0;
-        W::DestroyIcon(d.hBalloonIcon);
-        ok
+        S::Shell_NotifyIconW(S::NIM_MODIFY, &d) != 0
     }
 }
 
