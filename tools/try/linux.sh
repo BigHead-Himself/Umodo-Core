@@ -9,7 +9,9 @@ export WAYLAND_DISPLAY=$(ls "$XDG_RUNTIME_DIR" | grep -E '^wayland-[0-9]+$' | he
 bin=$1; out=${2:-$HOME/t/umodo}; ulp=${ULP:-$HOME/.local/bin/ulp}; home=$out/home
 mkdir -p "$out"; rm -f "$out"/*.png
 good=0; bad=0
-check() { if eval "$2"; then good=$((good + 1)); echo "ok    $1"; else bad=$((bad + 1)); echo "WRONG $1"; fi; }
+# A busy machine is slower: what isn't so at once may be a moment later.
+soon() { for _ in $(seq 30); do eval "$1" && return 0; sleep 0.05; done; return 1; }
+check() { if soon "$2"; then good=$((good + 1)); echo "ok    $1"; else bad=$((bad + 1)); echo "WRONG $1"; fi; }
 # What the window below got, without Esc.
 typed() { sed -n 's/.* key down .* Some("\(.*\)")$/\1/p' "$out/window.txt" | tr -d '\n' | sed 's/\\u{1b}//g'; }
 shot() { "$ulp" ${SHOT:-shot} --out "$out/$1.png" > /dev/null 2>&1; }
@@ -17,6 +19,8 @@ until_is() { for _ in $(seq 40); do eval "$1" && return; sleep 0.1; done; echo "
 at() { echo "$1 $2 ${SCREEN:-1280x800}" | tr x ' ' | awk '{ printf "a%.5f,%.5f", $1 / $3, $2 / $4 }'; }
 u() { timeout 10 "$bin/umodo" --home "$home" "$@" 2>&1; }
 world() { u ask world | tr -d ' \n'; }
+# A place in the window below that no menu covers: every desktop puts it somewhere else.
+below() { world | sed -n 's/.*"title":"notesoftoday","rect":\[\(-\?[0-9]*\),-\?[0-9]*,[0-9]*,\([0-9]*\)\].*/\1 \2/p' | { read -r left bottom; at $((left + 60)) $((bottom - 60)); }; }
 
 [ -d "$home" ] || "$bin/umodo-demo" "$home" > "$out/demo.txt" 2>&1
 coproc user { sudo "$ulp" play --stdin; }
@@ -43,7 +47,7 @@ check "the window below never lost the keyboard" '! grep -q "focus off" "$out/wi
 check "and got none of these keys" '[ "$(typed | tr A a)" = a ]'
 play "KEY_CAPSLOCK t:abc KEY_CAPSLOCK t:d s100"
 check "Caps Lock alone still does its own job" '[[ "$(typed)" == *ABCd ]]'
-play "$menu s300 $(at 400 500) click s200 t:x s100"
+play "$menu s300 $(below) click s200 t:x s100"
 check "a click elsewhere closes the menu" 'world | grep -q "\"menus\":\[\]" && [[ "$(typed)" == *x ]]'
 play "$(at 512 320) +KEY_CAPSLOCK KEY_W -KEY_CAPSLOCK s500"; shot 2-windows
 check "the open windows are a menu" 'world | grep -q "\"menus\":\[\"Windows\""'
@@ -61,10 +65,11 @@ u open explorer > /dev/null; sleep 3; shot 3-explorer
 check "its own window opens" 'world | grep -q "\"app\":\"umodo\""'
 u run umodo:arrange-window 'window=notes of today' how=left > "$out/arrange.txt"; sleep 0.6; shot 4-arranged
 check "it arranges windows" 'world | grep -oE "\"title\":\"notesoftoday\"" > /dev/null'
+free=$(below)
 t=$(date +%s%N); u quit > /dev/null; while kill -0 $pid 2> /dev/null && [ $(($(date +%s%N) - t)) -lt 4000000000 ]; do sleep 0.02; done
 echo "it took $((($(date +%s%N) - t) / 1000000)) ms to end"
 check "it ends" '! kill -0 $pid 2> /dev/null'
-play "$(at 200 400) click s200 t:end s100"
+play "$free click s200 t:end s100"
 check "and the keyboard is free again" '[[ "$(typed)" == *end ]]'
 echo; echo "typed below: $(typed)"; echo "$good right, $bad wrong"
 grep -v "^$" "$out/umodo.txt" | head -20

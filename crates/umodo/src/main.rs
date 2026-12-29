@@ -109,8 +109,10 @@ fn go(a: Asked) -> Result<(), String> {
         }
         return Ok(());
     }
-    if a.words.first().is_some_and(|w| w == "quit") {
-        return Ok(());
+    match a.words.first().map(String::as_str) {
+        Some("quit" | "reload") => return Ok(()),
+        Some("ask") => return Err("Umodo isn't running".into()),
+        _ => {}
     }
     // At the top of the main folder it only starts the version that is chosen, so nothing has to follow when versions change.
     let me = std::env::current_exe().map_err(|e| e.to_string())?;

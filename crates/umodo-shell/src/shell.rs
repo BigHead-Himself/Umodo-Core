@@ -457,7 +457,8 @@ impl Shell {
             }
             self.asks.push(Ask::Front(w));
         } else {
-            self.open(app, kind, How::Best, None, Value::Null);
+            // An app that is asked for by its name gets an area of its own, also where the app in front would take it in.
+            self.put(app, kind, How::Best, None, Value::Null, kind.is_empty());
         }
     }
 
@@ -483,6 +484,11 @@ impl Shell {
 
     /// Opens a part of an app.
     pub fn open(&mut self, app: &str, kind: &str, how: How, from: Option<Area>, state: Value) -> Option<Area> {
+        self.put(app, kind, how, from, state, false)
+    }
+
+    /// `whole`: not into the area of another app.
+    fn put(&mut self, app: &str, kind: &str, how: How, from: Option<Area>, state: Value, whole: bool) -> Option<Area> {
         let m = self.apps.manifest(app)?;
         let kind = if kind.is_empty() { m.starts_with().to_string() } else { kind.to_string() };
         let from = from.and_then(|a| self.find(a)).or_else(|| {
@@ -525,7 +531,7 @@ impl Shell {
         let old = &k.inner[&slot].tabs[n];
         // A launcher, or the list of areas, makes way for what was picked in it.
         let launcher = self.is_empty(old);
-        let fits = self.accepts(&here, app) && here != LAUNCHER;
+        let fits = (here == app || !whole && self.accepts(&here, app)) && here != LAUNCHER;
         let make = |s: &mut Shell| s.make(|x| x.app(app));
         let area_of = tab.area;
         match how {
