@@ -17,22 +17,30 @@ Umodo's Alpha: the core with its core apps (Settings, Bridges, Plugins, Moapps, 
 | `umodo-desktop` | Puts the shell's windows on the screen (winit, wgpu) | seen working on Windows and KDE |
 | `bindcore` | What a key press means: contexts, sets of hotkeys, hotstrings | done, 9 tests |
 | `umodo-explore` | Results of anything in sixteen views, with filters, trees and saved searches | done, 3 tests |
-| `boxcore` | Boxes: text as it is edited (`flat.rs`), pages with all their commands and a way back (`page.rs`), Markdown there and back (`md.rs`, markore), which file a page becomes (`file.rs`), how blocks look at any scale (`draw.rs`), the caret, keys and mouse (`edit.rs`), a page of boxes (`pageview.rs`), colors of code (`code.rs`) | 14 tests of the parts before `draw.rs`; the drawing was written last and never looked at; spaces and the canvas come next |
+| `boxcore` | Boxes: text as it is edited (`flat.rs`), pages (`page.rs`, `pageview.rs`), canvases (`canvasview.rs`), Markdown there and back (`md.rs`), files (`file.rs`), drawing (`draw.rs`), caret, keys and mouse (`edit.rs`), slots and panes by the tiling mechanic | works, 14 tests of its own, more in `umodo-apps/tests`; boxes that hold a doo and metal blocks do nothing yet |
 | `umodo-core` | The core: main folder, settings, doos, hotkeys, menus, automenus, triggers, bridges with their companions (`assets/bridges`), clipboard, catalogue of packages (`packages.rs`), index of files (`index.rs`), work on files with a way back (`files.rs`) | works on Windows; the Linux side of `os/` is missing |
-| `umodo-apps` | The core apps on threads of the core: Launcher, Settings, Hotkeys, Doos, Triggers, Menus, Moapps, Plugins, Themes, Bridges, Explorer, Omni | written and looked at in pictures, except Idex (`idex/`): a first version of its Page area with the panels Text, Outline and Page View, never run yet |
+| `umodo-apps` | The core apps on threads of the core: Launcher, Settings, Hotkeys, Doos, Triggers, Menus, Moapps, Plugins, Themes, Bridges, Explorer, Omni, Idex | written and looked at in pictures; Idex has spaces, pages, canvases, tiling mode, and parts of other apps in boxes |
 | `umodo` | The program: `umodo help` (open, run, menu, ask, quit; `--home --hidden --shy --for`), icon in the tray | seen working on Windows |
+| `trakore` | What happens in time: tracks of records, one file per month, summaries per year, pins | done, tested; the recorder (window in front, input, music) was never tried live |
+| `umodo-kit` | What the main apps share: things and tracks through the core's services, periods, goals, editable rows, quick add in plain words, stacks of blocks | done, 9 tests |
+| `umodo-try` | Uses apps without a screen, for tests (`World`, `Quiet`, `until`) and pictures (`pictures`) | done |
 | `umodo-demo` | A main folder of a made-up person with everything in it (`files/`, `studio.rs` makes pictures, sound, films, documents) at a pinned time, `NOW` | made in 1.4 s; it grows with every app |
 | `umodo-formats`, `seekore`, `umodex` | File formats, index of files, searches | done before the Alpha |
 | `umodo-daemon` | Hooks, menu windows and Linux parts of the prototype; they move into `umodo-core` | to be taken apart |
 
-Then: boxcore and Idex, trakore, the main apps in repositories of their own, Umobi, the test installation (the made-up world, its clock pinned by `Hello.now`, so it looks the same on any day).
+The main apps have private repositories of their own, each with one crate, on their branch `umodo-alpha`: Umodo-Tracker, Umodo-Calendar, Umodo-Training and Umodo-Mofoods (first versions with everything in the plan but what stands under "Known gaps", each with a test that uses it), Umodo-Drawdoo and Umodo-Mindoo (older programs that aren't brought in yet). They pin one commit of this repository.
+
+Then: Umobi, and the test installation (the made-up world, its clock pinned by `Hello.now`, so it looks the same on any day).
 
 ## How to look at it
+
+- **A main app**: `cargo run --example look -- <folder> "app/area;step;step"…` in its repository, with the same steps as below. To use this checkout's crates instead of the pinned commit: `cargo --config <file>` with a `[patch."https://github.com/BigHead-Himself/Umodo-Core"]` that names their paths.
 
 - **Any app in the made-up world, without a screen**: `cargo run -p umodo-apps --example apps -- <folder> "app/area;step;step"…` writes one picture per scene. Steps: `state={json}` (`{umodo}` is the main folder) `size=900x600` `light` `name=x` `click=Text` `over=` `right=` `double=` `hot=Ctrl+F` `write=` `at=x,y` `drag=x,y,x2,y2` `run=[app:]command {json}` `wait=ms` `texts`.
 - Other pictures: `cargo run -p umodo-explore --example results -- <folder>`, `cargo run -p umodo-shell --example look -- <folder>`, `cargo run -p metalcore --example gallery -- <folder>`, `cargo run -p umodo-core --example menus -- <folder> [names]` (menus that ship with Umodo, and how long each took).
 - **The real program**: `cargo run -p umodo-demo -- <folder>` makes the made-up world, `umodo --home <folder> --shy --for 60` runs in it, beside the screens and with F13 to F24 as its only keys, and ends by itself.
 - A bridge alone: `cargo run -p umodo-core --example bridge -- <main folder> <bridge> [seconds] [doo {json}]…`; `node --test crates/umodo-core/tests/bridges.mjs` uses the companions of Obsidian, Premiere Pro and After Effects with a stand-in for the program.
+- More steps: `show=<section>` `click-at=` `right-at=` `hold=` `wheel=x,y,by` `shift` `file=` `says=`.
 - Tests: `cargo test -p <crate>`. `umodo-apps/tests/demo.rs` opens every area of every app in the made-up world and builds, moves and undoes things in it.
 
 ## Decisions made while building
@@ -47,7 +55,19 @@ Then: boxcore and Idex, trakore, the main apps in repositories of their own, Umo
 - Changing something that ships with Umodo (a menu, a hotkey, a doo) makes a copy of one's own; "Back to how it came" removes it.
 - Premiere Pro and After Effects have their companion as a CEP extension, Photoshop and Excel are used through COM (a PowerShell script that stays open), Blender has a startup script, Obsidian a plugin.
 
+- The core apps, boxcore and Idex run inside the core's process, as threads; the plan has them as programs of their own.
+- Pages and boxes are surfaces of the tiling mechanic, as windows and menus are. Idex is the only app that writes pages.
+- A part of an app in a box: the host leaves a marker among its shapes, and the shell paints a "guest" of the other app there. The mouse reaches it at once, the wheel after a click into it, keys while it is entered; Esc leaves it.
+- What happens in time is a track of trakore (`<device>/<source>/<kind>`), what exists is an item of Umodex. Main apps reach both only through the core's services `track.*` and `item.*`.
+- What was said by hand about time is a record of the kind `tracker.project`. What Tracker's rules find is worked out when it is looked at, never stored.
+- A record holds what was true then: a meal what was in it, a set its target. Changing a food or an exercise later doesn't change the past.
+- Energy is in kcal and every nutrient in grams, also those that are shown in milligrams.
+- A key that ends a text field belongs to that field, also when it is a hotkey of the app.
+
 ## Known gaps
+
+- Main apps: they run only while one of their areas is open, so reminders and contexts of closed ones don't come. Calendar: notes are plain text, invitations are missing, accounts are placeholders. Training: pictures and videos of exercises. Mofoods: a picture for recipes, steps are plain text, looking up barcodes on the web is a placeholder.
+- Idex: nodes and metal blocks in boxes, several boxes set at once in the panel, fonts and themes for a whole space, no animation when jumping and diving.
 
 - Settings: "only on this device", its key in the file, earlier values, "works after a restart". Launcher: workspaces and Quit in the right-click menu. Doos: a warning when two have the same name.
 - Explorer: contexts of its own (`explorer:item-type`, `explorer:view`, …), keys for views and previous searches, time presets, a grid of small previews for several selected things, "show the items too" in the folder tree.
