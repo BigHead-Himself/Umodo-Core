@@ -157,6 +157,15 @@ impl Hot {
         if !is(&self.keys.key, key, physical) {
             return false;
         }
+        // A window doesn't hear that CapsLock or a letter is held: such a hotkey is only for the ones that work everywhere.
+        let heard = |h: &Named| match h {
+            Named::Named(n) => ["Ctrl", "Shift", "Alt", "Win"].iter().any(|m| n.trim_start_matches(['L', 'R']) == *m) || matches!(*n, "Esc" | "RMouse"),
+            Named::Place(p) => p == "Backquote",
+            Named::Char(_) => false,
+        };
+        if !self.keys.held.iter().all(heard) {
+            return false;
+        }
         let has = |names: &[&str]| self.keys.held.iter().any(|h| matches!(h, Named::Named(n) if names.contains(n)));
         let place = |p: &str| self.keys.held.iter().any(|h| matches!(h, Named::Place(x) if x == p));
         // Signs that need Shift on some keyboards are the same with it.
@@ -202,6 +211,10 @@ mod tests {
         assert!(hot("Esc+F1").is(Key::F1, None, Modifiers::NONE, Leads { esc: true, ..none }));
         assert!(hot("[KeyQ]").is(Key::A, Some(Key::Q), Modifiers::NONE, none));
         assert!(hot("F11").is(Key::F11, None, Modifiers::NONE, none));
+        assert!(hot("LCtrl+RShift+N").is(Key::N, None, ctrl | Modifiers::SHIFT, none));
+        // What else is held isn't heard by a window. Space alone isn't that hotkey.
+        assert!(!hot("CapsLock+Space").is(Key::Space, None, Modifiers::NONE, none));
+        assert!(!hot("A+Space").is(Key::Space, None, Modifiers::NONE, none));
         assert_eq!(shown(&hot("vkc0+W").keys), "`+W");
     }
 }
