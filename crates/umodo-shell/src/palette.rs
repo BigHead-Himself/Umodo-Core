@@ -241,9 +241,17 @@ fn line(ui: &mut Ui, t: &Theme, e: &Entry, typed: &str, on: bool) -> egui::Respo
     }
     let what = if e.app.is_empty() { &e.group } else { &e.app_title };
     if after + 60.0 < right {
-        p.with_clip_rect(Rect::from_min_max(pos2(after, r.min.y), pos2(right, r.max.y))).text(pos2(right, r.center().y), Align2::RIGHT_CENTER, what, t.small(), t.c.faint);
+        let at = p.with_clip_rect(Rect::from_min_max(pos2(after, r.min.y), pos2(right, r.max.y))).text(pos2(right, r.center().y), Align2::RIGHT_CENTER, what, t.small(), t.c.faint);
+        right = at.min.x - 14.0;
     }
-    if e.about.is_empty() { resp } else { metalcore::Tips::tip(resp, &e.about) }
+    // What it does stands beside it. A tooltip, which covers the next lines, says it only where there is no room.
+    let mut cut = !e.about.is_empty();
+    if cut && after + 60.0 < right {
+        let g = metalcore::draw::line(ui, &e.about, t.small(), t.c.muted, right - after);
+        cut = g.elided;
+        metalcore::draw::put(ui.painter(), r.with_min_x(after + 2.0), g, t.c.muted);
+    }
+    if cut { metalcore::Tips::tip(resp, &e.about) } else { resp }
 }
 
 /// The hotkeys by the folders that they are in, in columns.

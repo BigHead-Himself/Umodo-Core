@@ -68,6 +68,16 @@ fn typing_makes_boxes_and_lists() {
     assert_eq!((what.as_str(), show(&p).last().unwrap().as_str(), s.to.at), ("New box", "# ", 2));
     p.go_back(true, s).unwrap();
     assert_eq!(show(&p), ["0 Trip", "text", "1"]);
+    // In a box with nothing in it, it is the title of that box.
+    let mut p = page(&["0", ""]);
+    let s = at(&p, 1, 0);
+    let s = write(&mut p, s, "# Boats\nthree");
+    assert_eq!(show(&p), ["0 Boats", "three"]);
+    p.go_back(false, s).unwrap();
+    let mut p = page(&["0", "Boats"]);
+    let s = at(&p, 1, 0);
+    let s = write(&mut p, s, "# ");
+    assert_eq!((show(&p), s.to.at), (vec!["0 Boats".to_string(), String::new()], 0));
 }
 
 #[test]

@@ -29,6 +29,11 @@ fn parts_of_apps_in_boxes() {
     assert!(small.height() < big.height() * 0.8, "the canvas zooms while nobody is in the box: {big:?} {small:?}");
     run(&mut q, "idex", "fit", json!({}));
     rest(&mut q);
+    let was = std::cell::Cell::new(0.0);
+    until(&mut q, "the canvas stands still", |q| {
+        let h = q.need("f03.txt").height();
+        h == was.replace(h)
+    });
     // After a click into it, the wheel is for the folder.
     let f = q.need("f03.txt");
     q.click("f03.txt");

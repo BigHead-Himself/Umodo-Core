@@ -906,6 +906,8 @@ impl Page {
                 self.put(i, t);
                 s
             }
+            // The empty line that waits below a title is the one to write in.
+            Kind::Box | Kind::Title if s.at == b.text.len() && let Some(below) = self.blocks.get(i + 1).filter(|n| n.kind == Kind::Text && n.text.is_empty() && n.line.slot == b.line.slot) => Spot::new(below.key, 0),
             _ => {
                 let rest = self.at(i).text.split_off(s.at);
                 let mut new = b.next(rest);
@@ -1218,8 +1220,18 @@ impl Page {
         if b.kind == Kind::Text {
             let hashes = upto.chars().take_while(|c| *c == '#').count();
             if (1..=6).contains(&hashes) && upto.len() == hashes + 1 && upto.ends_with(' ') {
-                step(self, "New box");
                 let place = self.boxes().into_iter().find(|x| x.own.contains(&i)).unwrap();
+                let title = place.own.start;
+                if title + 1 == i && place.end == i + 1 && self.blocks[title].text.is_empty() {
+                    // Nothing else is in the box, and it has no title: that is what is meant.
+                    step(self, "Title");
+                    let mut text = std::mem::take(&mut self.at(i).text);
+                    text.remove(0..n);
+                    self.at(title).text = text;
+                    self.version += 1;
+                    return Some(Spot::new(place.key, 0));
+                }
+                step(self, "New box");
                 let out = turn(self, Kind::Box, Some((hashes as u32).min(place.level + 1)), n);
                 self.at(i).line.slot = None;
                 self.mend();
