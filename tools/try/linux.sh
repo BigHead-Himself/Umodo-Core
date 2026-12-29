@@ -27,6 +27,7 @@ coproc user { sudo "$ulp" play --stdin; }
 play() { echo "$1" >&"${user[1]}"; read -r -u "${user[0]}" _; }
 play "s1000"
 "$ulp" window --seconds ${SECONDS_UP:-60} --title "notes of today" > "$out/window.txt" 2>&1 < /dev/null &
+window=$!
 until_is 'grep -q "keyboard focus on" "$out/window.txt"'
 play "KEY_A s50"; [ "$(typed)" = a ] || play "KEY_CAPSLOCK"
 UMODO_KEYS_START="sudo -n" "$bin/umodo" --home "$home" --hidden > "$out/umodo.txt" 2>&1 < /dev/null &
@@ -73,4 +74,4 @@ play "$free click s200 t:end s100"
 check "and the keyboard is free again" '[[ "$(typed)" == *end ]]'
 echo; echo "typed below: $(typed)"; echo "$good right, $bad wrong"
 grep -v "^$" "$out/umodo.txt" | head -20
-kill $pid 2>/dev/null; eval "exec ${user[1]}>&-"; [ $bad = 0 ]
+kill $pid $window 2>/dev/null; eval "exec ${user[1]}>&-"; [ $bad = 0 ]
