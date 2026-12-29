@@ -256,6 +256,14 @@ impl Quick {
                 }
                 f.has_focus() || f.lost_focus() && !ui.input(|i| i.key_pressed(Key::Escape))
             }).inner;
+            // What is below doesn't move while the mouse is pressed on it.
+            let key = ui.scope_id().with(("used", id));
+            let held = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+            let used = ui.data_mut(|d| {
+                let was = d.get_temp_mut_or_default::<bool>(key);
+                *was = used || *was && held;
+                *was
+            });
             if !self.text.trim().is_empty() && !words.is_empty() {
                 scroll_x(ui, ("words", id), |ui| {
                     ui.horizontal(|ui| {

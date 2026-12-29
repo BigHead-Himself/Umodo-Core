@@ -67,8 +67,23 @@ impl View<'_> {
         let all = ui.available_rect_before_wrap();
         let at = Rect::from_min_max(pos2(all.min.x + l, all.min.y), pos2((all.max.x - r).max(all.min.x + l), all.max.y));
         let mut one = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::left_to_right(egui::Align::Min)));
-        // On a phone, what doesn't fit goes on beyond the icons at its end.
-        let out = if metalcore::fingers::are_used(one.ctx()) { metalcore::flow::scroll_x(&mut one, "first-row", f) } else { f(&mut one) };
+        // What doesn't fit goes on beyond the icons at its end. The wheel, or a finger, brings it.
+        let key = one.scope_id().with(("first-row", self.section()));
+        let was: f32 = one.data(|d| d.get_temp(key)).unwrap_or(0.0);
+        let (out, wide) = if was > at.width() + 0.5 || metalcore::fingers::are_used(one.ctx()) {
+            one.style_mut().always_scroll_the_only_direction = true;
+            let o = egui::ScrollArea::horizontal().id_salt("first-row").auto_shrink([false, true]).show(&mut one, |ui| ui.horizontal(f).inner);
+            (o.inner, o.content_size.x)
+        } else {
+            let o = f(&mut one);
+            (o, one.min_rect().width())
+        };
+        if (wide - was).abs() > 0.5 {
+            one.data_mut(|d| d.insert_temp(key, wide));
+            if (wide > at.width() + 0.5) != (was > at.width() + 0.5) {
+                one.ctx().request_discard("a first row that didn't fit, or does now");
+            }
+        }
         let used = one.min_rect();
         // As wide as all of it, so that what comes below isn't moved in.
         ui.advance_cursor_after_rect(Rect::from_min_max(pos2(all.min.x, used.min.y), pos2(used.max.x.max(all.min.x), used.max.y)));

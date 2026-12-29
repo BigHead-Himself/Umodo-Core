@@ -59,7 +59,8 @@ struct TabView<'a> {
 /// Draws a tab. Says whether its X was clicked.
 fn tab(ui: &Ui, t: &Theme, r: Rect, resp: &Response, v: &TabView) -> bool {
     let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-    let over = resp.hovered();
+    // Also when it is over the X, which lies on it.
+    let over = resp.hovered() || resp.contains_pointer();
     let base = match v.level {
         Some(app) => {
             let h = hue(t, app);

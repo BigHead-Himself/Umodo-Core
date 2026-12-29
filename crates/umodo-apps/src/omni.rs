@@ -31,8 +31,6 @@ struct Fits {
 pub struct Omni {
     /// What is typed in each empty area, and which of the results is chosen.
     find: BTreeMap<Area, (String, usize)>,
-    /// Areas that were opened just now: their search gets the keyboard.
-    fresh: BTreeSet<Area>,
     tree: String,
     open: BTreeSet<String>,
     /// The name for the arrangement that is to be saved, and whether only its areas are.
@@ -139,11 +137,11 @@ impl Omni {
     /// An area that nothing is in yet.
     fn empty(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {
         let t = th(ui);
-        let fresh = v.focus && self.fresh.remove(&v.area);
+        let free = v.focus && ui.ctx().memory(|m| m.focused().is_none());
         let (mut find, mut n) = self.find.get(&v.area).cloned().unwrap_or_default();
         let before = find.clone();
         let wide = ui.available_width();
-        let typed = Field::new(&mut find).icon("search").faint("Search areas, sections and files").clear().wide(wide.min(560.0)).focus(fresh).show(ui);
+        let typed = Field::new(&mut find).icon("search").faint("Search areas, sections and files").clear().wide(wide.min(560.0)).focus(free).show(ui);
         if find != before {
             n = 0;
         }
@@ -441,13 +439,8 @@ impl App for Omni {
         }
     }
 
-    fn open(&mut self, _: &mut Cx, area: Area, _: &str, _: &Value) {
-        self.fresh.insert(area);
-    }
-
     fn close(&mut self, _: &mut Cx, area: Area) {
         self.find.remove(&area);
-        self.fresh.remove(&area);
     }
 
     fn run(&mut self, cx: &mut Cx, r: &Run) -> bool {

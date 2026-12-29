@@ -11,7 +11,6 @@ use umodo_sdk::*;
 #[derive(Default)]
 pub struct Launcher {
     find: BTreeMap<Area, String>,
-    fresh: BTreeMap<Area, bool>,
     n: usize,
 }
 
@@ -75,12 +74,10 @@ impl Launcher {
         let t = th(ui);
         let running = core().open_apps();
         let find = self.find.entry(v.area).or_default();
-        let fresh = self.fresh.insert(v.area, false).unwrap_or(true) && v.focus;
+        // Letters go there whenever nothing else takes them.
+        let free = v.focus && ui.ctx().memory(|m| m.focused().is_none());
         let before = find.clone();
-        let typed = Field::new(find).icon("search").faint("Search apps and areas").clear().wide(ui.available_width().min(520.0)).focus(fresh).show(ui);
-        if !v.focus {
-            self.fresh.insert(v.area, true);
-        }
+        let typed = Field::new(find).icon("search").faint("Search apps and areas").clear().wide(ui.available_width().min(520.0)).focus(free).show(ui);
         let find = self.find[&v.area].clone();
         if find != before {
             self.n = 0;
@@ -259,11 +256,7 @@ impl App for Launcher {
         }
     }
 
-    fn open(&mut self, _: &mut Cx, a: Area, _: &str, _: &Value) {
-        self.fresh.insert(a, true);
-    }
     fn close(&mut self, _: &mut Cx, a: Area) {
-        self.fresh.remove(&a);
         self.find.remove(&a);
     }
 

@@ -507,8 +507,8 @@ impl Hotkeys {
             let row = t.row() + 1.0;
             // Into the column that is shortest so far, in their order.
             let mut high = vec![0.0f32; n];
-            let mut cols: Vec<Vec<(&String, &Vec<Item>)>> = vec![vec![]; n];
-            for ((_, k), l) in &groups {
+            let mut cols: Vec<Vec<(&(u8, String), &Vec<Item>)>> = vec![vec![]; n];
+            for (k, l) in &groups {
                 let c = (0..n).min_by(|a, b| high[*a].total_cmp(&high[*b])).unwrap();
                 high[c] += 40.0 + l.len() as f32 * row;
                 cols[c].push((k, l));
@@ -520,7 +520,7 @@ impl Hotkeys {
                 let o = ui.scope_builder(egui::UiBuilder::new().id_salt(c).max_rect(r).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
                     ui.set_width(w);
                     for (k, l) in col {
-                        nest("", &k.replace('/', " › ")).id(("cheat", k)).show(ui, |ui| {
+                        nest("", &k.1.replace('/', " › ")).id(("cheat", k)).show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
                             for i in l.iter() {
                                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), t.row()), Sense::click());

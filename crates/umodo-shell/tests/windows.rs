@@ -46,6 +46,20 @@ fn app_tabs() {
     assert!(!q.says("Beech"), "what an app has drawn goes with its tab");
     q.hot("Ctrl+Shift+T");
     assert_eq!(areas(&q), ["*trees/explore"]);
+    // The X of a tab that isn't in front is there as long as the pointer rests on it.
+    let r = q.shell.live[&q.win].geo.groups[0].bar.clone().unwrap().tabs[0].1;
+    q.at(r.max.x - 9.0, r.center().y);
+    for _ in 0..3 {
+        q.frame();
+    }
+    q.click_at(r.max.x - 9.0, r.center().y);
+    assert_eq!(q.shell.window(q.win).unwrap().now().apps.values().next().unwrap().tabs.len(), 1);
+    assert_eq!(areas(&q), ["*trees/explore"]);
+    // Also while something is written in it.
+    q.hot("Ctrl+N").click("Find an app").write("two words");
+    assert!(q.says("two words"));
+    q.hot("Ctrl+W");
+    assert_eq!(areas(&q), ["*trees/explore"]);
 }
 
 #[test]

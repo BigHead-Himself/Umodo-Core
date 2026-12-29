@@ -163,7 +163,7 @@ fn runs(h: &Home, now: i64) -> Result<(), String> {
     }).collect();
     std::fs::write(h.local("logs").join("runs.jsonl"), s).map_err(|e| e.to_string())?;
     let mut c = Chance::new(11);
-    let keys = [("hotkey/Mine/title", 214), ("hotkey/Mine/publish", 31), ("hotkey/Mine/count", 58), ("hotkey/Mine/date", 122), ("hotkey/Mine/files-menu", 340), ("hotkey/Mine/downloads", 96), ("hotkey/Mine/swipe", 410), ("hotkey/Mine/blender-grab", 1280), ("hotkey/Mine/blender-stack", 77), ("hotkey/Mine/close", 603), ("hotkey/umodo/umodo-menu", 288), ("hotkey/umodo/palette", 175), ("hotkey/umodo/clipboard", 92)];
+    let keys = [("hotkey/Mine/title", 214), ("hotkey/Mine/publish", 31), ("hotkey/Mine/count", 58), ("hotkey/Mine/date", 122), ("hotkey/Mine/files-menu", 340), ("hotkey/Mine/downloads", 96), ("hotkey/Mine/swipe", 410), ("hotkey/Mine/blender-grab", 1280), ("hotkey/Mine/blender-stack", 77), ("hotkey/Mine/close", 603), ("hotkey/umodo/umodo-menu", 288), ("hotkey/umodo/search", 175), ("hotkey/umodo/clipboard", 92)];
     let m: serde_json::Map<String, Value> = keys.iter().map(|(k, n)| (k.to_string(), json!([n, now - c.whole(1, 60 * 24 * 6) * MINUTE]))).collect();
     std::fs::write(h.local("logs").join("counts.json"), Value::Object(m).to_string()).map_err(|e| e.to_string())
 }

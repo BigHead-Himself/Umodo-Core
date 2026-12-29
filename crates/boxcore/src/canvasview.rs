@@ -271,6 +271,13 @@ impl CanvasView {
         self.goal = Some((to, zoom.clamp(0.04, 4.0)));
     }
 
+    /// Goes closer to where something is written, if it couldn't be read from here.
+    fn near(&mut self, r: Rect) {
+        if self.zoom < self.far.max(0.45) {
+            self.go(r.center(), (self.room.height() * 0.9 / r.height().max(1.0)).clamp(0.5, 1.0));
+        }
+    }
+
     pub fn show_item(&mut self, name: &str) {
         if let Some(r) = self.item(name).map(|i| i.r) {
             let z = if self.zoom < 0.6 { 1.0 } else { self.zoom };
@@ -1424,7 +1431,6 @@ impl CanvasView {
         }
     }
 
-    /// A box for text. It gets its file with the first letter.
     /// The place nearest to this one where nothing lies yet.
     pub fn free(&self, r: Rect) -> Rect {
         let full = |r: Rect| self.items.iter().enumerate().any(|(n, i)| i.what != What::Frame && !self.is_hidden(n) && i.r.intersects(r.expand(10.0)));
@@ -1446,6 +1452,7 @@ impl CanvasView {
         best.map_or(r, |b| b.1)
     }
 
+    /// A box for text. It gets its file with the first letter.
     pub fn new_box(&mut self, ui: &Ui, space: &Space, docs: &mut Docs, r: Rect) -> String {
         let p = docs.put(Doc::new(&space.root));
         let id = self.next;
@@ -1460,6 +1467,7 @@ impl CanvasView {
         let name = format!("new {id}");
         self.pick(&name);
         self.tool = Tool::Select;
+        self.near(Rect::from_min_size(r.min, vec2(r.width(), r.height().max(120.0))));
         name
     }
 
@@ -1884,6 +1892,7 @@ impl CanvasView {
         if i.what != What::Box {
             return;
         }
+        self.near(i.r);
         let s = &mut self.sheets[i.sheet];
         let Some(p) = &s.page else { return };
         let l = p.borrow();

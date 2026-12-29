@@ -133,7 +133,9 @@ pub fn write(a: &mut work::Area, s: &Shown, at: &Path) {
     a.area = Some(s.kind.clone());
     a.part = (!s.section.is_empty()).then(|| s.section.clone());
     let mut state: Map<String, Value> = s.state.as_object().cloned().unwrap_or_default();
-    a.opens = state.get("path").and_then(Value::as_str).filter(|p| Path::new(p).is_absolute()).map(|p| Link::At(Address::from_to(at, Path::new(p)).to_string()));
+    // Told from your-stuff, or whole.
+    let file = state.get("path").and_then(Value::as_str).filter(|p| !p.is_empty()).map(|p| (Path::new(p).is_absolute(), core().home.stuff().join(p)));
+    a.opens = file.filter(|(whole, p)| *whole || p.exists()).map(|(_, p)| Link::At(Address::from_to(at, &p).to_string()));
     if a.opens.is_some() {
         state.shift_remove("path");
     }

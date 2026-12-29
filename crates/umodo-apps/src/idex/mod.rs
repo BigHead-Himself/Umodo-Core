@@ -568,7 +568,8 @@ impl App for Idex {
 
     fn open(&mut self, cx: &mut Cx, area: Area, kind: &str, state: &Value) {
         let get = |k: &str| state[k].as_str().filter(|s| !s.is_empty());
-        let p = ["path", "file", "opens"].iter().find_map(|k| get(k)).map(PathBuf::from);
+        // What a workspace names is told from your-stuff, so it is found on another device too.
+        let p = ["path", "file", "opens"].iter().find_map(|k| get(k)).map(|p| core().home.stuff().join(p));
         self.last = Some(area);
         if state["jump"].is_object() {
             return self.jumped(cx, area, kind == "canvas", &state["jump"]);
@@ -616,9 +617,10 @@ impl App for Idex {
     }
 
     fn save(&self, area: Area) -> Value {
+        let short = |p: &Path| p.strip_prefix(core().home.stuff()).map_or_else(|_| p.to_string_lossy().into_owned(), |s| s.to_string_lossy().replace('\\', "/"));
         let mut v = match self.all.get(&area) {
-            Some(Surface::Page(a)) => a.page.borrow().doc.path.clone().map_or(Value::Null, |p| json!({ "path": p })),
-            Some(Surface::Canvas(b)) => json!({ "path": b.space.borrow().root }),
+            Some(Surface::Page(a)) => a.page.borrow().doc.path.as_deref().map_or(Value::Null, |p| json!({ "path": short(p) })),
+            Some(Surface::Canvas(b)) => json!({ "path": short(&b.space.borrow().root) }),
             None => Value::Null,
         };
         // Boxes that are only there for now are kept with the window.

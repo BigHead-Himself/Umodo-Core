@@ -1,0 +1,35 @@
+{
+  "umodo": "work/1",
+  "title": "Start",
+  "about": "What a new window shows.",
+  "windows": [
+    {
+      "at": [0.07, 0.05],
+      "size": [0.86, 0.86],
+      "tabs": [
+        { "apps": { "app": "launcher" } },
+        {
+          "title": "Harbor Lights",
+          "icon": "clapperboard",
+          "apps": {
+            "beside": [
+              { "app": "idex", "areas": { "area": "canvas", "state": { "path": "Base/Spaces/Harbor Lights" } } },
+              { "app": "idex", "areas": { "area": "page", "state": { "path": "Base/Spaces/Harbor Lights/Production plan" } } }
+            ],
+            "widths": [0.6, 0.4]
+          }
+        },
+        {
+          "title": "Today",
+          "icon": "sun",
+          "apps": {
+            "beside": [{ "app": "calendar" }, { "stacked": [{ "app": "tracker" }, { "app": "training" }], "heights": [0.45, 0.55] }],
+            "widths": [0.55, 0.45]
+          }
+        },
+        { "title": "Kitchen", "icon": "utensils", "apps": { "app": "mofoods" } },
+        { "title": "Files", "icon": "folder-search", "apps": { "app": "explorer", "areas": { "area": "contents" } } }
+      ]
+    }
+  ]
+}

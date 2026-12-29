@@ -256,3 +256,19 @@ impl HotKeys {
         d.save(&s.path).map(|_| ())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both are called "umodo/…", and a hotkey with the name of a command takes the place of the command's own one.
+    #[test]
+    fn umodos_own_hotkeys_dont_take_those_of_its_windows() {
+        let own: serde_json::Value = serde_json::from_str(include_str!("../assets/hotkeys/umodo.ukeys")).unwrap();
+        let m = umodo_shell::commands::manifest();
+        for k in own["keys"].as_array().unwrap() {
+            let id = k["id"].as_str().unwrap();
+            assert!(m.commands.iter().all(|c| c.name != id), "{id} is a command of the windows as well");
+        }
+    }
+}

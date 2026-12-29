@@ -482,7 +482,7 @@ pub fn tooltip(_ui: &Ui, r: &Response, head: &str, rows: Vec<(Color32, String, S
     use super::Tips;
     let mut r = r.clone();
     // Something large says it beside the mouse, not beside itself.
-    if let Some(p) = r.hover_pos().filter(|_| r.rect.width() > 90.0 || r.rect.height() > 60.0) {
+    if let Some(p) = r.ctx.pointer_latest_pos().filter(|_| r.rect.width() > 90.0 || r.rect.height() > 60.0) {
         r.rect = Rect::from_center_size(p, vec2(12.0, 14.0));
     }
     let _ = r.tip_ui(|ui| {

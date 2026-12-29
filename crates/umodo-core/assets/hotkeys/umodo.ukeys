@@ -5,7 +5,7 @@
   "icon": "layout-grid",
   "keys": [
     {"hotkey": "CapsLock+A", "id": "launcher", "title": "Launcher", "does": "umodo:launcher"},
-    {"hotkey": "CapsLock+E", "id": "palette", "title": "Search everything", "does": "umodo:palette"},
+    {"hotkey": "CapsLock+E", "id": "search", "title": "Search everything", "does": "umodo:palette"},
     {"hotkey": "CapsLock+Q", "id": "umodo-menu", "title": "Umodo's menu", "does": {"menu": "Umodo"}},
     {"hotkey": "CapsLock+W", "id": "windows", "title": "Open windows", "does": {"menu": "Windows"}},
     {"hotkey": "CapsLock+V", "id": "clipboard", "title": "Clipboard history", "does": {"menu": "Clipboard"}},

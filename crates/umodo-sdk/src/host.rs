@@ -168,6 +168,19 @@ impl Host {
             max_texture_side: Some(f.max_texture),
             ..Default::default()
         };
+        // egui's text fields would delete words and lines with these, but everywhere else they close tabs and make links.
+        let mut kept = vec![];
+        if self.ctx.text_edit_focused() {
+            raw.events.retain(|e| match e {
+                Event::Key { key: key @ (Key::W | Key::K | Key::U | Key::H), pressed, modifiers, .. } if modifiers.command && !modifiers.alt => {
+                    if *pressed {
+                        kept.push((*key, *modifiers));
+                    }
+                    false
+                }
+                _ => true,
+            });
+        }
         raw.viewports.clear();
         let v = raw.viewports.entry(viewport).or_default();
         v.native_pixels_per_point = Some(f.ppp);
@@ -254,6 +267,7 @@ impl Host {
                 }
             }
         });
+        d.keys.extend(kept);
         d.says = std::mem::take(&mut self.cx.says);
         if self.held.get(&d.window) != Some(&self.cx.contexts) {
             self.held.insert(d.window, self.cx.contexts.clone());
@@ -280,7 +294,7 @@ pub fn typed(k: Key, m: Modifiers, field: bool) -> bool {
         return false;
     }
     if m.command {
-        return matches!(k, Key::A | Key::C | Key::V | Key::X | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::Backspace | Key::Delete) || field && matches!(k, Key::Z | Key::Y | Key::W | Key::K | Key::U);
+        return matches!(k, Key::A | Key::C | Key::V | Key::X | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Home | Key::End | Key::Backspace | Key::Delete) || field && matches!(k, Key::Z | Key::Y);
     }
     !matches!(k, Key::F1 | Key::F2 | Key::F3 | Key::F4 | Key::F5 | Key::F6 | Key::F7 | Key::F8 | Key::F9 | Key::F10 | Key::F11 | Key::F12)
 }
