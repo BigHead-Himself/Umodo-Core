@@ -12,7 +12,7 @@ use umodo_formats::types::run::Does;
 use umodo_formats::types::work::Work;
 use umodo_sdk::{Args, Area};
 use umodo_shell::keys::{Hot, plain};
-use umodo_shell::shell::Desk;
+use umodo_shell::shell::{Desk, Versions};
 
 pub struct Of(pub Arc<Core>);
 
@@ -104,6 +104,20 @@ impl Desk for Of {
 
     fn setting(&self, name: &str) -> Value {
         self.0.settings.get("umodo", name)
+    }
+
+    fn versions(&self, app: &str) -> Versions {
+        self.0.versions.read().unwrap().get(app).cloned().unwrap_or_default()
+    }
+
+    fn switch(&self, app: &str, version: &str) {
+        // The app that is closed for it needs the windows, which are what is asking here.
+        let (c, app, version) = (self.0.clone(), app.to_string(), version.to_string());
+        std::thread::spawn(move || {
+            if let Err(e) = c.switch_version(&app, &version) {
+                c.toast("circle-alert", e);
+            }
+        });
     }
 
     fn here(&self, at: Option<(&str, &BTreeSet<String>)>) {

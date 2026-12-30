@@ -18,6 +18,7 @@ pub fn settings() -> Vec<Setting> {
         Setting::new("Look", "tips", "Tips", "What a tooltip shows: only the name, or also what it is for and its hotkey.", c(&["full", "short", "off"]), "full"),
         Setting::new("Windows", "start-with-system", "Start with the computer", "Umodo is there as soon as somebody logs in.", SetBy::Switch, true),
         Setting::new("Windows", "in-programs", "In the menu of programs", "The Start menu on Windows. On Linux the icon of Umodo's windows comes from there too.", SetBy::Switch, true),
+        Setting::new("Windows", "newest", "Always open the newest versions", "Umodo.exe starts the newest version of Umodo that is here, with the newest one of each app. Without it, everything stays at the version that was chosen last.", SetBy::Switch, false),
         Setting::new("Windows", "restore", "Open as it was", "Windows, tabs and what was in them come back.", SetBy::Switch, true),
         Setting::new("Windows", "stay", "Keep running without windows", "Hotkeys, menus and triggers go on. An icon beside the clock ends it.", SetBy::Switch, true),
         Setting::new("Windows", "tips-bar", "Tips bar", "The line at the bottom that says what the mouse and the keys do here.", SetBy::Switch, true),
@@ -39,7 +40,7 @@ pub fn settings() -> Vec<Setting> {
         Setting::new("Privacy", "updates", "Install updates by themselves", "Those that ask for something new wait until somebody has allowed it.", SetBy::Switch, true),
     ];
     if cfg!(any(target_os = "android", target_os = "ios")) {
-        l.retain(|s| !["start-with-system", "in-programs", "stay", "tips-bar", "hotkeys-on", "menu-moves-mouse"].contains(&s.name.as_str()));
+        l.retain(|s| !["newest", "start-with-system", "in-programs", "stay", "tips-bar", "hotkeys-on", "menu-moves-mouse"].contains(&s.name.as_str()));
     }
     l
 }

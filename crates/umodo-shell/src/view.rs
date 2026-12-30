@@ -430,7 +430,8 @@ fn works(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, from: f32, right: f32) {
     let known = |n: &str| s.apps.manifest(n);
     let says: Vec<(String, String)> = w.works.iter().map(|k| k.says(&known)).collect();
     let sizes: Vec<f32> = says.iter().map(|(_, title)| 18.0 + wide(ui, t.font(), title).min(190.0) + 30.0).collect();
-    let fit = ((right - 30.0 - from) / sizes.iter().sum::<f32>()).min(1.0);
+    let several = s.desk.versions("").several() && !s.touch;
+    let fit = ((right - 30.0 - if several { 26.0 } else { 0.0 } - from) / sizes.iter().sum::<f32>()).min(1.0);
     let mut x = from;
     for (n, ((icon, title), size)) in says.iter().zip(&sizes).enumerate() {
         let k = &w.works[n];
@@ -468,6 +469,27 @@ fn works(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, from: f32, right: f32) {
     let plus = Rect::from_min_size(pos2(x + 2.0, r.min.y + 5.0), vec2(20.0, r.height() - 11.0));
     if ico(ui, plus, id(("new work", win)), "plus", t.c.accent, false, "New workspace").clicked() {
         s.later(move |s| s.new_work(win));
+    }
+    if several {
+        version(s, ui, plus.translate(vec2(26.0, 0.0)), ("version", win, 0), t.c.text_2, "", "Umodo");
+    }
+}
+
+/// The button for the versions of an app, or of Umodo itself (""): it goes on with the newest, or is the list of all of them.
+fn version(s: &Shell, ui: &mut Ui, r: Rect, of: (&str, Win, Id), c: Color32, app: &str, title: &str) {
+    let v = s.desk.versions(app);
+    match v.newer() {
+        Some(new) => {
+            let b = ico(ui, r, id(of), "circle-arrow-up", c, true, &format!("**{title} {new}** is here, {} runs. Click: start {title} again in the new version. Right click: all versions", v.now));
+            if b.clicked() {
+                s.desk.switch(app, new);
+            }
+            pop::context_menu(&b, |ui| menus::versions(s, ui, app, &v));
+        }
+        None => {
+            let b = ico(ui, r, id(of), "history", c, false, &format!("**{title} {}** runs, the newest that is here. Go back to another version", v.now));
+            pop::menu(&b, |ui| menus::versions(s, ui, app, &v));
+        }
     }
 }
 
@@ -1009,7 +1031,7 @@ fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
         let m = s.apps.known.get(&a.now().app).map(|k| &k.manifest);
         let y = g.rect.min.y + if matches!(&g.bar, Some(b) if b.edge == Edge::Top) { 2.0 } else { 3.0 };
         let c = t.c.app;
-        let n = icons(true, g.few);
+        let n = g.icons();
         let left = Rect::from_min_size(pos2(g.rect.min.x + 3.0, y), vec2(n[0] as f32 * ICON, 20.0));
         plate(ui, t, left, c);
         let cell = |r: Rect, n: usize| Rect::from_min_size(r.min + vec2(n as f32 * ICON, 0.0), vec2(ICON, 20.0));
@@ -1018,6 +1040,9 @@ fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
         if n[0] > 1 {
             let r = ico(ui, cell(left, 1), id(("asvw", win, group)), "bookmark", c, false, "Saved workspaces of this app");
             pop::panel(&r, |ui| menus::saved(s, ui, win, Level::App(group)));
+        }
+        if n[0] > 2 {
+            version(s, ui, cell(left, 2), ("aver", win, group), c, &a.now().app, m.map_or("The app", |m| &m.title));
         }
         let right = Rect::from_min_size(pos2(g.rect.max.x - 3.0 - n[1] as f32 * ICON, y), vec2(n[1] as f32 * ICON, 20.0));
         plate(ui, t, right, c);
@@ -1051,7 +1076,7 @@ fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
         let y = g.rect.min.y + if matches!(&g.bar, Some(b) if b.edge == Edge::Top) { 2.0 } else { 3.0 };
         let c = t.c.inner;
         let n = icons(false, g.few);
-        let outer = icons(true, g.few);
+        let outer = g.outer;
         // Nearer to the middle than those of the app, if they share a corner.
         let shift = |at: usize| if g.corner[at] { outer[at] as f32 * ICON + 5.0 } else { 0.0 };
         let left = Rect::from_min_size(pos2(g.rect.min.x + 3.0 + shift(0), y), vec2(n[0] as f32 * ICON, 20.0));
@@ -1076,7 +1101,7 @@ fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
                 for other in links {
                     if let Some(o) = geo.slot(other) {
                         let n = icons(false, o.few);
-                        let to = pos2(o.rect.max.x - 3.0 - if o.corner[1] { icons(true, o.few)[1] as f32 * ICON + 5.0 } else { 0.0 } - (n[1] as f32 - 0.5) * ICON, o.rect.min.y + 13.0);
+                        let to = pos2(o.rect.max.x - 3.0 - if o.corner[1] { o.outer[1] as f32 * ICON + 5.0 } else { 0.0 } - (n[1] as f32 - 0.5) * ICON, o.rect.min.y + 13.0);
                         let over = ui.ctx().layer_painter(LayerId::new(Order::Middle, id("wires")));
                         over.line_segment([cell(right, 0).center(), to], Stroke::new(2.5, c));
                         over.circle_filled(to, 4.0, c);

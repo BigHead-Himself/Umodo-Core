@@ -1,7 +1,7 @@
-# Umodo Web is its own repository (BigHead-Himself/Umodo-Web)
+# Umodo Web is its own repository
 /umodo_web/
 
-# The main apps are repositories of their own (Umodo-Mindoo, Umodo-Drawdoo), checked out here on the user's PC
+# The main apps are repositories of their own (Umodo-Mindoo, Umodo-Drawdoo), checked out here
 /apps/
 
 # What only phones need is its own repository (BigHead-Himself/Umobi-Core)

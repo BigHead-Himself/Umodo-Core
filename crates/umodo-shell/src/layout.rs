@@ -86,6 +86,16 @@ pub struct GroupGeo {
     pub inside: Rect,
     /// Icons that aren't in a tab bar are fewer in a narrow area.
     pub few: bool,
+    /// It has one more icon at the left: there are several versions of the app.
+    pub more: bool,
+}
+
+impl GroupGeo {
+    /// How many icons are at its left and at its right.
+    pub fn icons(&self) -> [usize; 2] {
+        let n = icons(true, self.few);
+        [n[0] + usize::from(self.more && !self.few), n[1]]
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -108,6 +118,8 @@ pub struct InnerGeo {
     pub room: [f32; 2],
     /// It has the corner of its app at the left, and at the right.
     pub corner: [bool; 2],
+    /// How many icons its app has there.
+    pub outer: [usize; 2],
     pub few: bool,
 }
 
@@ -437,6 +449,7 @@ pub struct Plan<'a> {
     pub ui: &'a Ui,
     pub t: &'a Theme,
     pub apps: &'a Apps,
+    pub desk: &'a dyn crate::shell::Desk,
     pub bare: bool,
     pub popup: bool,
     pub touch: bool,
@@ -453,7 +466,9 @@ impl Plan<'_> {
         let mut room = rect;
         let shows = a.bar.shows(a.tabs.len()) && !self.popup;
         let few = !shows && rect.width() < 640.0;
-        let n = icons(true, false);
+        let more = !self.popup && self.desk.versions(&a.now().app).several();
+        let mut n = icons(true, false);
+        n[0] += usize::from(more);
         let tabs = || -> Vec<TabText> { a.tabs.iter().map(|t| self.tab_text(&t.look, self.apps.known.get(&t.app).map_or(&t.app, |k| &k.manifest.title))).collect() };
         let bar = shows.then(|| bar(self.ui, self.t, &a.bar, &tabs(), &mut room, if a.bar.edge == Edge::Top { [plate(n[0]), plate(n[1])] } else { [0.0, 0.0] }));
         let tips = (m.is_some_and(|m| !m.tips.is_empty()) && !self.popup && !self.touch && rect.height() > 240.0 && !self.bare).then(|| cut(&mut room, Edge::Bottom, TIPS));
@@ -462,7 +477,7 @@ impl Plan<'_> {
         let area = last.map_or(0, |i| i.now().area);
         let p = Panelled { apps: self.apps, app: &a.now().app, manifest: m, area, blank: !matches!(&bar, Some(b) if b.edge == Edge::Top), bare: self.bare, narrow: false };
         let sides = p.sides(&a.now().panels, &mut room);
-        GroupGeo { id, rect, bar, sides, tips, inside: room, few }
+        GroupGeo { id, rect, bar, sides, tips, inside: room, few, more }
     }
 
     fn inner(&self, w: &Work, slot: Id, g: &GroupGeo, rect: Rect) -> InnerGeo {
@@ -476,7 +491,8 @@ impl Plan<'_> {
         let app_bar = matches!(&g.bar, Some(b) if b.edge == Edge::Top);
         let top = !app_bar && rect.min.y < g.rect.min.y + 2.0 && !self.popup;
         let corner = [top && rect.min.x < g.rect.min.x + 2.0, top && rect.max.x > g.rect.max.x - 2.0];
-        let (own, outer) = (icons(false, few), icons(true, few));
+        let (own, mut outer) = (icons(false, few), icons(true, few));
+        outer[0] += usize::from(g.more && !few);
         let mut free = [plate(own[0]) + if corner[0] { plate(outer[0]) } else { 0.0 }, plate(own[1]) + if corner[1] { plate(outer[1]) } else { 0.0 }];
         if self.popup {
             free = [0.0, 0.0];
@@ -511,7 +527,7 @@ impl Plan<'_> {
                 Edge::Bottom => clear.max.y = clear.max.y.min(d.rect.min.y),
             }
         }
-        InnerGeo { slot, group: g.id, area: now.area, app: now.app.clone(), kind: now.kind.clone(), part: now.part.clone(), leads: now.leads, rect, bar, sides, main: room, clear, room: free, corner, few }
+        InnerGeo { slot, group: g.id, area: now.area, app: now.app.clone(), kind: now.kind.clone(), part: now.part.clone(), leads: now.leads, rect, bar, sides, main: room, clear, room: free, corner, few, outer }
     }
 
     /// Lays out what the window shows.
@@ -533,7 +549,7 @@ impl Plan<'_> {
         match full {
             Some(Full::Inner(s)) => {
                 let g = w.group_of(s).unwrap();
-                let group = GroupGeo { id: g, rect: at, bar: None, sides: vec![], tips: None, inside: at, few: false };
+                let group = GroupGeo { id: g, rect: at, bar: None, sides: vec![], tips: None, inside: at, few: false, more: false };
                 let mut i = self.inner(w, s, &group, at);
                 i.corner = [false, false];
                 return (vec![], vec![i], Placed::default());
@@ -555,10 +571,10 @@ impl Plan<'_> {
                     let kind = slot.map_or(String::new(), |s| w.inner[&s].now().kind.clone());
                     let nothing = Rect::from_min_size(at.min, Vec2::ZERO);
                     if let Some(s) = slot {
-                        let i = InnerGeo { slot: s, group, area, app, kind, part: String::new(), leads: area, rect: at, bar: None, sides: vec![side], main: nothing, clear: nothing, room: [0.0; 2], corner: [false; 2], few: true };
+                        let i = InnerGeo { slot: s, group, area, app, kind, part: String::new(), leads: area, rect: at, bar: None, sides: vec![side], main: nothing, clear: nothing, room: [0.0; 2], corner: [false; 2], few: true, outer: [1; 2] };
                         return (vec![], vec![i], Placed::default());
                     }
-                    return (vec![GroupGeo { id: group, rect: at, bar: None, sides: vec![side], tips: None, inside: nothing, few: true }], vec![], Placed::default());
+                    return (vec![GroupGeo { id: group, rect: at, bar: None, sides: vec![side], tips: None, inside: nothing, few: true, more: false }], vec![], Placed::default());
                 }
                 w.full = None;
             }

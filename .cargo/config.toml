@@ -3,7 +3,7 @@
 [env]
 RUST_TEST_THREADS = "1"
 
-# Git dependencies on the private Umodo repositories (e.g. tools/app-borrowing on
-# Umodo-Drawdoo) are fetched with git itself, which has the GitHub login.
+# Git dependencies on the other Umodo repositories (e.g. tools/app-borrowing on
+# Umodo-Drawdoo) are fetched with git itself.
 [net]
 git-fetch-with-cli = true

@@ -1,5 +1,6 @@
 //! The main folder: everything that Umodo has is in it, and it can be moved as it is.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use umodo_formats::doc::File;
@@ -8,7 +9,11 @@ use umodo_formats::types::own::{Main, Setup};
 
 include!(concat!(env!("OUT_DIR"), "/shipped.rs"));
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Builds that are tried beside others have a number of their own, which `UMODO_VERSION` gives them: 0.1.1-test.2.
+pub const VERSION: &str = match option_env!("UMODO_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 
 /// What people keep in `your-stuff/assets`.
 pub const KINDS: &[&str] = &["automenus", "doos", "mindoos", "hotkeys", "menus", "triggers", "seeks", "workspaces"];
@@ -23,6 +28,8 @@ pub struct Home {
     pub who: String,
     /// Folders of packages that are switched off: what they bring isn't there.
     pub off: Arc<RwLock<Vec<PathBuf>>>,
+    /// The version of each app that runs, where there are several.
+    pub runs: Arc<RwLock<BTreeMap<String, String>>>,
 }
 
 /// The names of the files that are in the program, below a folder: "doos", "hotkeys".
@@ -36,12 +43,6 @@ impl Home {
     pub fn around(me: &Path) -> Option<PathBuf> {
         let d = me.parent()?;
         std::iter::once(d).chain(d.ancestors().nth(3).filter(|_| d.ends_with("code"))).find(|r| r.join("umodo.json").is_file()).map(Path::to_path_buf)
-    }
-
-    /// The program of the version that `umodo.json` names.
-    pub fn chosen(root: &Path) -> Option<PathBuf> {
-        let v = File::<Main>::load(&root.join("umodo.json")).ok()?.data.core;
-        Some(root.join("core").join(v).join("code").join(if cfg!(windows) { "umodo.exe" } else { "umodo" })).filter(|p| p.is_file())
     }
 
     /// `UMODO_HOME`, the main folder that this program is in, or `Umodo` in the person's own folder.
@@ -60,7 +61,7 @@ impl Home {
 
     /// The same for one of several programs that share a main folder: `machine` is its own.
     pub fn open_shared(machine: PathBuf, root: PathBuf, who: &str) -> Result<Home, String> {
-        let h = Home { root, machine, who: who.into(), off: Default::default() };
+        let h = Home { root, machine, who: who.into(), off: Default::default(), runs: Default::default() };
         let err = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
         let mut dirs: Vec<PathBuf> = KINDS.iter().map(|k| h.assets(k)).collect();
         dirs.extend([h.settings_folder(), h.stuff().join("setup/theme"), h.spaces(), h.base().join("Drafts"), h.drawdoos(), h.recodoos(), h.packages(), h.local("cache"), h.local("index"), h.local("logs"), h.local("settings"), h.local("tools")]);
@@ -151,22 +152,14 @@ impl Home {
         l
     }
 
-    /// The folder of the newest version of each package.
+    /// The folder of the version of each package that is used: of an app the one that was chosen, else the newest.
     pub fn each_package(&self) -> Vec<PathBuf> {
         let list = |p: &Path| -> Vec<PathBuf> { std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect() };
         let mut kinds = list(&self.packages());
         let apps = self.packages().join("apps");
         kinds.retain(|k| *k != apps);
-        kinds.extend(list(&apps));
-        let mut out = vec![];
-        for k in kinds {
-            for p in list(&k) {
-                let mut v = list(&p);
-                v.retain(|v| !v.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')));
-                v.sort_by(|a, b| umodo_formats::query::natural(&a.to_string_lossy(), &b.to_string_lossy()));
-                out.extend(v.pop());
-            }
-        }
+        let mut out: Vec<PathBuf> = kinds.iter().flat_map(|k| list(k)).filter_map(|p| Some(p.join(umodo_formats::versions::within(&p).pop()?))).collect();
+        out.extend(list(&apps).iter().flat_map(|k| list(k)).filter_map(|p| Some(p.join(self.runs(&p)?))));
         out.sort();
         out
     }

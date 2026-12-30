@@ -305,6 +305,9 @@ impl Core {
                 if n % 8 == 4 {
                     c.bridges.look(&c);
                 }
+                if n % 8 == 6 {
+                    c.look_at_versions();
+                }
                 if n % 20 == 0 {
                     c.mind_the_look();
                 }

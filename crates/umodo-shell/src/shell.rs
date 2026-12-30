@@ -42,10 +42,36 @@ pub trait Desk: Send + Sync {
     fn setting(&self, _name: &str) -> Value {
         Value::Null
     }
+    /// The versions of an app, or of Umodo itself (""), that are beside each other.
+    fn versions(&self, _app: &str) -> Versions {
+        Versions::default()
+    }
+    /// Goes on with another one of them.
+    fn switch(&self, _app: &str, _version: &str) {}
     /// Somebody is in this area of a window now, and these contexts hold there. None: in another program.
     fn here(&self, _at: Option<(&str, &BTreeSet<String>)>) {}
     /// An app has stopped by itself.
     fn gone(&self, _app: &str) {}
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Versions {
+    /// The one that runs.
+    pub now: String,
+    /// The oldest first.
+    pub all: Vec<String>,
+}
+
+impl Versions {
+    /// There is something to choose.
+    pub fn several(&self) -> bool {
+        self.all.len() > 1
+    }
+
+    /// The newest, if that isn't the one that runs.
+    pub fn newer(&self) -> Option<&str> {
+        self.all.last().map(String::as_str).filter(|v| self.several() && *v != self.now)
+    }
 }
 
 pub struct NoDesk;
@@ -1122,7 +1148,7 @@ impl Shell {
         if first && self.fly.as_ref().is_some_and(|f| f.win == win) {
             self.fly_on(ui, area);
         }
-        let plan = Plan { ui, t: &t, apps: &self.apps, bare, popup, touch: self.touch };
+        let plan = Plan { ui, t: &t, apps: &self.apps, desk: &*self.desk, bare, popup, touch: self.touch };
         let (groups, inner, placed) = plan.work(self.windows[at].now_mut(), area);
         let geo = Geo { win, all: Rect2(all), head: Rect2(head), work: Rect2(area), groups, inner, placed };
         let asks = self.route(ui, &geo, first);

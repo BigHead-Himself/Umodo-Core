@@ -3,7 +3,7 @@
 use crate::commands::Level;
 use crate::layout::Geo;
 use crate::model::*;
-use crate::shell::Shell;
+use crate::shell::{Shell, Versions};
 use egui::{Id as Eid, Ui};
 use metalcore::widgets::pop::{menu_check, menu_item, menu_line, menu_title, submenu};
 use metalcore::widgets::toggle;
@@ -54,6 +54,21 @@ pub fn saved(s: &Shell, ui: &mut Ui, win: Win, level: Level) {
             }
         }
     });
+}
+
+/// The versions of an app, or of Umodo itself (""), the newest first.
+pub fn versions(s: &Shell, ui: &mut Ui, app: &str, v: &Versions) {
+    for x in v.all.iter().rev() {
+        let now = *x == v.now;
+        if menu_item(ui, if now { "check" } else { "history" }, x, if now { "runs" } else { "" }).clicked() && !now {
+            s.desk.switch(app, x);
+        }
+    }
+    menu_line(ui);
+    let on = s.desk.setting("newest") == Value::Bool(true);
+    if menu_item(ui, if on { "square-check" } else { "square" }, "Always open the newest versions", "").clicked() {
+        s.later(move |s| s.run("umodo", "setting", Args(json!({"app": "umodo", "name": "newest", "value": !on})), None));
+    }
 }
 
 /// The tab of a workspace.

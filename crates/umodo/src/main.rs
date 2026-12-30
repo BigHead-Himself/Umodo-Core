@@ -129,9 +129,8 @@ fn go(a: Asked) -> Result<(), String> {
     }
     let again = run(&a, root.clone())?;
     drop(lock);
-    if again {
-        // Another version may have been chosen.
-        let mut c = std::process::Command::new(Home::chosen(&root).unwrap_or(me));
+    if let Some(p) = again {
+        let mut c = std::process::Command::new(p.or_else(|| Home::chosen(&root)).unwrap_or(me));
         if let Some(h) = &a.home {
             c.arg("--home").arg(h);
         }
@@ -140,8 +139,8 @@ fn go(a: Asked) -> Result<(), String> {
     Ok(())
 }
 
-/// Opens everything, and runs until it is ended. True: it is to be started once more.
-fn run(a: &Asked, root: PathBuf) -> Result<bool, String> {
+/// Opens everything, and runs until it is ended. Some: it is to be started once more, maybe in the version that was chosen.
+fn run(a: &Asked, root: PathBuf) -> Result<Option<Option<PathBuf>>, String> {
     let makers = umodo_apps::all();
     let manifests: Vec<_> = makers.iter().map(|m| m().manifest()).collect();
     let core = Core::open(Home::open(&root)?, os::sys(), manifests.clone()).share();
@@ -230,5 +229,6 @@ fn run(a: &Asked, root: PathBuf) -> Result<bool, String> {
         s
     })?;
     core.end();
-    Ok(core.again.load(Ordering::Relaxed))
+    let next = core.next.read().unwrap().as_ref().and_then(|v| Home::program(&core.home.root, v));
+    Ok(core.again.load(Ordering::Relaxed).then_some(next))
 }

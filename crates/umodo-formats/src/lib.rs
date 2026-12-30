@@ -23,6 +23,7 @@ pub mod time;
 pub mod tracks;
 pub mod types;
 pub mod value;
+pub mod versions;
 
 /// The examples in the README are compiled with the tests.
 #[cfg(doctest)]

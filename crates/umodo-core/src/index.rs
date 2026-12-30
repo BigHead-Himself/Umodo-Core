@@ -28,10 +28,17 @@ impl Index {
         self.trouble.read().unwrap().clone()
     }
 
-    /// Closes it, after what it knows is written down.
+    /// Closes it, after what it knows is written down. While it reads the disks for the first time, that would take as long as
+    /// the reading: nobody waits for that, and it begins anew the next time.
     pub fn close(&self) {
-        let one = self.one.write().unwrap().take();
-        drop(one);
+        if let Some(one) = self.one.write().unwrap().take() {
+            let (tell, done) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                drop(one);
+                let _ = tell.send(());
+            });
+            let _ = done.recv_timeout(std::time::Duration::from_secs(4));
+        }
         self.begun.store(false, Relaxed);
         self.mark.fetch_add(1, Relaxed);
     }

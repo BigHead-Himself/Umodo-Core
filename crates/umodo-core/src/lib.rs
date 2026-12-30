@@ -27,6 +27,7 @@ pub mod sound;
 pub mod sys;
 pub mod tracks;
 pub mod triggers;
+pub mod versions;
 pub mod undo;
 pub mod uses;
 

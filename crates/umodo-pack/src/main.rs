@@ -4,14 +4,15 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use umodo_formats::doc::File;
-use umodo_formats::types::own::{Package, Setup, Uses};
+use umodo_formats::types::own::{Main, Package, Setup, Uses};
 use umodo_sdk::{Manifest, SetBy};
 
 const HELP: &str = "\
 umodo-pack <program>… --to <main folder>
 
 Makes a package of an app that is a program of its own, for example of target/release/tracker.exe, and puts it into a main
-folder: packages/apps/main/<name>/<version>. Umodo starts it from there. An older version of it is taken away.
+folder: packages/apps/main/<name>/<version>. Umodo starts it from there. The last older versions of it stay beside it,
+and the one that was chosen in Umodo runs until another one is.
 
 <system>=<program>    the same app for another system: linux-x64=tracker, android-arm=libtracker.so
 --with <folder>       files that belong to it: its doos, menus and hotkeys are in assets/<kind>
@@ -133,12 +134,14 @@ fn pack(a: &Asked) -> Result<PathBuf, String> {
     }
     File::new(manifest(&m, a, runs)?).save(&half.join("manifest.json"))?;
     std::fs::write(half.join("app.json"), serde_json::to_string_pretty(&whole).unwrap()).map_err(|e| say(&half, e))?;
-    // Other versions go now, and not before: should something be wrong, the one that is there stays.
+    // What is replaced goes now, and not before: should something be wrong, the one that is there stays.
     let to = up.join(&a.version);
-    for e in std::fs::read_dir(&up).map_err(|e| say(&up, e))?.flatten().map(|e| e.path()).filter(|p| *p != half) {
-        std::fs::remove_dir_all(&e).map_err(|x| format!("{}. Does Umodo run?", say(&e, x)))?;
+    if to.exists() {
+        std::fs::remove_dir_all(&to).map_err(|x| format!("{}. Does Umodo run?", say(&to, x)))?;
     }
     std::fs::rename(&half, &to).map_err(|e| say(&to, e))?;
+    let keep = File::<Main>::load(&a.to.join("umodo.json")).ok().and_then(|f| f.data.keep).unwrap_or(3);
+    umodo_formats::versions::tidy(&up, &a.version, keep as usize);
     let p = a.to.join("your-stuff/setup/setup.json");
     let mut d = File::<Setup>::load(&p).unwrap_or_else(|_| File::new(Setup { head: umodo_formats::types::common::Head::new("setup", 1), uses: Default::default() }));
     if !d.data.uses.good().any(|u| u.package == m.name) {

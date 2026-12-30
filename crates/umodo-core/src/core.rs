@@ -73,6 +73,10 @@ pub struct Core {
     pub quiet_until: AtomicI64,
     /// Whoever runs the program starts it once more after it has ended.
     pub again: AtomicBool,
+    /// The version that is started then, if somebody has chosen one.
+    pub next: RwLock<Option<String>>,
+    /// The versions of each app that are beside each other, and of Umodo itself ("").
+    pub versions: RwLock<BTreeMap<String, crate::versions::Versions>>,
     /// How everything was drawn last.
     light: AtomicBool,
     /// A theme that is tried on everything while it is being built.
@@ -181,6 +185,8 @@ impl Core {
             quiet: AtomicBool::new(false),
             quiet_until: AtomicI64::new(0),
             again: AtomicBool::new(false),
+            next: Default::default(),
+            versions: Default::default(),
             light: AtomicBool::new(false),
             apps_said: Default::default(),
             trying: Default::default(),
@@ -191,6 +197,9 @@ impl Core {
         c.track_rules();
         c.serve("track", Arc::new(crate::tracks::serve));
         c.serve("item", Arc::new(crate::items::serve));
+        if let Err(e) = c.home.choose(&c.kept_packages()) {
+            eprintln!("umodo.json: {e}");
+        }
         let mut apps = apps;
         apps.extend(c.installed().iter().filter(|i| i.kind == "app" && !i.off).filter_map(Core::app_of).filter(|m| !apps.iter().any(|a| a.name == m.name)).collect::<Vec<_>>());
         for m in &apps {

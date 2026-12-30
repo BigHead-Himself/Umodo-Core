@@ -23,6 +23,9 @@ impl App for Counter {
     }
     fn view(&mut self, ui: &mut egui::Ui, _: &mut Cx, _: &View) {
         ui.btn("plus", &format!("Count is {}", self.0), "One more");
+        // The folder that it was started from: "packages/apps/main/counter/0.2.0/code/windows-x64/…".
+        let me = std::env::current_exe().unwrap();
+        ui.faint(&format!("from {}", me.ancestors().nth(3).and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy()));
     }
     fn run(&mut self, cx: &mut Cx, _: &Run) -> bool {
         self.0 += 1;
@@ -44,8 +47,11 @@ fn main() {
     }
     let w = World::new("packs");
     let mut q = w.window("launcher", "main", json!({}));
-    let say = process::Command::new(env!("CARGO_BIN_EXE_umodo-pack")).arg(&me).arg("--to").arg(&w.home).args(["--version", "0.2.0"]).output().unwrap();
-    assert!(say.status.success(), "{}", String::from_utf8_lossy(&say.stderr));
+    let pack = |version: &str| {
+        let say = process::Command::new(env!("CARGO_BIN_EXE_umodo-pack")).arg(&me).arg("--to").arg(&w.home).args(["--version", version]).output().unwrap();
+        assert!(say.status.success(), "{}", String::from_utf8_lossy(&say.stderr));
+    };
+    pack("0.2.0");
     let at = w.home.join("packages/apps/main/counter/0.2.0");
     let m: Value = serde_json::from_slice(&std::fs::read(at.join("manifest.json")).unwrap()).unwrap();
     assert_eq!((m["type"].as_str(), m["starts"].as_str(), m["areas"][0]["title"].as_str()), (Some("app"), Some("with-umodo"), Some("Count")));
@@ -60,6 +66,28 @@ fn main() {
     q.shell.run("counter", "more", Args::default(), None);
     until(&mut q, "it counts", |q| q.stage.find("Count is 4").is_some());
     until(&mut q, "the core hears it", |_| high());
+
+    // Another version is put beside it. It waits until somebody presses the button; what was open stays open.
+    let (newer, older) = ("\u{e07b}", "\u{e1f5}");
+    assert!(q.says("from 0.2.0") && !q.says(newer) && !q.says(older));
+    pack("0.3.0-test.1");
+    w.call("", "reload", Value::Null);
+    w.core.look_at_versions();
+    until(&mut q, "there is a button for it", |q| q.says(newer));
+    assert!(q.says("from 0.2.0"));
+    q.click(newer);
+    until(&mut q, "the new one runs", |q| q.says("from 0.3.0-test.1"));
+    until(&mut q, "the button is for all versions now", |q| q.says(older) && !q.says(newer));
+    let main: Value = serde_json::from_slice(&std::fs::read(w.home.join("umodo.json")).unwrap()).unwrap();
+    assert_eq!(main["packages"]["counter"], "0.3.0-test.1");
+    // And back, from the menu.
+    q.click(older);
+    until(&mut q, "the menu is there", |q| q.says("Always open the newest versions"));
+    q.click("0.2.0");
+    until(&mut q, "the old one runs again", |q| q.says("from 0.2.0"));
+    until(&mut q, "it is said that there is a newer one", |q| q.says(newer));
+    q.shell.run("counter", "more", Args::default(), None);
+    until(&mut q, "it counts", |q| q.stage.find("Count is 4").is_some());
 
     // Switched off it ends, and what it had said is over. What was open stays.
     let c = w.core.clone();

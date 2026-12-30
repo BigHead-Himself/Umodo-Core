@@ -116,7 +116,7 @@ pub struct Packages {
     /// Names whose download is to stop.
     stop: RwLock<Vec<String>>,
     /// Apps that are programs of their own and that the windows know: their names and folders.
-    apps: RwLock<BTreeMap<String, PathBuf>>,
+    pub(crate) apps: RwLock<BTreeMap<String, PathBuf>>,
     denies: RwLock<BTreeMap<String, Vec<String>>>,
 }
 
@@ -163,8 +163,17 @@ impl Core {
         self.home.stuff().join("setup/setup.json")
     }
 
+    fn written_uses(&self) -> Vec<Uses> {
+        File::<Setup>::load(&self.setup_path()).map(|f| f.data.uses.good().cloned().collect()).unwrap_or_default()
+    }
+
+    /// The packages that stay at their version until somebody updates them.
+    pub(crate) fn kept_packages(&self) -> Vec<String> {
+        self.written_uses().into_iter().filter(|u| u.keeps).map(|u| u.package).collect()
+    }
+
     pub fn installed(&self) -> Vec<Installed> {
-        let uses = File::<Setup>::load(&self.setup_path()).map(|f| f.data.uses.good().cloned().collect::<Vec<Uses>>()).unwrap_or_default();
+        let uses = self.written_uses();
         self.home.each_package().into_iter().filter_map(|d| {
             let m = File::<Package>::load(&d.join("manifest.json")).ok()?.data;
             let kind = serde_json::to_value(m.r#type).ok()?.as_str()?.to_string();
@@ -336,34 +345,48 @@ impl Core {
             let m = json!({"umodo": "package/1", "title": o.title, "about": o.about, "icon": o.icon, "package": o.name, "type": if ["theme", "doo", "background"].contains(&kind) { "assets" } else { kind }, "version": if o.version.is_empty() { "1.0.0" } else { &o.version }, "share": {"by": o.by}, "asks": o.asks});
             std::fs::write(to.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap()).map_err(|e| e.to_string())?;
         }
-        // Older versions go once the new one is there.
-        for e in std::fs::read_dir(to.parent().unwrap()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir() && *p != to) {
-            let _ = std::fs::remove_dir_all(e);
+        // Older versions go once the new one is there. Of an app, the last ones stay, to go back to.
+        let v = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if kind == "app" {
+            self.home.run_version(name, Some(&v))?;
         }
+        umodo_formats::versions::tidy(&up, &v, if kind == "app" { self.home.keep() } else { 0 });
         self.set_uses(|s| if !s.uses.good().any(|u| u.package == name) {
             s.uses.push(Uses { package: name.into(), ..Default::default() })
         })?;
+        self.changed_packages();
+        Ok(())
+    }
+
+    /// Everything that follows when a package came, went, or is another version now.
+    pub(crate) fn changed_packages(self: &Arc<Core>) {
         self.look_at_packages();
         self.bridges.load(self);
         self.look_at_apps();
         self.reload();
-        Ok(())
     }
 
-    /// Goes back to an older version, or on to a certain one, and stays there. Placeholder: with a server, that version
-    /// is downloaded; now only what is written about it changes.
+    /// Goes back to an older version, or on to a certain one, and stays there. Placeholder: with a server, a version that isn't
+    /// here is downloaded; now only what is written about it changes.
     pub fn get_version(self: &Arc<Core>, name: &str, version: &str) -> Result<(), String> {
         let i = self.installed().into_iter().find(|i| i.name == name).ok_or("It isn't installed")?;
         if i.version == version {
             return Ok(());
         }
         let to = i.folder.parent().unwrap().join(version);
+        if to.is_dir() {
+            self.switch_version(name, version)?;
+            return self.alter_package(name, |u| u.keeps = true);
+        }
         self.close_app(name);
         std::fs::rename(&i.folder, &to).map_err(|e| format!("{}: {e}", to.display()))?;
         let p = to.join("manifest.json");
         let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         v["version"] = json!(version);
         std::fs::write(&p, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
+        if i.kind == "app" {
+            self.home.run_version(name, Some(version))?;
+        }
         self.alter_package(name, |u| u.keeps = true)?;
         self.bridges.load(self);
         self.look_at_apps();
@@ -397,6 +420,7 @@ impl Core {
         }
         let up = i.folder.parent().map(Path::to_path_buf).unwrap_or(i.folder.clone());
         std::fs::remove_dir_all(&up).map_err(|e| format!("{}: {e}", up.display()))?;
+        self.home.run_version(name, None)?;
         if all {
             let _ = std::fs::remove_file(self.settings.path(name));
         }
@@ -441,6 +465,13 @@ impl Core {
     pub fn programs(self: &Arc<Core>) -> Vec<(Manifest, Starter)> {
         let l = self.installed().into_iter().filter(|i| i.kind == "app" && !i.off).filter_map(|i| Some((i.folder.clone(), self.program(&i)?))).collect::<Vec<_>>();
         *self.packages.apps.write().unwrap() = l.iter().map(|(f, (m, _))| (m.name.clone(), f.clone())).collect();
+        for (app, v) in l.iter().filter_map(|(f, x)| Some((x.0.name.clone(), f.file_name()?.to_string_lossy().into_owned()))) {
+            // One that came while Umodo runs: a version that comes after it waits too.
+            if !self.home.runs.read().unwrap().contains_key(&app) && let Err(e) = self.home.run_version(&app, Some(&v)) {
+                eprintln!("umodo.json: {e}");
+            }
+        }
+        self.look_at_versions();
         l.into_iter().map(|x| x.1).collect()
     }
 
@@ -482,7 +513,7 @@ impl Core {
     }
 
     /// Ends the program of an app, so that its files can be replaced, and forgets it until [`Core::look_at_apps`] finds it again.
-    fn close_app(&self, name: &str) {
+    pub(crate) fn close_app(&self, name: &str) {
         if self.packages.apps.write().unwrap().remove(name).is_none() {
             return;
         }
@@ -499,7 +530,7 @@ impl Core {
     /// What there is newer than what is installed.
     pub fn updates(&self) -> Vec<Offer> {
         let l = self.packages.offers.read().unwrap();
-        self.installed().iter().filter(|i| !i.keeps).filter_map(|i| l.iter().find(|o| o.name == i.name && !o.version.is_empty() && umodo_formats::query::natural(&o.version, &i.version).is_gt()).cloned()).collect()
+        self.installed().iter().filter(|i| !i.keeps).filter_map(|i| l.iter().find(|o| o.name == i.name && !o.version.is_empty() && umodo_formats::versions::compare(&o.version, &i.version).is_gt()).cloned()).collect()
     }
 
     /// Placeholder for `POST {SERVER}/offers`: what would be sent is only put together.

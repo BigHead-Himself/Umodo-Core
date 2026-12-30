@@ -10,7 +10,11 @@ use umodo_shell::model::{Full, State};
 use umodo_shell::quiet::Quiet;
 
 fn open(app: &str) -> Quiet {
-    let mut q = Quiet::new(1100.0, 700.0, Hello::default(), Arc::new(NoDesk));
+    with(Arc::new(NoDesk), app)
+}
+
+fn with(desk: Arc<dyn umodo_shell::shell::Desk>, app: &str) -> Quiet {
+    let mut q = Quiet::new(1100.0, 700.0, Hello::default(), desk);
     q.shell.add(Arc::new(NoServices), || Box::new(demo::Launcher::default()));
     q.shell.add(Arc::new(NoServices), || Box::new(demo::Trees::default()));
     q.shell.add(Arc::new(NoServices), || Box::new(demo::Idex));
@@ -254,4 +258,37 @@ fn kept_and_read() {
     let back = serde_json::from_str(&text).unwrap();
     let again = q.shell.make(|m| m.read(&back));
     assert_eq!(serde_json::to_string(&umodo_shell::model::write(&again, &known)).unwrap(), text);
+}
+
+/// Umodo itself has a newer version, and the app an older one.
+struct Two(std::sync::Mutex<Vec<String>>);
+
+impl umodo_shell::shell::Desk for Two {
+    fn versions(&self, app: &str) -> umodo_shell::shell::Versions {
+        let v = |now: &str| umodo_shell::shell::Versions { now: now.into(), all: vec!["0.1.0".into(), "0.1.1-test.1".into()] };
+        match app { "" => v("0.1.0"), "trees" => v("0.1.1-test.1"), _ => Default::default() }
+    }
+    fn switch(&self, app: &str, version: &str) {
+        self.0.lock().unwrap().push(format!("{app}:{version}"));
+    }
+}
+
+#[test]
+fn versions_have_buttons() {
+    let desk = Arc::new(Two(Default::default()));
+    let mut q = with(desk.clone(), "trees");
+    let (newer, older) = ("\u{e07b}", "\u{e1f5}");
+    let r = q.need(newer);
+    // Right of the workspaces, and of the button for a new one.
+    let plus = q.stage.texts.iter().filter(|t| t.0 == "\u{e13d}" && (t.1.center().y - r.center().y).abs() < 4.0).map(|t| t.1.max.x).fold(0.0, f32::max);
+    assert!(plus > 0.0 && r.min.x > plus, "{plus} {r:?}");
+    q.click(newer);
+    assert_eq!(*desk.0.lock().unwrap(), [":0.1.1-test.1"]);
+    // Right of the saved workspaces of the app.
+    let (saved, r) = (q.stage.texts.iter().filter(|t| t.0 == "\u{e060}").map(|t| t.1).find(|b| (b.center().y - q.need(older).center().y).abs() < 4.0).unwrap(), q.need(older));
+    assert!(r.min.x > saved.max.x && r.min.x - saved.max.x < 20.0, "{saved:?} {r:?}");
+    q.click(older).click("0.1.0");
+    assert_eq!(*desk.0.lock().unwrap(), [":0.1.1-test.1", "trees:0.1.0"]);
+    q.right_click(newer);
+    assert!(q.says("Always open the newest versions"));
 }
