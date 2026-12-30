@@ -471,7 +471,8 @@ fn works(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, from: f32, right: f32) {
         s.later(move |s| s.new_work(win));
     }
     if several {
-        version(s, ui, plus.translate(vec2(26.0, 0.0)), ("version", win, 0), t.c.text_2, "", "Umodo");
+        let c = if s.desk.versions("").newer().is_some() { t.c.accent } else { t.c.text_2 };
+        version(s, ui, plus.translate(vec2(26.0, 0.0)), ("version", win, 0), c, "", "Umodo");
     }
 }
 
