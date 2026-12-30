@@ -379,6 +379,10 @@ impl State {
     pub fn give(&mut self, r: Read, spread: Vec<(Whom, Act)>, disks: &[&Disk]) -> Vec<u32> {
         let mut touched: Vec<u32> = vec![];
         if let Some((_, l)) = self.companions.given.remove(&r.path) {
+            self.companions.waits.retain(|_, l| {
+                l.retain(|c| *c != r.path);
+                !l.is_empty()
+            });
             for n in l {
                 if let Some(x) = self.companions.layers.get_mut(&n) {
                     x.said.retain(|s| s.0 != r.path);
@@ -386,10 +390,6 @@ impl State {
                 touched.push(n);
             }
         }
-        self.companions.waits.retain(|_, l| {
-            l.retain(|c| *c != r.path);
-            !l.is_empty()
-        });
         self.companions.under.retain(|u| u.1 != r.path);
         let shaped = self.companions.shapes.remove(&r.path).is_some() | r.shape.is_some();
         self.companions.wrong.remove(&r.path);
@@ -433,7 +433,6 @@ impl State {
         touched.sort_unstable();
         touched.dedup();
         touched.iter().for_each(|n| self.layer(*n));
-        self.told(&touched, disks);
         touched
     }
 

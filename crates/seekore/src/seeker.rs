@@ -291,14 +291,14 @@ impl Drop for Seeker {
 /// Starts to index disks that aren't yet. Returns how many there are now.
 fn begin(shared: &Arc<Shared>, keepers: &Mutex<Vec<Keeper>>) -> Result<usize, String> {
     let s = &shared.setup;
-    let places: Vec<(String, String)> = if s.roots.is_empty() {
+    let places: Vec<(String, String, Options)> = if s.roots.is_empty() {
         let wanted = |p: &Place| (s.loose || !p.loose) && (s.far || !p.far);
-        disks().into_iter().filter(wanted).map(|p| (p.root, p.number)).collect()
+        disks().into_iter().filter(wanted).map(|p| (p.root.clone(), p.number.clone(), options(&s.options, &p))).collect()
     } else {
-        s.roots.iter().map(|r| (r.clone(), String::new())).collect()
+        s.roots.iter().map(|r| (r.clone(), String::new(), s.options.clone())).collect()
     };
     let mut keepers = keepers.lock().unwrap_or_else(|e| e.into_inner());
-    for (root, number) in places {
+    for (root, number, options) in places {
         let known = keepers.iter().any(|k| {
             let was = k.kept.disk().about.number.clone();
             k.kept.asked == root && (was.is_empty() || number.is_empty() || was == number)
@@ -309,7 +309,7 @@ fn begin(shared: &Arc<Shared>, keepers: &Mutex<Vec<Keeper>>) -> Result<usize, St
         let file = s.dir.as_ref().map(|d| d.join(file_name(&root, &number)));
         let at = shared.disks.read().unwrap_or_else(|e| e.into_inner()).len();
         let weak = Arc::downgrade(shared);
-        let k = Keeper::start(&root, s.options.clone(), file, move |k, n| {
+        let k = Keeper::start(&root, options, file, move |k, n| {
             if let Some(s) = weak.upgrade() {
                 s.news(at, k, n);
             }
@@ -324,6 +324,16 @@ fn begin(shared: &Arc<Shared>, keepers: &Mutex<Vec<Keeper>>) -> Result<usize, St
         }
     }
     Ok(keepers.len())
+}
+
+/// Without what was thrown away, where nothing tells what has changed since the last time, and all folders are read each time:
+/// it can be far more than the rest, and opening one of 100,000 folders that are side by side takes long on such disks.
+fn options(o: &Options, p: &Place) -> Options {
+    let mut o = o.clone();
+    if cfg!(windows) && p.system != "NTFS" {
+        o.skip.push(format!("{}/$RECYCLE.BIN", p.root.trim_end_matches('/')));
+    }
+    o
 }
 
 /// Another disk that comes up under the same letter gets a file of its own. One that gets another letter is read again:

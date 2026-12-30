@@ -127,6 +127,17 @@ impl Disk {
         })
     }
 
+    /// When that was, in microseconds: the same as [`Disk::value`], for whoever asks it of a million files. None if it isn't a
+    /// time, or not known.
+    pub fn moment(&self, key: Key, e: u32) -> Option<i64> {
+        let t = match key {
+            Key::Modified => self.meta_but_id(e).time,
+            Key::Created => self.meta_but_id(e).made,
+            _ => 0,
+        };
+        (t != 0).then_some(t as i64 * SECOND)
+    }
+
     /// How many folders it is in.
     pub fn depth(&self, e: u32) -> u64 {
         let mut n = 0;

@@ -159,6 +159,46 @@ fn while_it_was_off() {
     }
 }
 
+/// The journal only answers for places where one of its records begins. If it doesn't for the one that was kept, everything is
+/// read again, and only once.
+#[cfg(windows)]
+#[test]
+fn a_place_that_the_journal_does_not_know() {
+    let p = Place::new("no-answer");
+    std::fs::write(p.root.join("a"), b"x").unwrap();
+    let file = p.all.join("kept.idx");
+    p.look_around();
+    let begun = Arc::new(AtomicUsize::new(0));
+    let start = || {
+        let b = begun.clone();
+        b.store(0, Relaxed);
+        let tell = move |_: &seekore::watch::Kept, n: &News| {
+            b.fetch_add(usize::from(matches!(n, News::State(State::Reading))), Relaxed);
+        };
+        Keeper::start(&p.root(), Options::default(), Some(file.clone()), tell).unwrap()
+    };
+    let k = start();
+    assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
+    if k.kept.disk().about.journal.is_none() {
+        return;
+    }
+    settled(&k.kept);
+    drop(k);
+    // Four bytes before it is still within the record before.
+    let mut b = std::fs::read(&file).unwrap();
+    let at = b.windows(7).position(|w| w == b"\"next\":").unwrap() + 7;
+    let end = at + b[at..].iter().position(|c| !c.is_ascii_digit()).unwrap();
+    let next = std::str::from_utf8(&b[at..end]).unwrap().parse::<i64>().unwrap() - 4;
+    b.splice(at..end, next.to_string().into_bytes());
+    std::fs::write(&file, b).unwrap();
+    std::fs::write(p.root.join("b"), b"x").unwrap();
+    let k = start();
+    assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
+    agree(&k.kept, &p, &[]);
+    assert!(k.kept.progress.entries.load(Relaxed) > 0, "it wasn't read again");
+    assert_eq!(begun.load(Relaxed), 2);
+}
+
 /// On Windows, a folder can't be moved for the moment in which anybody has something in it open.
 fn moved(from: &Path, to: &Path) {
     let start = Instant::now();

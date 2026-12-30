@@ -245,7 +245,7 @@ impl Source {
                     Ok(None) => return Ok(()),
                     // The journal was made anew, or has forgotten what comes next: from the start.
                     Err(1178 | 1179 | 1181 | 87) => {
-                        k.again.store(true, Relaxed);
+                        k.lose_track();
                         return Ok(());
                     }
                     Err(e) => return Err(format!("the journal of {} can't be read (error {e})", self.letter)),
@@ -301,7 +301,11 @@ impl Source {
                 match self.read(at, true, &mut buf, &mut ask, &k.stop, &mut || round.gone()) {
                     Ok(Some(_)) => std::thread::sleep(Duration::from_millis(30)),
                     Ok(None) => return Ok(()),
-                    Err(e) => return if e == 1179 || e == 1181 { Ok(()) } else { Err(format!("the journal of {} can't be read (error {e})", self.letter)) },
+                    Err(1179 | 1181) => {
+                        k.lose_track();
+                        return Ok(());
+                    }
+                    Err(e) => return Err(format!("the journal of {} can't be read (error {e})", self.letter)),
                 }
             }
         }
@@ -755,8 +759,10 @@ fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some:
             }
         }
         std::thread::sleep(Duration::from_millis(30));
-        if lost.load(Relaxed) || k.again.load(Relaxed) {
-            // Something was missed, so everything has to be read again.
+        if lost.load(Relaxed) {
+            k.lose_track();
+        }
+        if k.again.load(Relaxed) {
             return Ok(());
         }
         let l = std::mem::take(&mut *heard.lock().unwrap_or_else(|e| e.into_inner()));
@@ -789,5 +795,26 @@ fn follow(k: &Kept, heard: &Mutex<Vec<(u32, Vec<u8>)>>, lost: &AtomicBool, some:
             from = None;
             r.renumber(to)
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// After the table was read, the journal is asked from a little earlier on. For a place in the middle of a record it has
+    /// no answer, and then everything would be read again, without end.
+    #[test]
+    fn the_journal_answers_for_the_place_before_the_table_was_read() {
+        let letter = std::env::temp_dir().to_string_lossy()[..2].to_string();
+        let Some(s) = Source::open(&letter) else { return };
+        let (j, first) = ntfs::journal_of(&s.root).unwrap();
+        let (mut ask, stop, mut buf) = (Ask::new().unwrap(), Stop::new().unwrap(), vec![0u64; 1 << 13]);
+        // Wherever the end is by then.
+        for n in 0..64 {
+            let at = Journal { next: ntfs::before((j.next - n * 1000).max(first), first), ..j };
+            let r = s.read(at, false, &mut buf, &mut ask, &stop, &mut || false);
+            assert!(matches!(r, Ok(Some(_))), "{} from {first:x} to {:x}, asked for {:x}: {r:?}", s.letter, j.next, at.next);
+        }
     }
 }

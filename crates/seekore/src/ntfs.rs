@@ -470,6 +470,11 @@ pub(crate) fn question(j: Journal, wait: bool) -> [u8; 40] {
 /// How far back the journal is read again after a scan: the table on the disk can be some seconds behind.
 const BEHIND: i64 = 4 << 20;
 
+/// Where that is. The journal only answers for a place where a record begins, and one begins at every 4 KiB.
+pub(crate) fn before(next: i64, first: i64) -> i64 {
+    ((next - BEHIND) & !0xfff).max(first)
+}
+
 /// Records that are read at a time.
 const PIECE: usize = 4 << 20;
 
@@ -482,7 +487,7 @@ pub fn scan(root: &str, p: &Progress) -> Result<Disk, No> {
     }
     a.how = "file table".into();
     a.read = crate::scan::now();
-    a.journal = journal_of(&t.disk).ok().map(|(j, first)| Journal { next: (j.next - BEHIND).max(first), ..j });
+    a.journal = journal_of(&t.disk).ok().map(|(j, first)| Journal { next: before(j.next, first), ..j });
     // Large parts of an old table are often empty.
     let size = t.record;
     let (all, block) = ((t.valid / size as u64) as u32, ((1 << 20) / size) as u32);

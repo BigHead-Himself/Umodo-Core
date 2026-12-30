@@ -149,7 +149,7 @@ impl State {
     }
 
     /// This stands in the file: the item that it is has it from now on.
-    pub(crate) fn give_facts(&mut self, d: &Disk, e: u32, f: Box<Facts>) -> u32 {
+    pub(crate) fn give_facts(&mut self, d: &Disk, e: u32, number: u32, f: Box<Facts>) -> u32 {
         let known = self.at(d, e).min_by_key(|n| (self.is_made(*n), *n));
         let n = known.unwrap_or_else(|| {
             let p = plain(d, e);
@@ -157,7 +157,7 @@ impl State {
             let of = self.items.list[n as usize].of.get_or_insert_default();
             **of = Default::default();
             of.put_here(self.device, WEAK, &p, false);
-            self.place_at(d, e, n);
+            self.place_at(d, e, number, n);
             n
         });
         let i = &mut self.items.list[n as usize];
@@ -189,7 +189,7 @@ impl State {
         }
         let n = if self.is_made(n) {
             let f = self.drop_facts(n).unwrap();
-            self.give_facts(d, to, f)
+            self.give_facts(d, to, d.id(to), f)
         } else {
             n
         };

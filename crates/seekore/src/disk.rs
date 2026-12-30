@@ -329,6 +329,9 @@ impl Disk {
 
     /// The numbers that the disk has for many entries, in one go.
     pub fn ids_of(&self, entries: &[u32]) -> Vec<u32> {
+        if entries.is_empty() {
+            return vec![];
+        }
         let Ids::ByRecord { first, more } = &self.ids else { return entries.iter().map(|e| self.id(*e)).collect() };
         let mut want = crate::bits::Bits::none(self.len());
         entries.iter().for_each(|e| want.set(*e));

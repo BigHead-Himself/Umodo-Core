@@ -134,8 +134,9 @@ impl Live {
                     let start = Instant::now();
                     let r = Results::make(&self.ask, &self.search, &self.say, disks, found, &Now::here());
                     let took = start.elapsed();
-                    // Making it again takes no more than a tenth of the time.
-                    let pause = if took > Duration::from_millis(10) { (took * 10).min(Duration::from_secs(5)) } else { Duration::ZERO };
+                    // Something changes on a disk all the time, and all processors work on a long list: making it again takes no
+                    // more than a thirtieth of the time.
+                    let pause = if took > Duration::from_millis(10) { (took * 30).min(Duration::from_secs(10)) } else { Duration::ZERO };
                     *lock(&self.pause) = Instant::now() + pause;
                     *made = Some((mark, r));
                 } else if made.as_ref().is_some_and(|m| m.0 != mark) {

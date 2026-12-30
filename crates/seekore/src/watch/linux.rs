@@ -175,7 +175,10 @@ fn follow(k: &Kept, w: &dyn Way, ear: &Ear, some: &Stop) -> Result<(), String> {
         if quiet {
             k.has_nothing_to_do();
         }
-        if ear.lost.load(Relaxed) || k.again.load(Relaxed) || w.over() || r.gone() {
+        if ear.lost.load(Relaxed) {
+            k.lose_track();
+        }
+        if k.again.load(Relaxed) || w.over() || r.gone() {
             return Ok(());
         }
         let l = std::mem::take(&mut *ear.heard.lock().unwrap_or_else(|e| e.into_inner()));

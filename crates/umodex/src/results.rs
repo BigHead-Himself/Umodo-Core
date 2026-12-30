@@ -17,12 +17,13 @@ use seekore::plan::{Key, Plan};
 use seekore::seeker;
 use serde_json::{Map, Value as Json};
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 use umodo_formats::arrange::{By, Step, What};
 use umodo_formats::fold::fold;
 use umodo_formats::query::{Search, Twins, natural};
-use umodo_formats::time::Now;
+use umodo_formats::time::{Micros, Now, Unit};
 use umodo_formats::value::Value;
 
 /// One line of a list.
@@ -193,12 +194,22 @@ struct Level {
 fn level(see: &See, l: &[Ref], by: &By) -> Level {
     type Values = Vec<(String, Value, Option<Value>)>;
     let get = see.get(&by.what);
+    // (Shorter ones can come twice, in the night in which the clocks are set back.)
+    let by_days = matches!(by.step, Some(Step::Time(_, u)) if u >= Unit::Day);
     let parts: Vec<(Values, Vec<u32>, Vec<u32>)> = l
         .par_chunks(4096)
         .map(|l| {
-            let (mut known, mut values, mut count, mut of) = (FxHashMap::<String, u32>::default(), vec![], vec![], vec![]);
+            let (mut known, mut values, mut count, mut of) = (FxHashMap::<String, u32>::default(), Values::new(), vec![], vec![]);
+            // Where groups of times begin and end. Working out the group of each of a million files takes a second.
+            let mut spans: BTreeMap<Micros, (Micros, u32)> = Default::default();
             for r in l {
                 let before = of.len();
+                let time = if by_days { see.moment(*r, &get) } else { None };
+                if let Some((_, (_, n))) = time.and_then(|t| spans.range(..=t).next_back().filter(|s| t < s.1.0)) {
+                    of.push(*n);
+                    count.push(1);
+                    continue;
+                }
                 for v in see.values(*r, &get) {
                     let (a, b) = match &by.step {
                         Some(s) => s.of(&v, see.now).unwrap_or((v, None)),
@@ -214,6 +225,13 @@ fn level(see: &See, l: &[Ref], by: &By) -> Level {
                     }
                 }
                 count.push((of.len() - before) as u32);
+                if let (Some(_), [n]) = (time, &of[before..]) {
+                    let (_, a, b) = &values[*n as usize];
+                    let begin = |v: &Value| v.span(&see.now.zone).map(|s| s.from);
+                    if let (Some(a), Some(b)) = (begin(a), b.as_ref().and_then(begin)) {
+                        spans.insert(a, (b, *n));
+                    }
+                }
             }
             (values, count, of)
         })

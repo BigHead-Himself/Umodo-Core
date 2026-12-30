@@ -71,8 +71,10 @@ pub struct Kept {
     news: Condvar,
     /// How many times it had nothing to do.
     idle: AtomicU64,
-    /// Read everything again.
+    /// Read everything again. It holds until that has begun.
     again: AtomicBool,
+    /// That is because changes were missed.
+    missed: AtomicBool,
     /// It was let go.
     rest: AtomicBool,
     stop: here::Stop,
@@ -102,6 +104,7 @@ impl Keeper {
             news: Condvar::new(),
             idle: AtomicU64::new(0),
             again: AtomicBool::new(false),
+            missed: AtomicBool::new(false),
             rest: AtomicBool::new(false),
             stop: here::Stop::new().map_err(|e| format!("{root} can't be watched: {e}"))?,
             tell: Box::new(tell),
@@ -148,6 +151,11 @@ impl Drop for Ends<'_> {
     fn drop(&mut self) {
         self.0.now();
     }
+}
+
+/// How long to wait before everything is read again, after changes were missed so many times in a row. The first time, at once.
+fn pause(missed: u32) -> Option<Duration> {
+    (missed > 1).then(|| Duration::from_secs(1 << missed.min(9)))
 }
 
 /// Is this folder still the one with this number?
@@ -199,6 +207,12 @@ impl Kept {
     pub fn read_again(&self) {
         self.again.store(true, Relaxed);
         self.stop.wake();
+    }
+
+    /// Nobody can say any more what has changed: everything has to be read again.
+    fn lose_track(&self) {
+        self.missed.store(true, Relaxed);
+        self.again.store(true, Relaxed);
     }
 
     /// Lets go of the disk, so that it can be taken out: nothing on it stays open. What is known of it can still be
@@ -292,10 +306,12 @@ impl Kept {
             *self.change() = d;
             (self.tell)(self, &News::Again);
         }
-        let mut failed = 0;
+        let (mut failed, mut missed) = (0, 0);
         while !self.stopping() {
             if self.rest.load(Relaxed) {
                 if self.state() != State::Away(LET_GO.into()) {
+                    // This was only for it to stop. It can go on from here, unless it had lost track.
+                    self.again.store(missed > 0, Relaxed);
                     self.save();
                     self.set_state(State::Away(LET_GO.into()));
                 }
@@ -306,7 +322,13 @@ impl Kept {
                 continue;
             }
             self.set_state(State::Reading);
-            self.again.store(false, Relaxed);
+            // Reading a disk keeps the whole computer busy. If it loses track again and again, it must not do nothing else.
+            if let Some(p) = pause(missed) {
+                self.stop.wait(p);
+                if self.stopping() || self.rest.load(Relaxed) {
+                    continue;
+                }
+            }
             // Comes back when it has to stop, when too much has happened at once, or when the disk is gone. A mistake in here, or
             // in what the program does with the news, must not leave an index that is never up to date again: everything is
             // read anew then, but not again and again without a pause.
@@ -318,6 +340,13 @@ impl Kept {
                 1
             } else {
                 failed + 1
+            };
+            missed = if !self.missed.swap(false, Relaxed) {
+                0
+            } else if begun.elapsed() > Duration::from_secs(600) {
+                1
+            } else {
+                missed + 1
             };
             if let Err(e) = r.unwrap_or_else(|e| Err(format!("something went wrong: {}", said(&*e)))) {
                 if self.stopping() {
@@ -332,18 +361,23 @@ impl Kept {
         }
     }
 
+    /// Everything is read from now on.
+    fn begin(&self) {
+        self.again.store(false, Relaxed);
+        self.progress.entries.store(0, Relaxed);
+        self.progress.closed.store(0, Relaxed);
+    }
+
     /// Reads all of it, with `each` called for every folder before it is read.
     #[allow(dead_code)]
     fn read_all(&self, each: &(dyn Fn(&Dir) + Sync)) -> Result<Walked, String> {
-        self.progress.entries.store(0, Relaxed);
-        self.progress.closed.store(0, Relaxed);
+        self.begin();
         by_folders(&self.root, &self.options, &self.progress, each)
     }
 
     #[allow(dead_code)]
     fn read_best(&self) -> Result<Walked, String> {
-        self.progress.entries.store(0, Relaxed);
-        self.progress.closed.store(0, Relaxed);
+        self.begin();
         best(&self.root, &self.options, &self.progress)
     }
 
@@ -637,7 +671,7 @@ impl<'a> Round<'a> {
         let old: FxHashMap<(u32, Option<Vec<u8>>), Instant> = std::mem::take(&mut self.later).into_iter().map(|(n, name, since)| ((n, name), since)).collect();
         if old.values().any(|t| t.elapsed() > PATIENCE) {
             // Nobody has reported what became of a folder.
-            self.kept.again.store(true, Relaxed);
+            self.kept.lose_track();
         }
         let long: FxHashSet<u32> = old.iter().filter(|x| x.1.elapsed() > Duration::from_secs(1)).map(|x| x.0.0).collect();
         for who in long {
