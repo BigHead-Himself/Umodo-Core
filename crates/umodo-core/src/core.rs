@@ -67,7 +67,7 @@ pub struct Core {
     /// One of Umodo's windows has the keyboard.
     pub in_front: AtomicBool,
     /// Runs end once this counts up.
-    stop: AtomicI64,
+    pub(crate) stop: AtomicI64,
     pub quiet: AtomicBool,
     /// Until when, if not until somebody ends it.
     pub quiet_until: AtomicI64,
@@ -112,11 +112,12 @@ pub const BUILT: &[Built] = &[
     Built { name: "palette", title: "Search everything", icon: "search", about: "Commands, apps, files and settings in one search.", inputs: &[] },
     Built { name: "new-window", title: "New window", icon: "app-window", about: "A new window of Umodo.", inputs: &[] },
     Built { name: "open-app", title: "Open an app", icon: "layout-grid", about: "Opens an app of Umodo, or brings the window that has it to the front.", inputs: &[("app", "App", "text", ""), ("area", "Area", "text", ""), ("how", "How", "text", "best")] },
-    Built { name: "open", title: "Open", icon: "external-link", about: "Opens a file, a folder, a program or a page.", inputs: &[("path", "What", "file", "")] },
+    Built { name: "open", title: "Open", icon: "external-link", about: "Opens a file, a folder, a program or a page.", inputs: &[("path", "What", "file", ""), ("admin", "As the administrator", "yes-no", "")] },
+    Built { name: "launch-or-activate", title: "Launch or Activate", icon: "rocket", about: "Brings the window of a program or of a folder to the front, or starts the program if it has none.", inputs: &[("program", "Program or folder", "file", ""), ("title", "Its title has", "text", ""), ("arguments", "Started with", "text", ""), ("size", "Once started", "choice:keep,maximize,middle,left,right", "keep"), ("inside", "Folders inside it count too", "yes-no", ""), ("clipboard", "First a path on the clipboard", "yes-no", ""), ("admin", "As the administrator", "yes-no", "")] },
     Built { name: "show-in-folder", title: "Show in its folder", icon: "folder-search", about: "Shows a file where it is on disk.", inputs: &[("path", "File", "file", "")] },
     Built { name: "focus-window", title: "Go to a window", icon: "picture-in-picture-2", about: "Brings a window to the front.", inputs: &[("window", "Window", "text", "")] },
     Built { name: "close-window", title: "Close a window", icon: "x", about: "Closes a window, the one in front if none is named.", inputs: &[("window", "Window", "text", "")] },
-    Built { name: "arrange-window", title: "Arrange a window", icon: "maximize", about: "Minimizes, maximizes or restores a window, or keeps it on top.", inputs: &[("window", "Window", "text", ""), ("how", "How", "choice:minimize,maximize,restore,top,left,right,up,down,up-left,up-right,down-left,down-right", "maximize")] },
+    Built { name: "arrange-window", title: "Arrange a window", icon: "maximize", about: "Minimizes, maximizes or restores a window, or keeps it on top.", inputs: &[("window", "Window", "text", ""), ("how", "How", "choice:minimize,maximize,restore,top,left,right,up,down,up-left,up-right,down-left,down-right,left-third,middle-third,right-third,left-two-thirds,right-two-thirds,middle", "maximize"), ("activate", "And goes to it", "yes-no", "")] },
     Built { name: "send", title: "Press keys", icon: "keyboard", about: "Presses keys, as if by hand: Ctrl+A Ctrl+C.", inputs: &[("keys", "Keys", "text", "")] },
     Built { name: "type", title: "Type a text", icon: "type", about: "Types a text where the caret is.", inputs: &[("text", "Text", "text", "")] },
     Built { name: "copy", title: "Copy a text", icon: "copy", about: "Puts a text on the clipboard.", inputs: &[("text", "Text", "text", "")] },
@@ -213,8 +214,22 @@ impl Core {
         c.packages.fetch(&c);
         c.look_at_packages();
         c.bridges.load(&c);
+        c.first_shortcuts();
         c.reload();
         Arc::new(c)
+    }
+
+    /// The folder that App Runner shows has the system's own programs in it at first, and Umodo.
+    fn first_shortcuts(&self) {
+        let to = self.home.assets("shortcuts");
+        if to.exists() || std::fs::create_dir_all(&to).is_err() {
+            return;
+        }
+        self.sys.shortcuts(&to);
+        #[cfg(windows)]
+        if let Some(me) = Some(self.home.root.join("Umodo.exe")).filter(|p| p.is_file()).or(std::env::current_exe().ok()) {
+            let _ = crate::os::shell::link(&to.join("Umodo.lnk"), &me, "");
+        }
     }
 
     /// Makes it the one that [`core`] gives.
@@ -641,11 +656,19 @@ impl Core {
                 let (app, area, how) = (text("app"), text("area"), text("how"));
                 self.window(move |s| { s.open_or_focus(&app, &area, &how); });
             }
+            "open" if with.get("admin").is_some_and(|v| *v == json!(true)) => self.sys.start(&text("path"), "", true)?,
             "open" => self.open_any(&text("path"))?,
+            "launch-or-activate" => self.launch(&with)?,
             "show-in-folder" => self.sys.show(Path::new(&text("path")))?,
             "focus-window" => self.sys.focus(window()?)?,
             "close-window" => self.sys.close(window()?)?,
-            "arrange-window" => self.sys.arrange(window()?, &text("how"))?,
+            "arrange-window" => {
+                let w = window()?;
+                if with.get("activate") == Some(&json!(true)) {
+                    self.sys.focus(w)?;
+                }
+                self.sys.arrange(w, &text("how"))?
+            }
             "send" => self.sys.keys(&strokes(&*self.sys, &text("keys"))?),
             "type" => self.sys.types(&text("text")),
             "copy" => self.sys.copy(&Clip::text(text("text")))?,

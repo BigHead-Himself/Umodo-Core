@@ -15,7 +15,10 @@ struct Fake;
 impl Sys for Fake {
     fn windows(&self) -> Vec<Window> {
         let w = |id, title: &str, path: &str| Window { id, title: title.into(), app: path.rsplit('/').next().unwrap().into(), path: path.into(), ..Default::default() };
-        vec![w(1, "Trip to Lisbon - Page", "C:/Windows/explorer.exe"), w(2, "budget-2026.xlsx - Excel", "C:/Windows/System32/notepad.exe"), w(3, "untitled.blend - Blender 5.2", "C:/Windows/System32/mspaint.exe"), w(4, "A window whose title is so long that it can't be shown as a whole in a menu", "C:/Windows/System32/cmd.exe")]
+        vec![w(1, "Trip to Lisbon - Page", "C:/Windows/explorer.exe"), w(2, "budget-2026.xlsx - Excel", "C:/Windows/System32/notepad.exe"), w(3, "untitled.blend - Blender 5.2", "C:/Windows/System32/mspaint.exe"), w(4, "A window whose title is so long that it can't be shown as a whole in a menu", "C:/Windows/System32/cmd.exe"), w(5, "Something else", "C:/Windows/System32/charmap.exe"), w(6, "Letter - Notepad", "C:/Windows/System32/notepad.exe")]
+    }
+    fn shortcuts(&self, folder: &std::path::Path) {
+        umodo_core::os::sys().shortcuts(folder)
     }
     fn icon(&self, path: &std::path::Path, size: u32) -> Option<ColorImage> {
         umodo_core::os::sys().icon(path, size)
@@ -89,7 +92,7 @@ fn main() {
         let start = std::time::Instant::now();
         f.ask(Ask::Show { name: n.clone(), with: Map::new() });
         let took = start.elapsed();
-        std::thread::sleep(std::time::Duration::from_millis(150));
+        std::thread::sleep(std::time::Duration::from_millis(600));
         // The mouse rests on it, somewhat off its center.
         let s = shots.lock().unwrap().last().map(|s| (s.0, s.1.size));
         let Some((id, size)) = s else { println!("{n}: nothing"); continue };

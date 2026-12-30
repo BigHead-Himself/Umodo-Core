@@ -114,6 +114,8 @@ form! {
         then: Option<String>,
         /// The keys also do what they usually do.
         passes: bool,
+        /// For a hotkey of a menu: the menu stays open, and shows what has changed.
+        stays: bool,
         /// Turned off.
         off: bool,
         /// Its name for people. Without it, the keys and the type: "Ctrl+G (Press)".

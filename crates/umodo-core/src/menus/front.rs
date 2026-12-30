@@ -2,20 +2,22 @@
 //! are caught before they get there. Each menu is a picture of its own, drawn without the GPU, so it is there at once.
 
 use super::draw::{self, Radial};
-use super::{Ask, MenuFile};
+use super::{Ask, Holds, MenuFile, MenuKeys, Slot as Over};
 use crate::core::Core;
 use crate::pictures::Icons;
 use bindcore::Code;
 use egui::{Color32, ColorImage, Context, Event, PointerButton, Pos2, RawInput, Rect, TextureHandle, Ui, Vec2, pos2, vec2};
-use metalcore::files::{Behind, part_for};
+use metalcore::files::{Behind, part_for, thing_map};
 use metalcore::render::Raster;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use umodo_formats::types::menu::{At, Menu, MenuType, Thing};
+use umodo_formats::types::common::Things;
+use umodo_formats::types::doo::Keys as KeySet;
+use umodo_formats::types::menu::{At, Category, Menu, MenuType, Thing};
 use umodo_formats::types::metal::{Control, Menulet, More, Part, Tiles};
-use umodo_formats::types::run::{Call, Does};
+use umodo_formats::types::run::{Call, Does, Hotkey};
 
 /// A picture in front of everything.
 pub trait Overlay {
@@ -43,6 +45,19 @@ pub enum Happened {
     Wheel(f32),
 }
 
+/// A slot of a menu that is open.
+#[derive(Clone)]
+struct Drawn {
+    path: String,
+    rect: Rect,
+    part: Part,
+    /// What the thing that it was made of says about itself.
+    with: Map<String, Value>,
+}
+
+/// So long a menu looks again whether something has changed, after something in it was done that left it open.
+const WATCH: Duration = Duration::from_millis(1500);
+
 /// A menu that is open.
 struct Open {
     file: MenuFile,
@@ -60,7 +75,11 @@ struct Open {
     events: Vec<Event>,
     mouse: Option<Pos2>,
     marked: Option<String>,
-    slots: Vec<(String, Rect, Part)>,
+    slots: Vec<Drawn>,
+    /// The slot that the mouse is over.
+    over: Option<String>,
+    /// It is drawn anew again and again until then.
+    watch: Option<Instant>,
     back: Option<TextureHandle>,
     /// The menu that opened it, and the slot.
     parent: Option<(isize, Rect)>,
@@ -76,6 +95,8 @@ pub struct Front {
     /// Closed ones, to be used again: a new one takes some milliseconds longer.
     spare: Vec<(Box<dyn Overlay>, Context, Raster, Icons)>,
     values: BTreeMap<String, Value>,
+    /// The hotkeys that the menus have now.
+    keys: Vec<(Hotkey, Holds)>,
     since: Instant,
     /// How long the last menu took from being asked for until it was there.
     pub took: Duration,
@@ -86,7 +107,8 @@ pub struct Front {
 struct Done {
     run: Vec<(Does, Map<String, Value>, bool)>,
     menu: Vec<(Menulet, Rect)>,
-    slots: Vec<(String, Rect, Part)>,
+    slots: Vec<Drawn>,
+    over: Option<String>,
 }
 
 struct Of<'a> {
@@ -129,7 +151,7 @@ pub fn things(core: &Arc<Core>, m: &Menu, name: &str) -> Vec<Thing> {
         for s in a.sort.iter().rev() {
             let (k, down) = s.split_once(' ').map_or((s.as_str(), false), |(k, d)| (k, d == "desc"));
             l.sort_by(|a, b| {
-                let v = |t: &Thing| metalcore::files::thing_map(t).get(k).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).unwrap_or_default();
+                let v = |t: &Thing| thing_map(t).get(k).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).unwrap_or_default();
                 let o = umodo_formats::query::natural(&v(a), &v(b));
                 if down { o.reverse() } else { o }
             });
@@ -137,13 +159,70 @@ pub fn things(core: &Arc<Core>, m: &Menu, name: &str) -> Vec<Thing> {
         if let Some(n) = a.most {
             l.truncate(n as usize);
         }
+        if !a.categories.is_empty() {
+            l = in_categories(l, &a.categories, a.empty);
+        }
     }
     l
 }
 
+/// The names by which a thing can be an entry of a category: its program, its file, or what people see.
+pub fn names_of(t: &Thing) -> Vec<String> {
+    let app = t.with.get("app").and_then(Value::as_str).map(str::to_string);
+    let file = t.file.as_deref().map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).to_string());
+    app.into_iter().chain(file).chain(t.title.clone()).collect()
+}
+
+/// Without the ending that programs and links have, in small letters.
+pub fn plain_name(s: &str) -> String {
+    let s = s.trim().to_lowercase();
+    [".exe", ".lnk", ".url", ".desktop", ".app"].iter().find_map(|e| s.strip_suffix(e)).map(str::to_string).unwrap_or(s)
+}
+
+/// Things in the order of the categories that they belong to. Those that belong to none come first, without one.
+pub fn in_categories(l: Vec<Thing>, all: &[Category], empty: bool) -> Vec<Thing> {
+    let entries: Vec<Vec<String>> = all.iter().map(|c| c.entries.iter().map(|e| plain_name(e)).collect()).collect();
+    let rest = all.iter().position(|c| c.rest);
+    let mut none = vec![];
+    let mut of: Vec<Vec<Thing>> = vec![vec![]; all.len()];
+    for mut t in l {
+        // What only says that something is wrong belongs nowhere.
+        let names: Vec<String> = names_of(&t).iter().map(|n| plain_name(n)).collect();
+        let at = if t.off && t.with.is_empty() && t.file.is_none() { None } else { entries.iter().position(|e| names.iter().any(|n| e.contains(n))).or(rest) };
+        match at {
+            Some(n) => {
+                t.category = Some(all[n].category.clone());
+                t.keys.extend(all[n].keys.iter().cloned());
+                of[n].push(t);
+            }
+            None => {
+                t.category = None;
+                none.push(t);
+            }
+        }
+    }
+    for (l, c) in of.into_iter().zip(all) {
+        if l.is_empty() && empty {
+            none.push(Thing { category: Some(c.category.clone()), ..Default::default() });
+        }
+        none.extend(l);
+    }
+    none
+}
+
+/// The slot before the things of a category.
+pub fn category(m: &Menu, auto: &str, name: &str) -> Part {
+    let mut p = Part::new(Control::Category, name);
+    if let Some(c) = m.autos.good().find(|a| a.auto == auto).and_then(|a| a.categories.iter().find(|c| c.category == name)) {
+        (p.more.icon, p.more.tint) = (c.icon.clone(), c.tint.clone());
+    }
+    p
+}
+
 pub fn auto_slot(core: &Core, m: &Menu, name: &str) -> (Option<Part>, Option<Does>) {
     let (n, _, a) = auto_of(m, name);
-    let own = a.as_ref().and_then(|a| a.slot.clone()).unwrap_or_else(|| core.autos.slot(&n));
+    let mut own = a.as_ref().and_then(|a| a.slot.clone()).unwrap_or_else(|| core.autos.slot(&n));
+    own.more.keys.extend(a.iter().flat_map(|a| a.keys.iter().cloned()));
     (Some(own), a.and_then(|a| a.does))
 }
 
@@ -176,6 +255,9 @@ impl Behind for Of<'_> {
     fn auto_slot(&self, name: &str) -> (Option<Part>, Option<Does>) {
         auto_slot(self.core, &self.file.doc, name)
     }
+    fn category(&self, auto: &str, name: &str) -> Part {
+        category(&self.file.doc, auto, name)
+    }
     fn doo(&mut self, name: &str, shows: &[String]) -> Vec<Part> {
         doo_parts(self.core, name, shows)
     }
@@ -199,8 +281,11 @@ impl Behind for Of<'_> {
     fn menu(&mut self, m: &Menulet, at: Rect) {
         self.done.menu.push((m.clone(), at));
     }
-    fn slot(&mut self, path: &str, part: &Part, r: &egui::Response) {
-        self.done.slots.push((path.into(), r.rect, part.clone()));
+    fn slot(&mut self, path: &str, part: &Part, with: &Map<String, Value>, r: &egui::Response) {
+        self.done.slots.push(Drawn { path: path.into(), rect: r.rect, part: part.clone(), with: with.clone() });
+    }
+    fn over(&mut self, path: &str) {
+        self.done.over = Some(path.into());
     }
     fn marked(&self, path: &str) -> bool {
         self.marked == Some(path)
@@ -228,7 +313,7 @@ impl Stand for Nowhere {
 /// A picture of a menu as it would open now, `scale` pixels per point.
 pub fn picture(core: &Arc<Core>, file: MenuFile, scale: f32) -> ColorImage {
     let mut f = Front::new(core.clone(), Box::new(Nowhere));
-    let mut o = Open { file, with: Map::new(), window: Box::new(Nowhere), ctx: Context::default(), raster: Raster::default(), icons: Icons::default(), scale, at: (0, 0), size: Vec2::ZERO, center: Vec2::ZERO, events: vec![], mouse: None, marked: None, slots: vec![], back: None, parent: None, again: None, hover: false };
+    let mut o = Open { file, with: Map::new(), window: Box::new(Nowhere), ctx: Context::default(), raster: Raster::default(), icons: Icons::default(), scale, at: (0, 0), size: Vec2::ZERO, center: Vec2::ZERO, events: vec![], mouse: None, marked: None, slots: vec![], over: None, watch: None, back: None, parent: None, again: None, hover: false };
     f.theme(&o.ctx, &o.file.doc);
     let mut size = f.measure(&mut o);
     for round in 0.. {
@@ -304,7 +389,7 @@ fn fitted(img: &ColorImage, to: Vec2) -> ColorImage {
 impl Front {
     pub fn new(core: Arc<Core>, stand: Box<dyn Stand>) -> Front {
         let values = std::fs::read_to_string(core.home.local("settings").join("menu-values.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        let mut f = Front { core, stand, open: vec![], spare: vec![], values, since: Instant::now(), took: Duration::ZERO };
+        let mut f = Front { core, stand, open: vec![], spare: vec![], values, keys: vec![], since: Instant::now(), took: Duration::ZERO };
         // The first one is ready before it is needed.
         if let Ok(w) = f.stand.overlay() {
             let (ctx, mut raster) = (Context::default(), Raster::default());
@@ -351,6 +436,7 @@ impl Front {
                 }
             }
             Ask::Key(c) => self.key(c),
+            Ask::Hotkey { keys, n, phase, over } => self.hotkey(&keys, n, phase, over),
             Ask::Again => {
                 for o in &mut self.open {
                     o.again = Some(Instant::now());
@@ -396,18 +482,77 @@ impl Front {
     }
 
     /// Which menus are open and which keys they take.
-    fn tell(&self) {
-        *self.core.menus.open.write().unwrap() = self.open.iter().map(|o| o.file.name.clone()).collect();
-        let mut l: Vec<Code> = vec![];
-        if !self.open.is_empty() {
-            l.extend(["Esc", "Enter", "Up", "Down", "Left", "Right"].iter().filter_map(|k| Code::named(k)));
-            for o in &self.open {
-                for (_, _, p) in &o.slots {
-                    l.extend(p.more.keys.iter().filter_map(|k| k.hotkey.as_ref()).filter_map(|k| umodo_formats::keys::Keys::read(k).ok()).filter(|k| k.held.is_empty()).filter_map(|k| Code::of(&k.key, &|c| self.core.sys.layout(c))).filter(|c| !c.is_mouse()));
-                }
+    fn tell(&mut self) {
+        let m = &self.core.menus;
+        let l = if self.open.is_empty() { vec![] } else { ["Esc", "Enter", "Up", "Down", "Left", "Right"].iter().filter_map(|k| Code::named(k)).collect() };
+        *m.taken.write().unwrap() = l;
+        let keys = self.hotkeys();
+        if keys != self.keys {
+            let set = bindcore::Set { name: "menu".into(), keys: KeySet { keys: Things::from(keys.iter().map(|k| k.0.clone()).collect::<Vec<_>>()), ..Default::default() }, ..Default::default() };
+            let table = Arc::new(bindcore::Table::new(vec![set], &|c| self.core.sys.layout(c)));
+            *m.keys.write().unwrap() = Arc::new(MenuKeys { table, at: keys.iter().map(|k| k.1.clone()).collect() });
+            m.keys_mark.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            self.keys = keys;
+        }
+        self.hovered();
+        // Last: from now on the keys belong to them.
+        *m.open.write().unwrap() = self.open.iter().map(|o| o.file.name.clone()).collect();
+    }
+
+    /// The hotkeys of the menus that are open, each with the slots that it holds over.
+    fn hotkeys(&self) -> Vec<(Hotkey, Holds)> {
+        let mut l: Vec<(Hotkey, Holds)> = vec![];
+        for o in &self.open {
+            let id = o.window.id();
+            l.extend(o.file.doc.keys.iter().map(|k| (k.clone(), Holds::Anywhere)));
+            let mut over = |k: &Hotkey, at: Vec<Over>| match l.iter_mut().find(|x| x.0 == *k) {
+                Some((_, Holds::Over(a))) => a.extend(at.into_iter().filter(|x| !a.contains(x)).collect::<Vec<_>>()),
+                Some(_) => {}
+                None => l.push((k.clone(), Holds::Over(at))),
+            };
+            for (n, s) in o.slots.iter().enumerate().filter(|s| !s.1.part.more.keys.is_empty()) {
+                // Those of a category hold over what comes after it, up to the next one.
+                let pane = |p: &str| p.rsplit_once('/').map_or(String::new(), |x| x.0.to_string());
+                let head = s.part.is(Control::Category).is_some();
+                let after = o.slots[n + 1..].iter().take_while(|x| head && pane(&x.path) == pane(&s.path) && x.part.is(Control::Category).is_none());
+                let at: Vec<Over> = std::iter::once(s).chain(after).map(|x| (id, x.path.clone())).collect();
+                s.part.more.keys.iter().for_each(|k| over(k, at.clone()));
             }
         }
-        *self.core.menus.taken.write().unwrap() = l;
+        l
+    }
+
+    /// The slot that the mouse is over.
+    fn hovered(&self) {
+        let now = self.open.iter().rev().find_map(|o| Some((o.window.id(), o.over.clone()?)));
+        let was = &self.core.menus.over;
+        if *was.read().unwrap() != now {
+            *was.write().unwrap() = now;
+        }
+    }
+
+    /// One of their hotkeys was pressed. It gets all that is known of the slot that the mouse was over.
+    fn hotkey(&mut self, keys: &MenuKeys, n: usize, phase: bindcore::Phase, over: Option<Over>) {
+        if !keys.holds(n, over.as_ref()) {
+            return;
+        }
+        let Some(h) = keys.table.all.get(n).map(|b| b.hotkey.clone()) else { return };
+        let does = match phase { bindcore::Phase::Twice => h.does_twice, bindcore::Phase::End => None, _ => h.does };
+        let Some(d) = does else { return };
+        let slot = over.and_then(|(id, p)| self.open.iter().find(|o| o.window.id() == id).map(|o| (o, p)));
+        let mut with = slot.as_ref().map(|s| s.0).or(self.open.first()).map(|o| o.with.clone()).unwrap_or_default();
+        if let Some(s) = slot.and_then(|(o, p)| o.slots.iter().find(|s| s.path == p)) {
+            with.extend(s.with.clone());
+            with.extend(s.part.more.with.clone());
+        }
+        if h.stays { self.watch() } else { self.close_all() }
+        self.go(&d, with);
+    }
+
+    /// Something was done that can change what automenus find, and the menus stay open.
+    fn watch(&mut self) {
+        let now = Instant::now();
+        self.open.iter_mut().for_each(|o| (o.watch, o.again) = (Some(now + WATCH), Some(now + Duration::from_millis(40))));
     }
 
     fn show(&mut self, file: MenuFile, with: Map<String, Value>, parent: Option<(isize, Rect)>, hover: bool) {
@@ -422,7 +567,7 @@ impl Front {
         self.theme(&ctx, &file.doc);
         let mouse = self.core.sys.mouse();
         let s = self.core.sys.screen(mouse);
-        let mut o = Open { file, with, window, ctx, raster, icons, scale: s.scale, at: mouse, size: Vec2::ZERO, center: Vec2::ZERO, events: vec![Event::PointerGone], mouse: None, marked: None, slots: vec![], back: None, parent, again: None, hover };
+        let mut o = Open { file, with, window, ctx, raster, icons, scale: s.scale, at: mouse, size: Vec2::ZERO, center: Vec2::ZERO, events: vec![Event::PointerGone], mouse: None, marked: None, slots: vec![], over: None, watch: None, back: None, parent, again: None, hover };
         // Once to measure it, then where it belongs.
         let size = self.measure(&mut o);
         let (at, moved) = self.place(&o, size, mouse, &s);
@@ -466,7 +611,7 @@ impl Front {
         let whole = Rect::from_min_size(Pos2::ZERO, o.size).shrink(PAD);
         let l: Vec<(MenuFile, Rect)> = o.file.doc.joined.iter().filter(|j| !j.on_hover).filter_map(|j| {
             let f = self.core.menus.get(&j.menu)?;
-            let r = j.slot.as_ref().and_then(|s| o.slots.iter().find(|x| x.2.more.name.as_ref() == Some(s) || x.0 == *s)).map_or(whole, |x| x.1);
+            let r = j.slot.as_ref().and_then(|s| o.slots.iter().find(|x| x.part.more.name.as_ref() == Some(s) || x.path == *s)).map_or(whole, |x| x.rect);
             Some((f, r))
         }).collect();
         for (f, r) in l {
@@ -603,7 +748,7 @@ impl Front {
             let (d, size, mut out) = self.run_once(&mut o, was, std::mem::take(&mut events));
             done.run.extend(d.run);
             done.menu.extend(d.menu);
-            done.slots = d.slots;
+            (done.slots, done.over) = (d.slots, d.over);
             o.raster.update(&out.textures_delta);
             let grown = (size - o.size).abs().max_elem() > 0.5;
             if grown && round < 2 {
@@ -635,16 +780,18 @@ impl Front {
             } else if wait < Duration::from_secs(5) {
                 o.again = Some(Instant::now() + wait.max(Duration::from_millis(16)));
             }
+            let soon = Instant::now() + Duration::from_millis(120);
+            match o.watch {
+                Some(w) if soon < w => o.again = Some(o.again.map_or(soon, |a| a.min(soon))),
+                _ => o.watch = None,
+            }
             break;
         }
-        let new_slots = o.slots.len() != done.slots.len();
-        o.slots = done.slots;
+        (o.slots, o.over) = (done.slots, done.over);
         let (id, stays, scale) = (o.window.id(), o.file.doc.stays, o.scale);
         let _ = scale;
         self.open.insert(n, o);
-        if new_slots {
-            self.tell();
-        }
+        self.tell();
         let ran = !done.run.is_empty();
         for (d, w, keep) in done.run {
             self.go(&d, w);
@@ -667,6 +814,8 @@ impl Front {
         }
         if ran && !stays && !egui_shift(&self.core) {
             self.close_all();
+        } else if ran {
+            self.watch();
         }
     }
 
@@ -696,6 +845,14 @@ impl Front {
             Happened::Button(b, down) => {
                 let Some(p) = o.mouse else { return };
                 o.events.push(Event::PointerButton { pos: p, button: b, pressed: down, modifiers: Default::default() });
+                // Where buttons of the mouse aren't caught before they get here, those that are hotkeys arrive like this.
+                let c = match b { PointerButton::Secondary => 2, PointerButton::Middle => 4, _ => 0 };
+                if !down && c != 0 {
+                    let (keys, over) = (self.core.menus.keys.read().unwrap().clone(), self.core.menus.over.read().unwrap().clone());
+                    if let Some(n) = keys.table.all.iter().position(|k| k.key == Some(Code(c)) && k.held.is_empty() && !k.off && keys.holds(k.n, over.as_ref())) {
+                        return self.hotkey(&keys, n, bindcore::Phase::Once, over);
+                    }
+                }
             }
             Happened::Wheel(d) => o.events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, d), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() }),
         }
@@ -713,10 +870,10 @@ impl Front {
         let Some(p) = o.mouse else { return };
         let id = o.window.id();
         let want: Vec<(MenuFile, Rect)> = o.file.doc.joined.iter().filter(|j| j.on_hover).filter_map(|j| {
-            let r = o.slots.iter().find(|x| x.2.more.name.is_some() && x.2.more.name == j.slot)?.1;
+            let r = o.slots.iter().find(|x| x.part.more.name.is_some() && x.part.more.name == j.slot)?.rect;
             r.contains(p).then(|| self.core.menus.get(&j.menu).map(|f| (f, r))).flatten()
         }).collect();
-        let over_any = o.slots.iter().any(|s| s.1.contains(p));
+        let over_any = o.slots.iter().any(|s| s.rect.contains(p));
         let gone: Vec<isize> = self.open.iter().filter(|c| c.hover && over_any && c.parent.is_some_and(|x| x.0 == id) && !want.iter().any(|w| w.0.name == c.file.name)).map(|c| c.window.id()).collect();
         for g in gone {
             if let Some(n) = self.open.iter().position(|o| o.window.id() == g) {
@@ -736,24 +893,17 @@ impl Front {
         if is("Esc") {
             return self.close(self.open.len().wrapping_sub(1));
         }
-        let hit = self.open.iter().rev().find_map(|o| {
-            o.slots.iter().find(|(_, _, p)| p.more.keys.iter().filter_map(|k| k.hotkey.as_ref()).filter_map(|k| umodo_formats::keys::Keys::read(k).ok()).any(|k| k.held.is_empty() && Code::of(&k.key, &|c| self.core.sys.layout(c)) == Some(c))).map(|s| (o.window.id(), s.clone()))
-        });
         let Some(top) = self.open.last_mut() else { return };
-        if let Some((id, (_, r, p))) = hit {
-            let own = p.more.keys.iter().find_map(|k| k.does.clone());
-            return self.press(id, r, own.or(p.more.does.clone()), &p);
-        }
-        let usable: Vec<(String, Rect, Part)> = top.slots.iter().filter(|s| !matches!(s.2.what.as_ref().map(|w| w.0), None | Some(Control::Label | Control::Category | Control::Divider | Control::Gap))).cloned().collect();
+        let usable: Vec<Drawn> = top.slots.iter().filter(|s| !matches!(s.part.what.as_ref().map(|w| w.0), None | Some(Control::Label | Control::Category | Control::Divider | Control::Gap))).cloned().collect();
         if is("Enter") {
             let id = top.window.id();
-            if let Some((_, r, p)) = usable.iter().find(|s| Some(&s.0) == top.marked.as_ref()) {
-                return self.press(id, *r, p.more.does.clone(), p);
+            if let Some(s) = usable.iter().find(|s| Some(&s.path) == top.marked.as_ref()) {
+                return self.press(id, s);
             }
             return;
         }
         let dir = if is("Up") { vec2(0.0, -1.0) } else if is("Down") { vec2(0.0, 1.0) } else if is("Left") { vec2(-1.0, 0.0) } else if is("Right") { vec2(1.0, 0.0) } else { return };
-        let from = usable.iter().find(|s| Some(&s.0) == top.marked.as_ref()).map(|s| s.1);
+        let from = usable.iter().find(|s| Some(&s.path) == top.marked.as_ref()).map(|s| s.rect);
         let next = match from {
             None => usable.first(),
             Some(f) => {
@@ -762,27 +912,30 @@ impl Front {
                     let along = d.dot(dir);
                     (along > 1.0).then_some(along + (d - dir * along).length() * 2.5)
                 };
-                usable.iter().filter_map(|s| Some((score(&s.1)?, s))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
+                usable.iter().filter_map(|s| Some((score(&s.rect)?, s))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
             }
         };
         if let Some(n) = next {
-            top.marked = Some(n.0.clone());
+            top.marked = Some(n.path.clone());
             top.again = Some(Instant::now());
         }
     }
 
     /// As if the slot was clicked.
-    fn press(&mut self, id: isize, r: Rect, does: Option<Does>, p: &Part) {
-        if let Some(d) = does.filter(|_| p.more.menu.is_none()) {
+    fn press(&mut self, id: isize, s: &Drawn) {
+        let p = &s.part;
+        if let Some(d) = p.more.does.clone().filter(|_| p.more.menu.is_none()) {
             let stays = self.open.iter().find(|o| o.window.id() == id).is_some_and(|o| o.file.doc.stays);
-            self.go(&d, p.more.with.clone());
+            let mut with = s.with.clone();
+            with.extend(p.more.with.clone());
+            self.go(&d, with);
             if !stays {
                 self.close_all();
             }
             return;
         }
         let Some(o) = self.open.iter_mut().find(|o| o.window.id() == id) else { return };
-        let at = r.center();
+        let at = s.rect.center();
         for down in [true, false] {
             o.events.extend([Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: down, modifiers: Default::default() }]);
             o.again = Some(Instant::now());

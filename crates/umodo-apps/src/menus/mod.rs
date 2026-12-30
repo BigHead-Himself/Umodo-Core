@@ -190,6 +190,9 @@ impl Behind for Show<'_> {
     fn auto_slot(&self, name: &str) -> (Option<Part>, Option<Does>) {
         front::auto_slot(core(), self.menu, name)
     }
+    fn category(&self, auto: &str, name: &str) -> Part {
+        front::category(self.menu, auto, name)
+    }
     fn doo(&mut self, name: &str, shows: &[String]) -> Vec<Part> {
         front::doo_parts(core(), name, shows)
     }
@@ -1128,6 +1131,7 @@ impl App for Menus {
             Section::new("shelf", "Menu Shelf", "wrench", "Which menu, and how it is shown").bare(),
             Section::new("add", "Add", "plus", "What can go into a slot. Two clicks put it there, and go to the next empty one").fills(),
             Section::new("item", "Menu Item", "square", "What the chosen slot holds").fills(),
+            Section::new("automenu", "Automenu Settings", "wand-sparkles", "What an automenu of the menu finds, and which category each thing belongs to").fills(),
             Section::new("options", "Menu Options", "sliders-horizontal", "The menu as a whole, and all chosen items").fills(),
             Section::new("by-context", "Contexts", "crosshair", "Menus by where their hotkeys work").fills(),
             Section::new("by-folder", "Folders", "folder-tree", "Menus by folder").fills(),
@@ -1178,7 +1182,7 @@ impl App for Menus {
                 umodo_explore::area("explore", "Explore", "layout-grid", "All menus, with their pictures", &[Tree::Folders, Tree::Tags, Tree::Contexts], &[]).up(),
             ],
             panels: vec![
-                Panel::at(Edge::Left).with(Division::new(248.0, &["add", "item"]).inactive(&["options"])),
+                Panel::at(Edge::Left).with(Division::new(248.0, &["add", "item"]).inactive(&["automenu", "options"])),
                 Panel::at(Edge::Right).with(Division::new(196.0, &["by-context"]).inactive(&["by-folder", "by-tag"])),
             ],
             sections,
@@ -1249,6 +1253,7 @@ impl App for Menus {
             "shelf" => self.shelf(ui, cx, v),
             "add" => self.adds(ui, cx, v.area),
             "item" => self.item(ui, cx, v.area),
+            "automenu" => self.automenu(ui, cx, v.area),
             "options" => self.options(ui, cx, v.area),
             s @ ("by-context" | "by-folder" | "by-tag") => self.tree(ui, cx, v.area, s),
             _ => { self.ex.view(ui, cx, v); }

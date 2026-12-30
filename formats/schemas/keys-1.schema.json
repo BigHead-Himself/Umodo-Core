@@ -117,6 +117,10 @@
           "description": "For a hotstring: what must be typed after it, or \"nothing\" to run at once. Without it, a space or\npunctuation."
         },
         "passes": {"type": "boolean", "description": "The keys also do what they usually do."},
+        "stays": {
+          "type": "boolean",
+          "description": "For a hotkey of a menu: the menu stays open, and shows what has changed."
+        },
         "off": {"type": "boolean", "description": "Turned off."},
         "title": {
           "type": "string",
@@ -284,6 +288,10 @@
           "description": "For a hotstring: what must be typed after it, or \"nothing\" to run at once. Without it, a space or\npunctuation."
         },
         "passes": {"type": "boolean", "description": "The keys also do what they usually do."},
+        "stays": {
+          "type": "boolean",
+          "description": "For a hotkey of a menu: the menu stays open, and shows what has changed."
+        },
         "off": {"type": "boolean", "description": "Turned off."},
         "title": {
           "type": "string",

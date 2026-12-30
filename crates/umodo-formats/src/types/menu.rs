@@ -3,7 +3,7 @@
 use super::common::{Head, Infos, Things, form, words};
 use super::look::Looks;
 use super::metal::{Control, Layout, Part, Sizes, Tiles, WAYS, check_metal, check_part, check_shares, is_pane, only_slots, without};
-use super::run::{Call, Does, Hotkey, check_does};
+use super::run::{Call, Does, Hotkey, check_does, check_hotkey};
 use crate::schema::{Grade, Problem};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::{DeserializeOwned, Error};
@@ -55,6 +55,9 @@ form! {
         look: Option<Look>,
         /// It stays open after something was clicked.
         stays: bool,
+        /// Hotkeys that hold anywhere on the screen while it is open. Those that only hold over some of its items are the
+        /// `keys` of a slot, of a category or of an automenu.
+        keys: Vec<Hotkey>,
     }
 
     /// Wings: a face, which is a part of one side.
@@ -147,12 +150,33 @@ form! {
         does: Option<Does>,
         /// More hotkeys over each of its slots.
         keys: Vec<Hotkey>,
+        /// What the things are sorted into. A slot with `shows` has only some of them: a menu can have several towers of one
+        /// automenu.
+        categories: Vec<Category>,
+        /// Categories that nothing belongs to are shown, too.
+        empty: bool,
         /// The order, by infos: ["rating desc", "title"].
         sort: Vec<String>,
         /// The most things that are shown.
         most: Option<u32>,
         /// It runs again each time the menu opens. Without it, it keeps running, and what it sent last is shown at once.
         fresh: bool,
+    }
+
+    /// A category of an automenu, and what belongs to it.
+    Category {
+        /// Its name.
+        category: String,
+        ;
+        icon: Option<String>,
+        /// Its color, where it has one of its own.
+        tint: Option<super::common::Color>,
+        /// What belongs to it: programs, like "firefox.exe", names of files, or titles.
+        entries: Vec<String>,
+        /// Everything that belongs to no other category.
+        rest: bool,
+        /// More hotkeys over each of its things.
+        keys: Vec<Hotkey>,
     }
 
     /// A menu attached to this one.
@@ -418,10 +442,29 @@ impl Menu {
                 out.push(Problem { grade: Grade::Wrong, at: format!("{at}/{i}"), say });
             }
         }
+        for (i, k) in self.keys.iter().enumerate() {
+            check_hotkey(k, &format!("/keys/{i}"), out);
+        }
         for (i, a) in self.autos.each() {
+            for (n, k) in a.keys.iter().enumerate() {
+                check_hotkey(k, &format!("/autos/{i}/keys/{n}"), out);
+            }
+            for (n, c) in a.categories.iter().enumerate() {
+                for (m, k) in c.keys.iter().enumerate() {
+                    check_hotkey(k, &format!("/autos/{i}/categories/{n}/keys/{m}"), out);
+                }
+            }
             check_does(&a.runs, &format!("/autos/{i}/runs"), out);
             if let Some(p) = &a.slot {
                 check_part(p, &format!("/autos/{i}/slot"), out);
+            }
+            for (n, c) in a.categories.iter().enumerate().filter(|(n, c)| a.categories[..*n].iter().any(|x| x.category == c.category)) {
+                out.push(Problem { grade: Grade::Wrong, at: format!("/autos/{i}/categories/{n}/category"), say: format!("there are two categories \"{}\"", c.category) });
+            }
+            for (at, p) in slots.iter().filter(|(_, p)| p.text(Control::Auto) == Some(&a.auto)) {
+                for s in p.more.shows.iter().filter(|s| !a.categories.is_empty() && !a.categories.iter().any(|c| c.category == **s)) {
+                    out.push(Problem { grade: Grade::Wrong, at: format!("{at}/shows"), say: format!("\"{}\" has no category \"{s}\"", a.auto) });
+                }
             }
             if !slots.iter().any(|(_, p)| p.text(Control::Auto) == Some(&a.auto)) && self.center.as_ref().and_then(|p| p.text(Control::Auto)) != Some(&a.auto) {
                 out.push(Problem { grade: Grade::Odd, at: format!("/autos/{i}"), say: format!("no slot is for it: {{\"auto\": \"{}\"}}", a.auto) });

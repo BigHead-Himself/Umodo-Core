@@ -359,7 +359,11 @@ pub fn catch(core: &Arc<Core>, out: Sender<Heard>) -> Result<(), String> {
                     seen(core, code, value);
                     // A hotkey that waits for a click elsewhere hears of it.
                     let c = mouse(code, value);
-                    let _ = hooked.feed(c, None, value != 0, (0, 0), None);
+                    // Menus hear of clicks in them from the desktop.
+                    if !super::menus::INSIDE.load(Ordering::Relaxed) {
+                        let v = hooked.verdict(c, None, value != 0, (0, 0), None, false);
+                        hooked.give(&v);
+                    }
                 }
                 _ => {}
             }
@@ -408,7 +412,7 @@ fn key(core: &Arc<Core>, h: &'static super::Here, hooked: &mut Hooked, code: u16
     if code >= 0x100 && super::menus::INSIDE.load(Ordering::Relaxed) {
         return (true, vec![]);
     }
-    let mut v = hooked.verdict(c, place, value != 0, (0, 0), types);
+    let mut v = hooked.verdict(c, place, value != 0, (0, 0), types, false);
     let sends = std::mem::take(&mut v.send);
     hooked.give(&v);
     let mut k = h.keyboard.lock().unwrap();

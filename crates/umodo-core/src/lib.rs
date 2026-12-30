@@ -15,6 +15,7 @@ pub mod files;
 pub mod home;
 pub mod index;
 pub mod keys;
+pub mod launch;
 pub mod log;
 pub mod menus;
 pub mod os;

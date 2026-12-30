@@ -1,7 +1,7 @@
 //! Hotkeys, as far as they are the same on all systems: what happens with a key, and what runs when one is pressed.
 
 use crate::core::Core;
-use crate::menus::Ask;
+use crate::menus::{Ask, MenuKeys};
 use crate::sys::{Sys, Window};
 use bindcore::{Code, Fire, Input, Matcher, Phase, Verdict};
 use serde_json::Map;
@@ -14,6 +14,13 @@ use umodo_formats::types::run::Does;
 pub struct Hooked {
     pub core: Arc<Core>,
     m: Matcher,
+    /// The hotkeys of the menus that are open, and the keys that belong to them.
+    menu: Matcher,
+    menu_keys: Arc<MenuKeys>,
+    menu_mark: u64,
+    menu_open: bool,
+    /// The last key went to a menu.
+    pub to_menu: bool,
     /// The number of the hotkeys that it has.
     mark: u64,
     out: Sender<Heard>,
@@ -36,7 +43,7 @@ pub enum Heard {
 impl Hooked {
     pub fn new(core: &Arc<Core>, out: Sender<Heard>, caret: fn() -> bool) -> Hooked {
         let mark = core.keys.mark();
-        Hooked { m: Matcher::new(core.keys.global()), mark, core: core.clone(), out, since: Instant::now(), on: true, set: u64::MAX, asks_field: core.keys.asks_field(), caret }
+        Hooked { m: Matcher::new(core.keys.global()), menu: Matcher::default(), menu_keys: Default::default(), menu_mark: 0, menu_open: false, to_menu: false, mark, core: core.clone(), out, since: Instant::now(), on: true, set: u64::MAX, asks_field: core.keys.asks_field(), caret }
     }
 
     fn now(&self) -> f64 {
@@ -53,17 +60,64 @@ impl Hooked {
         }
     }
 
-    /// Whether the key goes no further.
-    pub fn feed(&mut self, code: Code, place: Option<Code>, down: bool, at: (i32, i32), types: Option<char>) -> bool {
-        let v = self.verdict(code, place, down, at, types);
+    /// Whether the key goes no further. `inside`: the mouse is over a menu.
+    #[cfg(windows)]
+    pub fn feed(&mut self, code: Code, place: Option<Code>, down: bool, at: (i32, i32), types: Option<char>, inside: bool) -> bool {
+        let v = self.verdict(code, place, down, at, types, inside);
         self.give(&v);
+        if v.pass && v.first && (down || code.is_wheel()) {
+            // What is sent and what runs takes a moment, and the key belongs after it.
+            let _ = self.out.send(Heard::Send(vec![(code, true)]));
+            return true;
+        }
         !v.pass
     }
 
+    /// Whether another program with hotkeys runs, which gets what leads nothing here.
+    #[cfg(windows)]
+    pub fn beside(&mut self, on: bool) {
+        self.m.beside = on;
+    }
+
+    /// Whether no key is held.
+    #[cfg(windows)]
+    pub fn is_idle(&self) -> bool {
+        self.m.is_idle() && self.menu.is_idle()
+    }
+
+    /// The hotkeys of menus come first. None: it is none of theirs.
+    fn of_menus(&mut self, i: Input) -> Option<Verdict> {
+        let menus = &self.core.menus;
+        let code = i.code?;
+        let mark = menus.keys_mark.load(Ordering::Relaxed);
+        if self.menu_mark != mark {
+            self.menu_mark = mark;
+            self.menu_keys = menus.keys.read().unwrap().clone();
+            self.menu.set(self.menu_keys.table.clone());
+        }
+        let open = !menus.open.read().unwrap().is_empty();
+        if open && !self.menu_open {
+            self.menu.know(&self.m);
+        }
+        self.menu_open = open;
+        // A key that went down in a menu goes up there, too, even if the menu is gone.
+        if !(open || !i.down && self.menu.is_down(code)) {
+            return None;
+        }
+        let over = menus.over.read().unwrap().clone();
+        let keys = self.menu_keys.clone();
+        let mut v = self.menu.feed(i, |b| open && keys.takes(b.n, over.as_ref()));
+        for f in std::mem::take(&mut v.fires) {
+            menus.ask(Ask::Hotkey { keys: keys.clone(), n: f.n, phase: f.phase, over: over.clone() });
+        }
+        (!v.pass || !v.send.is_empty()).then_some(v)
+    }
+
     /// What becomes of a key.
-    pub fn verdict(&mut self, code: Code, place: Option<Code>, down: bool, at: (i32, i32), types: Option<char>) -> Verdict {
+    pub fn verdict(&mut self, code: Code, place: Option<Code>, down: bool, at: (i32, i32), types: Option<char>, inside: bool) -> Verdict {
         let taken = Verdict { pass: false, ..Default::default() };
         let core = self.core.clone();
+        self.to_menu = false;
         if self.set != core.settings.mark() {
             self.set = core.settings.mark();
             let on = core.settings.is_on("umodo", "hotkeys-on");
@@ -74,6 +128,15 @@ impl Hooked {
         }
         if code.any_side() == Code::SHIFT {
             core.menus.shift.store(down, Ordering::Relaxed);
+        }
+        let i = Input { code: Some(code), place, down, time: self.now(), mouse: (at.0 as f64, at.1 as f64), types };
+        if !core.recorder.is_on() && let Some(v) = self.of_menus(i) {
+            self.to_menu = true;
+            return v;
+        }
+        // Clicks in a menu are its own, unless the button went down before it was there.
+        if inside && code.is_mouse() && !self.m.is_down(code) {
+            return Verdict { pass: true, ..Default::default() };
         }
         if !core.menus.open.read().unwrap().is_empty() && !code.is_mouse() {
             let bare = ![0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C].iter().any(|v| self.m.is_down(Code(*v)));
@@ -90,7 +153,6 @@ impl Hooked {
         if !self.on {
             return Verdict { pass: true, ..Default::default() };
         }
-        let i = Input { code: Some(code), place, down, time: self.now(), mouse: (at.0 as f64, at.1 as f64), types };
         // Umodo's own windows say it themselves.
         if down && self.asks_field && !code.is_mouse() && !core.in_front.load(Ordering::Relaxed) {
             let is = (self.caret)();
@@ -106,13 +168,17 @@ impl Hooked {
     /// The mouse moved. On Linux nobody says where to.
     #[cfg(windows)]
     pub fn moved(&mut self, x: f64, y: f64) {
-        let v = self.m.moved(x, y);
-        self.give(&v);
+        for m in [&mut self.m, &mut self.menu] {
+            let v = m.moved(x, y);
+            if !v.send.is_empty() {
+                let _ = self.out.send(Heard::Send(v.send));
+            }
+        }
     }
 
     /// In how many milliseconds something is due, because a hotkey waits for something not to happen.
     pub fn next(&self) -> Option<f64> {
-        self.m.next().map(|n| (n - self.now()).max(0.0))
+        [self.m.next(), self.menu.next()].into_iter().flatten().min_by(f64::total_cmp).map(|n| (n - self.now()).max(0.0))
     }
 
     /// Time went by.
@@ -120,6 +186,16 @@ impl Hooked {
         if self.m.next().is_some_and(|n| n <= self.now() + 1.0) {
             let v = self.m.tick(self.now() + 1.0);
             self.give(&v);
+        }
+        if self.menu.next().is_some_and(|n| n <= self.now() + 1.0) {
+            let v = self.menu.tick(self.now() + 1.0);
+            let keys = self.menu_keys.clone();
+            for f in &v.fires {
+                self.core.menus.ask(Ask::Hotkey { keys: keys.clone(), n: f.n, phase: f.phase, over: self.core.menus.over.read().unwrap().clone() });
+            }
+            if !v.send.is_empty() {
+                let _ = self.out.send(Heard::Send(v.send));
+            }
         }
     }
 
@@ -162,7 +238,7 @@ pub fn run(core: Arc<Core>, rx: Receiver<Heard>) {
     let sys: Arc<dyn Sys> = core.sys.clone();
     for h in rx {
         match h {
-            Heard::Send(l) => sys.keys(&l),
+            Heard::Send(l) => sys.replay(&l),
             Heard::Fire(f, t) => {
                 let Some(b) = t.all.get(f.n) else { continue };
                 core.counts.add(&format!("hotkey/{}", b.id), core.now().at);

@@ -30,6 +30,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging as W;
 const OURS: usize = 0x554D_4F44;
 const WAKE: u32 = W::WM_APP + 5;
 
+/// Marks what AutoHotkey sends for its own hotkeys. It is meant for programs, and not for other hotkeys: those would answer
+/// it with keys that AutoHotkey hears again.
+const AUTOHOTKEY: std::ops::RangeInclusive<usize> = 0xFFC3_D44D..=0xFFC3_D44F;
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -102,6 +106,12 @@ fn is_window(h: F::HWND) -> bool {
         let ex = W::GetWindowLongPtrW(h, W::GWL_EXSTYLE) as u32;
         let owner = W::GetWindow(h, W::GW_OWNER);
         if ex & W::WS_EX_TOOLWINDOW != 0 || (ex & W::WS_EX_NOACTIVATE != 0 && ex & W::WS_EX_APPWINDOW == 0) || (!owner.is_null() && ex & W::WS_EX_APPWINDOW == 0) {
+            return false;
+        }
+        // An empty window that programs of Windows 11 keep for their menus.
+        let mut class = [0u16; 64];
+        let n = W::GetClassNameW(h, class.as_mut_ptr(), 64);
+        if String::from_utf16_lossy(&class[..n.max(0) as usize]).contains("PopupWindowSiteBridge") {
             return false;
         }
         let mut cloaked = 0u32;
@@ -268,18 +278,9 @@ fn read_dib(v: &[u8]) -> Option<ColorImage> {
 }
 
 impl Win {
-    /// Puts a window into a half or a quarter of its screen: "left", "up-right".
+    /// Gives a window its share of the screen: "left", "up-right", "left-two-thirds".
     fn place(&self, h: F::HWND, how: &str) -> Result<(), String> {
-        let (mut x, mut y, mut w, mut t) = (0.0f32, 0.0f32, 1.0f32, 1.0f32);
-        for p in how.split('-') {
-            match p {
-                "left" => w = 0.5,
-                "right" => (x, w) = (0.5, 0.5),
-                "up" => t = 0.5,
-                "down" => (y, t) = (0.5, 0.5),
-                _ => return Err(format!("A window can't be \"{how}\"")),
-            }
-        }
+        let [x, y, w, t] = crate::sys::share(how)?;
         unsafe {
             if W::IsZoomed(h) != 0 || W::IsIconic(h) != 0 {
                 W::ShowWindow(h, W::SW_RESTORE);
@@ -374,10 +375,14 @@ impl Sys for Win {
             let w = wide(&path.to_string_lossy());
             let ends = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
             let mut icon = None;
-            if ["exe", "dll", "ico"].contains(&ends.as_str()) && w.len() < 260 {
-                let mut f = w.clone();
-                f.resize(260, 0);
-                icon = own(&f, 0);
+            // A shortcut shows what it leads to, without the arrow.
+            let to = if ["lnk", "url"].contains(&ends.as_str()) { super::shell::picture(path) } else { Some((path.to_path_buf(), 0)).filter(|_| ["exe", "dll", "ico"].contains(&ends.as_str())) };
+            if let Some((p, n)) = to {
+                let mut f = wide(&p.to_string_lossy());
+                if f.len() < 260 {
+                    f.resize(260, 0);
+                    icon = own(&f, n);
+                }
             }
             let mut i: S::SHFILEINFOW = std::mem::zeroed();
             if icon.is_none() && size > 32 && S::SHGetFileInfoW(w.as_ptr(), 0, &mut i, size_of::<S::SHFILEINFOW>() as u32, S::SHGFI_ICONLOCATION) != 0 && i.szDisplayName[0] != 0 && i.szDisplayName[0] != b'*' as u16 {
@@ -397,6 +402,34 @@ impl Sys for Win {
         let folder = Path::new(path).parent().filter(|p| p.is_dir()).map(|p| wide(&p.to_string_lossy()));
         let r = unsafe { S::ShellExecuteW(null_mut(), null(), wide(path).as_ptr(), null(), folder.as_ref().map_or(null(), |f| f.as_ptr()), W::SW_SHOWNORMAL) } as isize;
         if r > 32 { Ok(()) } else if r == 2 || r == 3 { Err(format!("{path} isn't there")) } else if r == 31 { Err(format!("No program opens {path}")) } else { Err(format!("{path} can't be opened (error {r})")) }
+    }
+
+    fn start(&self, program: &str, args: &str, admin: bool) -> Result<(), String> {
+        let folder = Path::new(program).parent().filter(|p| p.is_dir()).map(|p| wide(&p.to_string_lossy()));
+        let r = unsafe { S::ShellExecuteW(null_mut(), if admin { wide("runas").as_ptr() } else { null() }, wide(program).as_ptr(), wide(args).as_ptr(), folder.as_ref().map_or(null(), |f| f.as_ptr()), W::SW_SHOWNORMAL) } as isize;
+        // 5: whoever was asked said no.
+        if r > 32 || admin && r == 5 { Ok(()) } else if r == 2 || r == 3 { Err(format!("There is no program \"{program}\"")) } else { Err(format!("{program} can't be started (error {r})")) }
+    }
+
+    fn folders(&self) -> Vec<(i64, PathBuf)> {
+        super::shell::folders(|id| info(id as F::HWND).title)
+    }
+
+    fn shortcuts(&self, folder: &Path) {
+        use super::shell::{link, opens};
+        let win = PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into()));
+        let own = |f: &str| Some(win.join(f)).filter(|p| p.is_file());
+        let shell = std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("PowerShell\\7\\pwsh.exe")).filter(|p| p.is_file());
+        let l = [("File Explorer", own("explorer.exe")), ("Browser", opens("http")), ("Notepad", own("System32\\notepad.exe")), ("Calculator", own("System32\\calc.exe")), ("Command Prompt", own("System32\\cmd.exe")), ("PowerShell", shell.or(own("System32\\WindowsPowerShell\\v1.0\\powershell.exe"))), ("Task Manager", own("System32\\Taskmgr.exe")), ("Control Panel", own("System32\\control.exe"))];
+        for (name, to) in l {
+            if let Some(to) = to {
+                let _ = link(&folder.join(format!("{name}.lnk")), &to, "");
+            }
+        }
+        for (name, what, picture) in [("Settings", "ms-settings:", "ImmersiveControlPanel\\SystemSettings.exe"), ("Clock", "ms-clock:", "System32\\timedate.cpl"), ("Paint", "ms-paint:", "")] {
+            let icon = own(picture).map_or(String::new(), |p| format!("IconFile={}\r\nIconIndex=0\r\n", p.display()));
+            let _ = std::fs::write(folder.join(format!("{name}.url")), format!("[InternetShortcut]\r\nURL={what}\r\n{icon}"));
+        }
     }
 
     fn show(&self, path: &Path) -> Result<(), String> {
@@ -423,6 +456,10 @@ impl Sys for Win {
         all.extend(l.iter().filter_map(|(c, d)| stroke(*c, *d)));
         all.extend(held.iter().filter_map(|v| stroke(Code(*v), true)));
         send(&all);
+    }
+
+    fn replay(&self, l: &[(Code, bool)]) {
+        send(&l.iter().filter_map(|(c, d)| stroke(*c, *d)).collect::<Vec<_>>());
     }
 
     fn types(&self, text: &str) {
@@ -562,8 +599,8 @@ fn clock(h: &Hooked) {
     }
 }
 
-fn feed(h: &mut Hooked, code: Code, place: Option<Code>, down: bool, at: (i32, i32), types: Option<char>) -> bool {
-    let taken = h.feed(code, place, down, at, types);
+fn feed(h: &mut Hooked, code: Code, place: Option<Code>, down: bool, at: (i32, i32), types: Option<char>, inside: bool) -> bool {
+    let taken = h.feed(code, place, down, at, types, inside);
     clock(h);
     taken
 }
@@ -586,7 +623,7 @@ unsafe extern "system" fn on_key(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::LR
     if code == W::HC_ACTION as i32 {
         let k = unsafe { &*(l as *const W::KBDLLHOOKSTRUCT) };
         let down = matches!(w as u32, W::WM_KEYDOWN | W::WM_SYSKEYDOWN);
-        if k.dwExtraInfo != OURS && k.vkCode != 0xE7 {
+        if k.dwExtraInfo != OURS && !AUTOHOTKEY.contains(&k.dwExtraInfo) && k.vkCode != 0xE7 {
             let far = k.flags & W::LLKHF_EXTENDED != 0;
             let c = Code(if k.vkCode == 0x0D && far { 0x0F02 } else { k.vkCode as u16 });
             let place = (!far && k.scanCode < 0x80).then(|| Code(0x1000 + k.scanCode as u16));
@@ -594,7 +631,7 @@ unsafe extern "system" fn on_key(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::LR
             if down {
                 hooked(|h| { h.core.recorder_of_tracks.keys.fetch_add(1, Ordering::Relaxed); false });
             }
-            if hooked(|h| feed(h, c, place, down, (0, 0), types)) {
+            if hooked(|h| feed(h, c, place, down, (0, 0), types, false)) {
                 return 1;
             }
         }
@@ -647,22 +684,23 @@ unsafe extern "system" fn on_mouse(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::
             W::WM_MOUSEHWHEEL => Some((if high > 0 { 0x0F13 } else { 0x0F12 }, true)),
             _ => None,
         };
-        if m.dwExtraInfo != OURS {
+        if m.dwExtraInfo != OURS && !AUTOHOTKEY.contains(&m.dwExtraInfo) {
             match c {
                 Some((c, down)) => {
                     if down {
                         hooked(|h| { let r = &h.core.recorder_of_tracks; if c < 0x0F00 { &r.clicks } else { &r.turns }.fetch_add(1, Ordering::Relaxed); false });
                     }
-                    // The keyboard's owner notices clicks beside a menu.
-                    if down && c < 0x0F00 && !on_menu(at) {
-                        hooked(|h| {
-                            if !h.core.menus.open.read().unwrap().is_empty() {
-                                h.core.menus.ask(Ask::Outside);
-                            }
-                            false
-                        });
-                    }
-                    if !on_menu(at) && hooked(|h| feed(h, Code(c), None, down, at, None)) {
+                    let inside = on_menu(at);
+                    let taken = hooked(|h| {
+                        let open = !h.core.menus.open.read().unwrap().is_empty();
+                        let taken = feed(h, Code(c), None, down, at, None, inside);
+                        // The keyboard's owner notices clicks beside a menu.
+                        if open && down && c < 0x0F00 && !inside && !h.to_menu {
+                            h.core.menus.ask(Ask::Outside);
+                        }
+                        taken
+                    });
+                    if taken {
                         return 1;
                     }
                 }
@@ -724,6 +762,27 @@ pub fn again() {
     unsafe { W::PostThreadMessageW(HOOK_THREAD.load(Ordering::Relaxed), WAKE, 0, 0) };
 }
 
+/// The windows of AutoHotkey's scripts.
+fn scripts() -> Vec<isize> {
+    let class = wide("AutoHotkey");
+    let mut l = vec![];
+    let mut h = null_mut();
+    loop {
+        h = unsafe { W::FindWindowExW(null_mut(), h, class.as_ptr(), null()) };
+        if h.is_null() || l.len() > 99 {
+            return l;
+        }
+        l.push(h as isize);
+    }
+}
+
+fn hooks() -> [W::HHOOK; 2] {
+    unsafe {
+        let m = GetModuleHandleW(null());
+        [W::SetWindowsHookExW(W::WH_KEYBOARD_LL, Some(on_key), m, 0), W::SetWindowsHookExW(W::WH_MOUSE_LL, Some(on_mouse), m, 0)]
+    }
+}
+
 fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
     unsafe {
         D::SetThreadDpiAwarenessContext(D::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -733,10 +792,8 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
             front(&core, w);
         }
         HOOK.with(|h| *h.borrow_mut() = Some(Hooked::new(&core, out, has_caret)));
-        let m = GetModuleHandleW(null());
-        let a = W::SetWindowsHookExW(W::WH_KEYBOARD_LL, Some(on_key), m, 0);
-        let b = W::SetWindowsHookExW(W::WH_MOUSE_LL, Some(on_mouse), m, 0);
-        if a.is_null() || b.is_null() {
+        let mut caught = hooks();
+        if caught.iter().any(|h| h.is_null()) {
             let _ = ok.send(Err(error("Keys can't be caught")));
             return;
         }
@@ -745,8 +802,26 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
         core.hooked.store(true, Ordering::Relaxed);
         let _ = ok.send(Ok(()));
         let mut msg: W::MSG = std::mem::zeroed();
+        // The program that began to catch keys last gets them first. AutoHotkey keeps what leads hotkeys of its own, so
+        // Umodo has to come before it, and gives it all that leads nothing here.
+        let look = W::SetTimer(null_mut(), 0, 2000, None);
+        let (mut others, mut rounds) = (scripts(), 0);
+        hooked(|h| { h.beside(!others.is_empty()); false });
         while W::GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.message == W::WM_TIMER {
+            if msg.message == W::WM_TIMER && msg.wParam == look {
+                let now = scripts();
+                rounds += 1;
+                let again = !now.is_empty() && (now != others || rounds % 3 == 0);
+                if hooked(|h| { h.beside(!now.is_empty()); again && h.is_idle() }) {
+                    let new = hooks();
+                    if new.iter().all(|h| !h.is_null()) {
+                        for h in std::mem::replace(&mut caught, new) {
+                            W::UnhookWindowsHookEx(h);
+                        }
+                    }
+                    others = now;
+                }
+            } else if msg.message == W::WM_TIMER {
                 W::KillTimer(null_mut(), msg.wParam);
                 hooked(|h| {
                     h.tick();
@@ -763,8 +838,10 @@ fn catch(core: Arc<Core>, out: Sender<Heard>, ok: Sender<Result<(), String>>) {
                 W::DispatchMessageW(&msg);
             }
         }
-        W::UnhookWindowsHookEx(a);
-        W::UnhookWindowsHookEx(b);
+        W::KillTimer(null_mut(), look);
+        for h in caught {
+            W::UnhookWindowsHookEx(h);
+        }
         A::UnhookWinEvent(e1);
         A::UnhookWinEvent(e2);
         HOOK.with(|h| *h.borrow_mut() = None);

@@ -93,7 +93,12 @@
       "description": "How it looks: a .ulook file, or the changes for this menu alone.",
       "$ref": "#/$defs/Look"
     },
-    "stays": {"type": "boolean", "description": "It stays open after something was clicked."}
+    "stays": {"type": "boolean", "description": "It stays open after something was clicked."},
+    "keys": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/Hotkey"},
+      "description": "Hotkeys that hold anywhere on the screen while it is open. Those that only hold over some of its items are the\n`keys` of a slot, of a category or of an automenu."
+    }
   },
   "required": ["umodo"],
   "$defs": {
@@ -356,7 +361,7 @@
         "keys": {
           "type": "array",
           "items": {"$ref": "#/$defs/Hotkey"},
-          "description": "More hotkeys that hold while the mouse is over it, like {\"hotkey\": \"Ctrl+LMouse\", \"does\": \"umodo:select\"}."
+          "description": "More hotkeys that hold while the mouse is over it, like {\"hotkey\": \"Ctrl+LMouse\", \"does\": \"umodo:select\"}. Those\nof a category hold over each of the items that come after it."
         },
         "menu": {
           "description": "The menu that it opens: a file, or what lies in it.",
@@ -370,7 +375,7 @@
         "shows": {
           "type": "array",
           "items": {"type": "string"},
-          "description": "Which of a doo's inputs and outputs are shown."
+          "description": "Which of a doo's inputs and outputs are shown, or which categories of an automenu, in this order."
         },
         "with": {
           "type": "object",
@@ -500,6 +505,10 @@
           "description": "For a hotstring: what must be typed after it, or \"nothing\" to run at once. Without it, a space or\npunctuation."
         },
         "passes": {"type": "boolean", "description": "The keys also do what they usually do."},
+        "stays": {
+          "type": "boolean",
+          "description": "For a hotkey of a menu: the menu stays open, and shows what has changed."
+        },
         "off": {"type": "boolean", "description": "Turned off."},
         "title": {
           "type": "string",
@@ -998,6 +1007,12 @@
           "items": {"$ref": "#/$defs/Hotkey"},
           "description": "More hotkeys over each of its slots."
         },
+        "categories": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Category"},
+          "description": "What the things are sorted into. A slot with `shows` has only some of them: a menu can have several towers of one\nautomenu."
+        },
+        "empty": {"type": "boolean", "description": "Categories that nothing belongs to are shown, too."},
         "sort": {
           "type": "array",
           "items": {"type": "string"},
@@ -1011,6 +1026,27 @@
       },
       "required": ["auto", "runs"],
       "description": "An automenu that is used in a menu: what finds the things, and what is done with them."
+    },
+    "Category": {
+      "type": "object",
+      "properties": {
+        "category": {"type": "string", "description": "Its name."},
+        "icon": {"type": "string"},
+        "tint": {"description": "Its color, where it has one of its own.", "$ref": "#/$defs/Color"},
+        "entries": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "What belongs to it: programs, like \"firefox.exe\", names of files, or titles."
+        },
+        "rest": {"type": "boolean", "description": "Everything that belongs to no other category."},
+        "keys": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Hotkey"},
+          "description": "More hotkeys over each of its things."
+        }
+      },
+      "required": ["category"],
+      "description": "A category of an automenu, and what belongs to it."
     },
     "Joined": {
       "type": "object",

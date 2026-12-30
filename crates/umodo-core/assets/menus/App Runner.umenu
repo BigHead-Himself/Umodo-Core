@@ -1,0 +1,107 @@
+{
+  "umodo": "menu/1",
+  "title": "App Runner",
+  "about": "Programs by kind, from the shortcuts in a folder: assets/shortcuts, in what is yours. A click starts one, with Ctrl as the administrator. A right click anywhere goes back to App Navigator.",
+  "icon": "rocket",
+  "place": {"at": "monitor", "by": "center", "leave-mouse": true},
+  "layout": {
+    "beside": [
+      {"auto": "shortcuts", "shows": ["Files", "Code", "Browsers"]},
+      {"auto": "shortcuts", "shows": ["Office", "Notes", "Players", "Basics", "Command Line"]},
+      {"auto": "shortcuts", "shows": ["Graphic Apps", "System", "General"]}
+    ]
+  },
+  "width": 900,
+  "autos": [
+    {
+      "auto": "shortcuts",
+      "runs": {"doo": "umodo:folder", "with": {"path": "assets/shortcuts"}},
+      "empty": true,
+      "categories": [
+        {
+          "category": "Files",
+          "icon": "folder",
+          "entries": ["File Explorer", "org.kde.dolphin", "org.gnome.Nautilus", "nemo", "thunar"]
+        },
+        {
+          "category": "Code",
+          "icon": "code-xml",
+          "entries": ["Visual Studio Code", "Code", "Cursor", "Claude", "ChatGPT", "org.kde.kate"]
+        },
+        {
+          "category": "Browsers",
+          "icon": "globe",
+          "entries": [
+            "Browser", "Google Chrome", "Chrome", "google-chrome", "Firefox", "firefox",
+            "org.mozilla.firefox", "firefox_firefox", "Microsoft Edge", "Brave", "Vivaldi", "Opera"
+          ]
+        },
+        {
+          "category": "Office",
+          "icon": "sheet",
+          "entries": [
+            "Excel", "Word", "PowerPoint", "Outlook", "libreoffice-calc", "libreoffice-writer",
+            "libreoffice-impress"
+          ]
+        },
+        {
+          "category": "Notes",
+          "icon": "notebook-pen",
+          "entries": [
+            "Notepad", "Notepad++", "Obsidian", "Notion", "OneNote", "org.gnome.TextEditor", "org.kde.kwrite",
+            "gedit"
+          ]
+        },
+        {
+          "category": "Players",
+          "icon": "play",
+          "entries": [
+            "VLC media player", "SMPlayer", "Spotify", "Media Player", "org.kde.haruna", "org.gnome.Totem"
+          ]
+        },
+        {
+          "category": "Basics",
+          "icon": "shapes",
+          "entries": ["Calculator", "Clock", "org.kde.kcalc", "org.gnome.Calculator", "org.gnome.clocks"]
+        },
+        {
+          "category": "Command Line",
+          "icon": "terminal",
+          "entries": [
+            "Command Prompt", "PowerShell", "Windows PowerShell", "PowerShell 7 (x64)", "Terminal",
+            "org.kde.konsole", "org.gnome.Ptyxis", "org.gnome.Terminal", "org.gnome.Console"
+          ]
+        },
+        {
+          "category": "Graphic Apps",
+          "icon": "palette",
+          "entries": [
+            "Paint", "Photoshop", "Blender", "GIMP", "Inkscape", "Krita", "OBS Studio", "org.kde.gwenview",
+            "org.gnome.Loupe", "org.gnome.eog"
+          ]
+        },
+        {
+          "category": "System",
+          "icon": "settings",
+          "entries": [
+            "Settings",
+            "Control Panel",
+            "Task Manager",
+            "systemsettings",
+            "org.gnome.Settings",
+            "org.kde.plasma-systemmonitor",
+            "org.gnome.SystemMonitor"
+          ]
+        },
+        {"category": "General", "icon": "layout-grid", "rest": true}
+      ],
+      "keys": [
+        {"hotkey": "Ctrl+LMouse", "does": {"doo": "umodo:open", "with": {"path": "{file}", "admin": true}}}
+      ]
+    }
+  ],
+  "keys": [
+    {"hotkey": "RMouse", "does": {"menu": "App Navigator"}},
+    {"hotkey": "RMouse+LMouse", "does": "umodo:close"}
+  ]
+}

@@ -42,6 +42,11 @@ pub trait Desk: Send + Sync {
     fn setting(&self, _name: &str) -> Value {
         Value::Null
     }
+    /// Where the mouse is on the screens, what of its screen isn't covered by bars (left, top, right, bottom), and how many
+    /// pixels a point has there. None if this system doesn't say.
+    fn mouse(&self) -> Option<((i32, i32), [i32; 4], f32)> {
+        None
+    }
     /// The versions of an app, or of Umodo itself (""), that are beside each other.
     fn versions(&self, _app: &str) -> Versions {
         Versions::default()
@@ -201,6 +206,8 @@ pub struct Shell {
     pub recent: Vec<(String, String)>,
     /// How large windows want to be when they are made.
     pub sizes: HashMap<Win, Vec2>,
+    /// Windows that fly: they open beside the mouse and stay in front, whatever program is used.
+    pub beside_mouse: BTreeSet<Win>,
     /// Where the windows are on the screens, in pixels.
     pub places: HashMap<Win, Rect>,
     /// The monitors, from left to right, in pixels.
@@ -251,6 +258,7 @@ impl Shell {
             recent: vec![],
             copied: None,
             sizes: Default::default(),
+            beside_mouse: Default::default(),
             places: Default::default(),
             monitors: vec![],
             wants: Default::default(),
@@ -525,8 +533,12 @@ impl Shell {
         self.put(app, kind, how, from, state, false)
     }
 
-    /// `whole`: not into the area of another app.
-    fn put(&mut self, app: &str, kind: &str, how: How, from: Option<Area>, state: Value, whole: bool) -> Option<Area> {
+    /// `whole`: not into the area of another app. A small window whose state says {"at": "mouse"} flies there.
+    fn put(&mut self, app: &str, kind: &str, how: How, from: Option<Area>, mut state: Value, whole: bool) -> Option<Area> {
+        let fly = how == How::PopUp && state["at"] == "mouse";
+        if fly {
+            state.as_object_mut()?.remove("at");
+        }
         let m = self.apps.manifest(app)?;
         let kind = if kind.is_empty() { m.starts_with().to_string() } else { kind.to_string() };
         let from = from.and_then(|a| self.find(a)).or_else(|| {
@@ -557,6 +569,10 @@ impl Shell {
                 w
             });
             let w = self.add_window(w, how == How::PopUp);
+            if how == How::PopUp && fly {
+                self.beside_mouse.insert(w);
+                self.window_mut(w)?.top = true;
+            }
             if let Some([x, y]) = size {
                 self.sizes.insert(w, Vec2::new(x, y));
             }

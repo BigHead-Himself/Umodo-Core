@@ -106,6 +106,12 @@ impl Desk for Of {
         self.0.settings.get("umodo", name)
     }
 
+    fn mouse(&self) -> Option<((i32, i32), [i32; 4], f32)> {
+        let m = self.0.sys.mouse();
+        let s = self.0.sys.screen(m);
+        (s.work[2] > s.work[0]).then_some((m, s.work, s.scale))
+    }
+
     fn versions(&self, app: &str) -> Versions {
         self.0.versions.read().unwrap().get(app).cloned().unwrap_or_default()
     }

@@ -1,0 +1,196 @@
+{
+  "umodo": "menu/1",
+  "title": "App Navigator",
+  "about": "Every open window, by kind of program. A click goes to it; 1, 2, Q, W, A, S, Z, X and C place it, and with the right button held the menu stays open; a middle click closes it. A right click anywhere opens App Runner.",
+  "icon": "layout-dashboard",
+  "place": {"at": "monitor", "by": "center", "leave-mouse": true},
+  "layout": {
+    "beside": [
+      {"auto": "windows", "shows": ["Files", "Code", "Browsers"]},
+      {"auto": "windows", "shows": ["Office", "Notes", "Players", "Basics", "Command Line"]},
+      {"auto": "windows", "shows": ["Graphic Apps", "System", "General"]}
+    ]
+  },
+  "width": 900,
+  "autos": [
+    {
+      "auto": "windows",
+      "runs": {"doo": "umodo:windows", "with": {"sort": "program"}},
+      "empty": true,
+      "categories": [
+        {
+          "category": "Files",
+          "icon": "folder",
+          "entries": [
+            "explorer.exe", "org.kde.dolphin", "dolphin", "org.gnome.Nautilus", "nautilus", "nemo", "thunar",
+            "Finder"
+          ]
+        },
+        {
+          "category": "Code",
+          "icon": "code-xml",
+          "entries": [
+            "Code.exe", "Cursor", "devenv.exe", "idea64.exe", "pycharm64.exe", "rustrover64.exe",
+            "clion64.exe", "webstorm64.exe", "sublime_text", "zed", "Claude", "ChatGPT", "org.kde.kate"
+          ]
+        },
+        {
+          "category": "Browsers",
+          "icon": "globe",
+          "entries": [
+            "chrome.exe", "google-chrome", "chromium", "firefox.exe", "org.mozilla.firefox", "msedge.exe",
+            "brave.exe", "brave-browser", "vivaldi", "opera", "librewolf", "zen", "Safari"
+          ]
+        },
+        {
+          "category": "Office",
+          "icon": "sheet",
+          "entries": [
+            "EXCEL.EXE", "WINWORD.EXE", "POWERPNT.EXE", "OUTLOOK.EXE", "soffice.bin", "libreoffice",
+            "libreoffice-calc", "libreoffice-writer", "libreoffice-impress"
+          ]
+        },
+        {
+          "category": "Notes",
+          "icon": "notebook-pen",
+          "entries": [
+            "Notepad.exe", "notepad++.exe", "Obsidian.exe", "Notion.exe", "ONENOTE.EXE", "Joplin", "Logseq",
+            "org.kde.kwrite", "org.gnome.TextEditor", "gedit"
+          ]
+        },
+        {
+          "category": "Players",
+          "icon": "play",
+          "entries": [
+            "vlc.exe", "mpv.exe", "smplayer.exe", "Spotify.exe", "Microsoft.Media.Player", "org.kde.haruna",
+            "org.kde.elisa", "org.gnome.Totem", "org.gnome.Showtime"
+          ]
+        },
+        {
+          "category": "Basics",
+          "icon": "shapes",
+          "entries": [
+            "CalculatorApp.exe", "Time.exe", "SnippingTool.exe", "org.kde.kcalc", "org.gnome.Calculator",
+            "org.gnome.clocks"
+          ]
+        },
+        {
+          "category": "Command Line",
+          "icon": "terminal",
+          "entries": [
+            "WindowsTerminal.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "conhost.exe", "org.kde.konsole",
+            "org.gnome.Ptyxis", "org.gnome.Terminal", "org.gnome.Console", "kitty", "Alacritty",
+            "wezterm-gui", "com.mitchellh.ghostty"
+          ]
+        },
+        {
+          "category": "Graphic Apps",
+          "icon": "palette",
+          "entries": [
+            "Photoshop.exe", "Illustrator.exe", "blender.exe", "Adobe Premiere Pro.exe", "AfterFX.exe",
+            "DAZStudio.exe", "mspaint.exe", "gimp", "org.gimp.GIMP", "inkscape", "org.inkscape.Inkscape",
+            "krita", "org.kde.krita", "Figma.exe", "Resolve.exe", "obs64.exe", "com.obsproject.Studio"
+          ]
+        },
+        {
+          "category": "System",
+          "icon": "settings",
+          "entries": [
+            "Taskmgr.exe",
+            "SystemSettings.exe",
+            "mmc.exe",
+            "control.exe",
+            "regedit.exe",
+            "systemsettings",
+            "org.gnome.Settings",
+            "org.kde.plasma-systemmonitor",
+            "org.gnome.SystemMonitor"
+          ]
+        },
+        {"category": "General", "icon": "layout-grid", "rest": true}
+      ],
+      "keys": [
+        {
+          "hotkey": "1",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "maximize", "activate": true}}
+        },
+        {
+          "hotkey": "2",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "middle", "activate": true}}
+        },
+        {"hotkey": "Q", "does": {"doo": "umodo:arrange-window", "with": {"how": "left", "activate": true}}},
+        {"hotkey": "W", "does": {"doo": "umodo:arrange-window", "with": {"how": "right", "activate": true}}},
+        {
+          "hotkey": "A",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "left-two-thirds", "activate": true}}
+        },
+        {
+          "hotkey": "S",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "right-two-thirds", "activate": true}}
+        },
+        {
+          "hotkey": "Z",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "left-third", "activate": true}}
+        },
+        {
+          "hotkey": "X",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "middle-third", "activate": true}}
+        },
+        {
+          "hotkey": "C",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "right-third", "activate": true}}
+        },
+        {
+          "hotkey": "RMouse+1",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "maximize", "activate": true}},
+          "stays": true
+        },
+        {
+          "hotkey": "RMouse+2",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "middle", "activate": true}},
+          "stays": true
+        },
+        {
+          "hotkey": "RMouse+Q",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "left", "activate": true}},
+          "stays": true
+        },
+        {
+          "hotkey": "RMouse+W",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "right", "activate": true}},
+          "stays": true
+        },
+        {
+          "hotkey": "RMouse+A",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "left-two-thirds", "activate": true}},
+          "stays": true
+        },
+        {
+          "hotkey": "RMouse+S",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "right-two-thirds", "activate": true}},
+          "stays": true
+        },
+        {
+          "hotkey": "RMouse+Z",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "left-third", "activate": true}},
+          "stays": true
+        },
+        {
+          "hotkey": "RMouse+X",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "middle-third", "activate": true}},
+          "stays": true
+        },
+        {
+          "hotkey": "RMouse+C",
+          "does": {"doo": "umodo:arrange-window", "with": {"how": "right-third", "activate": true}},
+          "stays": true
+        },
+        {"hotkey": "MMouse", "does": "umodo:close-window", "stays": true}
+      ]
+    }
+  ],
+  "keys": [
+    {"hotkey": "RMouse", "does": {"menu": "App Runner"}},
+    {"hotkey": "RMouse+LMouse", "does": "umodo:close"}
+  ]
+}

@@ -82,6 +82,7 @@ A hotkey: keys, and what they run in which contexts. `hotkey` is pressed, `hotst
 | `times` | whole number | For "loop": the most runs. Without it, until the key is released. |
 | `then` | text | For a hotstring: what must be typed after it, or "nothing" to run at once. Without it, a space or punctuation. |
 | `passes` | yes or no | The keys also do what they usually do. |
+| `stays` | yes or no | For a hotkey of a menu: the menu stays open, and shows what has changed. |
 | `off` | yes or no | Turned off. |
 | `title` | text | Its name for people. Without it, the keys and the type: "Ctrl+G (Press)". |
 | `about` | text | What it is for. |
@@ -177,6 +178,7 @@ What the user changed about a hotkey that a program brings. Only what is differe
 | `times` | whole number | For "loop": the most runs. Without it, until the key is released. |
 | `then` | text | For a hotstring: what must be typed after it, or "nothing" to run at once. Without it, a space or punctuation. |
 | `passes` | yes or no | The keys also do what they usually do. |
+| `stays` | yes or no | For a hotkey of a menu: the menu stays open, and shows what has changed. |
 | `off` | yes or no | Turned off. |
 | `title` | text | Its name for people. Without it, the keys and the type: "Ctrl+G (Press)". |
 | `about` | text | What it is for. |

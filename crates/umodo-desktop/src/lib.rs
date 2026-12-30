@@ -147,6 +147,7 @@ impl Desktop {
 
     fn open(&mut self, events: &ActiveEventLoop, id: Win) -> Result<(), String> {
         let popup = self.shell.window(id).is_some_and(|w| w.popup);
+        let fly = self.shell.beside_mouse.remove(&id);
         let mut all: Vec<egui::Rect> = events.available_monitors().map(|m| egui::Rect::from_min_size(egui::pos2(m.position().x as f32, m.position().y as f32), vec2(m.size().width as f32, m.size().height as f32))).filter(|r| r.width() > 0.0).collect();
         all.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
         if let Some((n, at, size)) = self.shell.wants.remove(&id)
@@ -164,12 +165,18 @@ impl Desktop {
         let place = self.shell.places.get(&id).copied();
         let size = place.map(|p| p.size()).or(self.shell.sizes.get(&id).copied()).unwrap_or(if popup { vec2(560.0, 440.0) } else { vec2(1180.0, 760.0) });
         let title = self.shell.window(id).map(|w| self.shell.says(w).1).unwrap_or_default();
-        let mut a = winit::window::Window::default_attributes().with_title(title).with_decorations(false).with_visible(cfg!(target_os = "linux")).with_inner_size(LogicalSize::new(size.x, size.y)).with_min_inner_size(LogicalSize::new(220.0, 120.0));
+        let level = if fly { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
+        let mut a = winit::window::Window::default_attributes().with_window_level(level).with_title(title).with_decorations(false).with_visible(cfg!(target_os = "linux")).with_inner_size(LogicalSize::new(size.x, size.y)).with_min_inner_size(LogicalSize::new(220.0, 120.0));
         if let Some((rgba, w)) = &self.options.icon {
             a.window_icon = Icon::from_rgba(rgba.clone(), *w, rgba.len() as u32 / 4 / w).ok();
         }
         if let Some(p) = place {
             a = a.with_position(PhysicalPosition::new(p.min.x, p.min.y)).with_inner_size(PhysicalSize::new(p.width(), p.height()));
+        } else if let Some((m, s, k)) = self.shell.desk.mouse().filter(|_| fly) {
+            // Beside the mouse, on whichever side there is room.
+            let (w, h, gap) = ((size.x * k) as i32, (size.y * k) as i32, (12.0 * k) as i32);
+            let beside = |m: i32, len: i32, lo: i32, hi: i32| if m + gap + len <= hi { m + gap } else { (m - gap - len).max(lo) };
+            a = a.with_position(PhysicalPosition::new(beside(m.0, w, s[0], s[2]), beside(m.1, h, s[1], s[3]).min(s[3] - h).max(s[1])));
         } else if popup {
             // Over the middle of the window that it comes from.
             if let Some(r) = self.windows.get(&self.shell.front).or(self.windows.values().next()).and_then(|o| Some((o.window.outer_position().ok()?, o.window.outer_size(), o.window.scale_factor()))) {
@@ -185,7 +192,7 @@ impl Desktop {
         {
             use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
             a = a.with_undecorated_shadow(true).with_corner_preference(CornerPreference::Round).with_class_name("Umodo");
-            if popup {
+            if popup && !fly {
                 // It stays above the window that it belongs to.
                 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 let main = self.shell.windows.iter().find(|w| !w.popup).map(|w| w.id);

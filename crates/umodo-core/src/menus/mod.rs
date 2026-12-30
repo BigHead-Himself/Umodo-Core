@@ -26,6 +26,42 @@ pub struct MenuFile {
     pub trouble: Option<String>,
 }
 
+/// Where a hotkey of a menu holds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Holds {
+    /// Wherever the mouse is.
+    Anywhere,
+    /// While it is over one of these slots: the window of the menu, and the slot's path.
+    Over(Vec<Slot>),
+}
+
+pub type Slot = (isize, String);
+
+/// The hotkeys of all menus that are open.
+#[derive(Clone, Debug, Default)]
+pub struct MenuKeys {
+    pub table: Arc<bindcore::Table>,
+    /// For each of them.
+    pub at: Vec<Holds>,
+}
+
+impl MenuKeys {
+    /// Whether one of them holds while the mouse is over this slot.
+    pub fn holds(&self, n: usize, over: Option<&Slot>) -> bool {
+        match self.at.get(n) {
+            Some(Holds::Anywhere) => true,
+            Some(Holds::Over(l)) => over.is_some_and(|o| l.contains(o)),
+            None => false,
+        }
+    }
+
+    /// Whether it is kept from other programs. Keys that belong to items are never typed into what is behind the menu, even
+    /// if the mouse is just beside the item: they do nothing then.
+    pub fn takes(&self, n: usize, over: Option<&Slot>) -> bool {
+        self.holds(n, over) || n < self.at.len() && self.table.all.get(n).and_then(|b| b.key).is_some_and(|k| !k.is_mouse())
+    }
+}
+
 /// What the thread that shows menus is asked to do.
 pub enum Ask {
     Show { name: String, with: Map<String, Value> },
@@ -35,6 +71,8 @@ pub enum Ask {
     Outside,
     /// A key that one of them takes.
     Key(bindcore::Code),
+    /// A hotkey of theirs was pressed, with the mouse over a slot.
+    Hotkey { keys: Arc<MenuKeys>, n: usize, phase: bindcore::Phase, over: Option<Slot> },
     /// An automenu found something else, a setting changed.
     Again,
     End,
@@ -49,6 +87,10 @@ pub struct Menus {
     pub open: RwLock<Vec<String>>,
     /// The keys that they take.
     pub taken: RwLock<Vec<bindcore::Code>>,
+    /// Their own hotkeys, how often these have changed, and the slot that the mouse is over.
+    pub keys: RwLock<Arc<MenuKeys>>,
+    pub keys_mark: AtomicU64,
+    pub over: RwLock<Option<Slot>>,
     pub shift: std::sync::atomic::AtomicBool,
 }
 

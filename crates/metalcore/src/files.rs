@@ -26,6 +26,10 @@ pub trait Behind {
     fn auto_slot(&self, _name: &str) -> (Option<Part>, Option<Does>) {
         (None, None)
     }
+    /// The slot that stands before the things of a category of an automenu.
+    fn category(&self, _auto: &str, name: &str) -> Part {
+        Part::new(Control::Category, name)
+    }
     /// The control for an input or an output that is declared elsewhere.
     fn holds(&mut self, _name: &str) -> Option<Part> {
         None
@@ -43,8 +47,11 @@ pub trait Behind {
     }
     fn run(&mut self, _does: &Does, _with: Map<String, Value>, _at: Rect) {}
     fn menu(&mut self, _menu: &Menulet, _at: Rect) {}
-    /// Each slot, as it is drawn: menus go through them with keys, and the editor tiles them.
-    fn slot(&mut self, _path: &str, _part: &Part, _r: &Response) {}
+    /// Each slot, as it is drawn: menus go through them with keys, and the editor tiles them. `with`: what the thing that it
+    /// was made of says about itself.
+    fn slot(&mut self, _path: &str, _part: &Part, _with: &Map<String, Value>, _r: &Response) {}
+    /// The mouse is over this slot.
+    fn over(&mut self, _path: &str) {}
     /// The slot that keys are on.
     fn marked(&self, _path: &str) -> bool {
         false
@@ -133,6 +140,20 @@ pub fn thing_of(i: &Item) -> Thing {
     }
 }
 
+/// It only stands for its category, which nothing belongs to.
+pub fn is_empty(i: &Thing) -> bool {
+    i.category.is_some() && i.title.is_none() && i.file.is_none() && i.icon.is_none()
+}
+
+/// Only the things of these categories, in this order. All if none is named.
+pub fn of_categories(l: &mut Vec<Thing>, shows: &[String]) {
+    if !shows.is_empty() {
+        let at = |x: &Thing| shows.iter().position(|s| Some(s) == x.category.as_ref());
+        l.retain(|x| at(x).is_some());
+        l.sort_by_key(at);
+    }
+}
+
 /// A part with the words of a thing put in.
 pub fn part_of(slot: Option<&Part>, does: Option<&Does>, i: &Thing) -> (Part, Map<String, Value>) {
     let m = thing_map(i);
@@ -149,6 +170,7 @@ pub fn part_of(slot: Option<&Part>, does: Option<&Does>, i: &Thing) -> (Part, Ma
         }
     }
     p.more.does = i.does.clone().or(p.more.does).or(does.cloned());
+    p.more.keys.extend(i.keys.iter().cloned());
     (p, m)
 }
 
@@ -301,7 +323,7 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
         } else {
             ui.painter().rect_filled(r, t.round_small(), t.c.inset.gamma_multiply(0.5));
         }
-        mark(ui, b, path, p, resp);
+        mark(ui, b, path, p, with, resp);
         return;
     };
     let name = named(p, path).to_string();
@@ -332,7 +354,6 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
     let resp = match c {
         Control::Button | Control::Plus | Control::MenuButton | Control::Delete | Control::AskAi => {
             let icon = match c { Control::Plus if icon.is_empty() => "plus", Control::Delete if icon.is_empty() => "x", Control::AskAi if icon.is_empty() => "sparkles", _ => icon };
-            let hot = m.keys.first().and_then(|k| k.hotkey.clone()).unwrap_or_default();
             if m.lines.is_some_and(|n| n > 1) {
                 let r = card(ui, &t, p, &text, icon, b, with);
                 if tip.is_empty() { r } else { r.tip(tip) }
@@ -340,7 +361,7 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
             // Pictures of files stand where an icon would.
             let is_path = icon.contains(['/', '\\', '.']);
             let pic = is_path.then(|| b.picture(ui.ctx(), icon, 20.0)).flatten();
-            let mut btn = Btn::new(text.as_str()).icon(if pic.is_some() { "square" } else if is_path { "file" } else { icon }).tip(tip).hot(hot).wide(w).most(w).drag();
+            let mut btn = Btn::new(text.as_str()).icon(if pic.is_some() { "square" } else if is_path { "file" } else { icon }).tip(tip).wide(w).most(w).drag();
             if !text.is_empty() {
                 btn = btn.left();
             }
@@ -578,6 +599,7 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
         Control::Auto | Control::List => {
             let from = if *c == Control::Auto { text.clone() } else { m.from.clone().unwrap_or(text.clone()) };
             let mut l = b.things(&from);
+            of_categories(&mut l, &m.shows);
             if let Value::Array(a) = v {
                 l = a.iter().map(|v| match v { Value::String(s) => Thing { title: Some(s.clone()), ..Default::default() }, v => serde_json::from_value(v.clone()).unwrap_or_default() }).collect();
             }
@@ -598,7 +620,10 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
                     for (i, x) in l.iter().enumerate() {
                         if x.category.is_some() && x.category != category && !across {
                             category = x.category.clone();
-                            slot(ui, &Part::new(Control::Category, category.clone().unwrap()), &format!("{path}/category/{i}"), b, &Map::new());
+                            slot(ui, &b.category(&from, category.as_deref().unwrap_or("")), &format!("{path}/category/{i}"), b, &Map::new());
+                        }
+                        if is_empty(x) {
+                            continue;
                         }
                         let (q, with) = part_of(form.as_ref(), does.as_ref(), x);
                         ui.add_enabled_ui(!x.off, |ui| slot(ui, &q, &format!("{path}/auto/{i}"), b, &with));
@@ -607,7 +632,7 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
                 if across {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
-                        for (i, x) in l.iter().enumerate() {
+                        for (i, x) in l.iter().enumerate().filter(|x| !is_empty(x.1)) {
                             let (q, with) = part_of(form.as_ref(), does.as_ref(), x);
                             let w = natural(ui, &t, &q).min(ui.max_rect().width());
                             ui.scope(|ui| {
@@ -632,7 +657,7 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
     if matches!(c, Control::Button | Control::Plus | Control::MenuButton | Control::Delete | Control::AskAi) {
         run = resp.clicked();
     }
-    mark(ui, b, path, p, resp.clone());
+    mark(ui, b, path, p, with, resp.clone());
     if let Some(v) = new {
         b.set(&name, v.clone());
         if let Some(d) = &m.does {
@@ -703,12 +728,15 @@ fn card(ui: &mut Ui, t: &Theme, p: &Part, text: &str, icon: &str, b: &mut dyn Be
     resp
 }
 
-fn mark(ui: &Ui, b: &mut dyn Behind, path: &str, p: &Part, r: Response) {
+fn mark(ui: &Ui, b: &mut dyn Behind, path: &str, p: &Part, with: &Map<String, Value>, r: Response) {
     if b.marked(path) {
         let t = th(ui);
         ui.painter().rect_stroke(r.rect, t.round_small(), egui::Stroke::new(1.5, t.c.accent), egui::StrokeKind::Inside);
     }
-    b.slot(path, p, &r);
+    if r.contains_pointer() {
+        b.over(path);
+    }
+    b.slot(path, p, with, &r);
 }
 
 /// Draws default metal of an input as a part: the control that fits its type.

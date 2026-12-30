@@ -63,7 +63,7 @@ pub trait Sys: Send + Sync {
     fn close(&self, _id: i64) -> Result<(), String> {
         Err("Windows can't be closed here".into())
     }
-    /// "minimize", "maximize", "restore", "top".
+    /// "minimize", "maximize", "restore", "top", or a share of the screen as [`share`] reads it.
     fn arrange(&self, _id: i64, _how: &str) -> Result<(), String> {
         Err("Windows can't be arranged here".into())
     }
@@ -76,6 +76,19 @@ pub trait Sys: Send + Sync {
         let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") { ("open", &[]) } else { ("xdg-open", &[]) };
         std::process::Command::new(program).args(args).arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
     }
+    /// Starts a program with arguments. `admin`: it may change the whole computer, if the person agrees.
+    fn start(&self, program: &str, args: &str, admin: bool) -> Result<(), String> {
+        if admin {
+            return Err("Programs can't be started as the administrator here".into());
+        }
+        std::process::Command::new(program).args(words(args)).spawn().map(|_| ()).map_err(|e| format!("{program}: {e}"))
+    }
+    /// The windows of the system's file manager, and the folder that each one shows.
+    fn folders(&self) -> Vec<(i64, PathBuf)> {
+        vec![]
+    }
+    /// Fills a folder with shortcuts to the programs that every system has.
+    fn shortcuts(&self, _folder: &Path) {}
     /// Shows a file in the system's own file manager.
     fn show(&self, path: &Path) -> Result<(), String> {
         self.open(&path.parent().unwrap_or(path).to_string_lossy())
@@ -84,6 +97,10 @@ pub trait Sys: Send + Sync {
         Err("There is no trash here".into())
     }
     fn keys(&self, _keys: &[(Code, bool)]) {}
+    /// Sends keys that were held back, together with whatever is held by hand.
+    fn replay(&self, keys: &[(Code, bool)]) {
+        self.keys(keys);
+    }
     fn types(&self, _text: &str) {}
     fn clip(&self) -> Option<Clip> {
         None
@@ -119,6 +136,83 @@ pub trait Sys: Send + Sync {
     /// Whether the system wants its programs light. None: it doesn't say.
     fn light(&self) -> Option<bool> {
         None
+    }
+}
+
+/// Arguments as they are written behind a program: `--new "My notes"`.
+pub fn words(s: &str) -> Vec<String> {
+    let (mut l, mut now, mut inside, mut any) = (vec![], String::new(), false, false);
+    for c in s.chars() {
+        match c {
+            '"' => (inside, any) = (!inside, true),
+            c if c.is_whitespace() && !inside => {
+                if any {
+                    l.push(std::mem::take(&mut now));
+                }
+                any = false;
+            }
+            c => {
+                now.push(c);
+                any = true;
+            }
+        }
+    }
+    if any {
+        l.push(now);
+    }
+    l
+}
+
+/// A share of the screen: left, top, width and height, where 1 is all of it. "left", "up-right", "left-two-thirds",
+/// "middle", or numbers in percent: "33,0,34,100".
+pub fn share(how: &str) -> Result<[f32; 4], String> {
+    let third = 1.0 / 3.0;
+    Ok(match how {
+        "left-third" => [0.0, 0.0, third, 1.0],
+        "middle-third" => [third, 0.0, third, 1.0],
+        "right-third" => [2.0 * third, 0.0, third, 1.0],
+        "left-two-thirds" => [0.0, 0.0, 2.0 * third, 1.0],
+        "right-two-thirds" => [third, 0.0, 2.0 * third, 1.0],
+        "middle" => [0.15, 0.2, 0.7, 0.6],
+        _ => {
+            let n: Vec<f32> = how.split([',', ' ']).filter(|p| !p.is_empty()).map_while(|p| p.trim_end_matches('%').parse().ok()).collect();
+            if let [x, y, w, h] = n[..] {
+                if w <= 0.0 || h <= 0.0 {
+                    return Err(format!("\"{how}\" leaves no room for a window"));
+                }
+                return Ok([x, y, w, h].map(|v| v / 100.0));
+            }
+            let mut r = [0.0, 0.0, 1.0, 1.0];
+            for p in how.split('-') {
+                match p {
+                    "left" => r[2] = 0.5,
+                    "right" => (r[0], r[2]) = (0.5, 0.5),
+                    "up" => r[3] = 0.5,
+                    "down" => (r[1], r[3]) = (0.5, 0.5),
+                    _ => return Err(format!("A window can't be \"{how}\"")),
+                }
+            }
+            r
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shares() {
+        assert_eq!(share("left").unwrap(), [0.0, 0.0, 0.5, 1.0]);
+        assert_eq!(share("down-right").unwrap(), [0.5, 0.5, 0.5, 0.5]);
+        assert_eq!(share("33, 0, 67%, 100").unwrap(), [0.33, 0.0, 0.67, 1.0]);
+        assert!(share("sideways").is_err() && share("").is_err() && share("1,2,0,4").is_err());
+    }
+
+    #[test]
+    fn arguments() {
+        assert_eq!(words(r#"--new "My notes" -x="a b""#), ["--new", "My notes", "-x=a b"]);
+        assert_eq!(words(r#" "" a "#), ["", "a"]);
     }
 }
 

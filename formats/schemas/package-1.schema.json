@@ -531,7 +531,7 @@
         "keys": {
           "type": "array",
           "items": {"$ref": "#/$defs/Hotkey"},
-          "description": "More hotkeys that hold while the mouse is over it, like {\"hotkey\": \"Ctrl+LMouse\", \"does\": \"umodo:select\"}."
+          "description": "More hotkeys that hold while the mouse is over it, like {\"hotkey\": \"Ctrl+LMouse\", \"does\": \"umodo:select\"}. Those\nof a category hold over each of the items that come after it."
         },
         "menu": {
           "description": "The menu that it opens: a file, or what lies in it.",
@@ -545,7 +545,7 @@
         "shows": {
           "type": "array",
           "items": {"type": "string"},
-          "description": "Which of a doo's inputs and outputs are shown."
+          "description": "Which of a doo's inputs and outputs are shown, or which categories of an automenu, in this order."
         },
         "with": {
           "type": "object",
@@ -622,6 +622,10 @@
           "description": "For a hotstring: what must be typed after it, or \"nothing\" to run at once. Without it, a space or\npunctuation."
         },
         "passes": {"type": "boolean", "description": "The keys also do what they usually do."},
+        "stays": {
+          "type": "boolean",
+          "description": "For a hotkey of a menu: the menu stays open, and shows what has changed."
+        },
         "off": {"type": "boolean", "description": "Turned off."},
         "title": {
           "type": "string",

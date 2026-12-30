@@ -519,7 +519,8 @@ form! {
         tint: Option<Color>,
         /// What runs when it is clicked, or when its value changes.
         does: Option<Does>,
-        /// More hotkeys that hold while the mouse is over it, like {"hotkey": "Ctrl+LMouse", "does": "umodo:select"}.
+        /// More hotkeys that hold while the mouse is over it, like {"hotkey": "Ctrl+LMouse", "does": "umodo:select"}. Those
+        /// of a category hold over each of the items that come after it.
         keys: Vec<Hotkey>,
         /// The menu that it opens: a file, or what lies in it.
         menu: Option<Box<Menulet>>,
@@ -527,7 +528,7 @@ form! {
         from: Option<String>,
         /// It is only there while this formula is true.
         only_if: Option<String>,
-        /// Which of a doo's inputs and outputs are shown.
+        /// Which of a doo's inputs and outputs are shown, or which categories of an automenu, in this order.
         shows: Vec<String>,
         /// Values for the inputs of a doo that aren't shown.
         with: Map<String, Value>,

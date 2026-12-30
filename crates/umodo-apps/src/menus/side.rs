@@ -283,33 +283,7 @@ impl Menus {
                 does_editor(ui, &format!("does{slot}"), &mut p.more.does);
             });
         }
-        let mut gone = None;
-        for (n, h) in p.more.keys.iter_mut().enumerate() {
-            let title = h.hotkey.as_deref().map(kit::say_keys).unwrap_or("Keys?".into());
-            let kind = h.r#type.clone().unwrap_or(HotkeyType::Press);
-            nest("keyboard", &format!("{title} ({kind:?})")).tint(190.0).id(("key", n)).show_with(ui, |ui| {
-                if ui.add(Btn::new("").icon("x").small().flat().tip("Take it out")).clicked() {
-                    gone = Some(n);
-                }
-            }, |ui| {
-                keys_row(ui, ("over", slot, n), h);
-                does_editor(ui, &format!("key{slot}{n}"), &mut h.does);
-                if h.r#type == Some(HotkeyType::Twice) {
-                    does_editor(ui, &format!("twice{slot}{n}"), &mut h.does_twice);
-                }
-            });
-        }
-        if let Some(n) = gone {
-            p.more.keys.remove(n);
-        }
-        let b = ui.add(Btn::new("Another hotkey").icon("plus").wide(w).tip("Keys that do something else while the mouse is over this item"));
-        pop::menu(&b, |ui| {
-            for (k, text) in [("RMouse", "Right click"), ("MMouse", "Middle click"), ("Shift+LMouse", "Shift and left click"), ("Alt+LMouse", "Alt and left click"), ("WheelUp", "Wheel up"), ("WheelDown", "Wheel down"), ("Delete", "Delete")] {
-                if !p.more.keys.iter().any(|h| h.hotkey.as_deref() == Some(k)) && pop::menu_item(ui, "keyboard", text, &kit::say_keys(k)).clicked() {
-                    p.more.keys.push(Hotkey { hotkey: Some(k.into()), ..Default::default() });
-                }
-            }
-        });
+        keys_list(ui, &format!("over{slot}"), &mut p.more.keys, OVER, "Another hotkey", "Keys that do something else while the mouse is over this item");
         let mut tip = p.more.tip.clone().unwrap_or_default();
         if typed(ui, ("tip", slot), &mut tip, "Tooltip", 2, w) {
             p.more.tip = Some(tip).filter(|s| !s.is_empty());
@@ -397,23 +371,7 @@ impl Menus {
                 runs = a.name.clone();
                 with.clear();
             }
-            for i in &a.inputs {
-                let mut v = with.get(&i.input).or(i.value.default.as_ref()).cloned().unwrap_or(Value::Null);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    let t = th(ui);
-                    let (r, l) = ui.allocate_exact_size(vec2((w * 0.36).min(110.0), t.row()), Sense::hover());
-                    let text = i.value.title.clone().unwrap_or(theme::pretty(&i.input));
-                    put(ui.painter(), r.with_min_x(r.min.x + 6.0), widgets::draw::line(ui, &text, t.font(), t.c.text_2, r.width() - 6.0), t.c.text_2);
-                    if let Some(a) = &i.value.about {
-                        l.tip(a);
-                    }
-                    let left = ui.available_width();
-                    if kit::control(ui, &kit::set_by(i), &mut v, left) {
-                        with.insert(i.input.clone(), v);
-                    }
-                });
-            }
+            auto_inputs(ui, a, &mut with);
         }
         let mut most = own.as_ref().and_then(|a| a.most).map_or(0.0, |m| m as f64);
         let had = most;
@@ -453,6 +411,78 @@ impl Menus {
         }
     }
 
+    /// What the automenus of the menu are set to: what they ask for, their categories and what belongs to each, and the
+    /// hotkeys over their things. It is all in the menu's file.
+    pub(super) fn automenu(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {
+        let Some((file, m, slot)) = self.now(area) else {
+            show::nothing(ui, "square-menu", "No menu is open", "");
+            return;
+        };
+        let used: Vec<(String, String, Vec<String>)> = slots(&m).into_iter().filter_map(|(at, p)| Some((at, p.is(Control::Auto)?.as_str()?.to_string(), p.more.shows))).collect();
+        let mut names: Vec<&String> = used.iter().map(|u| &u.1).collect();
+        names.dedup();
+        names.sort();
+        names.dedup();
+        if names.is_empty() {
+            show::nothing(ui, "wand-sparkles", "No automenu is in this menu", "One goes into a slot from Add. It makes its items by itself.");
+            return;
+        }
+        let id = ui.scope_id().with(("automenu", &file.name));
+        // That of the chosen slot, or the last one.
+        let of_slot = used.iter().find(|u| slot == u.0 || slot.starts_with(&format!("{}/auto/", u.0))).map(|u| u.1.clone());
+        let last: Option<String> = ui.data(|d| d.get_temp(id));
+        let name = of_slot.or(last).filter(|n| names.contains(&n)).unwrap_or(names[0].clone());
+        let c = core();
+        let mut new = m.clone();
+        let own = match m.autos.good().find(|a| a.auto == name) {
+            Some(a) => a.clone(),
+            None => Auto { auto: name.clone(), runs: Does::Doo(name.clone()), ..Default::default() },
+        };
+        let mut a = own.clone();
+        let (runs, mut with) = kit::call_of(&a.runs);
+        let kind = c.autos.all.read().unwrap().iter().find(|x| x.name == runs || x.name.strip_prefix("umodo:") == Some(&runs)).cloned();
+        let found = front::things(c, &m, &name);
+        let mut towers: Vec<(String, Vec<String>)> = used.iter().filter(|u| u.1 == name).map(|u| (u.0.clone(), u.2.clone())).collect();
+        let had = towers.clone();
+        flow::scroll_y(ui, "automenu", |ui| {
+            ui.spacing_mut().item_spacing.y = 5.0;
+            let w = ui.available_width();
+            if names.len() > 1 {
+                let mut n = names.iter().position(|n| **n == name);
+                Drop::new(names.iter().map(|n| Choice::new("wand-sparkles", n.as_str()))).wide(w).tip("Which automenu of this menu").show(ui, &mut n);
+                if let Some(n) = n {
+                    ui.data_mut(|d| d.insert_temp(id, names[n].clone()));
+                }
+            }
+            if let Some(k) = kind.as_ref().filter(|k| !k.inputs.is_empty()) {
+                nest(&k.icon, &k.title).tint(280.0).id("asks").tip(&k.about).show(ui, |ui| {
+                    if auto_inputs(ui, k, &mut with) {
+                        a.runs = kit::does_of(&runs, with.clone());
+                    }
+                });
+            }
+            nest("bookmark", "Categories").tint(35.0).id("cats").tip("What it finds is sorted into these. Only names that are entered here count").show(ui, |ui| categories(ui, &file.name, &mut a, &mut towers, &found));
+            nest("keyboard", "Hotkeys over its items").tint(190.0).id("keys").closed().tip("They hold while the mouse is over any item that this automenu made").show(ui, |ui| {
+                keys_list(ui, "auto", &mut a.keys, OVER, "Another hotkey", "Keys that do something with the item that the mouse is over");
+            });
+        });
+        for (t, h) in towers.iter().zip(&had).filter(|(t, h)| t != h) {
+            if let Some(mut p) = part_at(&new, &h.0) {
+                p.more.shows = t.1.clone();
+                put_part(&mut new, &h.0, &p);
+            }
+        }
+        if a != own {
+            match new.autos.0.iter_mut().find(|x| matches!(x, One::Good(x) if x.auto == name)) {
+                Some(x) => *x = One::Good(a),
+                None => new.autos.push(a),
+            }
+        }
+        if new != m {
+            self.keep(cx, &file, new);
+        }
+    }
+
     // ----- the menu -----------------------------------------------------------------------------------------
 
     pub(super) fn options(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {
@@ -489,6 +519,9 @@ impl Menus {
                 for b in l.iter().take(1) {
                     ui.faint(&if b.when.is_empty() { "Everywhere".to_string() } else { b.when.iter().map(kit::say_when).collect::<Vec<_>>().join(", ") });
                 }
+            });
+            nest("mouse-pointer-click", "Hotkeys while it is open").tint(190.0).id("anywhere").closed().tip("They hold anywhere on the screen, not only over its items").show(ui, |ui| {
+                keys_list(ui, "menu", &mut new.keys, ANYWHERE, "Another hotkey", "Keys that do something as long as the menu is open");
             });
             nest("crosshair", "Place").tint(5.0).show(ui, |ui| place(ui, &mut new));
             nest("brush", "Look").tint(300.0).show(ui, |ui| look(ui, &mut new));
@@ -761,6 +794,213 @@ impl Menus {
         }
         self.keep(cx, &f, m);
     }
+}
+
+/// Hotkeys that are often wanted over items.
+const OVER: &[(&str, &str)] = &[("RMouse", "Right click"), ("MMouse", "Middle click"), ("Shift+LMouse", "Shift and left click"), ("Ctrl+LMouse", "Ctrl and left click"), ("Alt+LMouse", "Alt and left click"), ("WheelUp", "Wheel up"), ("WheelDown", "Wheel down"), ("Delete", "Delete")];
+/// And anywhere while a menu is open.
+const ANYWHERE: &[(&str, &str)] = &[("RMouse", "Right click"), ("MMouse", "Middle click"), ("Tab", "Tab"), ("Space", "Space"), ("Enter", "Enter"), ("F5", "F5")];
+
+/// Hotkeys with what each one runs, and a button for another.
+fn keys_list(ui: &mut Ui, id: &str, l: &mut Vec<Hotkey>, usual: &[(&str, &str)], add: &str, tip: &str) {
+    let mut gone = None;
+    for (n, h) in l.iter_mut().enumerate() {
+        let title = h.hotkey.as_deref().map(kit::say_keys).unwrap_or("Keys?".into());
+        let kind = h.r#type.clone().unwrap_or(HotkeyType::Press);
+        let say = if kind == HotkeyType::Press { title } else { format!("{title} ({kind:?})") };
+        nest("keyboard", &say).tint(190.0).id(("key", id, n)).show_with(ui, |ui| {
+            if ui.add(Btn::new("").icon("x").small().flat().tip("Take it out")).clicked() {
+                gone = Some(n);
+            }
+        }, |ui| {
+            keys_row(ui, ("keys", id, n), h);
+            does_editor(ui, &format!("key{id}{n}"), &mut h.does);
+            if h.r#type == Some(HotkeyType::Twice) {
+                does_editor(ui, &format!("twice{id}{n}"), &mut h.does_twice);
+            }
+            Setv::new("pin", "The menu stays open").tip("After these keys").switch(ui, &mut h.stays, false);
+        });
+    }
+    if let Some(n) = gone {
+        l.remove(n);
+    }
+    let b = ui.add(Btn::new(add).icon("plus").wide(ui.available_width()).tip(tip));
+    pop::menu(&b, |ui| {
+        for (k, text) in usual {
+            if !l.iter().any(|h| h.hotkey.as_deref() == Some(k)) && pop::menu_item(ui, "keyboard", text, &kit::say_keys(k)).clicked() {
+                l.push(Hotkey { hotkey: Some(k.to_string()), ..Default::default() });
+            }
+        }
+        pop::menu_line(ui);
+        if pop::menu_item(ui, "keyboard", "Other keys", "").clicked() {
+            l.push(Hotkey::default());
+        }
+    });
+}
+
+/// What an automenu asks for. True if something changed.
+fn auto_inputs(ui: &mut Ui, a: &umodo_core::autos::Auto, with: &mut Map<String, Value>) -> bool {
+    let w = ui.available_width();
+    let mut changed = false;
+    for i in &a.inputs {
+        let mut v = with.get(&i.input).or(i.value.default.as_ref()).cloned().unwrap_or(Value::Null);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let t = th(ui);
+            let (r, l) = ui.allocate_exact_size(vec2((w * 0.36).min(110.0), t.row()), Sense::hover());
+            let text = i.value.title.clone().unwrap_or(theme::pretty(&i.input));
+            put(ui.painter(), r.with_min_x(r.min.x + 6.0), widgets::draw::line(ui, &text, t.font(), t.c.text_2, r.width() - 6.0), t.c.text_2);
+            if let Some(a) = &i.value.about {
+                l.tip(a);
+            }
+            let left = ui.available_width();
+            if kit::control(ui, &kit::set_by(i), &mut v, left) {
+                with.insert(i.input.clone(), v);
+                changed = true;
+            }
+        });
+    }
+    changed
+}
+
+/// Its name as an entry: the program or file, else what people see.
+fn entry_of(t: &umodo_formats::types::menu::Thing) -> Option<String> {
+    front::names_of(t).into_iter().next().filter(|n| !n.is_empty())
+}
+
+/// The categories of an automenu, what belongs to each, and in which of its towers each one is.
+fn categories(ui: &mut Ui, menu: &str, a: &mut Auto, towers: &mut [(String, Vec<String>)], found: &[umodo_formats::types::menu::Thing]) {
+    use umodo_formats::types::menu::Category;
+    let t = th(ui);
+    let w = ui.available_width();
+    let mut known: Vec<String> = found.iter().filter_map(entry_of).collect();
+    known.sort_by_key(|k| k.to_lowercase());
+    known.dedup();
+    let names: Vec<String> = a.categories.iter().map(|c| c.category.clone()).collect();
+    let split = towers.iter().any(|t| !t.1.is_empty());
+    let (mut gone, mut up, mut renamed) = (None, None, None);
+    let many = a.categories.len();
+    let mut only = None;
+    for (n, c) in a.categories.iter_mut().enumerate() {
+        let count = found.iter().filter(|t| t.category.as_ref() == Some(&c.category) && t.title.is_some()).count();
+        let (icon, title) = (c.icon.clone().unwrap_or("bookmark".into()), c.category.clone());
+        nest(&icon, &title).tint(35.0).id(("cat", menu, n)).closed().info(&count.to_string()).show_with(ui, |ui| {
+            if n > 0 && ui.add(Btn::new("").icon("arrow-up").small().flat().tip("Before the one above")).clicked() {
+                up = Some(n);
+            }
+            if ui.add(Btn::new("").icon("x").small().flat().tip("Take the category out")).clicked() {
+                gone = Some(n);
+            }
+        }, |ui| {
+            let w = ui.available_width();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if let Some(i) = icon_picker(ui, ("cat-icon", n), c.icon.as_deref().unwrap_or(""), "Its icon") {
+                    c.icon = Some(i).filter(|i| !i.is_empty());
+                }
+                let mut s = c.category.clone();
+                if typed(ui, ("cat-name", menu, n), &mut s, "Its name", 1, w - t.row() - 4.0) && !s.trim().is_empty() && !names.contains(&s) {
+                    renamed = Some((c.category.clone(), s.clone()));
+                    c.category = s;
+                }
+            });
+            ui.push_id(("entries", n), |ui| Tags { faint: "Programs, files or titles", known: &known, hue: None }.show(ui, &mut c.entries));
+            if Setv::new("inbox", "Everything else, too").tip("What belongs to no other category").switch(ui, &mut c.rest, false).changed && c.rest {
+                only = Some(n);
+            }
+            let mut color = c.tint.as_ref().and_then(|c| theme::parse(&c.0)).unwrap_or(t.c.accent_2);
+            let had = color;
+            Setv::new("palette", "Color").color(ui, &mut color, Some(t.c.accent_2));
+            if color != had {
+                c.tint = Some(Color(theme::write(color))).filter(|_| color != t.c.accent_2);
+            }
+            if towers.len() > 1 {
+                let all: Vec<String> = (1..=towers.len()).map(|n| format!("Tower {n}")).collect();
+                let mut at = towers.iter().position(|t| t.1.contains(&c.category));
+                let was = at;
+                Drop::new(all.iter().map(|t| Choice::new("columns-3", t.as_str()))).faint(if split { "In no tower" } else { "In all towers" }).wide(w).tip("Which slot of this automenu shows it").show(ui, &mut at);
+                if let Some(to) = at.filter(|_| at != was) {
+                    for t in towers.iter_mut() {
+                        t.1.retain(|s| *s != c.category);
+                    }
+                    towers[to].1.push(c.category.clone());
+                }
+            }
+            nest("keyboard", "Hotkeys over its items").tint(190.0).id(("cat-keys", n)).closed().show(ui, |ui| {
+                keys_list(ui, &format!("cat{n}"), &mut c.keys, OVER, "Another hotkey", "Keys that do something with the item of this category that the mouse is over");
+            });
+        });
+    }
+    if let Some((from, to)) = renamed {
+        for s in towers.iter_mut().flat_map(|t| &mut t.1).filter(|s| **s == from) {
+            *s = to.clone();
+        }
+    }
+    if let Some(n) = only {
+        a.categories.iter_mut().enumerate().filter(|(i, _)| *i != n).for_each(|(_, c)| c.rest = false);
+    }
+    if let Some(n) = up {
+        a.categories.swap(n, n - 1);
+    }
+    if let Some(n) = gone {
+        let c = a.categories.remove(n);
+        towers.iter_mut().for_each(|t| t.1.retain(|s| *s != c.category));
+    }
+    // In a tower, they go in the same order as here.
+    let order: Vec<&String> = a.categories.iter().map(|c| &c.category).collect();
+    for t in towers.iter_mut() {
+        t.1.sort_by_key(|s| order.iter().position(|o| *o == s));
+    }
+    let mut add = |a: &mut Auto, c: Category| {
+        if split && let Some(t) = towers.last_mut() {
+            t.1.push(c.category.clone());
+        }
+        a.categories.push(c);
+    };
+    let free = |base: &str| if names.iter().any(|n| n == base) { (2..).map(|n| format!("{base} {n}")).find(|b| !names.contains(b)).unwrap() } else { base.to_string() };
+    if ui.add(Btn::new("Another category").icon("plus").wide(w)).clicked() {
+        add(a, Category { category: free("New category"), icon: Some("bookmark".into()), ..Default::default() });
+    }
+    if many == 0 {
+        // Those that it brings itself.
+        let mut own: Vec<Category> = vec![];
+        for t in found {
+            let (Some(c), Some(e)) = (&t.category, entry_of(t)) else { continue };
+            match own.iter_mut().find(|o| o.category == *c) {
+                Some(o) if o.entries.contains(&e) => {}
+                Some(o) => o.entries.push(e),
+                None => own.push(Category { category: c.clone(), entries: vec![e], ..Default::default() }),
+            }
+        }
+        if !own.is_empty() && ui.add(Btn::new("Start with its own").icon("wand-sparkles").wide(w).tip("Makes categories of those that it sorts its items into now")).clicked() {
+            own.into_iter().for_each(|c| add(a, c));
+        }
+        return;
+    }
+    Setv::new("square-dashed", "Empty ones, too").tip("Shows the categories that nothing belongs to now").switch(ui, &mut a.empty, false);
+    // What it finds that no category names.
+    let rest: Vec<String> = a.categories.iter().filter(|c| c.rest).map(|c| c.category.clone()).collect();
+    let mut loose: Vec<(String, String, String)> = found.iter().filter(|t| t.category.as_ref().is_none_or(|c| rest.contains(c))).filter_map(|t| Some((entry_of(t)?, t.title.clone().unwrap_or_default(), t.icon.clone().unwrap_or("circle".into())))).collect();
+    loose.sort_by_key(|l| l.0.to_lowercase());
+    loose.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
+    loose.retain(|l| !a.categories.iter().any(|c| c.entries.iter().any(|e| front::plain_name(e) == front::plain_name(&l.0))));
+    if loose.is_empty() {
+        return;
+    }
+    nest("inbox", "Not in a category yet").tint(5.0).id("loose").info(&loose.len().to_string()).tip("What it finds now. A click says where it belongs").show(ui, |ui| {
+        let w = ui.available_width();
+        for (e, title, icon) in &loose {
+            let b = ui.add(Btn::new(e.as_str()).icon(icon.as_str()).left().flat().wide(w).tip(if title == e { "Put it into a category".to_string() } else { format!("{title}\nPut it into a category") }));
+            pop::menu(&b, |ui| {
+                pop::menu_title(ui, "Belongs to");
+                for c in &mut a.categories {
+                    if pop::menu_item(ui, c.icon.as_deref().unwrap_or("bookmark"), &c.category, "").clicked() {
+                        c.entries.push(e.clone());
+                    }
+                }
+            });
+        }
+    });
 }
 
 /// Keys and their type, in one row.

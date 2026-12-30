@@ -270,17 +270,9 @@ impl Sys for Linux {
         // A half or a quarter of the screen: "left", "up-right".
         let a = h.lately().ok_or("The desktop doesn't answer")?.area;
         let (w, t) = (a[2] - a[0], a[3] - a[1]);
-        let mut r = a;
-        for p in how.split('-') {
-            match p {
-                "left" => r[2] = a[0] + w / 2,
-                "right" => r[0] = a[0] + w / 2,
-                "up" => r[3] = a[1] + t / 2,
-                "down" => r[1] = a[1] + t / 2,
-                _ => return Err(format!("A window can't be \"{how}\"")),
-            }
-        }
-        h.desk.act(&name, "place", r)
+        let [x, y, sw, sh] = crate::sys::share(how)?;
+        let at = |from: i32, all: i32, v: f32| from + (all as f32 * v).round() as i32;
+        h.desk.act(&name, "place", [at(a[0], w, x), at(a[1], t, y), at(a[0], w, x + sw), at(a[1], t, y + sh)])
     }
 
     fn icon(&self, path: &Path, size: u32) -> Option<ColorImage> {
@@ -288,9 +280,41 @@ impl Sys for Linux {
     }
 
     fn open(&self, path: &str) -> Result<(), String> {
-        let mut c = Command::new("xdg-open");
+        let mut c;
+        if path.ends_with(".desktop") {
+            c = Command::new("gio");
+            c.arg("launch");
+        } else {
+            c = Command::new("xdg-open");
+        }
         c.arg(path);
         quietly(c)
+    }
+
+    fn start(&self, program: &str, args: &str, admin: bool) -> Result<(), String> {
+        let mut c = Command::new(if admin { "pkexec" } else { program });
+        if admin {
+            c.arg(program);
+        }
+        c.args(crate::sys::words(args));
+        quietly(c)
+    }
+
+    fn shortcuts(&self, folder: &Path) {
+        let data = std::env::var("XDG_DATA_DIRS").unwrap_or("/usr/local/share:/usr/share".into());
+        let home = std::env::var("HOME").unwrap_or_default();
+        let find = |name: &str| data.split(':').map(str::to_string).chain([format!("{home}/.local/share"), "/var/lib/flatpak/exports/share".into(), "/var/lib/snapd/desktop".into()]).map(|d| Path::new(&d).join("applications").join(name)).find(|p| p.is_file());
+        // What opens folders, pages, texts and pictures, and the desktops' own programs.
+        let usual = ["inode/directory", "x-scheme-handler/https", "text/plain", "image/png", "x-scheme-handler/mailto"].iter().filter_map(|k| {
+            let o = Command::new("xdg-mime").args(["query", "default", k]).output().ok()?;
+            Some(String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|s| !s.is_empty())
+        });
+        let own = ["org.kde.konsole.desktop", "org.gnome.Terminal.desktop", "org.gnome.Ptyxis.desktop", "org.gnome.Console.desktop", "org.kde.kcalc.desktop", "org.gnome.Calculator.desktop", "org.gnome.clocks.desktop", "systemsettings.desktop", "org.gnome.Settings.desktop", "org.kde.plasma-systemmonitor.desktop", "org.gnome.SystemMonitor.desktop"];
+        for n in usual.chain(own.map(str::to_string)) {
+            if let Some(p) = find(&n) {
+                let _ = std::os::unix::fs::symlink(&p, folder.join(&n));
+            }
+        }
     }
 
     fn show(&self, path: &Path) -> Result<(), String> {

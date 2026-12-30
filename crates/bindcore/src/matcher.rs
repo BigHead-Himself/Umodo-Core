@@ -1,5 +1,7 @@
 //! What each key that goes down or up does. A key that leads hotkeys is held back when it goes down, and does its own job
-//! when it is let go without having led anything. Everything here is quick and never waits: the keyboard hook calls it.
+//! when it is let go without having led anything. If another key goes down first, one that it doesn't lead, it is given
+//! back: it goes down after all, before the other key. Everything here is quick and never waits: the keyboard hook calls
+//! it.
 
 use crate::code::Code;
 use crate::table::{Bound, Table};
@@ -50,11 +52,15 @@ pub struct Verdict {
     pub pass: bool,
     /// To be sent before that: keys that were held back.
     pub send: Vec<(Code, bool)>,
+    /// What is sent and what runs belongs before the key itself.
+    pub first: bool,
     pub fires: Vec<Fire>,
 }
 
 /// How long a key that leads others may be held and still do its own job when it is let go.
 pub const OWN: f64 = 400.0;
+/// How long a button of the mouse is held back at most, and how far it may be moved meanwhile: after that it drags.
+const DRAG: (f64, f64) = (500.0, 16.0);
 const TWICE: f64 = 300.0;
 const LOOP: f64 = 60.0;
 
@@ -63,6 +69,8 @@ struct Held {
     code: Code,
     place: Option<Code>,
     since: f64,
+    /// Where the mouse was.
+    at: (f64, f64),
     /// Held back: no program knows that it is down.
     back: bool,
     /// It has led something, so its own job is not wanted any more.
@@ -70,6 +78,13 @@ struct Held {
     /// What it runs while it is held, and at its end.
     runs: Option<usize>,
     releases: Option<usize>,
+}
+
+impl Held {
+    /// It is held back, and might still do its own job.
+    fn waits(&self) -> bool {
+        self.back && !self.led && self.runs.is_none()
+    }
 }
 
 /// A quick press that isn't decided yet.
@@ -107,6 +122,8 @@ pub struct Matcher {
     twice: Option<Twice>,
     loops: Option<Loop>,
     typed: String,
+    /// Another program with hotkeys runs. It gets every key that leads nothing here, also CapsLock and the like.
+    pub beside: bool,
 }
 
 impl Matcher {
@@ -127,7 +144,18 @@ impl Matcher {
 
     /// Forgets which keys are down: after the screen was locked, or another desktop was shown.
     pub fn reset(&mut self) {
-        *self = Matcher::new(self.table.clone());
+        *self = Matcher { beside: self.beside, ..Matcher::new(self.table.clone()) };
+    }
+
+    /// Whether nothing is held.
+    pub fn is_idle(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    /// Takes over which of Ctrl, Shift, Alt and Win are down.
+    pub fn know(&mut self, other: &Matcher) {
+        self.held.retain(|h| !h.code.is_modifier());
+        self.held.extend(other.held.iter().filter(|h| h.code.is_modifier()).map(|h| Held { back: false, led: true, runs: None, releases: None, ..h.clone() }));
     }
 
     pub fn is_down(&self, c: Code) -> bool {
@@ -136,12 +164,29 @@ impl Matcher {
 
     /// When `tick` has something to do.
     pub fn next(&self) -> Option<f64> {
-        [self.quick.map(|q| q.until), self.twice.map(|t| t.until), self.loops.map(|l| l.next)].into_iter().flatten().min_by(f64::total_cmp)
+        let drag = self.held.iter().filter(|h| self.drags(h)).map(|h| h.since + DRAG.0);
+        [self.quick.map(|q| q.until), self.twice.map(|t| t.until), self.loops.map(|l| l.next)].into_iter().flatten().chain(drag).min_by(f64::total_cmp)
+    }
+
+    /// A button of the mouse that is held back only because it leads others.
+    fn drags(&self, h: &Held) -> bool {
+        h.code.is_mouse() && h.waits() && h.releases.is_none() && self.quick.is_none_or(|q| q.code != h.code)
+    }
+
+    /// Buttons that are held for long, or moved, go down after all.
+    fn drag(&mut self, v: &mut Verdict, which: impl Fn(&Held) -> bool) {
+        for i in 0..self.held.len() {
+            if self.drags(&self.held[i]) && which(&self.held[i]) {
+                v.send.push((self.held[i].code, true));
+                self.held[i].back = false;
+            }
+        }
     }
 
     /// Time went by.
     pub fn tick(&mut self, now: f64) -> Verdict {
         let mut v = Verdict::default();
+        self.drag(&mut v, |h| now >= h.since + DRAG.0);
         if self.quick.is_some_and(|q| now >= q.until) {
             self.give_up(&mut v);
         }
@@ -169,12 +214,41 @@ impl Matcher {
         if self.quick.is_some_and(|q| (q.at.0 - x).hypot(q.at.1 - y) > q.still) {
             self.give_up(&mut v);
         }
+        self.drag(&mut v, |h| (h.at.0 - x).hypot(h.at.1 - y) > DRAG.1);
         v
+    }
+
+    /// A key went down that nothing here is waiting for. Those that were held back do their own job first.
+    fn give_back(&mut self, code: Code, v: &mut Verdict) {
+        let beside = self.beside;
+        for h in self.held.iter_mut().filter(|h| h.code != code && h.waits()) {
+            match h.releases {
+                // Two keys that are typed quickly after each other: the first one is still down.
+                Some(n) => {
+                    if !h.code.is_mouse() && !code.is_mouse() && self.table.all[n].kind != HotkeyType::Release {
+                        v.fires.push(once(n, Phase::Once));
+                        v.first = true;
+                        h.led = true;
+                    }
+                }
+                None => {
+                    // CapsLock and the like are only pressed for nothing: they would switch something.
+                    if beside || !matches!(h.code.0, 0x14 | 0x90 | 0x91) {
+                        v.send.push((h.code, true));
+                        v.first = true;
+                        h.back = false;
+                    } else {
+                        h.led = true;
+                    }
+                }
+            }
+        }
     }
 
     fn give_up(&mut self, v: &mut Verdict) {
         let Some(q) = self.quick.take() else { return };
         v.send.push((q.code, true));
+        v.first = true;
         if let Some(h) = self.held.iter_mut().find(|h| h.code == q.code) {
             h.back = false;
         }
@@ -241,7 +315,10 @@ impl Matcher {
         let first = fits.iter().copied().find(|n| self.table.all[*n].kind != HotkeyType::Release);
         let release = fits.iter().copied().find(|n| self.table.all[*n].kind == HotkeyType::Release);
         let leads = self.leads(&i, holds);
-        let mut h = Held { code, place: i.place, since: i.time, back: leads, led: false, runs: None, releases: release };
+        if fits.is_empty() {
+            self.give_back(code, v);
+        }
+        let mut h = Held { code, place: i.place, since: i.time, at: i.mouse, back: leads, led: false, runs: None, releases: release };
         if first.is_some() || release.is_some() {
             // Whoever is held has led something now.
             for x in &mut self.held {
@@ -333,7 +410,7 @@ impl Matcher {
             }
             return;
         }
-        if h.back && !h.led && i.time - h.since <= OWN {
+        if h.back && !h.led && (i.time - h.since <= OWN || code.is_mouse()) {
             // Its own job, now that it has led nothing.
             v.send.extend([(code, true), (code, false)]);
         }

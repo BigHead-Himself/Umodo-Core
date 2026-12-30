@@ -104,6 +104,47 @@ fn any_key_can_lead_and_keeps_its_own_job() {
     assert_eq!(t.go("[Backquote]↓ LMouse↓ 200 LMouse↑ [Backquote]↑"), "jump Start, jump End");
 }
 
+/// What is held back goes down after all if another key shows that it isn't leading anything.
+#[test]
+fn keys_that_lead_nothing_are_given_back() {
+    let keys = json!([
+        { "hotkey": "CapsLock+D", "id": "draw", "does": "x" },
+        { "hotkey": "Tab+1", "id": "tab", "does": "x" },
+        { "hotkey": "Enter+Ctrl", "id": "send", "does": "x" },
+        { "hotkey": "Enter", "id": "line", "does": "x" }
+    ]);
+    let mut t = Try::one(keys.clone());
+    assert_eq!(t.go("Tab↓ A↓ Tab↑ A↑"), "send Tab↓, A↓, Tab↑, A↑");
+    // Given back, it can still lead.
+    assert_eq!(t.go("Tab↓ A 1↓ 1↑ Tab↑"), "send Tab↓, A↓, A↑, tab, Tab↑");
+    // CapsLock would switch something.
+    assert_eq!(t.go("CapsLock↓ B CapsLock↑"), "B↓, B↑");
+    // Written quickly, both are down for a moment.
+    assert_eq!(t.go("Enter↓ A↓ Enter↑ A↑"), "line, A↓, A↑");
+    assert_eq!(t.go("Enter↓ RCtrl↓ RCtrl↑ Enter↑"), "send");
+    // Another program with hotkeys wants to know of CapsLock, too.
+    let mut t = Try::one(keys);
+    t.m.beside = true;
+    assert_eq!(t.go("CapsLock↓ B CapsLock↑"), "send CapsLock↓, B↓, B↑, CapsLock↑");
+    assert_eq!(t.go("CapsLock↓ D CapsLock↑"), "draw");
+}
+
+/// The right button leads the left one, and still clicks and drags.
+#[test]
+fn buttons_of_the_mouse_can_lead() {
+    let mut t = Try::one(json!([{ "hotkey": "RMouse+LMouse", "id": "menu", "does": "x" }]));
+    assert_eq!(t.go("RMouse↓ 60 LMouse↓ 60 LMouse↑ RMouse↑"), "menu");
+    assert_eq!(t.go("RMouse↓ 60 LMouse↓ 60 RMouse↑ LMouse↑"), "menu");
+    assert_eq!(t.go("RMouse↓ 450 RMouse↑"), "send RMouse↓, send RMouse↑");
+    assert_eq!(t.go("RMouse↓ 900 RMouse↑"), "send RMouse↓, RMouse↑");
+    t.out.clear();
+    t.key("RMouse", true);
+    assert_eq!(t.m.moved(5.0, 5.0).send, []);
+    assert_eq!(t.m.moved(30.0, 0.0).send, [(Code(2), true)]);
+    t.key("RMouse", false);
+    assert_eq!(t.out, ["RMouse↑"]);
+}
+
 #[test]
 fn twice() {
     let mut t = Try::one(json!([{ "hotkey": "F2", "id": "two", "type": "twice", "does": "x", "does-twice": "y" }]));

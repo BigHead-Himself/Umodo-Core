@@ -107,6 +107,7 @@ A hotkey: keys, and what they run in which contexts. `hotkey` is pressed, `hotst
 | `times` | whole number | For "loop": the most runs. Without it, until the key is released. |
 | `then` | text | For a hotstring: what must be typed after it, or "nothing" to run at once. Without it, a space or punctuation. |
 | `passes` | yes or no | The keys also do what they usually do. |
+| `stays` | yes or no | For a hotkey of a menu: the menu stays open, and shows what has changed. |
 | `off` | yes or no | Turned off. |
 | `title` | text | Its name for people. Without it, the keys and the type: "Ctrl+G (Press)". |
 | `about` | text | What it is for. |
@@ -192,6 +193,7 @@ A menu. Its `type` says which of `layout` (standard), `left` and `right` (wings)
 | `place` | [Place](#place) | Where it appears. |
 | `look` | [Look](#look) | How it looks: a .ulook file, or the changes for this menu alone. |
 | `stays` | yes or no | It stays open after something was clicked. |
+| `keys` | list of [Hotkey](#hotkey) | Hotkeys that hold anywhere on the screen while it is open. Those that only hold over some of its items are the `keys` of a slot, of a category or of an automenu. |
 
 ### MenuType
 
@@ -285,11 +287,11 @@ What a slot holds: one control, a text, a picture. The first key says which, and
 | `far` | yes or no | In a radial menu, if it is the outermost of its band: the whole screen in its direction is its target. |
 | `tint` | [Color](#color) | Its color, where it has one of its own. |
 | `does` | [Does](#does) | What runs when it is clicked, or when its value changes. |
-| `keys` | list of [Hotkey](#hotkey) | More hotkeys that hold while the mouse is over it, like {"hotkey": "Ctrl+LMouse", "does": "umodo:select"}. |
+| `keys` | list of [Hotkey](#hotkey) | More hotkeys that hold while the mouse is over it, like {"hotkey": "Ctrl+LMouse", "does": "umodo:select"}. Those of a category hold over each of the items that come after it. |
 | `menu` | [Menulet](#menulet) | The menu that it opens: a file, or what lies in it. |
 | `from` | text | Where its value comes from: another part ("zoom"), an info ("rating"), or a formula ("=width / 2"). |
 | `only-if` | text | It is only there while this formula is true. |
-| `shows` | list of text | Which of a doo's inputs and outputs are shown. |
+| `shows` | list of text | Which of a doo's inputs and outputs are shown, or which categories of an automenu, in this order. |
 | `with` | object | Values for the inputs of a doo that aren't shown. |
 | `inside` | [TilesOfPart](#tilesofpart) | What lies in it, for a button that is a region of its own. |
 | `badge` | text | The category it belongs to, shown as a badge. |
@@ -490,9 +492,24 @@ An automenu that is used in a menu: what finds the things, and what is done with
 | `slot` | [Part](#part) | What each slot looks like that it makes. "{title}", "{icon}", "{file}" and the names of infos stand for what was found: {"button": "{title}", "icon": "{icon}"}. |
 | `does` | [Does](#does) | What happens with a thing when it is clicked, if the automenu doesn't say so itself. |
 | `keys` | list of [Hotkey](#hotkey) | More hotkeys over each of its slots. |
+| `categories` | list of [Category](#category) | What the things are sorted into. A slot with `shows` has only some of them: a menu can have several towers of one automenu. |
+| `empty` | yes or no | Categories that nothing belongs to are shown, too. |
 | `sort` | list of text | The order, by infos: ["rating desc", "title"]. |
 | `most` | whole number | The most things that are shown. |
 | `fresh` | yes or no | It runs again each time the menu opens. Without it, it keeps running, and what it sent last is shown at once. |
+
+### Category
+
+A category of an automenu, and what belongs to it.
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `category` (needed) | text | Its name. |
+| `icon` | text |  |
+| `tint` | [Color](#color) | Its color, where it has one of its own. |
+| `entries` | list of text | What belongs to it: programs, like "firefox.exe", names of files, or titles. |
+| `rest` | yes or no | Everything that belongs to no other category. |
+| `keys` | list of [Hotkey](#hotkey) | More hotkeys over each of its things. |
 
 ### Joined
 

@@ -60,6 +60,7 @@ fn built() -> Vec<Auto> {
         one("windows", "Open windows", "app-window", "Every window that is open, with the icon of its program. A click goes to it.", vec![
             input("group", "By program", "yes-no", json!(false), &[]),
             input("own", "Umodo's windows too", "yes-no", json!(true), &[]),
+            input("sort", "Order", "choice", json!("used"), &[("used", "Last used"), ("program", "Program"), ("title", "Title")]),
         ]),
         one("vaults", "Obsidian vaults", "gem", "The vaults on this computer, open or not, with the icons of their folders.", vec![
             input("show", "Show", "choice", json!("all"), &[("all", "All"), ("open", "Open ones"), ("closed", "Closed ones")]),
@@ -174,15 +175,20 @@ pub fn found(core: &Arc<Core>, a: &Auto, with: &Map<String, Value>) -> Result<Ve
             });
             Ok(l.into_iter().map(|(p, m, n)| {
                 let f = p.to_string_lossy().into_owned();
-                let title = if m.is_dir() { n.clone() } else { n.strip_suffix(".lnk").or(n.strip_suffix(".url")).unwrap_or(&n).to_string() };
+                let title = if m.is_dir() { n.clone() } else { shortcut(&p, &n).unwrap_or(n.clone()) };
                 Thing { title: Some(title), icon: Some(f.clone()), tip: Some(if m.is_dir() { n.clone() } else { format!("{n}\n{}", umodo_formats::value::size_text(m.len() as f64)) }), does: call("umodo:open", json!({"path": f})), file: Some(f), ..Default::default() }
             }).collect())
         }
         "umodo:windows" => {
             let own = on("own");
             let mine = std::process::id();
-            let l: Vec<Window> = core.sys.windows().into_iter().filter(|w| own || w.pid != mine).collect();
+            let mut l: Vec<Window> = core.sys.windows().into_iter().filter(|w| own || w.pid != mine).collect();
             let name = |w: &Window| w.app.strip_suffix(".exe").unwrap_or(&w.app).to_string();
+            match text("sort").as_str() {
+                "program" => l.sort_by(|a, b| umodo_formats::query::natural(&a.app, &b.app).then_with(|| umodo_formats::query::natural(&a.title, &b.title))),
+                "title" => l.sort_by(|a, b| umodo_formats::query::natural(&a.title, &b.title)),
+                _ => {}
+            }
             let mut out: Vec<Thing> = l.iter().map(|w| Thing { title: Some(w.title.clone()), icon: Some(if w.path.is_empty() { "app-window".into() } else { w.path.clone() }), tip: Some(format!("{}\n{}{}", w.title, metalcore::theme::pretty(&name(w)), if w.minimized { ", minimized" } else { "" })), category: on("group").then(|| metalcore::theme::pretty(&name(w))), does: call("umodo:focus-window", json!({"window": w.id.to_string()})), with: [("window".to_string(), json!(w.id.to_string())), ("app".to_string(), json!(w.app))].into_iter().collect(), ..Default::default() }).collect();
             if on("group") {
                 let order: Vec<String> = out.iter().fold(vec![], |mut l, t| { let c = t.category.clone().unwrap_or_default(); if !l.contains(&c) { l.push(c); } l });
@@ -246,6 +252,15 @@ pub fn found(core: &Arc<Core>, a: &Auto, with: &Map<String, Value>) -> Result<Ve
         }
         n => Err(format!("There is no automenu \"{n}\"")),
     }
+}
+
+/// What people see of a shortcut: its name without the ending, or the one that its program gave it.
+fn shortcut(p: &Path, name: &str) -> Option<String> {
+    if let Some(n) = name.strip_suffix(".desktop") {
+        let s = std::fs::read_to_string(p).unwrap_or_default();
+        return Some(s.lines().find_map(|l| l.strip_prefix("Name=")).unwrap_or(n).trim().to_string());
+    }
+    name.strip_suffix(".lnk").or(name.strip_suffix(".url")).map(str::to_string)
 }
 
 /// A file that an automenu only named gets what files have.

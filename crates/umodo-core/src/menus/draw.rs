@@ -136,7 +136,7 @@ fn is_auto(p: &Part) -> Option<&str> {
 
 fn fill(b: &mut dyn Behind, name: &str, path: &str) -> Filled {
     let (form, does) = b.auto_slot(name);
-    b.things(name).iter().enumerate().map(|(i, t)| {
+    b.things(name).iter().enumerate().filter(|x| !files::is_empty(x.1)).map(|(i, t)| {
         let (p, w) = part_of(form.as_ref(), does.as_ref(), t);
         (format!("{path}/auto/{i}"), p, w)
     }).collect()
@@ -407,7 +407,10 @@ pub fn radial(ui: &mut Ui, l: &Radial, c: Pos2, turned: bool, b: &mut dyn Behind
         if over && let Some(tip) = s.part.more.tip.as_deref().filter(|t| !t.is_empty()) {
             r.clone().tip(tip);
         }
-        b.slot(&s.path, &s.part, &r);
+        if over {
+            b.over(&s.path);
+        }
+        b.slot(&s.path, &s.part, &s.with, &r);
         if over && usable && plain && ui.input(|i| i.pointer.primary_released()) {
             let mut with = s.with.clone();
             with.extend(s.part.more.with.clone());

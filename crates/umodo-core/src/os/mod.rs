@@ -5,6 +5,8 @@ pub mod hot;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]
+pub mod shell;
+#[cfg(windows)]
 pub mod win;
 
 use crate::core::Core;
