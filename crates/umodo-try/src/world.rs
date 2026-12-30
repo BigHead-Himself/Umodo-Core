@@ -33,10 +33,15 @@ impl World {
 
     /// The same with apps that aren't in the core's program.
     pub fn with(name: &str, more: Vec<Make>) -> World {
+        World::on(name, Arc::new(Bare), more)
+    }
+
+    /// The same with another system below it.
+    pub fn on(name: &str, sys: Arc<dyn Sys>, more: Vec<Make>) -> World {
         let apps: Vec<Make> = umodo_apps::all().into_iter().chain(more).collect();
         let home = std::env::temp_dir().join(format!("umodo-{name}-test-{}", std::process::id()));
         umodo_demo::make(&home).unwrap();
-        let core = Core::open(Home::open(&home).unwrap(), Arc::new(Bare) as Arc<dyn Sys>, apps.iter().map(|m| m().manifest()).collect()).share();
+        let core = Core::open(Home::open(&home).unwrap(), sys, apps.iter().map(|m| m().manifest()).collect()).share();
         // What the index knows is there from the start on, as it is a moment after Umodo has started.
         for _ in 0..1000 {
             if core.index().is_some() {

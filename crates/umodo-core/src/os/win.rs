@@ -46,11 +46,18 @@ fn error(what: &str) -> String {
 
 pub struct Win;
 
+/// The title as the system has it noted. The usual way asks the window itself if it is one of Umodo's own, and its thread
+/// may be waiting for the one that wants to know: an app draws while its window waits for the picture.
+fn title(h: F::HWND) -> String {
+    let mut buf = [0u16; 512];
+    let n = unsafe { W::InternalGetWindowText(h, buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
 fn info(h: F::HWND) -> Window {
     unsafe {
         let mut buf = [0u16; 512];
-        let n = W::GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32);
-        let title = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        let title = title(h);
         let n = W::GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32);
         let class = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
         let mut pid = 0;
@@ -102,7 +109,7 @@ fn process(pid: u32) -> Option<String> {
 /// Whether people see it as a window: not a tool, not hidden by the system, with a title.
 fn is_window(h: F::HWND) -> bool {
     unsafe {
-        if W::IsWindowVisible(h) == 0 || W::GetWindowTextLengthW(h) == 0 {
+        if W::IsWindowVisible(h) == 0 || title(h).is_empty() {
             return false;
         }
         let ex = W::GetWindowLongPtrW(h, W::GWL_EXSTYLE) as u32;
@@ -1179,4 +1186,32 @@ pub fn cep_without_signature() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An app asks which windows there are while it draws, and the thread of Umodo's own window waits for that picture.
+    #[test]
+    fn windows_are_listed_while_the_thread_of_one_is_busy() {
+        let (made, there) = channel();
+        let (done, over) = channel::<()>();
+        let busy = std::thread::spawn(move || {
+            let h = unsafe { W::CreateWindowExW(W::WS_EX_APPWINDOW, wide("STATIC").as_ptr(), wide("Busy window").as_ptr(), W::WS_POPUP | W::WS_VISIBLE, -31000, -31000, 40, 40, null_mut(), null_mut(), null_mut(), null()) };
+            made.send(h as isize).unwrap();
+            // It takes no message meanwhile.
+            let _ = over.recv_timeout(Duration::from_secs(20));
+            unsafe { W::DestroyWindow(h) };
+        });
+        let id = there.recv().unwrap();
+        assert_ne!(id, 0);
+        let (say, hear) = channel();
+        std::thread::spawn(move || say.send(Win.windows()));
+        let l = hear.recv_timeout(Duration::from_secs(5));
+        let _ = done.send(());
+        busy.join().unwrap();
+        let l = l.expect("it waited for the window's thread");
+        assert!(l.iter().any(|w| w.id == id as i64 && w.title == "Busy window"), "{:?}", l.iter().map(|w| &w.title).collect::<Vec<_>>());
+    }
 }

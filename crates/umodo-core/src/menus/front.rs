@@ -146,7 +146,17 @@ fn auto_of(m: &Menu, name: &str) -> (String, Map<String, Value>, Option<umodo_fo
 pub fn things(core: &Arc<Core>, m: &Menu, name: &str) -> Vec<Thing> {
     let (n, with, auto) = auto_of(m, name);
     let c = core.clone();
-    let mut l = core.autos.ask(core, &n, &with, move || c.menus.ask(Ask::Again));
+    in_order(core.autos.ask(core, &n, &with, move || c.menus.ask(Ask::Again)), auto)
+}
+
+/// The same for an editor, which draws the menu with every move of the mouse: see [`crate::autos::Autos::lately`].
+pub fn things_lately(core: &Arc<Core>, m: &Menu, name: &str) -> Vec<Thing> {
+    let (n, with, auto) = auto_of(m, name);
+    let c = core.clone();
+    in_order(core.autos.lately(core, &n, &with, move || c.menus.ask(Ask::Again)), auto)
+}
+
+fn in_order(mut l: Vec<Thing>, auto: Option<umodo_formats::types::menu::Auto>) -> Vec<Thing> {
     if let Some(a) = auto {
         for s in a.sort.iter().rev() {
             let (k, down) = s.split_once(' ').map_or((s.as_str(), false), |(k, d)| (k, d == "desc"));

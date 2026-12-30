@@ -446,7 +446,7 @@ impl Menus {
         let mut a = own.clone();
         let (runs, mut with) = kit::call_of(&a.runs);
         let kind = c.autos.all.read().unwrap().iter().find(|x| x.name == runs || x.name.strip_prefix("umodo:") == Some(&runs)).cloned();
-        let found = front::things(c, &m, &name);
+        let found = front::things_lately(c, &m, &name);
         let mut towers: Vec<(String, Vec<String>)> = used.iter().filter(|u| u.1 == name).map(|u| (u.0.clone(), u.2.clone())).collect();
         let had = towers.clone();
         flow::scroll_y(ui, "automenu", |ui| {
@@ -715,7 +715,7 @@ impl Menus {
                 bare.push((a, c.of(x.0.split(':').next().unwrap_or(""), |m| m.icon.clone()).unwrap_or("layout-grid".into())));
                 bare.push((p, "crosshair".into()));
             }
-            let mut apps: Vec<String> = c.bridges.all.read().unwrap().iter().flat_map(|b| b.programs.clone()).chain(c.sys.windows().into_iter().map(|w| w.app)).filter(|a| !a.is_empty()).map(|a| theme::pretty(a.trim_end_matches(".exe"))).collect();
+            let mut apps: Vec<String> = c.bridges.all.read().unwrap().iter().flat_map(|b| b.programs.clone()).chain(kit::open_programs()).filter(|a| !a.is_empty()).map(|a| theme::pretty(a.trim_end_matches(".exe"))).collect();
             apps.sort();
             apps.dedup();
             bare.push(("Programs".into(), "app-window".into()));

@@ -415,6 +415,9 @@ impl ApplicationHandler<Tell> for Desktop {
                     return;
                 }
             }
+            // The real mouse never is where these windows are, so the system says after each move that it has left. What a try
+            // says about the mouse has to hold until it says something else, or nothing could be dragged.
+            WindowEvent::CursorLeft { .. } if self.options.shy => return,
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } if one.edge.is_some() => {
                 let _ = one.window.drag_resize_window(one.edge.unwrap());
                 return;

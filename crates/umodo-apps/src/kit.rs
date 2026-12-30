@@ -5,6 +5,7 @@ use metalcore::widgets::draw::{line, put};
 use metalcore::*;
 use serde_json::{Value, json};
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 use umodo_core::core;
 use umodo_core::pictures::Icons;
 use umodo_formats::types::run::{Call, Does, Holds, Input};
@@ -14,6 +15,21 @@ use umodo_sdk::SetBy;
 
 thread_local! {
     static ICONS: RefCell<Icons> = RefCell::default();
+    static OPEN: RefCell<Option<(Instant, Vec<String>)>> = RefCell::default();
+}
+
+/// The programs that have a window, in the order of their names. Looked up once a second at most: lists of contexts want to
+/// know it in every frame.
+pub fn open_programs() -> Vec<String> {
+    OPEN.with_borrow_mut(|o| {
+        if o.as_ref().is_none_or(|o| o.0.elapsed() > Duration::from_secs(1)) {
+            let mut l: Vec<String> = core().sys.windows().into_iter().map(|w| w.app).filter(|a| !a.is_empty()).collect();
+            l.sort();
+            l.dedup();
+            *o = Some((Instant::now(), l));
+        }
+        o.as_ref().unwrap().1.clone()
+    })
 }
 
 /// An icon by its name, or what the system or a picture shows for a path.
@@ -379,10 +395,7 @@ pub fn when_editor(ui: &mut Ui, id: &str, l: &mut Vec<When>) -> bool {
     let all = || {
         let c = core();
         let mut l: Vec<Pick> = c.contexts().into_iter().map(|x| { let g = x.0.split(':').next().unwrap_or("").to_string(); (x.0, x.1, "scan-search".to_string(), c.of(&g, |m| m.title.clone()).unwrap_or_else(|| theme::pretty(&g))) }).collect();
-        let mut apps: Vec<String> = c.sys.windows().into_iter().map(|w| w.app).filter(|a| !a.is_empty()).collect();
-        apps.sort();
-        apps.dedup();
-        l.extend(apps.into_iter().map(|a| (format!("app:{a}"), format!("In {}", theme::pretty(a.trim_end_matches(".exe"))), "app-window".to_string(), "Open programs".to_string())));
+        l.extend(open_programs().into_iter().map(|a| (format!("app:{a}"), format!("In {}", theme::pretty(a.trim_end_matches(".exe"))), "app-window".to_string(), "Open programs".to_string())));
         l.push(("core:text-field".into(), "While typing".into(), "text-cursor".into(), "Keyboard".into()));
         l.push(("!core:text-field".into(), "Not while typing".into(), "text-cursor".into(), "Keyboard".into()));
         l
