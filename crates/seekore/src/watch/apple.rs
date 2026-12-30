@@ -151,7 +151,9 @@ mod told {
     }
 
     pub fn keep(k: &Kept) -> Result<(), String> {
-        let root = k.root.trim_end_matches('/').as_bytes().to_vec();
+        // The system says the real path, whatever the folder was called: /private/var for /var.
+        let real = std::fs::canonicalize(&k.root).map_or(k.root.clone(), |p| p.to_string_lossy().into_owned());
+        let root = real.trim_end_matches('/').as_bytes().to_vec();
         let ear = Ear { some: Some(Stop::new()?), root, ..Default::default() };
         // From before the first folder is read.
         let Some(_stream) = Stream::new(&k.root, &ear) else { return super::poll(k) };
