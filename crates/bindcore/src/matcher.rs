@@ -293,8 +293,12 @@ impl Matcher {
     }
 
     fn down(&mut self, code: Code, i: Input, holds: &mut dyn FnMut(&Bound) -> bool, v: &mut Verdict) {
-        if let Some(h) = self.held.iter().find(|h| h.code == code) {
-            // The keyboard repeats a key that is held.
+        let undecided = self.quick.is_some_and(|q| q.code == code);
+        if let Some(h) = self.held.iter_mut().find(|h| h.code == code) {
+            // The keyboard repeats a key that is held. Enter and the like are held for that, also if they lead others.
+            if code.repeats() && h.waits() && h.releases.is_none() && !undecided {
+                h.back = false;
+            }
             v.pass = !h.back;
             return;
         }
@@ -413,7 +417,7 @@ impl Matcher {
             }
             return;
         }
-        if h.back && !h.led && (i.time - h.since <= OWN || code.is_mouse()) {
+        if h.back && !h.led && (i.time - h.since <= OWN || code.is_mouse() || code.repeats()) {
             // Its own job, now that it has led nothing.
             v.send.extend([(code, true), (code, false)]);
         }

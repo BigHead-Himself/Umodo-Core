@@ -1,4 +1,4 @@
-//! Pictures of menus, without a window: `menus <folder> [names…]`.
+//! Pictures of menus, without a window: `menus <folder> [names or files…]`. A file takes the place of the menu with its name.
 
 use egui::{Color32, ColorImage};
 use serde_json::Map;
@@ -61,11 +61,19 @@ impl Stand for Table {
 fn main() {
     let mut a = std::env::args().skip(1);
     let to = PathBuf::from(a.next().expect("a folder for the pictures"));
-    let only: Vec<String> = a.collect();
+    let mut only: Vec<String> = a.collect();
     std::fs::create_dir_all(&to).unwrap();
     let home = std::env::temp_dir().join(format!("umodo-menus-{}", std::process::id()));
     // Nobody's own files are in the pictures.
     let person = home.join("person");
+    for f in &mut only {
+        if let Some(n) = std::path::Path::new(f.as_str()).file_stem().filter(|_| f.ends_with(".umenu")).map(|n| n.to_string_lossy().into_owned()) {
+            let own = home.join("your-stuff/assets/menus");
+            std::fs::create_dir_all(&own).unwrap();
+            std::fs::copy(&f, own.join(format!("{n}.umenu"))).unwrap();
+            *f = n;
+        }
+    }
     for f in ["Downloads/Pictures", "Downloads/Old", "vaults/Garden", "vaults/Recipes", "roaming/obsidian"] {
         std::fs::create_dir_all(person.join(f)).unwrap();
     }

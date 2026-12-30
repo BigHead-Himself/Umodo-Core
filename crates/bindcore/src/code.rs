@@ -102,6 +102,11 @@ impl Code {
         matches!(self.any_side(), Code::SHIFT | Code::CTRL | Code::ALT | Code::WIN)
     }
 
+    /// It is held down for more of the same: Enter, Backspace, the arrows.
+    pub fn repeats(self) -> bool {
+        matches!(self.0, 0x08 | 0x0D | 0x21 | 0x22 | 0x25..=0x28 | 0x2E)
+    }
+
     pub fn is_mouse(self) -> bool {
         matches!(self.0, 1 | 2 | 4 | 5 | 6) || self.is_wheel()
     }

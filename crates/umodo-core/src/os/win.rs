@@ -379,7 +379,9 @@ impl Sys for Win {
                 let got = W::PrivateExtractIconsW(file.as_ptr(), n, size as i32, size as i32, &mut h, null_mut(), 1, 0);
                 (got > 0 && got != u32::MAX && !h.is_null()).then_some(h)
             };
-            let w = wide(&path.to_string_lossy());
+            // The shell only knows paths with backslashes.
+            let at = path.to_string_lossy().replace('/', "\\");
+            let w = wide(&at);
             let ends = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
             let mut icon = None;
             // A shortcut shows what it leads to, without the arrow.
@@ -391,6 +393,16 @@ impl Sys for Win {
                     icon = own(&f, n);
                 }
             }
+            if icon.is_none() && let Some(b) = super::shell::icon(&at, size) {
+                let img = bitmap(b as G::HBITMAP, null_mut());
+                G::DeleteObject(b as G::HBITMAP);
+                if img.is_some() {
+                    return img;
+                }
+            }
+            // This one fails if several ask at the same time.
+            static ONE: Mutex<()> = Mutex::new(());
+            let _one = ONE.lock();
             let mut i: S::SHFILEINFOW = std::mem::zeroed();
             if icon.is_none() && size > 32 && S::SHGetFileInfoW(w.as_ptr(), 0, &mut i, size_of::<S::SHFILEINFOW>() as u32, S::SHGFI_ICONLOCATION) != 0 && i.szDisplayName[0] != 0 && i.szDisplayName[0] != b'*' as u16 {
                 icon = own(&i.szDisplayName, i.iIcon);

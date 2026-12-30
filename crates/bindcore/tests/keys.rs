@@ -133,6 +133,16 @@ fn keys_that_lead_nothing_are_given_back() {
 }
 
 /// The right button leads the left one, and still clicks and drags.
+/// Held on, Enter writes one line after the other, also if it leads a hotkey.
+#[test]
+fn enter_repeats_although_it_leads() {
+    let mut t = Try::one(json!([{"hotkey": "Enter+RCtrl", "id": "x", "does": "a:b"}]));
+    assert_eq!(t.go("Enter↓ 60 Enter↑"), "send Enter↓, send Enter↑");
+    assert_eq!(t.go("Enter↓ 450 Enter↑"), "send Enter↓, send Enter↑");
+    assert_eq!(t.go("Enter↓ 500 Enter↓ 30 Enter↓ 30 Enter↑"), "Enter↓, Enter↓, Enter↑");
+    assert_eq!(t.go("Enter↓ 60 RCtrl↓ RCtrl↑ Enter↑"), "x");
+}
+
 #[test]
 fn buttons_of_the_mouse_can_lead() {
     let mut t = Try::one(json!([{ "hotkey": "RMouse+LMouse", "id": "menu", "does": "x" }]));

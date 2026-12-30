@@ -1,9 +1,10 @@
 //! What only Windows' own shell knows: which folders Explorer shows, and shortcuts.
 
 use std::path::{Path, PathBuf};
-use windows::Win32::System::Com::{CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile, STGM_READ};
+use windows::Win32::Foundation::SIZE;
+use windows::Win32::System::Com::{CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, STGM_READ};
 use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE, IShellLinkW, IShellWindows, IWebBrowser2, ShellLink, ShellWindows};
+use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_NONE, ASSOCSTR_EXECUTABLE, IShellItemImageFactory, IShellLinkW, IShellWindows, IWebBrowser2, SHCreateItemFromIDList, SHCreateItemFromParsingName, SIIGBF_ICONONLY, ShellLink, ShellWindows};
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
 
 fn begin() {
@@ -88,6 +89,31 @@ pub fn picture(at: &Path) -> Option<(PathBuf, i32)> {
     };
     let (own, n, to) = look().ok()?;
     [(whole(&own), n), (whole(&to), 0)].into_iter().find(|p| p.0.is_file())
+}
+
+/// What a shortcut leads to. That needn't be a file: apps from the store, the recycle bin.
+unsafe fn behind(at: &str) -> windows::core::Result<IShellItemImageFactory> {
+    unsafe {
+        let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        l.cast::<IPersistFile>()?.Load(&HSTRING::from(at), STGM_READ)?;
+        let id = l.GetIDList()?;
+        let f = SHCreateItemFromIDList(id);
+        CoTaskMemFree(Some(id as *const _));
+        f
+    }
+}
+
+/// The icon that Explorer shows for a thing, also for shortcuts to apps that aren't files. A bitmap, which belongs to who asked.
+pub fn icon(at: &str, size: u32) -> Option<isize> {
+    begin();
+    let look = || -> windows::core::Result<isize> {
+        unsafe {
+            let f = if at.to_lowercase().ends_with(".lnk") { behind(at) } else { SHCreateItemFromParsingName(&HSTRING::from(at), None) };
+            let f: IShellItemImageFactory = f.or_else(|_| SHCreateItemFromParsingName(&HSTRING::from(at), None))?;
+            Ok(f.GetImage(SIZE { cx: size as i32, cy: size as i32 }, SIIGBF_ICONONLY)?.0 as isize)
+        }
+    };
+    look().ok().filter(|b| *b != 0)
 }
 
 /// The program that opens files with this ending, or addresses that begin like this: ".txt", "http".
