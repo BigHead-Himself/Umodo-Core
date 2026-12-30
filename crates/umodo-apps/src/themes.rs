@@ -6,9 +6,11 @@ use egui::{Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use metalcore::widgets::draw::{self, PARTS, STATES};
 use metalcore::*;
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use umodo_core::core;
 use umodo_core::packages::Offer;
 use umodo_core::services;
@@ -21,10 +23,39 @@ pub const NAME: &str = "themes";
 
 const KINDS: [&str; 3] = ["Umodo Themes", "Menu Themes", "Backgrounds of Menus"];
 
+/// What the files of themes say. All cards ask for it in every frame, and going through the folders for each of them would
+/// take far longer than all that is drawn.
+#[derive(Default)]
+struct Seen {
+    since: Option<Instant>,
+    all: Vec<(String, String, PathBuf)>,
+    /// By the name and the title of an entry.
+    of: BTreeMap<(String, String), Option<(String, String)>>,
+}
+
+thread_local! {
+    static SEEN: RefCell<Seen> = Default::default();
+}
+
+/// Files of themes were written, or may have been.
+fn look_again() {
+    SEEN.set(Seen::default());
+}
+
 /// The text of a theme's file, also of one that isn't here yet, and the name of the file.
 fn text_of(e: &Entry) -> Option<(String, String)> {
+    SEEN.with_borrow_mut(|s| {
+        // Somebody else can change them too.
+        if s.since.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+            *s = Seen { since: Some(Instant::now()), all: services::themes(core()), of: Default::default() };
+        }
+        let Seen { all, of, .. } = s;
+        of.entry((e.name().into(), e.offer.title.clone())).or_insert_with(|| find(e, all)).clone()
+    })
+}
+
+fn find(e: &Entry, all: &[(String, String, PathBuf)]) -> Option<(String, String)> {
     let c = core();
-    let all = services::themes(c);
     if let Some(t) = all.iter().find(|t| t.0 == e.name() || t.0 == e.offer.title) {
         return Some((t.0.clone(), t.1.clone()));
     }
@@ -337,6 +368,7 @@ impl Work {
         f.data = self.doc.clone();
         f.save(&p)?;
         self.seen = std::fs::read_to_string(&p).unwrap_or_default();
+        look_again();
         c.look_again();
         Ok(())
     }
@@ -555,6 +587,7 @@ fn copy_of(e: Option<&Entry>) -> Result<String, String> {
         d.look.background = f.data.look.background.clone();
     }
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    look_again();
     File::new(d).save(&Work::path(&name)).map(|_| name).map_err(|e| e.to_string())
 }
 
@@ -1010,6 +1043,7 @@ impl App for Themes {
     }
 
     fn run(&mut self, cx: &mut Cx, r: &Run) -> bool {
+        look_again();
         match r.command.as_str() {
             "use" => {
                 if let Some(e) = self.shop.picked().cloned() {
