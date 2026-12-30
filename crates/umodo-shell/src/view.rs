@@ -359,7 +359,11 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
         }
         let r = if s.touch { r.with_min_x(r.min.x + 28.0) } else { r };
         icons::paint(&p, pos2(r.min.x + 26.0, r.center().y), &icon, 15.0, t.c.accent_light);
-        p.text(pos2(r.min.x + 40.0, r.center().y), Align2::LEFT_CENTER, title, t.strong(), t.c.text_strong);
+        // In a narrow window, the title makes way for the buttons.
+        let at = Rect::from_min_max(pos2(r.min.x + 40.0, r.min.y), pos2(if s.touch { right - 30.0 } else { right - 58.0 }, r.max.y));
+        if at.width() > 14.0 {
+            draw::put(&p, at, draw::line(ui, &title, t.strong(), t.c.text_strong, at.width()), t.c.text_strong);
+        }
         let b = cell(right - 26.0, 26.0);
         if ico(ui, b, id(("dock", win)), "panel-top-close", t.c.accent, false, "Put it into the main window, as a tab").clicked() {
             s.later(move |s| dock(s, win));
@@ -370,12 +374,7 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
         let b = cell(right - 54.0, 26.0);
         if ico(ui, b, id(("top", win)), if w.top { "pin-off" } else { "pin" }, if w.top { t.c.accent } else { t.c.text_2 }, w.top, if w.top { "Other windows can cover it again" } else { "Stay above the windows of all programs" }).clicked() {
             let on = !w.top;
-            s.later(move |s| {
-                if let Some(w) = s.window_mut(win) {
-                    w.top = on;
-                }
-                s.asks.push(Ask::Top(win, on));
-            });
+            s.later(move |s| if let Some(w) = s.window_mut(win) { w.top = on });
         }
         return;
     }

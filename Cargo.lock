@@ -4581,6 +4581,7 @@ dependencies = [
  "serde_json",
  "umodo-sdk",
  "umodo-shell",
+ "windows-sys 0.61.2",
  "winit",
 ]
 

@@ -15,6 +15,7 @@ pub struct Setv<'a> {
     mixed: bool,
     copy: bool,
     locked: Option<&'a mut bool>,
+    resets: bool,
     /// The share of the room that the title gets. A longer one gets more, as long as the control has `needs`.
     share: f32,
     needs: f32,
@@ -31,7 +32,7 @@ pub struct Did {
 
 impl<'a> Setv<'a> {
     pub fn new(icon: &'a str, title: &'a str) -> Setv<'a> {
-        Setv { icon, title, tip: "", mixed: false, copy: false, locked: None, share: 0.4, needs: 86.0 }
+        Setv { icon, title, tip: "", mixed: false, copy: false, locked: None, resets: false, share: 0.4, needs: 86.0 }
     }
     pub fn tip(mut self, s: &'a str) -> Self {
         self.tip = s;
@@ -52,6 +53,12 @@ impl<'a> Setv<'a> {
         self.locked = Some(l);
         self
     }
+    /// Its value has a default. The button that brings it back keeps its room while there is nothing to bring back, so that
+    /// nothing in the row moves when the value changes, least of all a slider that is being dragged.
+    pub fn resets(mut self, r: bool) -> Self {
+        self.resets = r;
+        self
+    }
     pub fn share(mut self, s: f32) -> Self {
         self.share = s;
         self
@@ -67,7 +74,7 @@ impl<'a> Setv<'a> {
             let all = ui.available_width();
             let small = all < 150.0;
             let b = t.row() + 4.0;
-            let extra = [reset.is_some(), self.copy, self.locked.is_some()].iter().filter(|x| **x).count() as f32 * b;
+            let extra = [self.resets || reset.is_some(), self.copy, self.locked.is_some()].iter().filter(|x| **x).count() as f32 * b;
             let before = if self.icon.is_empty() { 2.0 } else { 23.0 };
             let share = (all * self.share).min(190.0);
             let long = before + line(ui, self.title, t.font(), t.c.text, 400.0).size().x + 4.0;
@@ -122,7 +129,7 @@ impl<'a> Setv<'a> {
             reset();
             did_reset = true;
         };
-        let did = self.show(ui, changed.then_some(&mut undo as &mut dyn FnMut()), |ui, room| {
+        let did = self.resets(true).show(ui, changed.then_some(&mut undo as &mut dyn FnMut()), |ui, room| {
             let mut changed = false;
             let boxed = 58.0f32.min(room);
             if room > 110.0 {
@@ -144,7 +151,7 @@ impl<'a> Setv<'a> {
         let mut new = *v;
         let mut undone = false;
         let mut undo = || undone = true;
-        let did = Setv { needs: 40.0, ..self }.show(ui, (*v != usual).then_some(&mut undo as &mut dyn FnMut()), |ui, _| super::toggle::switch(ui, &mut new, "").changed());
+        let did = Setv { needs: 40.0, resets: true, ..self }.show(ui, (*v != usual).then_some(&mut undo as &mut dyn FnMut()), |ui, _| super::toggle::switch(ui, &mut new, "").changed());
         *v = if undone { usual } else { new };
         did
     }
@@ -154,7 +161,7 @@ impl<'a> Setv<'a> {
         let mut undone = false;
         let mut undo = || undone = true;
         let differs = usual.is_some_and(|u| u != *v);
-        let did = self.show(ui, differs.then_some(&mut undo as &mut dyn FnMut()), |ui, _| super::color_button(ui, &mut new, false, "").changed());
+        let did = self.resets(usual.is_some()).show(ui, differs.then_some(&mut undo as &mut dyn FnMut()), |ui, _| super::color_button(ui, &mut new, false, "").changed());
         *v = if undone { usual.unwrap() } else { new };
         did
     }
@@ -165,7 +172,7 @@ impl<'a> Setv<'a> {
         let mut undo = || undone = true;
         let differs = usual.as_ref().is_some_and(|u| u != v);
         let values: Vec<T> = all.iter().map(|a| a.0.clone()).collect();
-        let did = self.show(ui, differs.then_some(&mut undo as &mut dyn FnMut()), |ui, room| super::Drop::new(all.iter().map(|a| a.1)).wide(room.min(220.0)).of(ui, &mut new, &values));
+        let did = self.resets(usual.is_some()).show(ui, differs.then_some(&mut undo as &mut dyn FnMut()), |ui, room| super::Drop::new(all.iter().map(|a| a.1)).wide(room.min(220.0)).of(ui, &mut new, &values));
         *v = if undone { usual.unwrap() } else { new };
         did
     }

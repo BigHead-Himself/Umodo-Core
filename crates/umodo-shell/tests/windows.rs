@@ -3,8 +3,9 @@
 #[path = "../examples/look/demo.rs"]
 mod demo;
 
+use serde_json::{Value, json};
 use std::sync::Arc;
-use umodo_sdk::{Edge, Hello, NoServices};
+use umodo_sdk::{Edge, Hello, How, NoServices};
 use umodo_shell::NoDesk;
 use umodo_shell::model::{Full, State};
 use umodo_shell::quiet::Quiet;
@@ -291,4 +292,53 @@ fn versions_have_buttons() {
     assert_eq!(*desk.0.lock().unwrap(), [":0.1.1-test.1", "trees:0.1.0"]);
     q.right_click(newer);
     assert!(q.says("Always open the newest versions"));
+}
+
+#[test]
+fn a_pop_up_goes_with_the_window_that_it_was_opened_from() {
+    let mut q = open("trees");
+    let main = q.win;
+    let pop = |q: &mut Quiet, app: &str, kind: &str, state| {
+        q.shell.open(app, kind, How::PopUp, None, state);
+        q.shell.windows.last().unwrap().id
+    };
+    let flying = pop(&mut q, "trees", "picture", json!({"at": "mouse"}));
+    q.shell.front = flying;
+    let over = pop(&mut q, "launcher", "main", Value::Null);
+    q.shell.front = main;
+    let other = pop(&mut q, "launcher", "main", Value::Null);
+    let s = &mut q.shell;
+    assert_eq!([main, flying, over, other].map(|w| s.belongs_to(w)), [None, None, Some(flying), Some(main)]);
+    // It is above that window, whether that one is pinned or not.
+    assert_eq!([main, flying, over, other].map(|w| s.on_top(w)), [false, true, true, false]);
+    s.window_mut(flying).unwrap().top = false;
+    assert!(!s.on_top(flying) && !s.on_top(over));
+    s.window_mut(over).unwrap().top = true;
+    assert!(!s.on_top(flying) && s.on_top(over));
+    // Recordings show an app's pop-ups, and what was opened from them, or none of these.
+    assert!([main, flying, over, other].iter().all(|w| s.recorded(*w)));
+    s.in_recordings.insert("trees".into(), false);
+    assert_eq!([main, flying, over, other].map(|w| s.recorded(w)), [true, false, false, true]);
+    assert_eq!(s.popups_of("trees"), [flying, over]);
+    // Without that window it goes on, with a main one.
+    s.close_window(flying);
+    assert_eq!((s.belongs_to(over), s.recorded(over)), (Some(main), false));
+    s.in_recordings.insert("trees".into(), true);
+    assert!(s.recorded(over));
+}
+
+#[test]
+fn a_long_title_ends_before_the_buttons() {
+    let mut q = open("trees");
+    q.shell.open("trees", "explore", How::PopUp, None, Value::Null);
+    q.win = q.shell.windows.last().unwrap().id;
+    q.size(220.0, 300.0);
+    q.settle();
+    let r = q.need("Expl");
+    assert!(r.min.x < 60.0 && r.max.x <= 220.0 - 58.0, "{r:?}");
+    q.size(130.0, 300.0);
+    q.settle();
+    if let Some(r) = q.stage.find("Ex") {
+        assert!(r.max.x <= 130.0 - 58.0, "{r:?}");
+    }
 }

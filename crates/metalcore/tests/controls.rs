@@ -248,3 +248,34 @@ fn a_time_is_typed_part_by_part() {
     t.write("5");
     assert_eq!(time::clock(t.state, true), "14:05");
 }
+
+#[test]
+fn a_slider_in_a_row_keeps_its_place() {
+    // The value goes over its default and the button that brings that back comes and goes; the slider stays as long as it is.
+    for wide in [170.0, 240.0, 480.0] {
+        let mut t = Test::new((0i32, wide), |ui, (n, wide), at| {
+            ui.set_width(*wide);
+            let mut undo = || ();
+            let undo: Option<&mut dyn FnMut()> = if *n != 2 { Some(&mut undo) } else { None };
+            Setv::new("gauge", "Effort").resets(true).show(ui, undo, |ui, room| {
+                let r = ui.add(Slide::new(n, 0.0, 5.0).step(1.0).long(room));
+                at("track", &r);
+                r.changed()
+            });
+        });
+        let place = |t: &Test<(i32, f32)>| t.places.borrow().iter().find(|p| p.0 == "track").unwrap().1;
+        let first = place(&t);
+        t.stage.mouse(first.min.x + 8.0, first.center().y);
+        t.step(0.02);
+        t.stage.button(first.min.x + 8.0, first.center().y, PointerButton::Primary, true);
+        let mut seen = vec![];
+        for i in 0..=40 {
+            t.stage.mouse(first.min.x + first.width() * i as f32 / 40.0, first.center().y);
+            t.step(0.02);
+            assert_eq!(place(&t), first, "at {} in a row of {wide}", t.state.0);
+            seen.push(t.state.0);
+        }
+        seen.dedup();
+        assert_eq!(seen, [0, 1, 2, 3, 4, 5]);
+    }
+}

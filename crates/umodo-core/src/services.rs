@@ -235,6 +235,12 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
             core.remind(&t("icon"), &t("title"), &t("text"));
             Value::Null
         }
+        // Whether recordings of the screen show the pop-ups of an app, and what was opened from them.
+        "in-recordings" => {
+            let (who, on) = (app(), with["on"] != false);
+            core.window(move |s| { s.in_recordings.insert(who, on); });
+            Value::Null
+        }
         "sound" => {
             core.sound(&t("name"))?;
             Value::Null

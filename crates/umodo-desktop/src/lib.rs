@@ -1,5 +1,8 @@
 //! The windows of the shell as windows of the system: winit makes them, wgpu draws them.
 
+#[cfg(windows)]
+mod sys;
+
 use egui::{Context, ViewportId, vec2};
 use egui_wgpu::{RendererOptions, WgpuConfiguration, WgpuSetup, winit::Painter};
 use std::collections::HashMap;
@@ -63,7 +66,15 @@ struct One {
     shown: bool,
     /// The edge under the mouse, by which the window can be sized.
     edge: Option<ResizeDirection>,
+    /// Its cursor is still the one for an edge.
+    arrows: bool,
     hidden: bool,
+    /// The window that it belongs to.
+    owner: Option<Win>,
+    /// It stays above the windows of all programs.
+    top: bool,
+    /// Recordings of the screen show it.
+    recorded: bool,
 }
 
 struct Desktop {
@@ -86,7 +97,7 @@ pub fn run(options: Options, make: impl FnOnce(Teller) -> Shell) -> Result<(), S
     #[cfg(windows)]
     {
         use winit::platform::windows::EventLoopBuilderExtWindows;
-        events.with_dpi_aware(true);
+        events.with_dpi_aware(true).with_msg_hook(sys::heard);
     }
     let events = events.build().map_err(|e| e.to_string())?;
     let teller = Teller(events.create_proxy());
@@ -116,13 +127,74 @@ pub fn run(options: Options, make: impl FnOnce(Teller) -> Shell) -> Result<(), S
     events.run_app(&mut desktop).map_err(|e| e.to_string())
 }
 
+/// Brings a window to the front and gives it the keyboard.
+fn front(w: &winit::window::Window) {
+    #[cfg(windows)]
+    sys::front(w);
+    #[cfg(not(windows))]
+    w.focus_window();
+}
+
 /// How near to its border the mouse sizes a window, in points.
 const BORDER: f64 = 5.0;
 
 impl Desktop {
+    /// Gives the windows the order that the shell has them in: which belongs to which, and which stay above all others. And
+    /// what recordings show of them.
+    fn arrange(&mut self) {
+        let of = |s: &Shell, w: Win| (s.belongs_to(w), s.on_top(w), s.recorded(w));
+        let now: HashMap<Win, _> = self.windows.keys().map(|w| (*w, of(&self.shell, *w))).collect();
+        // A window that is closed would take those with it that belong to it. So nothing belongs to it any more by then.
+        #[cfg(windows)]
+        for clear in [true, false] {
+            for (w, o) in &self.windows {
+                if now[w].0 != o.owner {
+                    sys::own(&o.window, now[w].0.filter(|_| !clear).and_then(|w| self.windows.get(&w)).map(|o| &*o.window));
+                }
+            }
+        }
+        let other = self.windows.iter().any(|(w, o)| now[w].0 != o.owner || now[w].1 != o.top);
+        for (w, o) in &mut self.windows {
+            let (owner, top, recorded) = now[w];
+            if self.shell.window(*w).is_none() {
+                // It is about to go, as it is.
+                o.owner = owner;
+                continue;
+            }
+            if top != o.top {
+                o.window.set_window_level(if top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
+            }
+            if recorded != o.recorded {
+                o.window.set_content_protected(!recorded);
+            }
+            (o.owner, o.top, o.recorded) = (owner, top, recorded);
+        }
+        #[cfg(windows)]
+        {
+            if other {
+                // The system moves windows that belong together at once, whatever was wanted for each.
+                for on in [false, true] {
+                    self.windows.values().filter(|o| o.top == on).for_each(|o| sys::top(&o.window, on));
+                }
+                // As they were opened, so that each comes after the one that it belongs to.
+                for w in &self.shell.windows {
+                    if let Some(o) = self.windows.get(&w.id) && let Some(under) = o.owner.and_then(|w| self.windows.get(&w)) {
+                        sys::above(&o.window, &under.window);
+                    }
+                }
+            }
+            for app in self.shell.in_recordings.keys() {
+                sys::mind(app, self.shell.popups_of(app).iter().filter_map(|w| self.windows.get(w)).filter_map(|o| Some((sys::handle(&o.window)?, o.recorded))).collect());
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = other;
+    }
+
     /// Makes the windows that the shell has and the system hasn't, and the other way around.
     fn sync(&mut self, events: &ActiveEventLoop) {
         let ids: Vec<Win> = self.shell.windows.iter().map(|w| w.id).collect();
+        self.arrange();
         let gone: Vec<Win> = self.windows.keys().filter(|w| !ids.contains(w)).copied().collect();
         if !gone.is_empty() {
             gone.iter().for_each(|w| {
@@ -135,7 +207,10 @@ impl Desktop {
             if !self.windows.contains_key(&id) {
                 match self.open(events, id) {
                     // A window that can't be seen isn't asked to draw, and it is only to be seen once it is drawn.
-                    Ok(()) => self.paint(events, id),
+                    Ok(()) => {
+                        self.arrange();
+                        self.paint(events, id)
+                    }
                     Err(e) => {
                         eprintln!("A window can't be made: {e}");
                         self.shell.close_window(id);
@@ -165,8 +240,9 @@ impl Desktop {
         let place = self.shell.places.get(&id).copied();
         let size = place.map(|p| p.size()).or(self.shell.sizes.get(&id).copied()).unwrap_or(if popup { vec2(560.0, 440.0) } else { vec2(1180.0, 760.0) });
         let title = self.shell.window(id).map(|w| self.shell.says(w).1).unwrap_or_default();
-        let level = if fly { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
-        let mut a = winit::window::Window::default_attributes().with_window_level(level).with_title(title).with_decorations(false).with_visible(cfg!(target_os = "linux")).with_inner_size(LogicalSize::new(size.x, size.y)).with_min_inner_size(LogicalSize::new(220.0, 120.0));
+        let (owner, top, recorded) = (self.shell.belongs_to(id), self.shell.on_top(id), self.shell.recorded(id));
+        let level = if top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
+        let mut a = winit::window::Window::default_attributes().with_window_level(level).with_content_protected(!recorded).with_title(title).with_decorations(false).with_visible(cfg!(target_os = "linux")).with_inner_size(LogicalSize::new(size.x, size.y)).with_min_inner_size(LogicalSize::new(220.0, 120.0));
         if let Some((rgba, w)) = &self.options.icon {
             a.window_icon = Icon::from_rgba(rgba.clone(), *w, rgba.len() as u32 / 4 / w).ok();
         }
@@ -179,9 +255,16 @@ impl Desktop {
             a = a.with_position(PhysicalPosition::new(beside(m.0, w, s[0], s[2]), beside(m.1, h, s[1], s[3]).min(s[3] - h).max(s[1])));
         } else if popup {
             // Over the middle of the window that it comes from.
-            if let Some(r) = self.windows.get(&self.shell.front).or(self.windows.values().next()).and_then(|o| Some((o.window.outer_position().ok()?, o.window.outer_size(), o.window.scale_factor()))) {
+            if let Some(r) = owner.and_then(|o| self.windows.get(&o)).or(self.windows.values().next()).and_then(|o| Some((o.window.outer_position().ok()?, o.window.outer_size(), o.window.scale_factor()))) {
                 let (w, h) = (size.x as f64 * r.2, size.y as f64 * r.2);
-                a = a.with_position(PhysicalPosition::new(r.0.x as f64 + (r.1.width as f64 - w) / 2.0, r.0.y as f64 + (r.1.height as f64 - h) / 2.0));
+                let (x, y) = (r.0.x as f64 + (r.1.width as f64 - w) / 2.0, r.0.y as f64 + (r.1.height as f64 - h) / 2.0);
+                // All of it can be seen, also if that window is at the edge of its monitor.
+                let mid = egui::pos2(r.0.x as f32 + r.1.width as f32 / 2.0, r.0.y as f32 + r.1.height as f32 / 2.0);
+                let mouse = self.shell.desk.mouse().map(|(_, s, _)| egui::Rect::from_min_max(egui::pos2(s[0] as f32, s[1] as f32), egui::pos2(s[2] as f32, s[3] as f32)));
+                let on = mouse.into_iter().chain(self.shell.monitors.iter().copied()).find(|m| m.contains(mid));
+                let within = |v: f64, long: f64, from: f32, to: f32| v.min(to as f64 - long).max(from as f64);
+                let (x, y) = on.map_or((x, y), |m| (within(x, w, m.min.x, m.max.x), within(y, h, m.min.y, m.max.y)));
+                a = a.with_position(PhysicalPosition::new(x, y));
             }
         }
         if self.options.shy {
@@ -192,13 +275,9 @@ impl Desktop {
         {
             use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
             a = a.with_undecorated_shadow(true).with_corner_preference(CornerPreference::Round).with_class_name("Umodo");
-            if popup && !fly {
-                // It stays above the window that it belongs to.
-                use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-                let main = self.shell.windows.iter().find(|w| !w.popup).map(|w| w.id);
-                if let Some(RawWindowHandle::Win32(h)) = main.and_then(|m| self.windows.get(&m)).and_then(|o| o.window.window_handle().ok()).map(|h| h.as_raw()) {
-                    a = a.with_owner_window(h.hwnd.get());
-                }
+            // It stays above the window that it belongs to.
+            if let Some(h) = owner.and_then(|w| self.windows.get(&w)).and_then(|o| sys::handle(&o.window)) {
+                a = a.with_owner_window(h);
             }
         }
         #[cfg(target_os = "linux")]
@@ -215,7 +294,7 @@ impl Desktop {
             window.set_maximized(true);
         }
         window.request_redraw();
-        self.windows.insert(id, One { window, state, viewport, next: Some(Instant::now()), shown: false, edge: None, hidden: false });
+        self.windows.insert(id, One { window, state, viewport, next: Some(Instant::now()), shown: false, edge: None, arrows: false, hidden: false, owner, top, recorded });
         Ok(())
     }
 
@@ -242,7 +321,7 @@ impl Desktop {
             one.shown = true;
             one.window.set_visible(true);
             if !self.options.shy {
-                one.window.focus_window();
+                front(&one.window);
             }
             if self.first.is_none() {
                 self.first = Some(self.started.elapsed());
@@ -291,15 +370,10 @@ impl Desktop {
                         o.set_fullscreen(if o.fullscreen().is_some() { None } else { Some(Fullscreen::Borderless(None)) });
                     }
                 }
-                Ask::Top(w, on) => {
-                    if let Some(o) = window(&w) {
-                        o.set_window_level(if on { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal });
-                    }
-                }
                 Ask::Front(w) => {
                     if let Some(o) = window(&w) {
                         o.set_minimized(false);
-                        o.focus_window();
+                        front(&o);
                     }
                 }
                 Ask::Quit if !self.options.stays => events.exit(),
@@ -401,10 +475,14 @@ impl ApplicationHandler<Tell> for Desktop {
                 }
             }
             WindowEvent::Occluded(o) => one.hidden = *o,
+            // The mouse leaves over the border. If the window went on having it there, it would set the cursor for the border
+            // whenever it is drawn, wherever the mouse is by then. Nor does it set another one now: the cursor belongs to
+            // what the mouse has come to.
+            WindowEvent::CursorLeft { .. } => one.edge = None,
             WindowEvent::CursorMoved { position, .. } => {
                 let edge = Desktop::border(one, *position);
-                if edge != one.edge {
-                    one.edge = edge;
+                if edge != one.edge || one.arrows != edge.is_some() {
+                    (one.edge, one.arrows) = (edge, edge.is_some());
                     one.window.set_cursor(edge.map_or(CursorIcon::Default, CursorIcon::from));
                 }
                 if edge.is_some() {

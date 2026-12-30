@@ -94,6 +94,13 @@ pub struct Toast {
     pub n: u64,
 }
 
+/// The window that a pop-up was opened from, and the apps it goes with: if that one was a pop-up too, its own.
+#[derive(Clone, Debug, Default)]
+struct Came {
+    win: Win,
+    apps: BTreeSet<String>,
+}
+
 /// What the mouse carries.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Carry {
@@ -112,8 +119,6 @@ pub enum Ask {
     Drag(Win),
     Full(Win),
     Front(Win),
-    /// It stays above the windows of all programs, or doesn't any more.
-    Top(Win, bool),
     /// All windows are closed.
     Quit,
     /// The program ends, whatever is open.
@@ -208,6 +213,10 @@ pub struct Shell {
     pub sizes: HashMap<Win, Vec2>,
     /// Windows that fly: they open beside the mouse and stay in front, whatever program is used.
     pub beside_mouse: BTreeSet<Win>,
+    /// Where pop-ups were opened from, except for those that fly.
+    came: HashMap<Win, Came>,
+    /// The apps that have said whether recordings of the screen show their pop-ups. Those of others always do.
+    pub in_recordings: BTreeMap<String, bool>,
     /// Where the windows are on the screens, in pixels.
     pub places: HashMap<Win, Rect>,
     /// The monitors, from left to right, in pixels.
@@ -259,6 +268,8 @@ impl Shell {
             copied: None,
             sizes: Default::default(),
             beside_mouse: Default::default(),
+            came: Default::default(),
+            in_recordings: Default::default(),
             places: Default::default(),
             monitors: vec![],
             wants: Default::default(),
@@ -350,8 +361,38 @@ impl Shell {
         w.now().says(&known)
     }
 
+    /// The window that a pop-up belongs to, and stays above: the one it was opened from, or a main one once that is closed.
+    pub fn belongs_to(&self, w: Win) -> Option<Win> {
+        let from = self.came.get(&w).filter(|_| self.window(w).is_some_and(|x| x.popup))?;
+        self.window(from.win).or(self.windows.iter().find(|x| !x.popup)).map(|x| x.id)
+    }
+
+    /// Whether a window stays above those of all programs: because it is pinned, or belongs to one that is.
+    pub fn on_top(&self, w: Win) -> bool {
+        self.window(w).is_some_and(|x| x.top) || self.belongs_to(w).is_some_and(|o| self.on_top(o))
+    }
+
+    /// The apps that a pop-up goes with. A main window belongs to no app.
+    fn apps_of(&self, w: Win) -> BTreeSet<String> {
+        let Some(x) = self.window(w).filter(|x| x.popup) else { return Default::default() };
+        let mut l: BTreeSet<String> = x.now().tabs().map(|t| t.app.clone()).collect();
+        l.extend(self.came.get(&w).into_iter().flat_map(|f| f.apps.iter().cloned()));
+        l
+    }
+
+    /// The pop-ups that go with an app.
+    pub fn popups_of(&self, app: &str) -> Vec<Win> {
+        self.windows.iter().map(|w| w.id).filter(|w| self.apps_of(*w).contains(app)).collect()
+    }
+
+    /// Whether recordings of the screen show a window.
+    pub fn recorded(&self, w: Win) -> bool {
+        self.apps_of(w).iter().all(|a| self.in_recordings.get(a) != Some(&false))
+    }
+
     pub fn close_window(&mut self, w: Win) {
         self.windows.retain(|x| x.id != w);
+        self.came.remove(&w);
         self.live.remove(&w);
         self.apps.forget(w);
         self.no_guests(|k| k.0 == w);
@@ -568,10 +609,13 @@ impl Shell {
                 w.inner.values_mut().next().unwrap().tabs = vec![tab];
                 w
             });
+            let from = Came { win: self.front, apps: self.apps_of(self.front) };
             let w = self.add_window(w, how == How::PopUp);
             if how == How::PopUp && fly {
                 self.beside_mouse.insert(w);
                 self.window_mut(w)?.top = true;
+            } else if how == How::PopUp {
+                self.came.insert(w, from);
             }
             if let Some([x, y]) = size {
                 self.sizes.insert(w, Vec2::new(x, y));
