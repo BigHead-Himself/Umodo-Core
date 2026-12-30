@@ -122,6 +122,9 @@ fn keys_that_lead_nothing_are_given_back() {
     // Written quickly, both are down for a moment.
     assert_eq!(t.go("Enter↓ A↓ Enter↑ A↑"), "line, A↓, A↑");
     assert_eq!(t.go("Enter↓ RCtrl↓ RCtrl↑ Enter↑"), "send");
+    // With other keys held, they lead nothing from the start.
+    assert_eq!(t.go("Shift↓ Tab↓ Shift↑ Tab↑"), "Shift↓, Tab↓, Shift↑, Tab↑");
+    assert_eq!(t.go("Shift↓ CapsLock↓ Shift↑ D↓ D↑ CapsLock↑"), "Shift↓, Shift↑, draw");
     // Another program with hotkeys wants to know of CapsLock, too.
     let mut t = Try::one(keys);
     t.m.beside = true;

@@ -259,7 +259,6 @@ impl HotKeys {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 
     /// Both are called "umodo/…", and a hotkey with the name of a command takes the place of the command's own one.
     #[test]

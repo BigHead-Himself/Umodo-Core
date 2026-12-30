@@ -153,7 +153,12 @@ impl Menus {
             match kind {
                 Holds::Hotkeys => self.item_keys(ui, &file, &m, &slot, &mut p),
                 Holds::Doo => group = self.item_doo(ui, &m, &slot, &mut p),
-                Holds::Auto => self.item_auto(ui, &mut new, &mut p),
+                Holds::Auto => {
+                    self.item_auto(ui, &mut new, &mut p);
+                    if ui.add(Btn::new("Categories and hotkeys").icon("wand-sparkles").wide(w).hot("Shift+S").tip("What belongs to which category, and what keys do over its items")).clicked() {
+                        cx.run(NAME, "automenu", Value::Null);
+                    }
+                }
                 Holds::Category => {
                     self.name(ui, &file, &slot, &mut p, "Its name");
                     let mut c = p.more.tint.as_ref().and_then(|c| theme::parse(&c.0)).unwrap_or(t.c.accent_2);

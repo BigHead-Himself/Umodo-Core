@@ -76,6 +76,11 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 
 - An app that says `awake` in its manifest runs as long as Umodo does. `App::beat` is where it does what doesn't need a window: it says its contexts there, reminds, and answers when it wants to be asked again.
 - A command that says `everywhere` is a hotkey in every program, not only in its app.
+- Menus have hotkeys on four levels: an item's, a category's and an automenu's hold while the mouse is over them, the menu's own (`keys`) anywhere while it is open. The nearest wins. What `stays` leaves the menu open.
+- What belongs into which category of an automenu is written in the menu's file (`categories`, with `entries`), never in the names of the things. The section "Automenu Settings" of the Menus app writes it. A menu can have several towers of one automenu (`layout.beside`, `shows`).
+- A key that could begin a hotkey (`CapsLock+…`, `RMouse+…`) is held back until it is clear whether it does, and given back if it doesn't. It isn't held back if other modifiers are down that none of its hotkeys have.
+- A bridge whose manifest says `starts: with-umodo` runs as long as Umodo does; the others run while their program is open.
+- Input that AutoHotkey marks as its own is let through, so both can run side by side, each with its own hotkeys.
 - Reminders are the service `remind`: a toast while Umodo is in front, else a message of the system. Sounds are the service `sound` (`done`, `start`, `message`, `wrong`).
 - Where somebody is in Umodo's windows, the shell tells the core (`Desk::here`), so hotkeys, menus and triggers can depend on it.
 - Messages between Umodo and an app of its own have a number (`umodo_sdk::LINK`, made from the files that define them). A package with another number isn't started and says so.

@@ -28,6 +28,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging as W;
 
 /// Marks the keys that Umodo sends itself, so that its hook lets them pass.
 const OURS: usize = 0x554D_4F44;
+/// Alt and Win, on both sides.
+const OPENS: [u16; 4] = [0xA4, 0xA5, 0x5B, 0x5C];
 const WAKE: u32 = W::WM_APP + 5;
 
 /// Marks what AutoHotkey sends for its own hotkeys. It is meant for programs, and not for other hotkeys: those would answer
@@ -168,6 +170,11 @@ fn send(l: &[K::INPUT]) {
     if !l.is_empty() {
         unsafe { K::SendInput(l.len() as u32, l.as_ptr(), size_of::<K::INPUT>() as i32) };
     }
+}
+
+/// A key that does nothing.
+fn nothing() -> [K::INPUT; 2] {
+    [key(0xE8, 0, 0), key(0xE8, 0, K::KEYEVENTF_KEYUP)]
 }
 
 fn key(vk: u16, scan: u16, flags: u32) -> K::INPUT {
@@ -330,7 +337,7 @@ impl Sys for Win {
             W::SetForegroundWindow(h);
             if W::GetForegroundWindow() != h {
                 // The system only lets a program do this that had the last key: one that does nothing.
-                send(&[key(0xE8, 0, 0), key(0xE8, 0, K::KEYEVENTF_KEYUP)]);
+                send(&nothing());
                 let other = W::GetWindowThreadProcessId(W::GetForegroundWindow(), null_mut());
                 let own = T::GetCurrentThreadId();
                 T::AttachThreadInput(own, other, 1);
@@ -455,6 +462,9 @@ impl Sys for Win {
         let mut all: Vec<K::INPUT> = held.iter().filter_map(|v| stroke(Code(*v), false)).collect();
         all.extend(l.iter().filter_map(|(c, d)| stroke(*c, *d)));
         all.extend(held.iter().filter_map(|v| stroke(Code(*v), true)));
+        if held.iter().any(|v| OPENS.contains(v)) {
+            all.extend(nothing());
+        }
         send(&all);
     }
 
@@ -605,6 +615,14 @@ fn feed(h: &mut Hooked, code: Code, place: Option<Code>, down: bool, at: (i32, i
     taken
 }
 
+/// Alt and Win open a menu when they are let go, unless another key went down meanwhile. They don't know of keys that
+/// were taken for a hotkey.
+fn mind_menus() {
+    if OPENS.iter().any(|v| unsafe { K::GetAsyncKeyState(*v as i32) } < 0) {
+        send(&nothing());
+    }
+}
+
 /// Whether the caret stands in the window in front.
 fn has_caret() -> bool {
     unsafe {
@@ -632,6 +650,9 @@ unsafe extern "system" fn on_key(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::LR
                 hooked(|h| { h.core.recorder_of_tracks.keys.fetch_add(1, Ordering::Relaxed); false });
             }
             if hooked(|h| feed(h, c, place, down, (0, 0), types, false)) {
+                if down {
+                    mind_menus();
+                }
                 return 1;
             }
         }
@@ -701,6 +722,9 @@ unsafe extern "system" fn on_mouse(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::
                         taken
                     });
                     if taken {
+                        if down {
+                            mind_menus();
+                        }
                         return 1;
                     }
                 }

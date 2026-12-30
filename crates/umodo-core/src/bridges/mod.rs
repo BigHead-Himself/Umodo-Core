@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
-use umodo_formats::types::own::Package;
+use umodo_formats::types::own::{Package, Starts};
 use umodo_formats::types::run::Input;
 
 #[derive(Clone, Debug)]
@@ -39,6 +39,13 @@ pub struct Bridge {
     pub addon: Option<Addon>,
     /// What to do in the program when the bridge doesn't answer.
     pub help: String,
+}
+
+impl Bridge {
+    /// It runs as long as Umodo does, whatever programs are open.
+    pub fn is_always_there(&self) -> bool {
+        self.manifest.starts == Some(Starts::WithUmodo)
+    }
 }
 
 /// Files that a program needs in a folder of its own.
@@ -288,7 +295,7 @@ impl Bridges {
             State::Off
         } else if self.is_linked(&b.name) {
             State::Linked
-        } else if self.is_open(&b.programs) {
+        } else if b.is_always_there() || self.is_open(&b.programs) {
             State::Silent
         } else {
             State::Closed
@@ -317,7 +324,7 @@ impl Bridges {
             core.wake_apps();
         }
         for b in self.all.read().unwrap().clone() {
-            let (linked, there) = (self.is_linked(&b.name), self.is_open(&b.programs));
+            let (linked, there) = (self.is_linked(&b.name), b.is_always_there() || self.is_open(&b.programs));
             if b.off || b.manifest.runs.is_empty() {
                 continue;
             }

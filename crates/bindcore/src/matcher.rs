@@ -277,8 +277,11 @@ impl Matcher {
     /// Whether a key leads hotkeys that hold now, together with what is down already.
     fn leads(&self, i: &Input, holds: &mut dyn FnMut(&Bound) -> bool) -> bool {
         let Some(code) = i.code else { return false };
+        // With Shift down, Tab goes back at once if the hotkeys that it leads aren't with Shift. CapsLock would switch something.
+        let toggles = matches!(code.0, 0x14 | 0x90 | 0x91);
+        let exact = |b: &Bound| toggles || self.held.iter().filter(|h| h.code.is_modifier()).all(|h| b.held.iter().any(|c| h.code.is(*c, h.place)));
         // Ctrl and the like do nothing by themselves, so programs may know of them.
-        !code.is_modifier() && !code.is_wheel() && self.table.all.iter().any(|b| !b.off && b.held.iter().any(|h| code.is(*h, i.place)) && holds(b))
+        !code.is_modifier() && !code.is_wheel() && self.table.all.iter().any(|b| !b.off && b.held.iter().any(|h| code.is(*h, i.place)) && exact(b) && holds(b))
     }
 
     /// A key went down or up. `holds` says whether the contexts of a hotkey hold.

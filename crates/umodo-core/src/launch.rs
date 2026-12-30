@@ -42,7 +42,9 @@ pub fn path_in(text: &str) -> Option<PathBuf> {
         let _ = n;
         bare = a;
     }
-    [p.as_str(), bare, p.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']'])].into_iter().map(PathBuf::from).find(|p| p.is_absolute() && p.exists())
+    let short = p.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']']);
+    // Windows doesn't mind a dot at the end of a name, and finds the file without it.
+    [if p.ends_with('.') { short } else { p.as_str() }, bare, short].into_iter().map(PathBuf::from).find(|p| p.is_absolute() && p.exists())
 }
 
 fn decode(s: &str) -> String {

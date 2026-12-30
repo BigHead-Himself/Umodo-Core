@@ -996,3 +996,36 @@ pub fn simple(items: &[(&str, &str, &str)]) -> Menu {
     let l = items.iter().map(|(icon, text, does)| Tiles::Slot(Part { what: Some((Control::Button, json!(text))), more: More { icon: Some(icon.to_string()), does: Some(Does::With(Box::new(Call { doo: Some(does.to_string()), ..Default::default() }))), ..Default::default() } })).collect();
     Menu { layout: Some(Tiles::Stacked(umodo_formats::types::metal::Stacked { stacked: l, pane: Default::default() })), ..Default::default() }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn thing(app: &str, title: &str) -> Thing {
+        Thing { title: Some(title.into()), with: json!({"app": app, "window": "1"}).as_object().cloned().unwrap(), ..Default::default() }
+    }
+
+    #[test]
+    fn things_go_into_their_categories() {
+        let c = |n: &str, e: &[&str]| Category { category: n.into(), entries: e.iter().map(|e| e.to_string()).collect(), rest: e.is_empty(), ..Default::default() };
+        let all = [c("Browsers", &["Firefox"]), c("Notes", &["obsidian.exe", "To do.txt - Notepad"]), c("Code", &["code"]), c("General", &[])];
+        let l = vec![thing("paint.exe", "Sky"), thing("Obsidian.exe", "Garden"), thing("firefox.exe", "News"), thing("notepad.exe", "To do.txt - Notepad"), thing("firefox.exe", "Mail")];
+        let say = |l: Vec<Thing>| l.iter().map(|t| format!("{}: {}", t.category.as_deref().unwrap_or("-"), t.title.as_deref().unwrap_or("-"))).collect::<Vec<_>>().join(", ");
+        assert_eq!(say(in_categories(l.clone(), &all, false)), "Browsers: News, Browsers: Mail, Notes: Garden, Notes: To do.txt - Notepad, General: Sky");
+        assert_eq!(say(in_categories(l.clone(), &all, true)), "Browsers: News, Browsers: Mail, Notes: Garden, Notes: To do.txt - Notepad, Code: -, General: Sky");
+        // Without one for the rest, they come first and belong to none.
+        assert_eq!(say(in_categories(l, &all[..1], false)), "-: Sky, -: Garden, -: To do.txt - Notepad, Browsers: News, Browsers: Mail");
+    }
+
+    #[test]
+    fn keys_of_items_are_never_typed_behind_a_menu() {
+        let keys = json!([{"hotkey": "Q", "does": "x"}, {"hotkey": "MMouse", "does": "x"}, {"hotkey": "RMouse", "does": "x"}]);
+        let set = bindcore::Set { name: "menu".into(), keys: KeySet { keys: serde_json::from_value(keys).unwrap(), ..Default::default() }, ..Default::default() };
+        let over = |p: &str| (1isize, p.to_string());
+        let k = MenuKeys { table: Arc::new(bindcore::Table::new(vec![set], &|c| Some(Code(c.to_ascii_uppercase() as u16)))), at: vec![Holds::Over(vec![over("/a")]), Holds::Over(vec![over("/a")]), Holds::Anywhere] };
+        let on = |n: usize| (k.takes(n, Some(&over("/a"))), k.takes(n, Some(&over("/b"))), k.takes(n, None));
+        assert_eq!((on(0), on(1), on(2)), ((true, true, true), (true, false, false), (true, true, true)));
+        assert!(!k.holds(0, None) && k.holds(0, Some(&over("/a"))));
+    }
+}

@@ -1154,6 +1154,7 @@ impl App for Menus {
             one("copy", "Copy", "copy", &["Ctrl+C"]).group("Slots"),
             one("cut", "Cut", "scissors", &["Ctrl+X"]).group("Slots"),
             one("paste", "Paste", "clipboard-paste", &["Ctrl+V"]).group("Slots"),
+            one("automenu", "Automenu settings", "wand-sparkles", &["Shift+S"]).group("Slots").about("Shows them: what it finds, its categories, and hotkeys over its items"),
             one("previous", "Previous menu", "chevron-up", &["Alt+W"]).group("Menus"),
             one("next", "Next menu", "chevron-down", &["Alt+S"]).group("Menus"),
             Command::new("new", "New menu", "plus", &["Ctrl+Alt+N"]).group("Menus"),
@@ -1324,6 +1325,7 @@ impl Menus {
                 cx.say(Say::Section { area, name: "item".into(), show: Some(true) });
                 self.go = "title";
             }
+            "automenu" => cx.say(Say::Section { area, name: "automenu".into(), show: Some(true) }),
             "add" => {
                 cx.say(Say::Section { area, name: "add".into(), show: Some(true) });
                 self.go = "add";
