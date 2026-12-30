@@ -134,6 +134,9 @@ fn go(a: Asked) -> Result<(), String> {
         if let Some(h) = &a.home {
             c.arg("--home").arg(h);
         }
+        if a.shy {
+            c.arg("--shy");
+        }
         c.spawn().map_err(|e| e.to_string())?;
     }
     Ok(())
