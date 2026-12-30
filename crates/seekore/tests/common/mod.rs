@@ -132,6 +132,19 @@ pub fn all(dir: &Path, folders: bool) -> Vec<PathBuf> {
     out
 }
 
+/// Linux reports a change only for the name through which it was made. If that name is gone again before anybody could look at
+/// it, nobody can know that the other names of the file have changed.
+#[cfg(unix)]
+fn let_look(p: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    if std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.nlink() > 1) {
+        std::thread::sleep(Duration::from_millis(400));
+    }
+}
+
+#[cfg(not(unix))]
+fn let_look(_: &Path) {}
+
 /// Does something with the files. What the disk refuses isn't done.
 pub fn step(p: &Place, rng: &mut fastrand::Rng) -> String {
     use std::fs::*;
@@ -148,6 +161,7 @@ pub fn step(p: &Place, rng: &mut fastrand::Rng) -> String {
     match rng.u8(..30) {
         0..=7 => {
             let _ = write(&to, &some);
+            let_look(&to);
             format!("write {to:?}")
         }
         8..=11 => {
@@ -192,6 +206,7 @@ pub fn step(p: &Place, rng: &mut fastrand::Rng) -> String {
             Some(f) => {
                 use std::io::Write;
                 let _ = OpenOptions::new().append(true).open(&f).and_then(|mut f| f.write_all(&some));
+                let_look(&f);
                 format!("append to {f:?}")
             }
             None => String::new(),
@@ -216,10 +231,7 @@ pub fn step(p: &Place, rng: &mut fastrand::Rng) -> String {
         26 => match any(rng, false) {
             Some(f) => {
                 let _ = hard_link(&f, &to);
-                // Linux reports a change only for the name through which it was made. If that name is new and gone again
-                // before anybody could look at it, nobody can know that the other names have changed.
-                #[cfg(unix)]
-                std::thread::sleep(Duration::from_millis(150));
+                let_look(&to);
                 format!("link {to:?} to {f:?}")
             }
             None => String::new(),

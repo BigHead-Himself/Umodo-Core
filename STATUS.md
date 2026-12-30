@@ -89,7 +89,7 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 ## Known gaps
 
 - Linux: everything was tried on KDE and GNOME, but only in virtual machines: with one screen, a mouse, and no graphics card. Mindoo doesn't record there yet.
-- macOS and iOS: everything compiles, nothing was ever started there. What macOS needs of its own for hotkeys, windows and menus isn't written (there `sys::Nothing` stands in).
+- macOS and iOS: everything compiles, nothing was ever started there. What macOS needs of its own for hotkeys, windows and menus isn't written (there `sys::Nothing` stands in). GitHub runs the tests on macOS at every push (`.github/workflows/checks.yml`). There, nearly all pass; those of the index of files that wait for changes (`seekore --test live`, `umodex --test files`) and three that open the Explorer on a folder (`umodo-apps`: `demo`, `jump`, `parts`) don't yet. The first thing to look at: macOS reports changes with the real path of a folder (`/private/var/…`), while it may have been given as `/var/…`.
 - Changing to another version of Umodo, removing it, and getting apps from a store are written in the plan and not here.
 - Main apps. Calendar: notes are plain text, invitations are missing, accounts are placeholders. Training: pictures and videos of exercises. Mofoods: a picture for recipes, steps are plain text, looking up barcodes on the web is a placeholder.
 - Idex: nodes and metal blocks in boxes, several boxes set at once in the panel, fonts and themes for a whole space, wires to a guest box before it is kept, boxes that move when sliding between page and canvas.
