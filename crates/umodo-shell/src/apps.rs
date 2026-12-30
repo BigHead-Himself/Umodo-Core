@@ -40,6 +40,8 @@ pub struct Picture {
     /// When it wants to draw again.
     pub again: f64,
     asked: u64,
+    /// What was done while it was still drawing the one before: it gets all of it at once, with the next one.
+    held: Vec<Event>,
     /// Up to which change of the app it is.
     knows: u64,
     /// Nothing of the app is in this window now.
@@ -68,11 +70,22 @@ pub struct Apps {
     pub patient: bool,
     free: Vec<TextureId>,
     n: u64,
+    /// Something was said that isn't in the frame that heard it, so there is something new to draw. Taken by whoever draws.
+    pub news: bool,
 }
+
+/// So long a window waits for the pictures of its apps, so that they are in the same frame as what they are about.
+const SOON: Duration = Duration::from_millis(24);
+/// The same for the first picture of an app.
+const FIRST: Duration = Duration::from_millis(120);
+/// The same when its places are others than before, as while an edge is dragged: a picture that was made for another size
+/// beside edges that have moved already looks torn. The mouse can't run ahead meanwhile, since the system only says where it
+/// is once somebody asks.
+const MOVED: Duration = Duration::from_millis(250);
 
 impl Apps {
     pub fn new(hello: Hello, bell: link::Bell) -> Apps {
-        Apps { known: Default::default(), running: Default::default(), gone: Default::default(), hello, bell, patient: false, free: vec![], n: 0 }
+        Apps { known: Default::default(), running: Default::default(), gone: Default::default(), hello, bell, patient: false, free: vec![], n: 0, news: false }
     }
 
     pub fn manifest(&self, app: &str) -> Option<Manifest> {
@@ -143,6 +156,7 @@ impl Apps {
         for name in names {
             while let Some(m) = self.running.get(&name).and_then(|r| r.link.from.try_recv().ok()) {
                 self.take(ctx, &name, m, &mut out);
+                self.news = true;
             }
         }
         out
@@ -192,7 +206,13 @@ impl Apps {
                 p.embeds = d.embeds;
                 p.again = ctx.input(|i| i.time) + d.next;
                 for s in d.says {
-                    if let Say::Contexts(c) = s { p.contexts = c } else { out.push((app.into(), FromApp::Say(s))) }
+                    match s {
+                        Say::Contexts(c) => p.contexts = c,
+                        s => {
+                            out.push((app.into(), FromApp::Say(s)));
+                            self.news = true;
+                        }
+                    }
                 }
             }
             FromApp::Wake => r.woken += 1,
@@ -223,59 +243,70 @@ impl Apps {
 
     /// Lets the apps draw their parts of a window, those that have something new. Returns what they said meanwhile.
     pub fn draw(&mut self, ctx: &Context, frame: &Frame, asks: BTreeMap<String, (Vec<Place>, Vec<Event>)>) -> Vec<(String, FromApp)> {
-        self.n += 1;
         // Those that have nothing in this window any more.
         for (_, r) in self.running.iter_mut().filter(|(name, _)| !asks.contains_key(*name)) {
             if let Some(p) = r.pictures.get_mut(&frame.window) {
                 *p = Picture { n: p.n, asked: p.asked, again: f64::MAX, idle: true, contexts: std::mem::take(&mut p.contexts), ..Default::default() };
             }
         }
-        let mut waits: Vec<String> = vec![];
-        for (app, (places, events)) in asks {
-            let n = self.n;
-            let texts = frame.texts;
+        let mut out = vec![];
+        // An app that is quick is in this very frame. A slow one shows what it had, until it is done.
+        let start = Instant::now();
+        let is_late = |s: &Apps, app: &str| s.running.get(app).and_then(|r| r.pictures.get(&frame.window)).is_some_and(|p| p.n < p.asked);
+        // Those that can begin at once do so while the others are waited for.
+        let (late, ready): (Vec<_>, Vec<_>) = asks.into_iter().partition(|(app, _)| is_late(self, app));
+        let mut waits: Vec<(String, Duration)> = vec![];
+        for (app, (places, events)) in ready.into_iter().chain(late) {
             let Some(r) = self.run(&app) else { continue };
             let p = r.pictures.entry(frame.window).or_default();
-            let new = p.places != places;
-            if !(new || !events.is_empty() || p.knows != r.woken || frame.time >= p.again || p.n == 0 || frame.drag.is_some() || (texts && p.texts.is_empty())) {
+            p.held.extend(events);
+            if !(p.places != places || !p.held.is_empty() || p.knows != r.woken || frame.time >= p.again || p.n == 0 || frame.drag.is_some() || (frame.texts && p.texts.is_empty())) {
                 continue;
             }
+            // Only one picture at a time is asked for. If an app takes longer than the time between two frames, it would
+            // otherwise still be working on what the mouse did long ago, one frame after the other.
+            self.wait(ctx, &app, frame.window, start, SOON, &mut out);
+            if is_late(self, &app) {
+                continue;
+            }
+            self.n += 1;
+            let n = self.n;
+            let Some(r) = self.running.get_mut(&app) else { continue };
+            let p = r.pictures.entry(frame.window).or_default();
+            let moved = !p.places.iter().map(|p| (p.rect, p.clip)).eq(places.iter().map(|p| (p.rect, p.clip)));
+            let most = if p.n == 0 { FIRST } else if moved { MOVED } else { SOON };
             p.asked = n;
             p.places = places.clone();
             p.knows = r.woken;
             p.idle = false;
+            let events = std::mem::take(&mut p.held);
             r.link.say(ToApp::Frame(Frame { n, events, places, ..frame.clone() }));
-            waits.push(app);
+            waits.push((app, most));
         }
-        let mut out = vec![];
-        // An app that is quick is in this very frame. A slow one shows what it had, until it is done.
-        let start = Instant::now();
-        for app in waits {
-            loop {
-                let Some(r) = self.running.get(&app) else { break };
-                let p = &r.pictures[&frame.window];
-                if p.n >= p.asked {
-                    break;
-                }
-                let first = p.n == 0;
-                let most = Duration::from_millis(if self.patient { 20_000 } else if first { 120 } else { 24 });
-                let left = most.saturating_sub(start.elapsed());
-                match r.link.from.recv_timeout(left) {
-                    Ok(m) => self.take(ctx, &app, m, &mut out),
-                    Err(RecvTimeoutError::Timeout) => break,
-                    Err(RecvTimeoutError::Disconnected) => {
-                        self.take(ctx, &app, FromApp::Gone(String::new()), &mut out);
-                        break;
-                    }
-                }
-            }
+        for (app, most) in waits {
+            self.wait(ctx, &app, frame.window, start, most, &mut out);
         }
         out
     }
 
+    /// Waits for the picture that an app was asked for last, until `most` after `start`.
+    fn wait(&mut self, ctx: &Context, app: &str, win: Win, start: Instant, most: Duration, out: &mut Vec<(String, FromApp)>) {
+        let most = if self.patient { Duration::from_secs(20) } else { most };
+        while let Some(r) = self.running.get(app).filter(|r| r.pictures.get(&win).is_some_and(|p| p.n < p.asked)) {
+            match r.link.from.recv_timeout(most.saturating_sub(start.elapsed())) {
+                Ok(m) => {
+                    self.news |= !matches!(&m, FromApp::Drawn(d) if d.window == win);
+                    self.take(ctx, app, m, out)
+                }
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => self.take(ctx, app, FromApp::Gone(String::new()), out),
+            }
+        }
+    }
+
     /// Whether everything that was asked for has come.
     pub fn done(&self) -> bool {
-        self.running.values().all(|r| r.pictures.values().all(|p| p.idle || p.knows == r.woken && p.n >= p.asked))
+        self.running.values().all(|r| r.pictures.values().all(|p| p.idle || p.knows == r.woken && p.n >= p.asked && p.held.is_empty()))
     }
 
     /// Forgets the pictures of a window that is gone.

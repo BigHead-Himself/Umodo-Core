@@ -356,12 +356,13 @@ impl ApplicationHandler<Tell> for Desktop {
     fn user_event(&mut self, events: &ActiveEventLoop, t: Tell) {
         match t {
             Tell::Bell => {
-                // Only what there is to see of it is drawn.
-                self.windows.values_mut().for_each(|o| o.next = Some(Instant::now()));
-                if self.windows.is_empty() {
-                    self.shell.before(&self.ctx);
-                    self.asked(events);
+                // Mostly a frame has waited for what was said, and has it already.
+                self.shell.before(&self.ctx);
+                if std::mem::take(&mut self.shell.apps.news) {
+                    // Only what there is to see of it is drawn.
+                    self.windows.values_mut().for_each(|o| o.next = Some(Instant::now()));
                 }
+                self.asked(events);
             }
             Tell::Paint(v, after) => {
                 if let Some(o) = self.windows.values_mut().find(|o| o.viewport == v) {

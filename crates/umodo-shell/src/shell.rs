@@ -194,6 +194,8 @@ pub struct Shell {
     closed_inner: Vec<(Id, InnerTab)>,
     /// What is open has changed since it was last saved.
     pub changed: bool,
+    /// The edges in a window have moved since it was painted.
+    sized: bool,
     look: Look,
     dressed: bool,
     /// What the texts of a window are, for tests.
@@ -252,6 +254,7 @@ impl Shell {
             closed: vec![],
             closed_inner: vec![],
             changed: false,
+            sized: false,
             dressed: false,
             texts: false,
             zoom: 1.0,
@@ -1230,6 +1233,11 @@ impl Shell {
             f(self);
             again = true;
         }
+        if std::mem::take(&mut self.sized) {
+            ctx.request_discard("the edges have moved");
+            // If this frame has had enough of that, in the next one.
+            again = !ctx.will_discard();
+        }
         if !first {
             if again {
                 ctx.request_repaint();
@@ -1911,6 +1919,13 @@ impl Shell {
         if let Some(d) = self.division(win, group, slot, edge, n) {
             d.size = to.max(60.0);
         }
+        self.sized();
+    }
+
+    /// The edges that divide a window aren't where they were painted. It is painted once more with them, in the same frame:
+    /// they would be behind the mouse otherwise.
+    pub(crate) fn sized(&mut self) {
+        self.sized = true;
         self.changed();
     }
 
@@ -1938,7 +1953,7 @@ impl Shell {
         if small {
             side.open = false;
         }
-        self.changed();
+        self.sized();
     }
 
     /// Whether something would be drawn anew.
