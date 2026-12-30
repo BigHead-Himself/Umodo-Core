@@ -1,0 +1,33 @@
+{
+  "umodo": "keys/1",
+  "title": "Mine",
+  "keys": [
+    {"hotkey": "CapsLock+T", "id": "title", "does": "title-case.py", "title": "Write as a title", "about": "What is selected is written as a title.", "infos": {"folder": "Writing", "tags": ["text"], "rating": 5}},
+    {"hotkey": "CapsLock+P", "id": "publish", "does": "publish-title.udoos", "title": "Publish the title", "infos": {"folder": "Writing", "tags": ["text"]}},
+    {"hotkey": "CapsLock+K", "id": "count", "does": "count-words.js", "title": "Count the words", "infos": {"folder": "Writing"}},
+    {"hotkey": "CapsLock+E", "id": "expand", "does": {"types": "with kind regards"}, "title": "Greeting for letters", "infos": {"folder": "Writing/Typing"}},
+    {"hotstring": "##", "id": "date", "does": {"types": "=text(today)"}, "title": "Today's date", "about": "Types the date of today.", "infos": {"folder": "Writing/Typing"}},
+    {"hotstring": "btw", "id": "btw", "does": {"types": "by the way"}, "title": "By the way", "infos": {"folder": "Writing/Typing"}},
+    {"hotkey": "Ctrl+RMouse", "id": "files-menu", "does": {"menu": "Folder"}, "title": "Files of the project", "infos": {"folder": "Files", "rating": 4}},
+    {"hotkey": "CapsLock+H", "id": "film-menu", "does": {"menu": "Harbor Lights"}, "title": "Harbor Lights", "infos": {"folder": "Menus", "rating": 5}},
+    {"hotkey": "CapsLock+J", "id": "desk-menu", "does": {"menu": "Writing desk"}, "title": "Writing desk", "infos": {"folder": "Menus"}},
+    {"hotkey": "CapsLock+O", "id": "color-menu", "does": {"menu": "Colors"}, "title": "Colors of the shop", "when": [{"app": "photoshop.exe"}], "infos": {"folder": "Menus"}},
+    {"hotkey": "CapsLock+D", "id": "downloads", "does": {"open": "~/Downloads"}, "title": "Downloads", "infos": {"folder": "Files"}},
+    {"hotkey": "CapsLock+C", "id": "palette", "does": "palette.py", "title": "Palette from a color", "infos": {"folder": "Pictures", "tags": ["color"]}},
+    {"hotkey": "CapsLock+LMouse", "id": "swipe", "type": "drag", "does": {"send": "Win+Tab"}, "title": "Overview of windows", "infos": {"folder": "Windows"}},
+    {"hotkey": "MMouse", "id": "paste-middle", "type": "quick", "does": {"send": "Ctrl+V"}, "title": "Paste with the wheel", "when": [{"app": "notepad.exe"}], "infos": {"folder": "Windows"}},
+    {"hotkey": "Esc+W", "id": "close", "type": "twice", "does": {"send": "Ctrl+W"}, "does-twice": {"send": "Alt+F4"}, "title": "Close a tab, or the window", "infos": {"folder": "Windows"}},
+    {"hotkey": "CapsLock+Down", "id": "scroll", "type": "loop", "every": "40ms", "does": {"send": "WheelDown"}, "title": "Scroll down", "infos": {"folder": "Windows"}},
+    {"hotkey": "G", "id": "blender-grab", "does": "blender:grab-axis", "title": "Move along the view", "when": [{"app": "blender.exe"}], "infos": {"folder": "Blender/3D View", "tags": ["3d"], "rating": 5}},
+    {"hotkey": "Shift+D", "id": "blender-stack", "does": "blender:drop", "title": "Drop to the floor", "when": [{"app": "blender.exe"}], "infos": {"folder": "Blender/3D View", "tags": ["3d"]}},
+    {"hotkey": "Ctrl+Shift+K", "id": "blender-keys", "does": "blender:keyframe-all", "title": "Keyframe everything", "when": [{"app": "blender.exe"}], "infos": {"folder": "Blender/Timeline", "tags": ["3d"]}},
+    {"hotkey": "Ctrl+Shift+K", "id": "premiere-cut", "does": {"send": "Ctrl+K"}, "title": "Cut all tracks", "when": [{"app": "Adobe Premiere Pro.exe"}], "infos": {"folder": "Premiere Pro"}},
+    {"hotkey": "Ctrl+Shift+D", "id": "excel-today", "does": {"send": "Ctrl+;"}, "title": "Today's date", "when": [{"app": "excel.exe"}], "infos": {"folder": "Excel"}},
+    {"hotkey": "CapsLock+D", "id": "darken", "does": "umodo:light-dark", "title": "Light or dark", "off": true, "infos": {"folder": "Windows"}},
+    {"hotkey": "CapsLock+K", "id": "timecode", "does": "timecode.py", "title": "Timecode of the frame", "when": [{"app": "Adobe Premiere Pro.exe"}], "infos": {"folder": "Premiere Pro"}}
+  ],
+  "changes": [
+    {"of": "umodo/text", "off": true},
+    {"of": "umodo/media", "hotkey": "CapsLock+N"}
+  ]
+}

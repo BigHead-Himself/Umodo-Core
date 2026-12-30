@@ -1,0 +1,27 @@
+{
+  "umodo": "look/1",
+  "title": "Harbor fog",
+  "about": "Midnight with the gray of a morning at the quay.",
+  "icon": "palette",
+  "base": "Midnight",
+  "scheme": "dark",
+  "colors": {
+    "bg": "#0e1318",
+    "panel": "#161d24",
+    "raised": "#202a33",
+    "raised-2": "#2c3944",
+    "accent": "#e0a458",
+    "on-accent": "#2a1a05",
+    "muted": "#5d6b77",
+    "my:rust": "#c46a4a"
+  },
+  "shape": {
+    "round": 5,
+    "glow": 0.2
+  },
+  "parts": {
+    "tab": { "fill-on": "raised-2", "border-on": "accent", "round": 3 },
+    "danger-button": { "fill": "my:rust", "text": "#fff4ec" },
+    "tag": { "round": 10 }
+  }
+}

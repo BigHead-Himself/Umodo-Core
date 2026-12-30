@@ -1,0 +1,13 @@
+{
+  "programs": ["excel.exe"],
+  "needs": {
+    "sheets": "program:read",
+    "go-to-sheet": "program:change",
+    "add-sheet": "program:change",
+    "read": "program:read",
+    "write": "program:change",
+    "macro": "program:code",
+    "save": "program:change"
+  },
+  "help": "Excel tells other programs about itself once a workbook is open. If none is, open one. If Excel shows a window that waits for an answer, answer it first."
+}

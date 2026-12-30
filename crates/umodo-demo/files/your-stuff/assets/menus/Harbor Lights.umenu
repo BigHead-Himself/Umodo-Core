@@ -1,0 +1,39 @@
+{
+  "umodo": "menu/1",
+  "title": "Harbor Lights",
+  "icon": "clapperboard",
+  "about": "What the film needs all day.",
+  "tags": ["film"],
+  "infos": {"folder": "Projects"},
+  "type": "shine",
+  "center": {"button": "", "icon": "x"},
+  "center-size": 46,
+  "pies": [
+    {
+      "heads": [{"category": "Cut", "icon": "scissors"}],
+      "rays": [
+        {"button": "Dailies", "icon": "film", "does": {"open": "~/Videos/Harbor Lights/Dailies"}},
+        {"button": "Timecode", "icon": "timer", "does": "timecode.py"}
+      ]
+    },
+    {
+      "heads": [{"category": "Sound", "icon": "audio-lines"}],
+      "rays": [
+        {"button": "Louder", "icon": "volume-2", "does": {"send": "VolumeUp"}},
+        {"button": "Quieter", "icon": "volume-1", "does": {"send": "VolumeDown"}}
+      ]
+    },
+    {
+      "heads": [{"category": "Tell", "icon": "message-circle"}],
+      "rays": [
+        {"button": "Publish", "icon": "megaphone", "does": "publish-title.udoos"},
+        {
+          "row": [
+            {"button": "Mail", "icon": "mail", "does": {"open": "mailto:"}},
+            {"button": "Call", "icon": "phone", "does": {"open": "tel:"}}
+          ]
+        }
+      ]
+    }
+  ]
+}

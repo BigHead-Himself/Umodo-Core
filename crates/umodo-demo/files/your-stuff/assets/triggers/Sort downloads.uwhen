@@ -1,0 +1,1 @@
+{"umodo": "when/1", "title": "Sort downloads", "about": "New files go to the folder for their kind.", "tags": ["files"], "infos": {"folder": "Computer", "rating": 5}, "on": {"finds": "@file in:~/Downloads/Umodo-demo"}, "does": {"doo": "sort-downloads.ps1", "with": {"file": "{file}"}}, "rest": "5s"}

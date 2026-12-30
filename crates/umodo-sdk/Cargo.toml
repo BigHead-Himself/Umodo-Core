@@ -1,13 +1,23 @@
 [package]
 name = "umodo-sdk"
-description = "What an Umodo app is built with: the hand-over contract (input in, triangles out), the links that carry it to a thread or a process, and a helper that lets an app draw with egui."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+description = "What an Umodo app is made with: what it says of itself, how it draws, and how it talks to the shell"
 
 [dependencies]
-serde.workspace = true
-serde_bytes.workspace = true
-postcard.workspace = true
+metalcore.workspace = true
+umodo-formats.workspace = true
+egui = { workspace = true, features = ["serde"] }
+epaint = { version = "0.37", features = ["serde", "bytemuck"] }
 bytemuck.workspace = true
-egui = { workspace = true, features = ["bytemuck"] }
+postcard.workspace = true
+serde.workspace = true
+serde_json = "1"
+
+[lib]
+doctest = false
+
+[[test]]
+name = "both"
+harness = false

@@ -1,0 +1,50 @@
+{
+  "umodo": "work/1",
+  "title": "Writing",
+  "hotkey": "Win+[Digit2]",
+  "windows": [
+    {
+      "monitor": "1",
+      "state": "maximized",
+      "tabs": [
+        {
+          "title": "Report",
+          "apps": {
+            "beside": [
+              {
+                "app": "Explorer",
+                "areas": {
+                  "stacked": [{"area": "Contents", "opens": "C:/Work/Report"}, {}],
+                  "heights": [0.55, 0.45]
+                }
+              },
+              {
+                "app": "Idex",
+                "areas": {
+                  "area": "Page",
+                  "tabs": [
+                    {"opens": "C:/Work/Report/Report.stak"},
+                    {"opens": "C:/Work/Report/Sources.stak"}
+                  ],
+                  "panels": {
+                    "bottom": [{"size": 180, "sections": [{"section": "Comments", "closed": true}]}]
+                  }
+                },
+                "panels": {
+                  "right": [
+                    {
+                      "size": 300,
+                      "sections": [{"section": "Space Overview"}, {"section": "Links", "closed": true}]
+                    }
+                  ]
+                }
+              }
+            ],
+            "widths": [0.42, 0.58]
+          }
+        }
+      ]
+    },
+    {"monitor": "2", "at": [0, 0], "size": [0.5, 1], "app": "zotero.exe"}
+  ]
+}

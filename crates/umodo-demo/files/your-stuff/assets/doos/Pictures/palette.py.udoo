@@ -1,0 +1,13 @@
+{
+  "umodo": "doo/1",
+  "about": "Five colors that go together, made from one.",
+  "icon": "palette",
+  "tags": ["color", "pictures"],
+  "infos": {"rating": 5},
+  "good-for": ["node", "menu"],
+  "inputs": [
+    {"input": "color", "title": "Color", "type": "color", "default": "#2f9e8f"},
+    {"input": "kind", "title": "Kind", "choices": ["neighbors", "opposites", "thirds", "shades"], "default": "neighbors"}
+  ],
+  "outputs": [{"output": "color-1", "type": "color"}, {"output": "color-2", "type": "color"}, {"output": "color-3", "type": "color"}, {"output": "color-4", "type": "color"}, {"output": "color-5", "type": "color"}]
+}

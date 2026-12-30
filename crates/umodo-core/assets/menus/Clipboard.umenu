@@ -1,0 +1,9 @@
+{
+  "umodo": "menu/1",
+  "title": "Clipboard",
+  "about": "What was copied before. A click pastes it.",
+  "icon": "clipboard-list",
+  "layout": {"stacked": [{"category": "Clipboard", "icon": "clipboard-list"}, {"auto": "clips", "lines": 20}]},
+  "width": 360,
+  "autos": [{"auto": "clips", "runs": "umodo:clipboard", "most": 40}]
+}

@@ -1,0 +1,13 @@
+{
+  "umodo": "doo/1",
+  "about": "New names for the files of a folder, with the day they were changed in front.",
+  "icon": "calendar-range",
+  "tags": ["files"],
+  "good-for": ["node", "menu"],
+  "inputs": [
+    {"input": "folder", "title": "Folder", "type": "file", "files": ["folder"], "needed": true},
+    {"input": "pattern", "title": "Names", "default": "{day} {name}"},
+    {"input": "most", "title": "Most", "type": "number", "min": 1, "max": 200, "step": 1, "default": 20}
+  ],
+  "outputs": [{"output": "names", "many": true}]
+}

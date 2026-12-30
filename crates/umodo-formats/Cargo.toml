@@ -1,0 +1,19 @@
+[package]
+name = "umodo-formats"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Every file format and syntax of Umodo: reading, writing, checking, merging, and the search syntax"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+schemars = { version = "1.2", features = ["preserve_order"] }
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-concatenated", "tzdb-bundle-platform"] }
+regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode"] }
+memchr = "2.8"
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+fastrand = { workspace = true }
+jsonschema = { version = "0.67.0", default-features = false }

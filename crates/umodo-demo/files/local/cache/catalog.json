@@ -1,0 +1,566 @@
+[
+ {
+  "name": "storyboard",
+  "kind": "app",
+  "title": "Storyboard",
+  "icon": "clapperboard",
+  "hue": 18,
+  "about": "Scenes as cards: draw them, time them, and play them as a film.",
+  "text": "Every scene is a card with a drawing, a length and what is said.\n\n- Drag cards to change the order\n- Play them with a sound track\n- Export as a film, or as pages for printing",
+  "by": "Mira Holt",
+  "version": "2.3.0",
+  "category": "Media",
+  "stars": 4.8,
+  "votes": 412,
+  "gets": 18400,
+  "size": 9400000,
+  "updated": "2026-11-12",
+  "cost": 12,
+  "open": false,
+  "brings": [
+   "area:Board",
+   "area:Player",
+   "doo:New scene",
+   "doo:Export as film",
+   "item:Scene",
+   "context:A board is open"
+  ],
+  "asks": [
+   "files:read",
+   "files:write"
+  ],
+  "versions": [
+   {
+    "version": "2.3.0",
+    "at": "2026-11-12",
+    "says": "Cards can have several drawings."
+   },
+   {
+    "version": "2.2.1",
+    "at": "2026-09-30",
+    "says": "Sound stays in step after a card is moved."
+   },
+   {
+    "version": "2.0.0",
+    "at": "2026-05-04",
+    "says": "The player."
+   }
+  ],
+  "comments": [
+   {
+    "by": "Tomasz",
+    "stars": 5,
+    "text": "We planned our whole short film with it."
+   },
+   {
+    "by": "Lena W.",
+    "stars": 4,
+    "text": "I miss a way to print two cards per page."
+   }
+  ]
+ },
+ {
+  "name": "reading-list",
+  "kind": "app",
+  "title": "Reading list",
+  "icon": "book-open",
+  "hue": 205,
+  "about": "Books, articles and what you thought of them.",
+  "text": "Keeps what you want to read, what you are reading and what you have read, with notes and quotes.",
+  "by": "Ana Ferreira",
+  "version": "1.4.2",
+  "category": "Writing",
+  "stars": 4.6,
+  "votes": 238,
+  "gets": 9100,
+  "size": 2100000,
+  "updated": "2026-11-02",
+  "open": true,
+  "brings": [
+   "area:Shelf",
+   "area:Quotes",
+   "item:Book",
+   "doo:Add a book"
+  ],
+  "versions": [
+   {
+    "version": "1.4.2",
+    "at": "2026-11-02",
+    "says": "Covers are found faster."
+   },
+   {
+    "version": "1.4.0",
+    "at": "2026-10-11",
+    "says": "Quotes with page numbers."
+   }
+  ],
+  "comments": [
+   {
+    "by": "Priya",
+    "stars": 5,
+    "text": "Simple and quick."
+   }
+  ]
+ },
+ {
+  "name": "glaze-lab",
+  "kind": "app",
+  "title": "Glaze lab",
+  "icon": "flask-conical",
+  "hue": 32,
+  "about": "Recipes for glazes, test tiles and firing curves.",
+  "text": "Recipes add up to 100 % by themselves. Test tiles are sorted by color, and each remembers its firing.",
+  "by": "Studio Nordlys",
+  "version": "1.1.0",
+  "category": "Making",
+  "stars": 4.9,
+  "votes": 61,
+  "gets": 1300,
+  "size": 3800000,
+  "updated": "2026-10-21",
+  "open": true,
+  "brings": [
+   "area:Recipes",
+   "area:Tiles",
+   "area:Firings",
+   "item:Glaze"
+  ],
+  "versions": [
+   {
+    "version": "1.1.0",
+    "at": "2026-10-21",
+    "says": "Firing curves from a picture of the controller."
+   }
+  ],
+  "comments": [
+   {
+    "by": "Jo",
+    "stars": 5,
+    "text": "Finally one place for my test tiles."
+   }
+  ]
+ },
+ {
+  "name": "invoices",
+  "kind": "app",
+  "title": "Invoices",
+  "icon": "receipt",
+  "hue": 140,
+  "about": "Offers, invoices and who hasn't paid.",
+  "text": "Writes offers and invoices from your own templates, and says when one is late.",
+  "by": "Plain Tools",
+  "version": "3.0.1",
+  "category": "Money",
+  "stars": 4.2,
+  "votes": 890,
+  "gets": 40200,
+  "size": 5600000,
+  "updated": "2026-11-15",
+  "cost": 0,
+  "open": false,
+  "systems": [
+   "windows",
+   "macos",
+   "linux"
+  ],
+  "brings": [
+   "area:Invoices",
+   "area:Customers",
+   "doo:New invoice",
+   "item:Invoice"
+  ],
+  "asks": [
+   "files:write",
+   "web"
+  ],
+  "versions": [
+   {
+    "version": "3.0.1",
+    "at": "2026-11-15",
+    "says": "Invoices of a year as one file."
+   },
+   {
+    "version": "3.0.0",
+    "at": "2026-10-01",
+    "says": "New look, much faster."
+   }
+  ]
+ },
+ {
+  "name": "herbarium",
+  "kind": "app",
+  "title": "Herbarium",
+  "icon": "leaf",
+  "hue": 105,
+  "about": "Plants you have seen: pictures, places and names.",
+  "text": "A map and a calendar of plants, with keys to find out their names.",
+  "by": "Oluwaseun Ade",
+  "version": "0.9.4",
+  "category": "Science",
+  "stars": 4.4,
+  "votes": 77,
+  "gets": 2600,
+  "size": 14000000,
+  "updated": "2026-09-19",
+  "open": true,
+  "brings": [
+   "area:Map",
+   "area:Plants",
+   "area:Key",
+   "item:Plant"
+  ],
+  "versions": [
+   {
+    "version": "0.9.4",
+    "at": "2026-09-19",
+    "says": "Keys for ferns."
+   }
+  ]
+ },
+ {
+  "name": "chess-club",
+  "kind": "app",
+  "title": "Chess club",
+  "icon": "crown",
+  "hue": 280,
+  "about": "Games, puzzles and openings.",
+  "text": "Puzzles every day, your games with comments, and openings to practise.",
+  "by": "Boardroom",
+  "version": "5.2.0",
+  "category": "Games",
+  "stars": 4.7,
+  "votes": 3120,
+  "gets": 98000,
+  "size": 7200000,
+  "updated": "2026-11-08",
+  "open": true,
+  "brings": [
+   "area:Board",
+   "area:Puzzles",
+   "item:Game"
+  ],
+  "versions": [
+   {
+    "version": "5.2.0",
+    "at": "2026-11-08",
+    "says": "Puzzles by theme."
+   }
+  ]
+ },
+ {
+  "name": "focus-room",
+  "kind": "app",
+  "title": "Focus room",
+  "icon": "timer",
+  "hue": 350,
+  "about": "Work in rounds, with sounds of rain, trains and cafés.",
+  "text": "Rounds of work and rest. Triggers can turn off messages while a round runs.",
+  "by": "Quiet Works",
+  "version": "1.8.0",
+  "category": "Work",
+  "stars": 4.1,
+  "votes": 510,
+  "gets": 22100,
+  "size": 31000000,
+  "updated": "2026-10-28",
+  "cost": 3,
+  "open": false,
+  "brings": [
+   "area:Room",
+   "context:A round is running",
+   "doo:Start a round"
+  ],
+  "versions": [
+   {
+    "version": "1.8.0",
+    "at": "2026-10-28",
+    "says": "The sound of a library."
+   }
+  ]
+ },
+ {
+  "name": "map-notes",
+  "kind": "app",
+  "title": "Map notes",
+  "icon": "map-pinned",
+  "hue": 170,
+  "about": "Notes that are somewhere: walks, places, measurements.",
+  "text": "Notes on a map that also works without the internet.",
+  "by": "Ines Calvo",
+  "version": "1.0.3",
+  "category": "Web",
+  "stars": 3.9,
+  "votes": 44,
+  "gets": 900,
+  "size": 11500000,
+  "updated": "2026-08-30",
+  "open": true,
+  "systems": [
+   "android",
+   "ios",
+   "windows"
+  ],
+  "brings": [
+   "area:Map",
+   "item:Place"
+  ],
+  "asks": [
+   "web",
+   "files:read"
+  ]
+ },
+ {
+  "name": "text-tools",
+  "kind": "plugin",
+  "title": "Text tools",
+  "icon": "case-sensitive",
+  "hue": 200,
+  "about": "Changes the text that is selected in any program: capitals, order of lines, spaces.",
+  "text": "A menu called **Text tools** that works in every program.",
+  "by": "Umodo",
+  "version": "1.1.0",
+  "category": "Menus",
+  "stars": 4.8,
+  "votes": 640,
+  "gets": 31000,
+  "size": 4000,
+  "updated": "2026-11-10",
+  "fits": [
+   "menus",
+   "doos"
+  ],
+  "brings": [
+   "menu:Text tools"
+  ],
+  "asks": [
+   "clipboard",
+   "keys"
+  ],
+  "open": true,
+  "versions": [
+   {
+    "version": "1.1.0",
+    "at": "2026-11-10",
+    "says": "Lines can be numbered and joined."
+   },
+   {
+    "version": "1.0.0",
+    "at": "2026-09-02",
+    "says": "First version."
+   }
+  ]
+ },
+ {
+  "name": "quick-timers",
+  "kind": "plugin",
+  "title": "Quick timers",
+  "icon": "timer",
+  "hue": 45,
+  "about": "A menu that says something after 1 to 45 minutes.",
+  "text": "A menu that says something after 1 to 45 minutes.",
+  "by": "Umodo",
+  "version": "1.0.0",
+  "category": "Menus",
+  "stars": 4.5,
+  "votes": 210,
+  "gets": 12000,
+  "size": 2500,
+  "updated": "2026-10-10",
+  "fits": [
+   "menus"
+  ],
+  "brings": [
+   "menu:Timers"
+  ],
+  "open": true
+ },
+ {
+  "name": "window-places",
+  "kind": "plugin",
+  "title": "Window places",
+  "icon": "layout-panel-left",
+  "hue": 150,
+  "about": "Puts the window in front into a half or a quarter of its screen.",
+  "text": "Puts the window in front into a half or a quarter of its screen.",
+  "by": "Umodo",
+  "version": "1.0.0",
+  "category": "Menus",
+  "stars": 4.7,
+  "votes": 380,
+  "gets": 20500,
+  "size": 2000,
+  "updated": "2026-10-12",
+  "fits": [
+   "menus"
+  ],
+  "brings": [
+   "menu:Window places"
+  ],
+  "asks": [
+   "windows"
+  ],
+  "open": true
+ },
+ {
+  "name": "sun-times",
+  "kind": "plugin",
+  "title": "Sun times",
+  "icon": "sunrise",
+  "hue": 38,
+  "about": "Triggers at sunrise and sunset, wherever you are.",
+  "text": "Triggers at sunrise and sunset, wherever you are.",
+  "by": "Ines Calvo",
+  "version": "1.2.1",
+  "category": "Triggers",
+  "stars": 4.6,
+  "votes": 95,
+  "gets": 4100,
+  "size": 38000,
+  "updated": "2026-10-05",
+  "fits": [
+   "triggers"
+  ],
+  "brings": [
+   "context:The sun is up"
+  ],
+  "asks": [
+   "web"
+  ],
+  "open": true
+ },
+ {
+  "name": "tidy-names",
+  "kind": "plugin",
+  "title": "Tidy names",
+  "icon": "list-checks",
+  "hue": 120,
+  "about": "Renames files by rules, and shows the new names before it does.",
+  "text": "Renames files by rules, and shows the new names before it does.",
+  "by": "Plain Tools",
+  "version": "2.0.0",
+  "category": "Explorer",
+  "stars": 4.3,
+  "votes": 150,
+  "gets": 8800,
+  "size": 61000,
+  "updated": "2026-09-22",
+  "fits": [
+   "explorer"
+  ],
+  "brings": [
+   "doo:Rename by rules"
+  ],
+  "asks": [
+   "files:read",
+   "files:write"
+  ]
+ },
+ {
+  "name": "word-goals",
+  "kind": "plugin",
+  "title": "Word goals",
+  "icon": "target",
+  "hue": 10,
+  "about": "A small ring that fills up while you write.",
+  "text": "A small ring that fills up while you write.",
+  "by": "Lena Woods",
+  "version": "1.3.0",
+  "category": "Idex",
+  "stars": 4.4,
+  "votes": 73,
+  "gets": 2900,
+  "size": 24000,
+  "updated": "2026-11-01",
+  "fits": [
+   "idex"
+  ],
+  "brings": [
+   "item:Goal"
+  ],
+  "open": true
+ },
+ {
+  "name": "palette-grab",
+  "kind": "plugin",
+  "title": "Palette grab",
+  "icon": "pipette",
+  "hue": 310,
+  "about": "Takes five colors that go together from any picture.",
+  "text": "Takes five colors that go together from any picture.",
+  "by": "Mira Holt",
+  "version": "1.0.2",
+  "category": "Themes",
+  "stars": 4.2,
+  "votes": 58,
+  "gets": 2200,
+  "size": 47000,
+  "updated": "2026-08-14",
+  "fits": [
+   "themes",
+   "menus"
+  ],
+  "brings": [
+   "doo:Colors of a picture"
+  ],
+  "asks": [
+   "files:read"
+  ]
+ },
+ {
+  "name": "rain-look",
+  "kind": "plugin",
+  "title": "Rain look",
+  "icon": "cloud-rain",
+  "hue": 215,
+  "about": "A weme that makes long pages calm and gray.",
+  "text": "A weme that makes long pages calm and gray.",
+  "by": "Quiet Works",
+  "version": "0.8.0",
+  "category": "Umofy",
+  "stars": 3.8,
+  "votes": 31,
+  "gets": 700,
+  "size": 9000,
+  "updated": "2026-07-30",
+  "fits": [
+   "umofy"
+  ],
+  "brings": [
+   "item:Weme"
+  ]
+ },
+ {
+  "name": "harbor",
+  "kind": "theme",
+  "title": "Harbor",
+  "icon": "palette",
+  "hue": 195,
+  "about": "Steel blue, rust and fog.",
+  "text": "Steel blue, rust and fog.",
+  "by": "Robin Vale",
+  "version": "1.0.0",
+  "category": "Umodo Themes",
+  "stars": 4.9,
+  "votes": 12,
+  "gets": 240,
+  "size": 1400,
+  "updated": "2026-11-14"
+ },
+ {
+  "name": "terracotta",
+  "kind": "theme",
+  "title": "Terracotta",
+  "icon": "palette",
+  "hue": 18,
+  "about": "Clay and white, for a bright workshop.",
+  "text": "Clay and white, for a bright workshop.",
+  "by": "Studio Nordlys",
+  "version": "1.1.0",
+  "category": "Umodo Themes",
+  "stars": 4.6,
+  "votes": 87,
+  "gets": 3300,
+  "size": 1500,
+  "updated": "2026-10-02"
+ }
+]

@@ -1,0 +1,12 @@
+{
+  "umodo": "link/1",
+  "file": "../../Blender/scene.blend",
+  "seen": "2026-12-26T09:12:03Z",
+  "paths": {"pc-main": "C:/Work/Blender/scene.blend", "laptop": "/home/me/Blender/scene.blend"},
+  "ids": ["ntfs:60ce708e9c336bbd:5000000012ab4"],
+  "size": 48213004,
+  "changed": "2026-12-20T18:03:11Z",
+  "quick": "qf1:3f9a0c55d17e2b84780ac6cf3204d46b",
+  "hash": "blake3:e1f0a9b8c7d6e5f40312233445566778899aabbccddeeff00112233445566778",
+  "names": ["untitled.blend"]
+}

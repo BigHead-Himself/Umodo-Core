@@ -1,0 +1,31 @@
+{
+  "umodo": "package/1",
+  "title": "Tidy tabs",
+  "about": "Groups the tabs of an area by their folders.",
+  "package": "tidy-tabs",
+  "type": "plugin",
+  "version": "1.4.0",
+  "core": ">=1.5",
+  "share": {"by": "BigHead", "license": "MIT", "web": "https://example.org/tidy-tabs"},
+  "runs": {"windows-x64": ["code/tidy.exe"], "any": ["python", "code/tidy.py"]},
+  "asks": ["areas:read", "tabs:move"],
+  "contexts": [{"name": "tidy-tabs:grouped", "title": "Tabs are grouped"}],
+  "doos": [
+    {
+      "name": "tidy-tabs:group",
+      "title": "Group the tabs",
+      "inputs": [{"input": "by", "type": "choice", "choices": ["folder", "app"], "default": "folder"}]
+    }
+  ],
+  "adds": [
+    {
+      "to": "umodo:tab-menu",
+      "title": "Group by folder",
+      "does": {"doo": "tidy-tabs:group", "with": {"by": "folder"}}
+    }
+  ],
+  "settings": [
+    {"input": "at-start", "title": "Group when a window opens", "type": "yes-no", "default": false}
+  ],
+  "themed": "themed"
+}

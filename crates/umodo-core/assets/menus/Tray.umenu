@@ -1,0 +1,21 @@
+{
+  "umodo": "menu/1",
+  "title": "Umodo's icon",
+  "about": "What a right click on the icon beside the clock shows.",
+  "icon": "layout-grid",
+  "layout": {"stacked": [
+    {"button": "Show Umodo", "icon": "app-window", "does": "umodo:show"},
+    {"button": "Launcher", "icon": "rocket", "does": "umodo:launcher"},
+    {"button": "Search everything", "icon": "search", "does": "umodo:palette"},
+    {"button": "Settings", "icon": "settings", "does": "umodo:settings"},
+    {"divider": true},
+    {"button": "Silence triggers", "icon": "bell-off", "does": "umodo:silence"},
+    {"button": "Stop all doos", "icon": "octagon-x", "does": "umodo:stop"},
+    {"divider": true},
+    {"row": [
+      {"button": "Restart", "icon": "refresh-cw", "does": "umodo:restart"},
+      {"button": "Quit", "icon": "power", "does": "umodo:quit"}
+    ]}
+  ]},
+  "width": 210
+}

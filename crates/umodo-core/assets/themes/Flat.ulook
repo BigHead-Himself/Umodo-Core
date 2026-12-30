@@ -1,0 +1,21 @@
+{
+  "umodo": "look/1",
+  "title": "Flat",
+  "about": "Without light, glow and shadows. As light or as dark as everything else.",
+  "icon": "palette",
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "colors": {
+    "accent": "#4c9bd6",
+    "accent-2": "#c58bd8"
+  },
+  "shape": {
+    "round": 0,
+    "bevel": 0,
+    "glow": 0,
+    "shadow": 0.1,
+    "tint": 0.25
+  }
+}

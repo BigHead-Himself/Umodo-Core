@@ -1,0 +1,9 @@
+{
+  "id": "umodo-bridge",
+  "name": "Umodo Bridge",
+  "version": "0.1.0",
+  "minAppVersion": "1.4.0",
+  "description": "Lets Umodo, on this computer, know which note is open, and open notes and run commands here.",
+  "author": "Umodo",
+  "isDesktopOnly": true
+}

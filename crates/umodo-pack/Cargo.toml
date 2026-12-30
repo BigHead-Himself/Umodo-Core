@@ -1,0 +1,21 @@
+[package]
+name = "umodo-pack"
+description = "Makes a package of an app that is a program of its own, and puts it into a main folder of Umodo"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+umodo-sdk.workspace = true
+umodo-formats.workspace = true
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+umodo-try.workspace = true
+umodo-core.workspace = true
+egui.workspace = true
+metalcore.workspace = true
+
+[[test]]
+name = "comes_and_goes"
+harness = false

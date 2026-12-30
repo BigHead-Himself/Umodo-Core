@@ -1,0 +1,9 @@
+{
+  "umodo": "menu/1",
+  "title": "Windows",
+  "about": "Every window that is open. A click goes to it.",
+  "icon": "app-window",
+  "layout": {"stacked": [{"category": "Windows", "icon": "app-window"}, {"auto": "windows", "lines": 18}]},
+  "width": 340,
+  "autos": [{"auto": "windows", "runs": {"doo": "umodo:windows", "with": {"group": false}}}]
+}

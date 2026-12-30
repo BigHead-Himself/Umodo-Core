@@ -1,0 +1,11 @@
+{
+  "programs": ["photoshop.exe"],
+  "needs": {
+    "run-script": "program:code",
+    "action": "program:change",
+    "new-layer": "program:change",
+    "layers": "program:read",
+    "save-copy": "program:read"
+  },
+  "help": "Photoshop takes no orders while one of its windows waits for an answer, or while text is being typed. Finish that first."
+}

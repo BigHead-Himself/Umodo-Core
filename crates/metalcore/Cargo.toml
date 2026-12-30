@@ -1,0 +1,25 @@
+[package]
+name = "metalcore"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "What Umodo's interface is made of: themes, icons and fonts, default metal (buttons, fields, sliders, nesters, tables ...), what is described in JSON, and a rasterizer for places without a GPU"
+
+[features]
+default = ["system-fonts"]
+# Fonts of the system: for characters that the built-in ones lack, and for themes that name one.
+system-fonts = ["dep:egui_system_font_provider", "dep:fontique"]
+
+[dependencies]
+egui.workspace = true
+epaint = { version = "0.37", features = ["color_fonts"] }
+umodo-formats.workspace = true
+tmec.workspace = true
+serde.workspace = true
+serde_json = { version = "1", features = ["preserve_order"] }
+png = "0.18"
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+egui_system_font_provider = { version = "0.37", optional = true }
+fontique = { version = "0.11.1", default-features = false, features = ["system", "fontconfig-dlopen"], optional = true }

@@ -1,0 +1,6 @@
+{
+  "umodo": "settings/1",
+  "of": "idex",
+  "set": {"canvas/grid": 24, "canvas/snap": true},
+  "when": [{"when": {"system": "linux"}, "set": {"canvas/gpu": "gl"}}]
+}

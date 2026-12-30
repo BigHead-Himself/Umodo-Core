@@ -1,0 +1,618 @@
+//! All disks of a machine, searched as if they were one.
+//!
+//! Each disk has its own index, which a thread keeps up to date. A search looks at all of them at the same time. A search
+//! that stays open, like a window full of files or a saved search, isn't done again for every file that changes: mostly
+//! only the changed files are asked whether they fit.
+
+use crate::disk::{Disk, attr};
+use crate::find::Others;
+use crate::found::{Found, Hit, Sort, search};
+use crate::live::Changed;
+use crate::plan::{Needs, Plan};
+use crate::scan::Options;
+use crate::sys::{Look, Place, disks, look};
+use crate::watch::{Keeper, Kept, News, State};
+use rustc_hash::FxHashSet;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use umodo_formats::fold::fold;
+use umodo_formats::time::Now;
+
+/// What is indexed, and how.
+#[derive(Clone, Debug, Default)]
+pub struct Setup {
+    /// Where the indexes are kept while the program doesn't run.
+    pub dir: Option<PathBuf>,
+    /// These folders or disks. None: all disks of this machine.
+    pub roots: Vec<String>,
+    /// Also disks that can be taken out.
+    pub loose: bool,
+    /// Also disks of other computers.
+    pub far: bool,
+    pub options: Options,
+}
+
+/// What a program that searches wants to know.
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// A disk came, or is in another state.
+    Disks,
+    /// Something has changed on this disk (its place in the list).
+    Changed(usize, Arc<Changed>),
+    /// The entries of this disk have other numbers.
+    Again(usize),
+}
+
+/// A file or folder, as a list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// Which disk, and which entry of its index. Good until the index is sorted anew.
+    pub hit: Hit,
+    pub path: String,
+    pub name: String,
+    /// In bytes; of a folder: all that is in it.
+    pub size: u64,
+    /// When the contents last changed, in seconds since 1970; 0: unknown.
+    pub time: u32,
+    pub made: u32,
+    /// See [`attr`].
+    pub attr: u16,
+}
+
+impl Row {
+    pub fn of(d: &Disk, hit: Hit) -> Row {
+        let m = d.meta_but_id(hit.entry);
+        Row { hit, path: d.path(hit.entry), name: d.name(hit.entry).into_owned(), size: d.size(hit.entry), time: m.time, made: m.made, attr: m.attr }
+    }
+
+    pub fn is_folder(&self) -> bool {
+        self.attr & attr::FOLDER != 0
+    }
+}
+
+type Tell = dyn Fn(&Event, View) + Send + Sync;
+
+/// The disks, for whoever is told of a change. No disk is held when it is told.
+#[derive(Clone, Copy)]
+pub struct View<'a>(&'a Shared);
+
+impl View<'_> {
+    pub fn disks(&self) -> Vec<Arc<Kept>> {
+        self.0.disks()
+    }
+
+    /// See [`Seeker::with`].
+    pub fn with<R>(&self, f: impl FnOnce(&[&Disk]) -> R) -> R {
+        self.0.with(f)
+    }
+}
+
+struct Shared {
+    setup: Setup,
+    disks: RwLock<Vec<Arc<Kept>>>,
+    lives: Mutex<Vec<Weak<Live>>>,
+    /// Something has to be done by the worker: look for disks, or search again.
+    work: Mutex<bool>,
+    wake: Condvar,
+    stop: AtomicBool,
+    tell: Box<Tell>,
+}
+
+/// The disk that has this path: of several, the one that begins the latest.
+pub fn disk_of<'a>(disks: &[&'a Disk], path: &str) -> Option<&'a Disk> {
+    let root = |d: &&Disk| d.about.root.trim_end_matches('/').len();
+    disks.iter().copied().filter(|d| below(path, &d.about.root).is_some()).max_by_key(root)
+}
+
+/// What is left of a path below this folder, however either is written: `/a/b.txt`, or nothing for the folder itself.
+fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let f = folder.trim_end_matches('/');
+    if path.len() < f.len() || !path.is_char_boundary(f.len()) {
+        return None;
+    }
+    let (a, b) = path.split_at(f.len());
+    (b.is_empty() || b.starts_with('/')).then_some(b).filter(|_| a == f || fold(a) == fold(f))
+}
+
+/// The folder that this one is, if it is a link or behind one.
+pub fn real_folder(path: &str) -> String {
+    crate::watch::behind(path)
+}
+
+/// Keeps the indexes of all disks, and searches them.
+pub struct Seeker {
+    shared: Arc<Shared>,
+    /// The threads that keep the indexes; they end when this goes.
+    keepers: Arc<Mutex<Vec<Keeper>>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Seeker {
+    pub fn start(setup: Setup, tell: impl Fn(&Event, View) + Send + Sync + 'static) -> Result<Seeker, String> {
+        if let Some(d) = &setup.dir {
+            std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+        let shared = Arc::new(Shared {
+            setup,
+            disks: Default::default(),
+            lives: Default::default(),
+            work: Default::default(),
+            wake: Default::default(),
+            stop: Default::default(),
+            tell: Box::new(tell),
+        });
+        let keepers: Arc<Mutex<Vec<Keeper>>> = Default::default();
+        begin(&shared, &keepers)?;
+        let (s, k) = (shared.clone(), keepers.clone());
+        let worker = std::thread::Builder::new().name("seekore".into()).spawn(move || s.work(&k)).map_err(|e| e.to_string())?;
+        Ok(Seeker { shared, keepers, worker: Some(worker) })
+    }
+
+    /// The disks, always in the same order; new ones come last.
+    pub fn disks(&self) -> Vec<Arc<Kept>> {
+        self.shared.disks()
+    }
+
+    /// Waits until all disks are up to date, or can't be.
+    pub fn wait(&self, most: Duration) -> bool {
+        let end = Instant::now() + most;
+        self.disks().iter().all(|k| k.wait(end.saturating_duration_since(Instant::now())) != State::Reading)
+    }
+
+    /// This path as the index writes it: folders that are links are followed, and capitals are those of the disk. What
+    /// isn't there stays as it is.
+    pub fn real_path(&self, path: &str) -> String {
+        let mut path = if cfg!(windows) { path.replace('\\', "/") } else { path.to_string() };
+        if path.len() > 1 {
+            path.truncate(path.trim_end_matches('/').len());
+        }
+        let known = |p: &str| self.with(|d| disk_of(d, p).and_then(|d| Some(d.path(d.at_path(p)?))));
+        // The folder that was given may be a link itself, like /sdcard on phones.
+        let asked = || self.disks().iter().find_map(|k| below(&path, &k.asked).map(|r| format!("{}{r}", k.disk().about.root.trim_end_matches('/'))));
+        let real = known(&path).or_else(|| asked().and_then(|p| known(&p))).or_else(|| {
+            // What it is called itself can be a link too, and is meant then.
+            let (folder, name) = path.rsplit_once('/')?;
+            let folder = real_folder(if folder.is_empty() { "/" } else { folder });
+            let p = format!("{}/{name}", folder.trim_end_matches('/'));
+            Some(known(&p).unwrap_or(p))
+        });
+        let mut real = real.unwrap_or(path);
+        if real.len() > 1 && !real.ends_with(":/") {
+            real.truncate(real.trim_end_matches('/').len());
+        }
+        real
+    }
+
+    /// Does the index hear by itself, a moment later, of what happens at this path? Not of what is left out, and not on disks
+    /// that aren't there or don't tell.
+    pub fn follows(&self, path: &str) -> bool {
+        let l = self.disks();
+        let Some(k) = l.iter().filter(|k| below(path, &k.root).is_some()).max_by_key(|k| k.root.trim_end_matches('/').len()) else { return false };
+        let from = k.root.trim_end_matches('/').len() + 1;
+        let folders = path.match_indices('/').map(|x| x.0).chain([path.len()]).filter(|i| *i > from);
+        k.state() == State::Ready && k.options.poll.is_none() && !folders.into_iter().any(|i| k.options.skips(&path.as_bytes()[..i]))
+    }
+
+    /// Files and folders in all disks.
+    pub fn count(&self) -> usize {
+        self.disks().iter().map(|k| k.disk().count()).sum()
+    }
+
+    /// Does something with all disks as they are now. They can't change meanwhile, so it shouldn't take long.
+    pub fn with<R>(&self, f: impl FnOnce(&[&Disk]) -> R) -> R {
+        self.shared.with(f)
+    }
+
+    /// Searches once.
+    pub fn search(&self, plan: &Plan, sort: Sort, others: &dyn Others, stop: Option<&AtomicBool>) -> Found {
+        self.with(|d| search(d, plan, sort, others, stop))
+    }
+
+    /// Searches, and keeps the result up to date as long as it is held. `plan` makes the search; it is asked again as time
+    /// goes on, because "today" is another day tomorrow. `tell` is called when the result has changed.
+    pub fn live(
+        &self,
+        plan: impl Fn(&Now) -> Plan + Send + Sync + 'static,
+        sort: Sort,
+        others: Arc<dyn Others + Send>,
+        tell: impl Fn(&Live) + Send + Sync + 'static,
+    ) -> Arc<Live> {
+        let (start, now) = (Instant::now(), Now::here());
+        let first = plan(&now);
+        let timely = plan(&Now { at: now.at + 400 * 86_400_000_000, ..now }).node_text() != first.node_text();
+        let found = self.search(&first, sort, &*others, None);
+        let l = Arc::new(Live {
+            needs: first.needs(),
+            plan: RwLock::new(Arc::new(first)),
+            make: Box::new(plan),
+            timely,
+            made: Mutex::new(start),
+            others,
+            state: Mutex::new(Shown { found, version: 1 }),
+            dirty: AtomicBool::new(false),
+            took: AtomicU64::new(start.elapsed().as_micros() as u64),
+            last: Mutex::new(Instant::now()),
+            shared: Arc::downgrade(&self.shared),
+            tell: Box::new(tell),
+        });
+        self.shared.lives.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&l));
+        // Something may have changed between the search and now.
+        l.refresh();
+        l
+    }
+
+    /// Asks the disk what these are like now, for a list that somebody looks at: a file that is still being written, for
+    /// example, is only reported when it is closed.
+    pub fn check(&self, hits: &[Hit]) {
+        for (k, kept) in self.disks().iter().enumerate() {
+            kept.check(&hits.iter().filter(|h| h.disk == k).map(|h| h.entry).collect::<Vec<_>>());
+        }
+    }
+
+    /// Lets go of the disk with this path, so that it can be taken out. See [`Kept::let_go`].
+    pub fn let_go(&self, path: &str, most: Duration) -> bool {
+        let path = self.real_path(path);
+        let all = self.disks();
+        let k = all.iter().filter(|k| below(&path, &k.root).is_some()).max_by_key(|k| k.root.trim_end_matches('/').len());
+        k.is_some_and(|k| k.let_go(most))
+    }
+
+    /// Reads all disks again.
+    pub fn read_again(&self) {
+        self.disks().iter().for_each(|k| k.read_again());
+    }
+
+    /// Something that only `others` know has changed: all searches that ask them are done again.
+    pub fn others_changed(&self) {
+        for l in self.shared.lives() {
+            if l.plan().needs_store() {
+                l.dirty.store(true, Relaxed);
+            }
+        }
+        self.shared.wake();
+    }
+}
+
+impl Drop for Seeker {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Relaxed);
+        self.shared.wake();
+        if let Some(w) = self.worker.take() {
+            let _ = w.join();
+        }
+        self.keepers.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+/// Starts to index disks that aren't yet. Returns how many there are now.
+fn begin(shared: &Arc<Shared>, keepers: &Mutex<Vec<Keeper>>) -> Result<usize, String> {
+    let s = &shared.setup;
+    let places: Vec<(String, String)> = if s.roots.is_empty() {
+        let wanted = |p: &Place| (s.loose || !p.loose) && (s.far || !p.far);
+        disks().into_iter().filter(wanted).map(|p| (p.root, p.number)).collect()
+    } else {
+        s.roots.iter().map(|r| (r.clone(), String::new())).collect()
+    };
+    let mut keepers = keepers.lock().unwrap_or_else(|e| e.into_inner());
+    for (root, number) in places {
+        let known = keepers.iter().any(|k| {
+            let was = k.kept.disk().about.number.clone();
+            k.kept.asked == root && (was.is_empty() || number.is_empty() || was == number)
+        });
+        if known {
+            continue;
+        }
+        let file = s.dir.as_ref().map(|d| d.join(file_name(&root, &number)));
+        let at = shared.disks.read().unwrap_or_else(|e| e.into_inner()).len();
+        let weak = Arc::downgrade(shared);
+        let k = Keeper::start(&root, s.options.clone(), file, move |k, n| {
+            if let Some(s) = weak.upgrade() {
+                s.news(at, k, n);
+            }
+        });
+        match k {
+            Ok(k) => {
+                shared.disks.write().unwrap_or_else(|e| e.into_inner()).push(k.kept.clone());
+                keepers.push(k);
+            }
+            Err(e) if !s.roots.is_empty() => return Err(e),
+            Err(_) => {}
+        }
+    }
+    Ok(keepers.len())
+}
+
+/// Another disk that comes up under the same letter gets a file of its own. One that gets another letter is read again:
+/// that is rare, and all paths are different then.
+fn file_name(root: &str, number: &str) -> String {
+    let clean =
+        |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect::<String>().trim_matches('-').to_string();
+    let (r, n) = (clean(root), clean(number));
+    // Long paths, and those in other scripts, would all look the same.
+    let code = root.bytes().chain(number.bytes()).fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) as u32;
+    let short: String = if n.is_empty() { r } else { format!("{n}-{r}") }.chars().take(60).collect();
+    format!("{short}-{code:08x}.idx").trim_start_matches('-').to_string()
+}
+
+impl Shared {
+    fn disks(&self) -> Vec<Arc<Kept>> {
+        self.disks.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&[&Disk]) -> R) -> R {
+        let kept = self.disks();
+        let open: Vec<RwLockReadGuard<Disk>> = kept.iter().map(|k| k.disk()).collect();
+        f(&open.iter().map(|d| &**d).collect::<Vec<_>>())
+    }
+
+    fn lives(&self) -> Vec<Arc<Live>> {
+        let mut l = self.lives.lock().unwrap_or_else(|e| e.into_inner());
+        l.retain(|w| w.strong_count() > 0);
+        l.iter().filter_map(Weak::upgrade).collect()
+    }
+
+    fn wake(&self) {
+        *self.work.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.wake.notify_all();
+    }
+
+    /// From the thread that keeps the disk `at`.
+    fn news(&self, at: usize, k: &Kept, n: &News) {
+        match n {
+            News::State(_) => (self.tell)(&Event::Disks, View(self)),
+            News::Again => {
+                (self.tell)(&Event::Again(at), View(self));
+                self.lives().iter().for_each(|l| l.dirty.store(true, Relaxed));
+                self.wake();
+            }
+            News::Changed(c) => {
+                // First whoever may be asked by the searches below.
+                (self.tell)(&Event::Changed(at, c.clone()), View(self));
+                let (mut some, d) = (false, k.disk());
+                let mut told = vec![];
+                for l in self.lives() {
+                    match l.take_in(at, &d, c) {
+                        Some(true) => told.push(l),
+                        Some(false) => {}
+                        None => {
+                            l.dirty.store(true, Relaxed);
+                            some = true;
+                        }
+                    }
+                }
+                drop(d);
+                told.iter().for_each(|l| (l.tell)(l));
+                if some {
+                    self.wake();
+                }
+            }
+        }
+    }
+
+    /// Searches again where that is needed, and looks for disks that come.
+    fn work(self: &Arc<Self>, keepers: &Mutex<Vec<Keeper>>) {
+        let mut stamp = crate::sys::stamp();
+        let mut looked = Instant::now();
+        while !self.stop.load(Relaxed) {
+            self.lives().iter().for_each(|l| l.time_goes_on());
+            let dirty: Vec<Arc<Live>> = self.lives().into_iter().filter(|l| l.dirty.load(Relaxed)).collect();
+            // Searching again takes no more than a tenth of the time, and can wait a little for more changes.
+            let next = dirty.iter().map(|l| l.due()).min();
+            if next.is_none_or(|n| n > Duration::ZERO) {
+                let most = next.unwrap_or(Duration::from_secs(2)).min(Duration::from_secs(2));
+                let g = self.work.lock().unwrap_or_else(|e| e.into_inner());
+                *self.wake.wait_timeout_while(g, most, |w| !*w).unwrap_or_else(|e| e.into_inner()).0 = false;
+            } else {
+                dirty.iter().filter(|l| l.due() == Duration::ZERO).for_each(|l| l.refresh());
+            }
+            if looked.elapsed() > Duration::from_secs(2) && self.setup.roots.is_empty() {
+                looked = Instant::now();
+                let now = crate::sys::stamp();
+                if now != stamp {
+                    stamp = now;
+                    let was = self.disks().len();
+                    if begin(self, keepers).is_ok_and(|n| n != was) {
+                        (self.tell)(&Event::Disks, View(self));
+                        self.lives().iter().for_each(|l| l.dirty.store(true, Relaxed));
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct Shown {
+    found: Found,
+    version: u64,
+}
+
+/// A search that stays open.
+pub struct Live {
+    plan: RwLock<Arc<Plan>>,
+    make: Box<dyn Fn(&Now) -> Plan + Send + Sync>,
+    /// It is another search as time goes on; when it was last asked.
+    timely: bool,
+    made: Mutex<Instant>,
+    needs: Needs,
+    others: Arc<dyn Others + Send>,
+    state: Mutex<Shown>,
+    /// It has to be searched again.
+    dirty: AtomicBool,
+    /// How long the last search took, in microseconds.
+    took: AtomicU64,
+    last: Mutex<Instant>,
+    shared: Weak<Shared>,
+    tell: Box<dyn Fn(&Live) + Send + Sync>,
+}
+
+impl Live {
+    fn state(&self) -> MutexGuard<'_, Shown> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How many fit.
+    pub fn total(&self) -> usize {
+        self.state().found.total
+    }
+
+    /// Another number each time that the list is different.
+    pub fn version(&self) -> u64 {
+        self.state().version
+    }
+
+    pub fn plan(&self) -> Arc<Plan> {
+        self.plan.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Does it mean something else by now?
+    fn time_goes_on(&self) {
+        let mut m = self.made.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.timely || m.elapsed() < Duration::from_secs(60) {
+            return;
+        }
+        *m = Instant::now();
+        let new = (self.make)(&Now::here());
+        if new.node_text() != self.plan().node_text() {
+            *self.plan.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(new);
+            self.dirty.store(true, Relaxed);
+        }
+    }
+
+    /// Does something with the list and its version while the disks stay as they are. None: the program ends, or the disks
+    /// are read anew all the time.
+    pub fn with<R>(&self, f: impl FnOnce(&Found, u64, &[&Disk]) -> R) -> Option<R> {
+        let mut f = Some(f);
+        for _ in 0..4 {
+            let r = self.shared.upgrade()?.with(|d| {
+                let s = self.state();
+                if s.found.is_of(d) { f.take().map(|f| f(&s.found, s.version, d)) } else { None }
+            });
+            if r.is_some() {
+                return r;
+            }
+            // A disk was sorted anew just now.
+            self.refresh();
+        }
+        None
+    }
+
+    /// These rows of the list, as they are now.
+    pub fn rows(&self, rows: Range<usize>) -> Vec<Row> {
+        self.with(|f, _, d| f.rows(d, rows).unwrap_or_default().into_iter().map(|h| Row::of(d[h.disk], h)).collect()).unwrap_or_default()
+    }
+
+    /// In which row is this?
+    pub fn row_of(&self, h: Hit) -> Option<usize> {
+        self.shared.upgrade()?.with(|d| self.state().found.row_of(d, h))
+    }
+
+    /// Searches again soon: what was asked of others is different now.
+    pub fn again(&self) {
+        self.dirty.store(true, Relaxed);
+        if let Some(s) = self.shared.upgrade() {
+            s.wake();
+        }
+    }
+
+    /// In another order from now on.
+    pub fn sort(&self, sort: Sort) {
+        let mut s = self.state();
+        s.found.sort_by(sort);
+        s.version += 1;
+    }
+
+    /// Searches again.
+    fn refresh(&self) {
+        let Some(s) = self.shared.upgrade() else { return };
+        self.dirty.store(false, Relaxed);
+        let start = Instant::now();
+        let changed = s.with(|d| {
+            let mut st = self.state();
+            let found = search(d, &self.plan(), st.found.sort, &*self.others, Some(&s.stop));
+            let changed = !found.same(&st.found);
+            st.found = found;
+            st.version += changed as u64;
+            changed
+        });
+        self.took.store(start.elapsed().as_micros() as u64, Relaxed);
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        if changed {
+            (self.tell)(self);
+        }
+    }
+
+    /// How long it should wait until it is searched again.
+    fn due(&self) -> Duration {
+        let pause = Duration::from_micros(self.took.load(Relaxed) * 10).clamp(Duration::from_millis(30), Duration::from_secs(5));
+        pause.saturating_sub(self.last.lock().unwrap_or_else(|e| e.into_inner()).elapsed())
+    }
+
+    /// Asks only what has changed. Is the list different now? None: everything has to be searched again.
+    fn take_in(&self, at: usize, d: &Disk, c: &Changed) -> Option<bool> {
+        if self.dirty.load(Relaxed) || self.needs == Needs::All {
+            return None;
+        }
+        // If a folder has moved, all that is in it has another path.
+        if self.needs == Needs::Path && c.came.iter().any(|e| d.is_there(*e) && d.is_folder(*e) && !d.kids(*e).is_empty()) {
+            return None;
+        }
+        let plan = self.plan();
+        let mut s = self.state();
+        let l = d.look(&plan, &*self.others, None);
+        let mut asked: FxHashSet<u32> = Default::default();
+        let (mut other, mut left) = (false, vec![]);
+        for (list, new) in [(&c.went, false), (&c.came, false), (&c.other, true)] {
+            for e in list {
+                if asked.insert(*e) {
+                    let fits = d.is_there(*e) && l.fits(&plan, *e);
+                    other |= s.found.put(at, d, *e, fits)? || new && fits;
+                }
+                // The folders above it have another size now, and may be empty or not any more.
+                left.push(*e);
+            }
+        }
+        if self.needs != Needs::Itself {
+            while let Some(e) = left.pop() {
+                if let Some(p) = d.parent(e).filter(|p| asked.insert(*p)) {
+                    let fits = d.is_there(p) && l.fits(&plan, p);
+                    other |= s.found.put(at, d, p, fits)? || fits;
+                    left.push(p);
+                }
+            }
+        }
+        if other {
+            s.found.changed(plan.count);
+            s.version += 1;
+        }
+        Some(other)
+    }
+}
+
+impl Kept {
+    /// Asks the disk what these entries are like now.
+    pub fn check(&self, entries: &[u32]) {
+        let paths: Vec<(u32, String)> = {
+            let d = self.disk();
+            entries.iter().filter(|e| (**e as usize) < d.len() && d.is_there(**e)).map(|e| (*e, d.path(*e))).collect()
+        };
+        let new: Vec<(u32, String, crate::disk::Meta)> = paths
+            .into_iter()
+            .filter_map(|(e, p)| match look(p.as_bytes()) {
+                Look::There(m) => Some((e, p, m)),
+                _ => None,
+            })
+            .collect();
+        self.take(new);
+    }
+}
+
+/// Is this file an index that nobody needs any more?
+pub fn old_files(dir: &Path, days: u64) -> Vec<PathBuf> {
+    let old =
+        |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t > Duration::from_secs(days * 86_400));
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "idx") && old(p)).collect()
+}

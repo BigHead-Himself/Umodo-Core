@@ -1,0 +1,48 @@
+{
+  "umodo": "menu/1",
+  "title": "Text tools",
+  "about": "Changes the text that is selected.",
+  "icon": "case-sensitive",
+  "type": "standard",
+  "stays": false,
+  "layout": {
+    "stacked": [
+      {"category": "Letters", "icon": "case-sensitive"},
+      {
+        "row": [
+          {"button": "UPPER", "icon": "case-upper", "does": {"doo": "umodo:change-text", "with": {"how": "upper"}}},
+          {"button": "lower", "icon": "case-lower", "does": {"doo": "umodo:change-text", "with": {"how": "lower"}}},
+          {"button": "Title", "icon": "heading", "does": {"doo": "umodo:change-text", "with": {"how": "title"}}},
+          {"button": "Sentence", "icon": "pilcrow", "does": {"doo": "umodo:change-text", "with": {"how": "sentence"}}}
+        ]
+      },
+      {"category": "Lines", "icon": "rows-3"},
+      {
+        "row": [
+          {"button": "Sort", "icon": "arrow-down-a-z", "does": {"doo": "umodo:change-text", "with": {"how": "sort"}}},
+          {
+            "button": "Turn around",
+            "icon": "arrow-up-down",
+            "does": {"doo": "umodo:change-text", "with": {"how": "reverse"}}
+          },
+          {
+            "button": "No doubles",
+            "icon": "copy-minus",
+            "does": {"doo": "umodo:change-text", "with": {"how": "unique"}}
+          }
+        ]
+      },
+      {
+        "row": [
+          {
+            "button": "Number",
+            "icon": "list-ordered",
+            "does": {"doo": "umodo:change-text", "with": {"how": "number"}}
+          },
+          {"button": "Join", "icon": "fold-horizontal", "does": {"doo": "umodo:change-text", "with": {"how": "join"}}},
+          {"button": "Trim", "icon": "space", "does": {"doo": "umodo:change-text", "with": {"how": "trim"}}}
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+ "umodo": "package/1",
+ "title": "Terracotta",
+ "about": "Clay and white, for a bright workshop.",
+ "icon": "palette",
+ "share": {
+  "by": "Studio Nordlys"
+ },
+ "package": "terracotta",
+ "type": "assets",
+ "version": "1.1.0"
+}

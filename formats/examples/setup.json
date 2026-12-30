@@ -1,0 +1,8 @@
+{
+  "umodo": "setup/1",
+  "uses": [
+    {"package": "drawdoo", "version": ">=1.2"},
+    {"package": "tidy-tabs"},
+    {"package": "blender-bridge", "off": true}
+  ]
+}

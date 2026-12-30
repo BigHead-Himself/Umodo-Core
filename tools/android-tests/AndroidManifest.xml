@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An app without a window. It runs test programs, so that they may do what an app may do, and no more. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.umodo.tests" android:versionCode="1" android:versionName="1">
+  <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+  <application android:label="Umodo tests" android:debuggable="true" android:extractNativeLibs="true"/>
+  <instrumentation android:name=".Run" android:targetPackage="app.umodo.tests"/>
+</manifest>

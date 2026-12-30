@@ -1,0 +1,30 @@
+{
+  "umodo": "look/1",
+  "title": "Midnight",
+  "about": "Deep blue with a clear sky at the edges.",
+  "icon": "palette",
+  "infos": {
+    "goes-with": "Daylight"
+  },
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "scheme": "dark",
+  "colors": {
+    "bg": "#060914",
+    "panel": "#0c1224",
+    "raised": "#141c34",
+    "raised-2": "#1f2a49",
+    "text": "#dfe6ff",
+    "accent": "#5aa9ff",
+    "accent-2": "#ff86cf",
+    "on-accent": "#04152b",
+    "folder": "#8fb8ff"
+  },
+  "shape": {
+    "round": 8,
+    "bevel": 0.15,
+    "glow": 0.5
+  }
+}

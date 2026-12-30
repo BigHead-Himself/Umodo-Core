@@ -1,0 +1,6 @@
+{"umodo":"boxy/1","title":"Rename photos"}
+{"text":["Names the photos in this folder by the day that they were taken. Only ",{"code":"*.jpg"}," so far."]}
+{"embed":"rename-by-date.py","file":{"file":"../../Doos/rename-by-date.py","hash":"blake3:0d9f3c1b7a5e42d18c6b9a70e4f2316588d0b7c1a9e3f4d52b6c8e7f01a2b3c4"}}
+{"code":"python rename-by-date.py --folder .\n# 214 photos, 3 seconds","language":"bash"}
+{"quote":"Never rename the only copy.","by":"me, later"}
+{"mindoo:note":"added from a recodoo","text":"It keeps the old names in a list."}

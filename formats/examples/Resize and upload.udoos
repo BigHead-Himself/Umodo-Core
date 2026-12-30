@@ -1,0 +1,16 @@
+{
+  "umodo": "doos/1",
+  "title": "Resize and upload",
+  "good-for": ["menu", "hotkey"],
+  "inputs": [{"input": "pictures", "type": "file", "many": true, "from": "{selection}"}],
+  "outputs": [{"output": "links", "type": "text", "many": true}],
+  "nodes": [
+    {"node": "resize", "does": "resize.py", "with": {"width": 1600, "format": "webp"}, "at": [0, 0]},
+    {"node": "upload", "does": "upload.py", "at": [320, 0]}
+  ],
+  "wires": [
+    {"from": "in.pictures", "to": "resize.files"},
+    {"from": "resize.made", "to": "upload.files"},
+    {"from": "upload.links", "to": "out.links"}
+  ]
+}

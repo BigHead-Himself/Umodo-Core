@@ -1,0 +1,8 @@
+{
+  "umodo": "menu/1",
+  "title": "Obsidian vaults",
+  "icon": "gem",
+  "layout": {"stacked": [{"category": "Vaults", "icon": "gem"}, {"auto": "vaults"}]},
+  "width": 240,
+  "autos": [{"auto": "vaults", "runs": "umodo:vaults"}]
+}

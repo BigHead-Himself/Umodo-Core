@@ -1,0 +1,56 @@
+{
+  "umodo": "cura/1",
+  "title": "Short cut",
+  "size": [1920, 1080],
+  "fps": "30000/1001",
+  "media": {
+    "talk": {
+      "file": "talk.mp4",
+      "hash": "blake3:aa01bb02cc03dd04ee05ff060718293a4b5c6d7e8f90a1b2c3d4e5f607182930"
+    }
+  },
+  "draws-with": "draw/1",
+  "fonts": ["Segoe UI"],
+  "tracks": [
+    {
+      "track": "picture",
+      "title": "Main",
+      "clips": [
+        {"media": "talk", "from": 12.4, "length": 8},
+        {"transition": "fade", "length": 0.5},
+        {
+          "media": "talk",
+          "from": 61,
+          "length": 14.25,
+          "speed": 1.25,
+          "effects": [
+            {
+              "effect": "umodo:color",
+              "with": {"saturation": 1.2},
+              "made-by": {
+                "prompt": "make the skin tones warmer",
+                "model": "claude-opus-5-6",
+                "time": "2026-12-26T09:12:03Z"
+              }
+            }
+          ]
+        },
+        {
+          "media": "map.png",
+          "length": 4,
+          "place": {"scale": 1, "keys": {"scale": [{"t": 0, "v": 1}, {"t": 4, "v": 1.3, "then": "ease"}]}}
+        }
+      ]
+    },
+    {
+      "track": "picture",
+      "title": "Over it",
+      "clips": [
+        {"draw": "../Timeline.draw", "objects": ["q8r1"], "role": "stroke", "start": 9, "length": 2.5},
+        {"text": ["Porto, ", {"bold": "July"}], "start": 22.5, "length": 3, "place": {"at": [960, 900]}}
+      ]
+    },
+    {"track": "sound", "clips": [{"media": "music.flac", "gain": -12}]}
+  ],
+  "markers": [{"marker": "Laugh", "at": 10.2, "length": 1.5, "infos": {"rating": 5}}]
+}

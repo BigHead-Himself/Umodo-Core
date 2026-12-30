@@ -1,0 +1,30 @@
+{
+  "umodo": "look/1",
+  "title": "Ink",
+  "about": "Paper after dark: warm letters on brown.",
+  "icon": "palette",
+  "infos": {
+    "goes-with": "Paper"
+  },
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "scheme": "dark",
+  "colors": {
+    "bg": "#13100b",
+    "panel": "#1c1811",
+    "raised": "#28221a",
+    "raised-2": "#383025",
+    "text": "#efe6d3",
+    "accent": "#f0a04b",
+    "accent-2": "#7fc4a3",
+    "on-accent": "#241303",
+    "folder": "#d9a860"
+  },
+  "shape": {
+    "round": 3,
+    "bevel": 0,
+    "glow": 0.1
+  }
+}

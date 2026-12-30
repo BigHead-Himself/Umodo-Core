@@ -1,0 +1,29 @@
+{
+  "umodo": "menu/1",
+  "title": "Go",
+  "about": "Where to: apps, spaces and tools, as rays around the mouse.",
+  "icon": "compass",
+  "type": "shine",
+  "center": {"button": "", "icon": "x", "does": "umodo:close"},
+  "center-size": 44,
+  "pies": [
+    {"heads": [{"category": "Notes"}], "rays": [
+      {"button": "Page", "icon": "file-text", "does": {"doo": "umodo:open-app", "with": {"app": "idex", "area": "page"}}},
+      {"button": "Canvas", "icon": "frame", "does": {"doo": "umodo:open-app", "with": {"app": "idex", "area": "canvas"}}}
+    ]},
+    {"heads": [{"category": "Find"}], "rays": [
+      {"button": "Explorer", "icon": "folder-search", "does": {"doo": "umodo:open-app", "with": {"app": "explorer"}}},
+      {"button": "Everything", "icon": "search", "does": "umodo:palette"},
+      {"button": "Launcher", "icon": "rocket", "does": "umodo:launcher"}
+    ]},
+    {"heads": [{"category": "Set up"}], "rays": [
+      {"button": "Settings", "icon": "settings", "does": "umodo:settings"},
+      {"button": "Menus", "icon": "square-menu", "does": {"doo": "umodo:open-app", "with": {"app": "menus"}}}
+    ]},
+    {"heads": [{"category": "Track"}], "rays": [
+      {"button": "Tracker", "icon": "activity", "does": {"doo": "umodo:open-app", "with": {"app": "tracker"}}},
+      {"button": "Calendar", "icon": "calendar", "does": {"doo": "umodo:open-app", "with": {"app": "calendar"}}},
+      {"button": "Mofoods", "icon": "apple", "does": {"doo": "umodo:open-app", "with": {"app": "mofoods"}}}
+    ]}
+  ]
+}

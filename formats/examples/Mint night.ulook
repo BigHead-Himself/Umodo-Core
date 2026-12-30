@@ -1,0 +1,21 @@
+{
+  "umodo": "look/1",
+  "title": "Mint night",
+  "scheme": "dark",
+  "base": "dark-umodo",
+  "share": {"by": "BigHead", "license": "CC0-1.0"},
+  "colors": {
+    "bg": "#0f1020",
+    "panel": "#17182c",
+    "raised": "#20223c",
+    "text": "#e6e8f5",
+    "accent": "#6ee7c5",
+    "accent-2": "#b39dff",
+    "on-accent": "#0b1a16",
+    "danger": "#ff5c7a"
+  },
+  "shape": {"round": 10, "bevel": 0.3, "glow": 0.5},
+  "fonts": {"text": "Segoe UI 10.5", "mono": "Cascadia Code, Consolas 10"},
+  "parts": {"progress": {"done": "#6ee7c5"}},
+  "places": {"explorer/contents": {"active-icon": "#ff0000"}}
+}

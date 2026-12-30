@@ -1,0 +1,25 @@
+{
+  "umodo": "look/1",
+  "title": "Moss",
+  "about": "Green and grey, like a wall in the shade.",
+  "icon": "palette",
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "scheme": "dark",
+  "colors": {
+    "bg": "#0b0f0b",
+    "panel": "#131a13",
+    "raised": "#1d271d",
+    "raised-2": "#2b382a",
+    "text": "#dfe8d8",
+    "accent": "#a6d65c",
+    "accent-2": "#e0b85a",
+    "on-accent": "#141f04"
+  },
+  "shape": {
+    "round": 6,
+    "glow": 0.2
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "umodo": "ican/1",
+  "title": "Trip to Portugal",
+  "things": [
+    {"frame": "Before we go", "id": "f1a0", "at": [-900, -300], "size": [700, 900], "tint": 210},
+    {"box": "packing.boxy", "at": [-860, -240], "size": [320, 0], "placed": true, "in": "f1a0"},
+    {"draws": ["k3f9", "m2p7"]},
+    {
+      "box": "Trip report.stak",
+      "id": "c7k2",
+      "at": [0, 0],
+      "size": [640, 0],
+      "placed": true,
+      "grows": "radial"
+    },
+    {"box": "Trip report.stak", "id": "t5m8", "at": [760, -120], "size": [420, 0]},
+    {"box": "picture.jpg", "at": [760, 420], "size": [420, 280], "shape": "k3f9"},
+    {
+      "ui": {"area": "Contents", "app": "Explorer", "part": "main", "opens": "Photos"},
+      "id": "u7d1",
+      "at": [0, 900],
+      "size": [900, 500],
+      "title": "All photos"
+    }
+  ],
+  "wires": [
+    {"from": "packing.boxy", "to": "c7k2", "title": "then", "arrow": "end"},
+    {"from": "u7d1.selection", "to": "picture.jpg", "type": "flow"}
+  ],
+  "view": [0, 0, 0.8],
+  "grid": 20
+}

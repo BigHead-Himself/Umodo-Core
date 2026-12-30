@@ -1,0 +1,96 @@
+{
+  "umodo": "menu/1",
+  "title": "Timers",
+  "about": "Says something once the time is over.",
+  "icon": "timer",
+  "type": "standard",
+  "layout": {
+    "stacked": [
+      {
+        "row": [
+          {
+            "button": "1 min",
+            "icon": "timer",
+            "does": [
+              {"doo": "umodo:wait", "with": {"time": "1m"}},
+              {"doo": "umodo:notify", "with": {"text": "1 minutes are over"}}
+            ]
+          },
+          {
+            "button": "3 min",
+            "icon": "timer",
+            "does": [
+              {"doo": "umodo:wait", "with": {"time": "3m"}},
+              {"doo": "umodo:notify", "with": {"text": "3 minutes are over"}}
+            ]
+          },
+          {
+            "button": "5 min",
+            "icon": "timer",
+            "does": [
+              {"doo": "umodo:wait", "with": {"time": "5m"}},
+              {"doo": "umodo:notify", "with": {"text": "5 minutes are over"}}
+            ]
+          }
+        ]
+      },
+      {
+        "row": [
+          {
+            "button": "10 min",
+            "icon": "timer",
+            "does": [
+              {"doo": "umodo:wait", "with": {"time": "10m"}},
+              {"doo": "umodo:notify", "with": {"text": "10 minutes are over"}}
+            ]
+          },
+          {
+            "button": "15 min",
+            "icon": "timer",
+            "does": [
+              {"doo": "umodo:wait", "with": {"time": "15m"}},
+              {"doo": "umodo:notify", "with": {"text": "15 minutes are over"}}
+            ]
+          },
+          {
+            "button": "20 min",
+            "icon": "timer",
+            "does": [
+              {"doo": "umodo:wait", "with": {"time": "20m"}},
+              {"doo": "umodo:notify", "with": {"text": "20 minutes are over"}}
+            ]
+          }
+        ]
+      },
+      {
+        "row": [
+          {
+            "button": "25 min",
+            "icon": "timer",
+            "does": [
+              {"doo": "umodo:wait", "with": {"time": "25m"}},
+              {"doo": "umodo:notify", "with": {"text": "25 minutes are over"}}
+            ]
+          },
+          {
+            "button": "30 min",
+            "icon": "timer",
+            "does": [
+              {"doo": "umodo:wait", "with": {"time": "30m"}},
+              {"doo": "umodo:notify", "with": {"text": "30 minutes are over"}}
+            ]
+          },
+          {
+            "button": "45 min",
+            "icon": "timer",
+            "does": [
+              {"doo": "umodo:wait", "with": {"time": "45m"}},
+              {"doo": "umodo:notify", "with": {"text": "45 minutes are over"}}
+            ]
+          }
+        ]
+      },
+      {"button": "Stop all", "icon": "octagon-x", "does": "umodo:stop"}
+    ]
+  }
+}

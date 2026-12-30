@@ -1,0 +1,15 @@
+{
+  "umodo": "work/1",
+  "title": "3 Files and folders",
+  "apps": {
+    "app": "omni",
+    "areas": {
+      "beside": [
+        { "app": "explorer", "area": "contents", "part": "left/Folders" },
+        { "app": "explorer", "area": "contents", "state": { "seek": "Documents" } },
+        { "app": "explorer", "area": "contents", "state": { "seek": "Pictures" } }
+      ],
+      "widths": [0.18, 0.41, 0.41]
+    }
+  }
+}

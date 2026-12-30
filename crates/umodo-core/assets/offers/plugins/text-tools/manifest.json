@@ -1,0 +1,18 @@
+{
+  "umodo": "package/1",
+  "title": "Text tools",
+  "about": "Changes the text that is selected in any program: capitals, order of lines, spaces.",
+  "icon": "case-sensitive",
+  "share": {
+    "by": "Umodo",
+    "license": "MIT"
+  },
+  "package": "text-tools",
+  "type": "plugin",
+  "version": "1.1.0",
+  "core": ">=0.1",
+  "asks": [
+    "clipboard",
+    "keys"
+  ]
+}

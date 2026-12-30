@@ -1,0 +1,19 @@
+{
+  "umodo": "work/1",
+  "title": "2 Hotkey workshop",
+  "apps": {
+    "app": "omni",
+    "areas": {
+      "stacked": [
+        { "app": "hotkeys", "area": "keyboard" },
+        {
+          "beside": [
+            { "app": "menus", "area": "editor", "state": { "menu": "Harbor Lights" } },
+            { "app": "doos", "area": "explore" }
+          ]
+        }
+      ],
+      "heights": [0.45, 0.55]
+    }
+  }
+}

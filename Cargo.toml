@@ -3,29 +3,53 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 publish = false
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_norway = "0.9"
-serde_bytes = "0.11"
 bytemuck = "1"
 postcard = { version = "1", features = ["use-std"] }
 fastrand = "2"
 dirs = "7"
 egui = "0.37"
-eframe = "0.37"
-egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
-umodo-layout = { path = "crates/umodo-layout" }
+tmec = { path = "crates/tmec" }
+bindcore = { path = "crates/bindcore" }
+boxcore = { path = "crates/boxcore" }
+umodo-explore = { path = "crates/umodo-explore" }
+metalcore = { path = "crates/metalcore" }
 umodo-sdk = { path = "crates/umodo-sdk" }
-umodo-mock-app = { path = "crates/umodo-mock-app" }
+umodo-shell = { path = "crates/umodo-shell" }
+umodo-core = { path = "crates/umodo-core" }
+umodo-apps = { path = "crates/umodo-apps" }
+umodo-desktop = { path = "crates/umodo-desktop" }
+umodo-demo = { path = "crates/umodo-demo" }
+umodex = { path = "crates/umodex" }
+trakore = { path = "crates/trakore" }
+umodo-try = { path = "crates/umodo-try" }
+umodo-formats = { path = "crates/umodo-formats" }
+seekore = { path = "crates/seekore" }
 
 # Debug builds: light optimisation for our code, full for dependencies,
 # so the interface stays smooth while compile times stay short.
+# What is handed out. Link-time optimisation made it no smaller, and three times as long to build.
+[profile.release]
+strip = true
+
 [profile.dev]
 opt-level = 1
+# Lines for error traces, without what only a debugger needs: linking takes a fraction of the time.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# The apps do little work of their own, and change most often.
+[profile.dev.package.umodo-apps]
+opt-level = 0
+# It paints pictures when it runs.
+[profile.dev.package.umodo-demo]
 opt-level = 2

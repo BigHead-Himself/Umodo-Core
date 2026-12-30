@@ -1,0 +1,86 @@
+{
+  "umodo": "package/1",
+  "title": "Excel",
+  "about": "Sheets, cells and macros of the workbooks that are open.",
+  "icon": "sheet",
+  "share": {"by": "Umodo"},
+  "package": "excel",
+  "type": "bridge",
+  "version": "0.1.0",
+  "asks": ["program:read", "program:change", "program:code"],
+  "runs": {
+    "windows": [
+      "powershell.exe",
+      "-NoLogo",
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      "{folder}/bridge.ps1"
+    ]
+  },
+  "contexts": [
+    {"name": "excel:workbook", "title": "A workbook is open", "about": "In the Excel window that is in front"},
+    {
+      "name": "excel:in-cell",
+      "title": "A cell is being edited",
+      "about": "Or a window of Excel waits for an answer: it takes no orders then"
+    },
+    {"name": "excel:in-table", "title": "The cell lies in a table", "about": "The active cell is part of a table"},
+    {"name": "excel:chart-sheet", "title": "A sheet with only a chart is in front"}
+  ],
+  "doos": [
+    {
+      "name": "excel:sheets",
+      "title": "Sheets",
+      "about": "All sheets of the workbook in front",
+      "icon": "sheet",
+      "outputs": [{"output": "sheets", "title": "Sheets", "type": "json", "many": true}]
+    },
+    {
+      "name": "excel:go-to-sheet",
+      "title": "Go to a sheet",
+      "about": "Shows a sheet, also one that is hidden",
+      "icon": "arrow-right-to-line",
+      "inputs": [{"input": "sheet", "title": "Sheet", "needed": true}]
+    },
+    {
+      "name": "excel:add-sheet",
+      "title": "New sheet",
+      "about": "Adds a sheet after the one in front",
+      "icon": "plus",
+      "inputs": [{"input": "name", "title": "Name"}]
+    },
+    {
+      "name": "excel:read",
+      "title": "Read cells",
+      "about": "What stands in cells: one value, or rows of values",
+      "icon": "eye",
+      "inputs": [{"input": "range", "title": "Cells", "about": "Like B2:D9. Without it: the ones that are selected"}],
+      "outputs": [{"output": "value", "title": "Value", "type": "json"}]
+    },
+    {
+      "name": "excel:write",
+      "title": "Write into cells",
+      "about": "Writes one value into cells",
+      "icon": "pencil",
+      "inputs": [
+        {"input": "range", "title": "Cells", "about": "Like B2:D9. Without it: the ones that are selected"},
+        {"input": "value", "title": "Value", "needed": true}
+      ]
+    },
+    {
+      "name": "excel:macro",
+      "title": "Run a macro",
+      "about": "Runs a macro of a workbook that is open",
+      "icon": "square-function",
+      "inputs": [
+        {"input": "name", "title": "Macro", "needed": true},
+        {"input": "with", "title": "What it gets", "about": "One value"}
+      ],
+      "outputs": [{"output": "value", "title": "What it gives", "type": "json"}]
+    },
+    {"name": "excel:save", "title": "Save the workbook", "about": "The one in front", "icon": "save"}
+  ]
+}

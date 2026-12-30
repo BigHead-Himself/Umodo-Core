@@ -1,0 +1,40 @@
+{
+  "umodo": "look/1",
+  "title": "Clear",
+  "about": "Black, white and yellow: everything has a border, and every text can be read.",
+  "icon": "palette",
+  "tags": [
+    "accessible"
+  ],
+  "infos": {
+    "goes-with": "Clear light"
+  },
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "scheme": "dark",
+  "colors": {
+    "bg": "#000000",
+    "panel": "#000000",
+    "raised": "#0c0c0c",
+    "raised-2": "#1c1c1c",
+    "inset": "#000000",
+    "text": "#ffffff",
+    "text-2": "#ededed",
+    "muted": "#d0d0d0",
+    "faint": "#b8b8b8",
+    "border": "#8c8c8c",
+    "border-strong": "#ffffff",
+    "accent": "#ffe100",
+    "accent-2": "#4de1ff",
+    "on-accent": "#000000"
+  },
+  "shape": {
+    "round": 2,
+    "border": 1.5,
+    "bevel": 0,
+    "glow": 0,
+    "shadow": 0
+  }
+}

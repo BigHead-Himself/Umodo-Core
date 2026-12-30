@@ -1,0 +1,110 @@
+//! Small pictures of files, read by threads in the background and kept as textures.
+
+use egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use std::collections::HashMap;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+
+enum State {
+    Waiting,
+    None,
+    Here(TextureHandle, u64),
+}
+
+type Job = (String, u32);
+type Done = (String, u32, Option<ColorImage>);
+
+/// Reads pictures. One for each app is enough.
+pub struct Pictures {
+    all: HashMap<Job, State>,
+    ask: Sender<Job>,
+    done: Receiver<Done>,
+    frame: u64,
+}
+
+impl Default for Pictures {
+    fn default() -> Self {
+        let (ask, jobs) = channel::<Job>();
+        let (say, done) = channel::<Done>();
+        let jobs = Arc::new(Mutex::new(jobs));
+        for _ in 0..2 {
+            let (jobs, say) = (jobs.clone(), say.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let job = { let l = jobs.lock().unwrap(); l.recv() };
+                    let Ok((path, size)) = job else { return };
+                    let p = read(&path, size);
+                    if say.send((path, size, p)).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        Pictures { all: HashMap::new(), ask, done, frame: 0 }
+    }
+}
+
+/// A picture file or a drawdoo, made no larger than `size` in both directions.
+pub fn read(path: &str, size: u32) -> Option<ColorImage> {
+    if path.ends_with(draw_core::file::ENDING) {
+        let (w, h, p) = draw_core::raster::of_file(path.as_ref(), size, &|f| load(f, size).map(|i| (i.width(), i.height(), i.into_raw())))?;
+        return Some(ColorImage::from_rgba_premultiplied([w as usize, h as usize], &p));
+    }
+    let img = load(path.as_ref(), size)?;
+    Some(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img))
+}
+
+fn load(path: &std::path::Path, size: u32) -> Option<image::RgbaImage> {
+    let img = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    Some(if img.width().max(img.height()) > size { img.thumbnail(size, size) } else { img }.to_rgba8())
+}
+
+/// Files that have a picture of their own.
+pub fn has(path: &str) -> bool {
+    let end = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    ["png", "jpg", "jpeg", "webp", "gif", "bmp", "draw"].contains(&end.as_str())
+}
+
+impl Pictures {
+    /// The texture of a picture file, as soon as it is there. `size`: 64, 256, 1024…
+    pub fn get(&mut self, ctx: &Context, path: &str, size: f32) -> Option<TextureHandle> {
+        let want = [64u32, 160, 320, 800, 2000].into_iter().find(|s| *s as f32 >= size * ctx.pixels_per_point()).unwrap_or(2000);
+        while let Ok((p, s, img)) = self.done.try_recv() {
+            let n = self.frame;
+            let state = img.map_or(State::None, |i| State::Here(ctx.load_texture(p.clone(), i, TextureOptions::LINEAR), n));
+            self.all.insert((p, s), state);
+        }
+        self.frame += 1;
+        let n = self.frame;
+        if self.all.len() > 600 {
+            // What hasn't been seen for long goes.
+            self.all.retain(|_, s| !matches!(s, State::Here(_, at) if n - *at > 4000));
+        }
+        let key = (path.to_string(), want);
+        match self.all.get_mut(&key) {
+            Some(State::Here(t, at)) => {
+                *at = n;
+                return Some(t.clone());
+            }
+            Some(State::None) => return None,
+            Some(State::Waiting) => {}
+            None => {
+                let _ = self.ask.send(key.clone());
+                self.all.insert(key, State::Waiting);
+            }
+        }
+        ctx.request_repaint_after_secs(0.05);
+        // A smaller one will do until then.
+        self.all.iter().find_map(|((p, _), s)| if let (true, State::Here(t, _)) = (p == path, s) { Some(t.clone()) } else { None })
+    }
+
+    /// The file was changed.
+    pub fn forget(&mut self, path: &str) {
+        self.all.retain(|k, _| k.0 != path);
+    }
+
+    /// Whether it can't be shown.
+    pub fn is_none(&self, path: &str) -> bool {
+        self.all.iter().any(|((p, _), s)| p == path && matches!(s, State::None))
+    }
+}

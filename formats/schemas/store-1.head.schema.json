@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://umodo.org/formats/store-1.head.schema.json",
+  "title": "Umodex log",
+  "description": "What was said about items on one device in one month, one line per act. The items are made from all such logs together. Every line of the file is a JSON object of its own. This schema is for the first one.",
+  "type": "object",
+  "properties": {
+    "umodo": {
+      "const": "store/1",
+      "description": "The type of the file and the version of its meaning. Always the first key."
+    },
+    "title": {"type": "string", "description": "The name that people see. Without it, the file's own name."},
+    "about": {
+      "type": "string",
+      "description": "A sentence or two for whoever reads the file, person or AI: what it is for, what to watch out for."
+    },
+    "needs": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "What a program must know of to change this file without breaking it. One that doesn't know all of it only\nshows the file."
+    },
+    "icon": {
+      "type": "string",
+      "description": "An emoji, the name of one of Umodo's icons (\"star\"), or a picture file."
+    },
+    "tags": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Tags, without the #. \"work/2026\" is also found as \"work\"."
+    },
+    "infos": {"$ref": "#/$defs/Infos", "description": "Infos of the file, written as in a jinfo."},
+    "share": {
+      "description": "Who made it and what others may do with it, for files that are passed on.",
+      "$ref": "#/$defs/Share"
+    },
+    "device": {"type": "string", "description": "The device that writes this log. No other one ever does."}
+  },
+  "required": ["umodo"],
+  "$defs": {
+    "Infos": {
+      "type": "object",
+      "description": "Infos: a key, and one value or a list of them. A value is a text, a number, true or false, a time (\"2026-07-15\"), a color (\"#ff8800\"), or an object whose first key says what it is: {\"file\": \"../Album/a.png\"}, {\"item\": \"0193…\"}, {\"amount\": 1250, \"unit\": \"EUR\"}, {\"from\": \"2026-07-15\", \"to\": \"2026-07-20\"}, {\"duration\": \"1h30m\"}. {\"value\": 4, \"by\": \"me\", \"infos\": {…}} says more about a value.",
+      "additionalProperties": true,
+      "examples": [
+        {
+          "rating": 4,
+          "city": ["Rome", "Florence"],
+          "date": "2026-07-15",
+          "thumbnail": {"file": "../Album/pic23.png"}
+        }
+      ]
+    },
+    "Share": {
+      "type": "object",
+      "properties": {
+        "by": {"type": "string", "description": "Who made it."},
+        "version": {
+          "type": "string",
+          "description": "The version of the content, like \"1.4.0\" (not of the format)."
+        },
+        "license": {
+          "type": "string",
+          "description": "The license, by its short SPDX name, like \"MIT\" or \"CC-BY-4.0\"."
+        },
+        "web": {"type": "string", "description": "Where it comes from, and where newer versions are."},
+        "from": {"type": "string", "description": "What it was made from."}
+      },
+      "description": "For files that are passed on."
+    }
+  }
+}

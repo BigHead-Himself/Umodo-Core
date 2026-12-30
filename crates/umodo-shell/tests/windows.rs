@@ -1,0 +1,257 @@
+//! Windows as they are used: with clicks, drags and hotkeys, on apps that only exist for this.
+
+#[path = "../examples/look/demo.rs"]
+mod demo;
+
+use std::sync::Arc;
+use umodo_sdk::{Edge, Hello, NoServices};
+use umodo_shell::NoDesk;
+use umodo_shell::model::{Full, State};
+use umodo_shell::quiet::Quiet;
+
+fn open(app: &str) -> Quiet {
+    let mut q = Quiet::new(1100.0, 700.0, Hello::default(), Arc::new(NoDesk));
+    q.shell.add(Arc::new(NoServices), || Box::new(demo::Launcher::default()));
+    q.shell.add(Arc::new(NoServices), || Box::new(demo::Trees::default()));
+    q.shell.add(Arc::new(NoServices), || Box::new(demo::Idex));
+    q.shell.open_window(app);
+    q.settle();
+    q
+}
+
+/// What the areas of the workspace show: their apps, and what is in them.
+fn areas(q: &Quiet) -> Vec<String> {
+    let k = q.shell.window(q.win).unwrap().now();
+    let placed = k.surface.place();
+    let mut all: Vec<_> = placed.slots.clone();
+    all.sort_by(|a, b| (a.1.x, a.1.y).partial_cmp(&(b.1.x, b.1.y)).unwrap());
+    all.iter().map(|(s, _)| k.inner[s].tabs.iter().enumerate().map(|(n, t)| format!("{}{}/{}", if n == k.inner[s].active { "*" } else { "" }, t.app, t.kind)).collect::<Vec<_>>().join(" ")).collect()
+}
+
+#[test]
+fn app_tabs() {
+    let mut q = open("trees");
+    assert_eq!(areas(&q), ["*trees/explore"]);
+    q.at(500.0, 400.0).hot("Ctrl+N");
+    assert_eq!(areas(&q), ["*launcher/main"]);
+    assert_eq!(q.shell.window(q.win).unwrap().now().apps.values().next().unwrap().tabs.len(), 2);
+    // Its tab is in the bar that is there now.
+    let bar = q.shell.live[&q.win].geo.groups[0].bar.clone().unwrap();
+    let c = bar.tabs[0].1.center();
+    q.click_at(c.x, c.y);
+    assert_eq!(areas(&q), ["*trees/explore"]);
+    assert!(q.says("Beech"));
+    q.hot("Ctrl+W");
+    assert_eq!(areas(&q), ["*launcher/main"]);
+    assert!(!q.says("Beech"), "what an app has drawn goes with its tab");
+    q.hot("Ctrl+Shift+T");
+    assert_eq!(areas(&q), ["*trees/explore"]);
+    // The X of a tab that isn't in front is there as long as the pointer rests on it.
+    let r = q.shell.live[&q.win].geo.groups[0].bar.clone().unwrap().tabs[0].1;
+    q.at(r.max.x - 9.0, r.center().y);
+    for _ in 0..3 {
+        q.frame();
+    }
+    q.click_at(r.max.x - 9.0, r.center().y);
+    assert_eq!(q.shell.window(q.win).unwrap().now().apps.values().next().unwrap().tabs.len(), 1);
+    assert_eq!(areas(&q), ["*trees/explore"]);
+    // Also while something is written in it.
+    q.hot("Ctrl+N").click("Find an app").write("two words");
+    assert!(q.says("two words"));
+    q.hot("Ctrl+W");
+    assert_eq!(areas(&q), ["*trees/explore"]);
+}
+
+#[test]
+fn an_app_is_quit_wherever_it_is() {
+    let mut q = open("trees");
+    q.at(500.0, 400.0).hot("Ctrl+N");
+    q.shell.quit_app("trees");
+    q.settle();
+    assert_eq!(areas(&q), ["*launcher/main"]);
+    assert_eq!(q.shell.window(q.win).unwrap().now().apps.values().next().unwrap().tabs.len(), 1);
+    q.shell.open_or_focus("trees", "", "");
+    q.settle();
+    assert!(q.says("Beech"), "it starts again");
+}
+
+#[test]
+fn tiling() {
+    let mut q = open("trees");
+    q.at(500.0, 300.0).tap_shift();
+    let bullets = |q: &Quiet| {
+        let k = q.shell.window(q.win).unwrap().now();
+        let g = &q.shell.live[&q.win].geo;
+        k.hand.shows(&k.surface, &g.placed, 1.0).into_iter().filter_map(|h| match h.grip {
+            tmec::Grip::Bullet { of, side } => Some((of, side, egui::pos2(g.work.min.x + h.rect.x + h.rect.w / 2.0, g.work.min.y + h.rect.y + h.rect.h / 2.0))),
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+    let all = bullets(&q);
+    assert_eq!(all.len(), 8, "{all:?}");
+    // An inner area at the right of this one, and tiling mode ends.
+    let at = all.iter().find(|b| matches!(b.0, tmec::Target::Slot(_)) && b.1 == tmec::Edge::Right).unwrap().2;
+    q.click_at(at.x, at.y);
+    assert_eq!(areas(&q), ["*trees/explore", "*trees/"]);
+    assert!(!q.shell.window(q.win).unwrap().now().hand.bullets);
+    assert!(q.says("Areas of Trees"));
+    q.click("Picture");
+    assert_eq!(areas(&q), ["*trees/explore", "*trees/picture"]);
+    // The line between them sizes both.
+    let was = q.shell.live[&q.win].geo.inner.clone();
+    let (a, b) = (was[0].rect, was[1].rect);
+    let y = a.center().y;
+    q.drag(((a.max.x + b.min.x) / 2.0, y), (a.max.x + 101.0, y));
+    let now = &q.shell.live[&q.win].geo.inner;
+    assert!((now[0].rect.width() - a.width() - 100.0).abs() < 3.0, "{} {}", now[0].rect.width(), a.width());
+    // An app area at the left, and back.
+    q.at(300.0, 300.0).tap_shift();
+    let at = bullets(&q).iter().find(|b| matches!(b.0, tmec::Target::Group(_)) && b.1 == tmec::Edge::Left).unwrap().2;
+    q.click_at(at.x, at.y);
+    assert_eq!(areas(&q), ["*launcher/main", "*trees/explore", "*trees/picture"]);
+    q.hot("Ctrl+Alt+Z");
+    assert_eq!(areas(&q), ["*trees/explore", "*trees/picture"]);
+}
+
+#[test]
+fn only_a_tap_on_shift_alone_is_one() {
+    use egui::{Key, Modifiers};
+    let mut q = open("trees");
+    q.at(500.0, 300.0);
+    let on = |q: &Quiet| q.shell.window(q.win).unwrap().now().hand.bullets;
+    q.tap_shift();
+    assert!(on(&q));
+    q.tap_shift();
+    assert!(!on(&q));
+    // With Ctrl, which changes the layout of the keyboard for some.
+    for m in [Modifiers::CTRL, Modifiers::CTRL | Modifiers::SHIFT, Modifiers::CTRL, Modifiers::NONE] {
+        q.stage.hold(m);
+        q.frame();
+    }
+    assert!(!on(&q));
+    // With the system's key, which takes a picture of the screen with S.
+    q.stage.key(Key::SuperLeft, true);
+    q.tap_shift();
+    assert!(!on(&q));
+    q.stage.key(Key::SuperLeft, false);
+    q.tap_shift();
+    assert!(on(&q));
+}
+
+#[test]
+fn panels() {
+    let mut q = open("trees");
+    q.at(600.0, 400.0);
+    assert!(q.says("Highest, in meters"));
+    q.hot("`+A");
+    assert!(!q.says("Highest, in meters"), "the left panel is closed");
+    q.hot("`+A");
+    assert!(q.says("Highest, in meters"));
+    // A click on its header folds a section, and with Alt it goes away, except for its button.
+    q.click("Filters");
+    assert!(!q.says("Highest, in meters") && q.says("Filters"));
+    q.click("Filters");
+    q.stage.hold(egui::Modifiers::ALT);
+    q.click("Filters");
+    q.stage.hold(egui::Modifiers::NONE);
+    q.settle();
+    let state = |q: &Quiet, name: &str| {
+        let k = q.shell.window(q.win).unwrap().now();
+        k.inner.values().next().unwrap().now().panels.side(Edge::Left).divisions[0].sections.iter().find(|s| s.name == name).unwrap().state
+    };
+    assert_eq!(state(&q, "filters"), State::Inactive);
+    assert!(!q.says("Highest, in meters"));
+    // All panels, and back.
+    q.at(600.0, 400.0).hot("`+Tab");
+    assert!(!q.says("forest") && !q.says("Search"));
+    q.hot("`+Tab");
+    assert!(q.says("forest"));
+    // Its handle drags it.
+    let h = q.shell.live[&q.win].geo.inner[0].sides.iter().find(|s| s.edge == Edge::Left).unwrap().handle.unwrap().center();
+    q.drag((h.x, h.y), (h.x + 60.0, h.y));
+    let w = q.shell.live[&q.win].geo.inner[0].sides.iter().find(|s| s.edge == Edge::Left).unwrap().rect.width();
+    assert!((w - 250.0).abs() < 2.0, "{w}");
+}
+
+#[test]
+fn palette_and_hotkeys() {
+    let mut q = open("trees");
+    q.at(600.0, 500.0).hot("Ctrl+Shift+P").write("water").hot("Enter");
+    assert!(q.says("All trees have water"));
+    assert!(!q.says("What do you want to do?"));
+    q.hot("N");
+    assert!(q.says("Planted an oak") && q.says("Undo"));
+    // A hotkey that only holds over an item.
+    q.hot("X");
+    assert!(!q.says("Cut down") || q.stage.texts.iter().filter(|t| t.0 == "Cut down").count() < 2);
+    q.over("Rowan").hot("X");
+    assert!(q.stage.texts.iter().filter(|t| t.0 == "Cut down").count() >= 2, "one in the bar of tips, one in the toast");
+    // While something is written, letters are letters.
+    q.click("Search").write("n");
+    assert!(q.says("n"));
+}
+
+#[test]
+fn tooltips_are_quick() {
+    let mut q = open("trees");
+    q.at(700.0, 500.0);
+    let c = q.need("Yew").center();
+    q.stage.mouse(c.x, c.y);
+    let since = q.stage.time;
+    for _ in 0..12 {
+        q.frame();
+        if q.stage.texts.iter().any(|t| t.0.contains("Taxus baccata")) {
+            break;
+        }
+    }
+    assert!(q.stage.time - since < 0.1, "{}", q.stage.time - since);
+}
+
+#[test]
+fn tabs_are_dragged() {
+    let mut q = open("trees");
+    q.at(500.0, 400.0);
+    let slot = *q.shell.window(q.win).unwrap().now().inner.keys().next().unwrap();
+    q.shell.new_inner_tab(q.win, slot);
+    q.settle();
+    assert_eq!(areas(&q), ["trees/explore *trees/"]);
+    let bar = |q: &Quiet, n: usize| q.shell.live[&q.win].geo.inner[n].bar.clone().unwrap();
+    // Onto the lower half of the area: it is divided.
+    let from = bar(&q, 0).tabs[1].1.center();
+    q.drag((from.x, from.y), (640.0, 560.0));
+    let k = q.shell.window(q.win).unwrap().now();
+    assert_eq!(k.inner.len(), 2);
+    assert_eq!(areas(&q), ["*trees/explore", "*trees/"]);
+}
+
+#[test]
+fn full_and_flying() {
+    let mut q = open("trees");
+    q.at(600.0, 400.0).hot("Ctrl+F11");
+    assert!(matches!(q.shell.window(q.win).unwrap().now().full, Some(Full::Inner(_))));
+    q.hot("Ctrl+F11");
+    assert!(q.shell.window(q.win).unwrap().now().full.is_none());
+    let slot = *q.shell.window(q.win).unwrap().now().inner.keys().next().unwrap();
+    q.shell.fly(q.win, slot);
+    q.settle();
+    assert_eq!(q.shell.windows.len(), 2);
+    let w = q.shell.windows.iter().find(|w| w.popup).unwrap();
+    assert_eq!(w.now().inner.values().next().unwrap().now().kind, "explore");
+}
+
+#[test]
+fn kept_and_read() {
+    let mut q = open("trees");
+    q.click("Beech");
+    let slot = *q.shell.window(q.win).unwrap().now().inner.keys().next().unwrap();
+    q.shell.new_inner_tab(q.win, slot);
+    q.settle();
+    let work = q.shell.window(q.win).unwrap().now().clone();
+    let all: std::collections::BTreeMap<String, umodo_sdk::Manifest> = q.shell.apps.known.iter().map(|(n, k)| (n.clone(), k.manifest.clone())).collect();
+    let known = |n: &str| all.get(n).cloned();
+    let a = umodo_shell::model::write(&work, &known);
+    let text = serde_json::to_string(&a).unwrap();
+    let back = serde_json::from_str(&text).unwrap();
+    let again = q.shell.make(|m| m.read(&back));
+    assert_eq!(serde_json::to_string(&umodo_shell::model::write(&again, &known)).unwrap(), text);
+}

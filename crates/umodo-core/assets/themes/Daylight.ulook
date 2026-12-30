@@ -1,0 +1,31 @@
+{
+  "umodo": "look/1",
+  "title": "Daylight",
+  "about": "White and blue, for a bright room.",
+  "icon": "palette",
+  "infos": {
+    "goes-with": "Midnight"
+  },
+  "share": {
+    "by": "Umodo",
+    "license": "CC0-1.0"
+  },
+  "scheme": "light",
+  "colors": {
+    "bg": "#dfe7f2",
+    "panel": "#f1f5fb",
+    "raised": "#ffffff",
+    "raised-2": "#e6edf7",
+    "text": "#17233a",
+    "accent": "#1d68d6",
+    "accent-2": "#b8337f",
+    "on-accent": "#ffffff",
+    "folder": "#3f86d8"
+  },
+  "shape": {
+    "round": 8,
+    "bevel": 0.15,
+    "glow": 0.1,
+    "shadow": 0.2
+  }
+}

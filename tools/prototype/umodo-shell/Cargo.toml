@@ -1,0 +1,23 @@
+[package]
+name = "umodo-shell"
+description = "The prototype shell of Umodo: draws the flexible UI and turns gestures into layout commands."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "umodo"
+path = "src/main.rs"
+
+[dependencies]
+umodo-layout.workspace = true
+umodo-sdk.workspace = true
+umodo-mock-app.workspace = true
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_norway.workspace = true
+dirs.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true

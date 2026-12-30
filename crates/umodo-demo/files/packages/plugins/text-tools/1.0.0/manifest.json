@@ -1,0 +1,15 @@
+{
+ "umodo": "package/1",
+ "title": "Text tools",
+ "about": "Changes the text that is selected in any program.",
+ "icon": "case-sensitive",
+ "share": {
+  "by": "Umodo"
+ },
+ "package": "text-tools",
+ "type": "plugin",
+ "version": "1.0.0",
+ "asks": [
+  "clipboard"
+ ]
+}

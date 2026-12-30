@@ -1,0 +1,15 @@
+{
+  "umodo": "menu/1",
+  "title": "Ask first",
+  "about": "Asks before a trigger runs.",
+  "icon": "message-circle-question-mark",
+  "layout": {"stacked": [
+    {"label": "{title}", "icon": "zap"},
+    {"row": [
+      {"button": "Run", "icon": "play", "does": {"doo": "umodo:trigger", "with": {"trigger": "{trigger}"}}},
+      {"button": "Not now", "icon": "x", "does": "umodo:close"}
+    ]}
+  ]},
+  "width": 260,
+  "place": {"at": "monitor", "spot": [0.985, 0.95], "by": "bottom-right", "leave-mouse": true}
+}

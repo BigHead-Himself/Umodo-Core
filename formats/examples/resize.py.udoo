@@ -1,0 +1,56 @@
+{
+  "umodo": "doo/1",
+  "title": "Resize",
+  "about": "Makes pictures smaller or larger. The proportions stay.",
+  "icon": "image",
+  "good-for": ["node", "menu", "hotkey"],
+  "inputs": [
+    {
+      "input": "files",
+      "type": "file",
+      "many": true,
+      "needed": true,
+      "files": ["png", "jpg", "webp"],
+      "from": "{selection}"
+    },
+    {
+      "input": "width",
+      "title": "Width",
+      "type": "number",
+      "default": 1200,
+      "min": 16,
+      "max": 16384,
+      "step": 1,
+      "unit": "px"
+    },
+    {
+      "input": "format",
+      "type": "choice",
+      "default": "same",
+      "choices": ["same", "png", {"choice": "webp", "title": "WebP (small)"}]
+    }
+  ],
+  "outputs": [
+    {
+      "output": "made",
+      "type": "file",
+      "many": true,
+      "about": "The new files, in the order of the old ones."
+    }
+  ],
+  "runs": {
+    "command": ["python", "{doo}"],
+    "talks": "json",
+    "stays": true,
+    "needs": ["python>=3.11", "pillow"]
+  },
+  "metal": {
+    "stacked": [
+      {"holds": "files"},
+      {"row": [{"holds": "width"}, {"holds": "format"}], "sizes": "fit"},
+      {"button": "Resize", "does": "run"}
+    ]
+  },
+  "asks": ["files:write"],
+  "examples": [{"with": {"files": ["a.png"], "width": 100}, "gives": {"made": ["a-100.png"]}}]
+}

@@ -1,0 +1,38 @@
+{
+  "umodo": "menu/1",
+  "title": "Writing desk",
+  "icon": "pen-line",
+  "about": "For the book: words, titles and dates.",
+  "tags": ["book", "text"],
+  "infos": {"folder": "Projects"},
+  "layout": {
+    "beside": [
+      {
+        "column": [
+          {"category": "Words", "icon": "type"},
+          {
+            "button": "Write as a title",
+            "icon": "case-sensitive",
+            "does": "title-case.py",
+            "keys": [{"hotkey": "RMouse", "does": "count-words.js"}]
+          },
+          {"button": "Count the words", "icon": "hash", "does": "count-words.js"},
+          {"button": "Today's date", "icon": "calendar", "does": {"types": "=text(today)"}}
+        ]
+      },
+      {
+        "stacked": [
+          {"category": "Room", "icon": "lamp-desk"},
+          {"slider": 60, "title": "Loudness", "icon": "volume-2", "min": 0, "max": 100, "unit": "%"},
+          {
+            "row": [
+              {"switch": true, "title": "Quiet", "icon": "bell-off"},
+              {"button": "", "icon": "sun-moon", "tip": "Light or dark", "does": "umodo:light-dark"}
+            ]
+          },
+          {"dropdown": "Chapter 4", "icon": "book-open", "choices": ["Chapter 3", "Chapter 4", "Chapter 5"]}
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "umodo": "keys/1",
+  "title": "Explorer",
+  "about": "The hotkeys that Explorer brings. Changes are kept in the user's own set.",
+  "keys": [
+    {
+      "hotkey": "F2",
+      "id": "rename",
+      "does": "rename.py",
+      "when": [{"area": "Explorer/Contents"}],
+      "title": "Rename"
+    },
+    {
+      "hotkey": "CapsLock+F",
+      "id": "find",
+      "does": {"seek": "path:{folder}"},
+      "about": "Searches the folder of the window in front."
+    },
+    {
+      "hotkey": "RMouse",
+      "id": "menu",
+      "type": "quick",
+      "within": "250ms",
+      "still": 6,
+      "does": {"menu": "Files.umenu"},
+      "when": ["explorer:over-item", {"not": {"app": ["blender.exe", "photoshop.exe"]}}]
+    },
+    {
+      "hotkey": "Space",
+      "type": "twice",
+      "within": "200ms",
+      "does": "explorer:preview",
+      "does-twice": "explorer:preview-large"
+    },
+    {"hotkey": "Ctrl+Down", "type": "loop", "every": "40ms", "does": "explorer:next", "passes": true},
+    {"hotstring": "##date", "then": "nothing", "does": {"types": "=format(now, \"yyyy-MM-dd\")"}}
+  ],
+  "changes": [{"of": "idex/new-box", "hotkey": "Ctrl+Enter"}, {"of": "idex/split-box", "off": true}]
+}

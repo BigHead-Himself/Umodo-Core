@@ -1,0 +1,14 @@
+{
+  "umodo": "package/1",
+  "title": "Moss",
+  "about": "Green and grey, like a wall in the shade.",
+  "icon": "palette",
+  "share": {
+    "by": "Umodo",
+    "license": "MIT"
+  },
+  "package": "moss",
+  "type": "assets",
+  "version": "1.0.0",
+  "core": ">=0.1"
+}

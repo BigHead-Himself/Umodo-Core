@@ -1,0 +1,1066 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://umodo.org/formats/work-1.schema.json",
+  "title": "Workspace",
+  "description": "How windows, apps, areas or panels are arranged, and what is open in them.",
+  "type": "object",
+  "properties": {
+    "umodo": {
+      "const": "work/1",
+      "description": "The type of the file and the version of its meaning. Always the first key."
+    },
+    "title": {"type": "string", "description": "The name that people see. Without it, the file's own name."},
+    "about": {
+      "type": "string",
+      "description": "A sentence or two for whoever reads the file, person or AI: what it is for, what to watch out for."
+    },
+    "needs": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "What a program must know of to change this file without breaking it. One that doesn't know all of it only\nshows the file."
+    },
+    "icon": {
+      "type": "string",
+      "description": "An emoji, the name of one of Umodo's icons (\"star\"), or a picture file."
+    },
+    "tags": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Tags, without the #. \"work/2026\" is also found as \"work\"."
+    },
+    "infos": {"$ref": "#/$defs/Infos", "description": "Infos of the file, written as in a jinfo."},
+    "share": {
+      "description": "Who made it and what others may do with it, for files that are passed on.",
+      "$ref": "#/$defs/Share"
+    },
+    "windows": {"type": "array", "items": {"$ref": "#/$defs/Window"}, "description": "All windows."},
+    "apps": {
+      "description": "The apps of one window or of one of its tabs, or a single app.",
+      "$ref": "#/$defs/LayoutOfApps"
+    },
+    "areas": {
+      "description": "The inner areas of one app, or a single one.",
+      "$ref": "#/$defs/LayoutOfAreas"
+    },
+    "panel": {"description": "One panel.", "$ref": "#/$defs/Panel"},
+    "hotkey": {"type": "string"},
+    "alone": {
+      "type": "boolean",
+      "description": "What isn't named here is closed when the workspace is restored. Without it, it stays."
+    }
+  },
+  "required": ["umodo"],
+  "$defs": {
+    "Infos": {
+      "type": "object",
+      "description": "Infos: a key, and one value or a list of them. A value is a text, a number, true or false, a time (\"2026-07-15\"), a color (\"#ff8800\"), or an object whose first key says what it is: {\"file\": \"../Album/a.png\"}, {\"item\": \"0193…\"}, {\"amount\": 1250, \"unit\": \"EUR\"}, {\"from\": \"2026-07-15\", \"to\": \"2026-07-20\"}, {\"duration\": \"1h30m\"}. {\"value\": 4, \"by\": \"me\", \"infos\": {…}} says more about a value.",
+      "additionalProperties": true,
+      "examples": [
+        {
+          "rating": 4,
+          "city": ["Rome", "Florence"],
+          "date": "2026-07-15",
+          "thumbnail": {"file": "../Album/pic23.png"}
+        }
+      ]
+    },
+    "Share": {
+      "type": "object",
+      "properties": {
+        "by": {"type": "string", "description": "Who made it."},
+        "version": {
+          "type": "string",
+          "description": "The version of the content, like \"1.4.0\" (not of the format)."
+        },
+        "license": {
+          "type": "string",
+          "description": "The license, by its short SPDX name, like \"MIT\" or \"CC-BY-4.0\"."
+        },
+        "web": {"type": "string", "description": "Where it comes from, and where newer versions are."},
+        "from": {"type": "string", "description": "What it was made from."}
+      },
+      "description": "For files that are passed on."
+    },
+    "Window": {
+      "type": "object",
+      "properties": {
+        "title": {"type": "string"},
+        "monitor": {
+          "type": "string",
+          "description": "Which monitor, by its name or its place from left to right: \"1\"."
+        },
+        "at": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Its upper left corner on that monitor, as shares of it: [0, 0] is the monitor's own."
+        },
+        "size": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Its size, as shares of the monitor: [0.5, 1] is its left or right half."
+        },
+        "state": {"$ref": "#/$defs/WindowState"},
+        "tabs": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Tab"},
+          "description": "Its tabs, from left to right."
+        },
+        "tab": {"type": "integer", "description": "Which tab is open, from 0.", "minimum": 0},
+        "apps": {"description": "What it shows, if it has no tabs.", "$ref": "#/$defs/LayoutOfApps"},
+        "app": {
+          "type": "string",
+          "description": "For the window of another program: which one (\"zotero.exe\"), and what is open in it."
+        },
+        "opens": {"$ref": "#/$defs/Link"}
+      },
+      "description": "A window."
+    },
+    "WindowState": {"type": "string", "enum": ["normal", "maximized", "full-screen", "minimized"]},
+    "Tab": {
+      "type": "object",
+      "properties": {
+        "apps": {"$ref": "#/$defs/LayoutOfApps", "description": "What it shows."},
+        "title": {"type": "string"},
+        "icon": {"type": "string"}
+      },
+      "required": ["apps"],
+      "description": "A tab of a window."
+    },
+    "LayoutOfApps": {
+      "description": "How the apps in a window lie, or the areas of an app: {\"beside\": […]}, {\"stacked\": […]}, or a single one.",
+      "anyOf": [
+        {"$ref": "#/$defs/AppsBeside"},
+        {"$ref": "#/$defs/AppsStacked"},
+        {
+          "properties": {
+            "row": {
+              "description": "only slots lie in a row or a column; apps, areas and boxes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "column": {
+              "description": "only slots lie in a row or a column; apps, areas and boxes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "beside": {
+              "description": "only slots lie in a row or a column; apps, areas and boxes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "stacked": {
+              "description": "only slots lie in a row or a column; apps, areas and boxes lie in `beside` or `stacked`",
+              "not": {}
+            }
+          },
+          "$ref": "#/$defs/App"
+        }
+      ]
+    },
+    "AppsBeside": {
+      "type": "object",
+      "properties": {
+        "beside": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/LayoutOfApps"},
+          "description": "From left to right."
+        },
+        "widths": {
+          "type": "array",
+          "items": {"type": "number"},
+          "description": "The share of the width that each gets, like [0.6, 0.4]. Only if the user set them."
+        }
+      },
+      "required": ["beside"],
+      "description": "Next to each other."
+    },
+    "AppsStacked": {
+      "type": "object",
+      "properties": {
+        "stacked": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/LayoutOfApps"},
+          "description": "From top to bottom."
+        },
+        "heights": {
+          "type": "array",
+          "items": {"type": "number"},
+          "description": "The share of the height that each gets, like [0.6, 0.4]. Only if the user set them."
+        }
+      },
+      "required": ["stacked"],
+      "description": "On top of each other."
+    },
+    "App": {
+      "type": "object",
+      "properties": {
+        "app": {"type": "string", "description": "Which one: \"Explorer\"."},
+        "areas": {
+          "description": "How its inner areas lie. Without it, as the app opens.",
+          "$ref": "#/$defs/LayoutOfAreas"
+        },
+        "tabs": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/App"},
+          "description": "Several apps that share the pane, as tabs. Then nothing but `tab` is said beside it."
+        },
+        "tab": {"type": "integer", "description": "Which tab is open, from 0.", "minimum": 0},
+        "panels": {
+          "type": "object",
+          "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/Division"}},
+          "description": "The panels that belong to the whole app, by their edges, each as its divisions from the edge inwards:\n{\"left\": [{\"size\": 260, \"sections\": [{\"section\": \"Folders\"}]}]}."
+        },
+        "part": {
+          "type": "string",
+          "description": "In a box: only this part of it is shown: a panel (\"left\"), a division of it (\"left/1\"), or a section\n(\"left/Folders\")."
+        },
+        "state": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "What else the app needs to open it as it was."
+        },
+        "height": {"type": "number", "description": "In a box: how high it is, in points."}
+      },
+      "description": "An app in a pane of a window, with its inner areas and its panels. {} is an empty pane, which offers the apps to choose\nfrom."
+    },
+    "LayoutOfAreas": {
+      "description": "How the apps in a window lie, or the areas of an app: {\"beside\": […]}, {\"stacked\": […]}, or a single one.",
+      "anyOf": [
+        {"$ref": "#/$defs/AreasBeside"},
+        {"$ref": "#/$defs/AreasStacked"},
+        {
+          "properties": {
+            "row": {
+              "description": "only slots lie in a row or a column; apps, areas and boxes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "column": {
+              "description": "only slots lie in a row or a column; apps, areas and boxes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "beside": {
+              "description": "only slots lie in a row or a column; apps, areas and boxes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "stacked": {
+              "description": "only slots lie in a row or a column; apps, areas and boxes lie in `beside` or `stacked`",
+              "not": {}
+            }
+          },
+          "$ref": "#/$defs/Area"
+        }
+      ]
+    },
+    "AreasBeside": {
+      "type": "object",
+      "properties": {
+        "beside": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/LayoutOfAreas"},
+          "description": "From left to right."
+        },
+        "widths": {
+          "type": "array",
+          "items": {"type": "number"},
+          "description": "The share of the width that each gets, like [0.6, 0.4]. Only if the user set them."
+        }
+      },
+      "required": ["beside"],
+      "description": "Next to each other."
+    },
+    "AreasStacked": {
+      "type": "object",
+      "properties": {
+        "stacked": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/LayoutOfAreas"},
+          "description": "From top to bottom."
+        },
+        "heights": {
+          "type": "array",
+          "items": {"type": "number"},
+          "description": "The share of the height that each gets, like [0.6, 0.4]. Only if the user set them."
+        }
+      },
+      "required": ["stacked"],
+      "description": "On top of each other."
+    },
+    "Area": {
+      "type": "object",
+      "properties": {
+        "area": {"type": "string", "description": "Its name: \"Contents\", \"Canvas\", \"Page\"."},
+        "app": {
+          "type": "string",
+          "description": "The app that it comes from, if that isn't the one around it."
+        },
+        "opens": {"description": "The file, folder or item that it shows.", "$ref": "#/$defs/Link"},
+        "tabs": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Area"},
+          "description": "Several areas that share the place, as tabs. What is said beside it holds for each of them, so one that only shows\nanother file is {\"opens\": \"b.stak\"}."
+        },
+        "tab": {"type": "integer", "description": "Which tab is open, from 0.", "minimum": 0},
+        "panels": {
+          "type": "object",
+          "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/Division"}},
+          "description": "Its own panels, by their edges, each as its divisions from the edge inwards:\n{\"right\": [{\"size\": 260, \"sections\": [{\"section\": \"Outline\"}]}]}."
+        },
+        "part": {
+          "type": "string",
+          "description": "Only this part of it is shown, and the rest is hidden: \"main\", a panel (\"left\"), a division of it (\"left/1\"), or a\nsection (\"left/Info Selector\")."
+        },
+        "link": {
+          "type": "string",
+          "description": "Areas and sections with the same word here follow each other: what is chosen in one shows in the others."
+        },
+        "state": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "What else the app needs to open it as it was: the search that was typed, the zoom, the scroll."
+        },
+        "metal": {"description": "Default metal instead of an app's area.", "$ref": "#/$defs/TilesOfPart"},
+        "height": {"type": "number", "description": "In a box: how high it is, in points."}
+      },
+      "description": "An inner area: a part of an app. {} is an empty one, which offers the areas to choose from."
+    },
+    "Link": {
+      "anyOf": [{"type": "string"}, {"$ref": "#/$defs/Target"}],
+      "description": "A file, a folder, a page on the web or an item: its address, or an object with the address and what helps to find\nit again when it has been moved. Paths are written with /, from the folder of the file that says them."
+    },
+    "Target": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "The path of the file, from the folder of the file that says it."
+        },
+        "folder": {"type": "string", "description": "The path of the folder, if it is a folder."},
+        "item": {"type": "string", "description": "Its item in Umodex."},
+        "part": {
+          "type": "string",
+          "description": "Which part of it is meant: \"page=3\", \"title=Costs\" (a title in the text), \"t=10,20\" (seconds),\n\"xywh=percent:10,10,50,50\", \"sheet=Costs\", \"box=c7k2\"."
+        },
+        "title": {"type": "string", "description": "The name to show."},
+        "paths": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Where it was last found on each device: the device's name and the whole path."
+        },
+        "space-id": {
+          "type": "string",
+          "description": "The id of the space that the path starts from, for files that are passed from one space to another."
+        },
+        "ids": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "The numbers that disks gave it: the file system, the number of the disk, the number of the file, as in\n\"ntfs:60ce708e9c336bbd:5000000012ab4\". Linux gives the number of a deleted file to the next one: behind a dot\nfollows which file it is that has this number, as in \"ext4:0e1b3a77c2d4f689:24409e.6d7c39a0\"."
+        },
+        "size": {"type": "integer", "description": "Bytes.", "minimum": 0},
+        "changed": {"type": "string", "description": "When it was last changed."},
+        "created": {
+          "type": "string",
+          "description": "When it was made. Together with its number, it stays the same wherever the file goes on a disk, and however it is\nchanged."
+        },
+        "quick": {
+          "type": "string",
+          "description": "A fast fingerprint, \"qf1:3f9a…\": BLAKE3 of the size and of the beginning, the middle and the end."
+        },
+        "hash": {
+          "type": "string",
+          "description": "The fingerprint of the whole content, like \"blake3:af13…\"."
+        },
+        "names": {"type": "array", "items": {"type": "string"}, "description": "Names that it had before."},
+        "web": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Where it is on the web, or where it came from."
+        },
+        "seen": {"type": "string", "description": "When it was last found."}
+      },
+      "description": "What a link points to, and every way to find it again. They are tried from the cheapest to the dearest: the path,\nthe paths on this device, the number that the disk gave the file, a file of the same name and size, the same\ncontent. Whoever finds it writes down where, so that the next time takes one try."
+    },
+    "Division": {
+      "type": "object",
+      "properties": {
+        "sections": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Section"},
+          "description": "The sections in it, from the first to the last."
+        },
+        "inactive": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Sections that aren't in it, but have a button or a tab at its edge, by their names."
+        },
+        "size": {
+          "type": "number",
+          "description": "How wide it is, or how high at the top and the bottom, in points."
+        },
+        "closed": {"type": "boolean", "description": "Folded away."},
+        "hover": {
+          "type": "boolean",
+          "description": "It lies over what is beside it. Without it, it pushes that aside."
+        }
+      },
+      "description": "A division of a panel: a strip along the edge."
+    },
+    "Section": {
+      "type": "object",
+      "properties": {
+        "section": {"type": "string", "description": "Its name: \"Info Selector\"."},
+        "app": {
+          "type": "string",
+          "description": "The app or plugin that it comes from, if not from the panel's own."
+        },
+        "tabs": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Section"},
+          "description": "Several sections that share the place, as tabs."
+        },
+        "tab": {"type": "integer", "description": "Which tab is open, from 0.", "minimum": 0},
+        "closed": {"type": "boolean", "description": "Only its header shows."},
+        "size": {
+          "type": "number",
+          "description": "How high it is, or how wide at the top and the bottom, in points."
+        },
+        "link": {"type": "string"},
+        "state": {"type": "object", "additionalProperties": true}
+      },
+      "description": "A section of a panel."
+    },
+    "TilesOfPart": {
+      "description": "How panes and slots lie. {\"row\": […]} and {\"column\": […]} are panes, and only have slots in them. {\"beside\": […]} and {\"stacked\": […]} hold panes. Anything else is a slot, which has a pane to itself here.",
+      "anyOf": [
+        {"$ref": "#/$defs/RowOfPart"},
+        {"$ref": "#/$defs/ColumnOfPart"},
+        {"$ref": "#/$defs/BesideOfPart"},
+        {"$ref": "#/$defs/StackedOfPart"},
+        {
+          "properties": {
+            "row": {
+              "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "column": {
+              "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "beside": {
+              "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+              "not": {}
+            },
+            "stacked": {
+              "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+              "not": {}
+            }
+          },
+          "$ref": "#/$defs/Part"
+        }
+      ]
+    },
+    "RowOfPart": {
+      "type": "object",
+      "properties": {
+        "row": {
+          "type": "array",
+          "items": {
+            "properties": {
+              "row": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "column": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "beside": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "stacked": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              }
+            },
+            "$ref": "#/$defs/Part"
+          },
+          "description": "Its slots, from left to right."
+        },
+        "widths": {
+          "type": "array",
+          "items": {"type": "number"},
+          "description": "The share of the width that each gets, like [0.6, 0.4]. Only if the user set them."
+        },
+        "sizes": {"description": "\"fit\": each slot is as wide as what is in it.", "$ref": "#/$defs/Sizes"},
+        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
+        "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
+        "title": {"type": "string", "description": "A header above it."},
+        "icon": {"type": "string", "description": "The icon in the header."},
+        "fold": {
+          "description": "Whether it can be folded away, and how it is at first. Without it, it can't.",
+          "$ref": "#/$defs/Fold"
+        },
+        "look": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/PaneLook"},
+          "description": "What is drawn below or around its slots, from the outside in."
+        },
+        "each": {
+          "type": "boolean",
+          "description": "The look goes around each slot rather than around all of them."
+        },
+        "tint": {
+          "type": "number",
+          "maximum": 360,
+          "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
+          "minimum": 0
+        }
+      },
+      "required": ["row"],
+      "description": "A pane whose slots are next to each other. They are as wide as each other, unless something else is said."
+    },
+    "Part": {
+      "type": "object",
+      "properties": {
+        "button": {"type": "string", "description": "Runs what `does` says. Its value is the text on it."},
+        "plus": {
+          "type": "string",
+          "description": "A button that adds something, or shows the remaining options."
+        },
+        "menu-button": {"type": "string", "description": "A button that opens the menu in `menu`."},
+        "ask-ai": {
+          "type": "string",
+          "description": "A button that opens a field to ask an AI for something. `about` tells the AI what it is for."
+        },
+        "delete": {"type": "string", "description": "A button with an X that removes something."},
+        "checkbox": {"type": "boolean", "description": "A box with a mark in it when it is on."},
+        "switch": {"type": "boolean", "description": "A switch."},
+        "toggle": {
+          "type": "boolean",
+          "description": "A button that stays down. `choices` can hold its text when off and when on."
+        },
+        "padlock": {"type": "boolean", "description": "A padlock: true is locked."},
+        "eye": {"type": "boolean", "description": "An eye: true is visible."},
+        "dropdown": {"description": "A list that opens to choose from `choices`."},
+        "radio": {"description": "All `choices` are in sight, with a circle before each."},
+        "buttons": {"description": "All `choices` are in sight, as buttons of which one is lit."},
+        "cycle": {"description": "A button that goes to the next of `choices` with each click."},
+        "calendar": {"type": "string", "description": "A date, chosen from a calendar."},
+        "slider": {
+          "type": "number",
+          "description": "A slider from `min` to `max`. With `step` it goes in steps."
+        },
+        "dial": {"type": "number", "description": "A knob from `min` to `max`."},
+        "number": {
+          "type": "number",
+          "description": "A field for a number. With `step` 1 it takes whole numbers only."
+        },
+        "field": {
+          "type": "string",
+          "description": "A field for text. `lines` makes it higher than one line."
+        },
+        "color": {"type": "string", "description": "A color, chosen in a color picker."},
+        "color-box": {
+          "type": "string",
+          "description": "The color square itself, without a button to open it."
+        },
+        "hotkey-field": {"type": "string", "description": "A hotkey, chosen by pressing it."},
+        "label": {"type": "string", "description": "Only text, an icon, or both."},
+        "picture": {"type": "string", "description": "A picture file."},
+        "video": {"type": "string", "description": "A video file."},
+        "progress": {"type": "number", "description": "A bar from 0 to 1, or a circle with `round`."},
+        "sound": {
+          "type": "string",
+          "description": "The loudness of a sound that is playing or being recorded."
+        },
+        "graph": {
+          "type": "array",
+          "description": "A tiny graph of numbers, drawn as `as` says: line, bars, pie, heat."
+        },
+        "tabs": {
+          "type": "object",
+          "description": "Tabs: each key is the title of a tab, its value what lies in it."
+        },
+        "list": {
+          "description": "Many alike: a list of values, or the name of what gives them. `as` says how they lie: row, column, grid, table, cards, tiles, bricks, kanban, tree."
+        },
+        "divider": {
+          "type": "boolean",
+          "description": "A thin line between slots. true if the user can drag it."
+        },
+        "gap": {
+          "description": "Empty space: \"stretch\" takes all that is left, a number is so many characters wide."
+        },
+        "holds": {
+          "type": "string",
+          "description": "The control for something that the file declares elsewhere, by its name: an input or an output of a doo, an info."
+        },
+        "doo": {
+          "type": "string",
+          "description": "The controls of a doo, by its name or path. `shows` says which of them, `with` sets the others."
+        },
+        "auto": {
+          "type": "string",
+          "description": "In a menu: what the automenu of this name finds grows here."
+        },
+        "category": {
+          "type": "string",
+          "description": "In a menu: the name of a group of items, which takes a slot of its own."
+        },
+        "name": {
+          "type": "string",
+          "description": "The name by which its value is known to the doo or plugin behind it, and to wires."
+        },
+        "title": {"type": "string", "description": "The text beside it."},
+        "icon": {"type": "string", "description": "The icon beside it, or on it."},
+        "tip": {"type": "string", "description": "The tooltip."},
+        "about": {"type": "string", "description": "What an AI should know about it."},
+        "min": {"type": "number", "description": "The smallest value."},
+        "max": {
+          "type": "number",
+          "description": "The largest value. For an automenu, the most slots that it may take."
+        },
+        "step": {"type": "number", "description": "The value goes in steps of this size."},
+        "unit": {"type": "string", "description": "Shown behind the number: \"px\", \"%\"."},
+        "choices": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Choice"},
+          "description": "What there is to choose from: texts, or {\"choice\": \"png\", \"title\": \"PNG\"}. \"-\" is a line between them."
+        },
+        "faint": {"type": "string", "description": "Shown faintly while there is no value."},
+        "lines": {"type": "integer", "description": "How many lines high a field is.", "minimum": 0},
+        "as": {"type": "string", "description": "How a graph or a list is shown."},
+        "arrows": {"description": "Little arrows beside it, to go up and down.", "$ref": "#/$defs/Arrows"},
+        "big": {"type": "boolean", "description": "A larger, round button with only an icon."},
+        "round": {"type": "boolean", "description": "Drawn around a circle instead of along a line."},
+        "far": {
+          "type": "boolean",
+          "description": "In a radial menu, if it is the outermost of its band: the whole screen in its direction is its target."
+        },
+        "tint": {"description": "Its color, where it has one of its own.", "$ref": "#/$defs/Color"},
+        "does": {
+          "description": "What runs when it is clicked, or when its value changes.",
+          "$ref": "#/$defs/Does"
+        },
+        "keys": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Hotkey"},
+          "description": "More hotkeys that hold while the mouse is over it, like {\"hotkey\": \"Ctrl+LMouse\", \"does\": \"umodo:select\"}."
+        },
+        "menu": {
+          "description": "The menu that it opens: a file, or what lies in it.",
+          "$ref": "#/$defs/Menulet"
+        },
+        "from": {
+          "type": "string",
+          "description": "Where its value comes from: another part (\"zoom\"), an info (\"rating\"), or a formula (\"=width / 2\")."
+        },
+        "only-if": {"type": "string", "description": "It is only there while this formula is true."},
+        "shows": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Which of a doo's inputs and outputs are shown."
+        },
+        "with": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Values for the inputs of a doo that aren't shown."
+        },
+        "inside": {
+          "description": "What lies in it, for a button that is a region of its own.",
+          "$ref": "#/$defs/TilesOfPart"
+        },
+        "badge": {"type": "string", "description": "The category it belongs to, shown as a badge."},
+        "grows": {
+          "description": "For an automenu: where the next slots go, \"right\", \"left\", \"up\" or \"down\". Without it, where there is room.",
+          "$ref": "#/$defs/Side"
+        },
+        "category-first": {
+          "type": "boolean",
+          "description": "For an automenu: its first slot holds the name of its category."
+        },
+        "frozen": {
+          "type": "boolean",
+          "description": "Its name on the screen can be frozen while the rest scrolls."
+        },
+        "height": {
+          "type": "number",
+          "description": "How high its slot is, in points, if the user made it higher than what is in it."
+        }
+      },
+      "description": "What a slot holds: one control, a text, a picture. The first key says which, and its value is what it shows or is set to: {\"slider\": 0.5, \"name\": \"zoom\", \"min\": 0, \"max\": 1}. {} is an empty slot."
+    },
+    "Choice": {
+      "anyOf": [
+        {"type": "string"},
+        {"type": "number"},
+        {
+          "type": "object",
+          "properties": {
+            "choice": {"description": "The value."},
+            "title": {"type": "string", "description": "What people see."},
+            "icon": {"type": "string"},
+            "tip": {"type": "string"}
+          },
+          "required": ["choice"]
+        }
+      ],
+      "description": "One of several things to choose from."
+    },
+    "Arrows": {"type": "string", "enum": ["up-down", "left-right"]},
+    "Color": {
+      "type": "string",
+      "examples": ["#ff8800"],
+      "pattern": "^(#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})|[a-z][a-z0-9-]*)$",
+      "description": "A color: #rrggbb, #rrggbbaa for a see-through one, or the name of a color of the theme, like \"accent\"."
+    },
+    "Does": {
+      "anyOf": [
+        {"type": "string"},
+        {"$ref": "#/$defs/Call"},
+        {"type": "array", "items": {"$ref": "#/$defs/Does"}, "description": "Several, one after the other."}
+      ],
+      "description": "What runs: the name or path of a doo (\"rename.py\", \"umodo:copy\"), or an object whose first key says what kind of thing\nit is."
+    },
+    "Call": {
+      "type": "object",
+      "properties": {
+        "doo": {
+          "type": "string",
+          "description": "A doo: a code file, a program, or one that a program brings (\"boxcore:new-box\")."
+        },
+        "doos": {"type": "string", "description": "A group of doos, by its .udoos file."},
+        "menu": {"type": "string", "description": "Shows a menu, by its .umenu file."},
+        "send": {
+          "type": "string",
+          "description": "Presses keys: \"Ctrl+C\", or several after each other: \"Ctrl+A Ctrl+C\"."
+        },
+        "types": {"type": "string", "description": "Types a text."},
+        "open": {"type": "string", "description": "Opens a file, a folder, a program or a page."},
+        "seek": {
+          "type": "string",
+          "description": "Shows what a search finds: a .seek file, or the text of a search."
+        },
+        "workspace": {"type": "string", "description": "Restores a workspace, by its .uwork file."},
+        "with": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Values for its inputs. \"{selection}\" stands for what is selected, \"=…\" for a formula."
+        }
+      },
+      "description": "A call. One of the first eight keys says what is called."
+    },
+    "Hotkey": {
+      "type": "object",
+      "properties": {
+        "hotkey": {
+          "type": "string",
+          "description": "The keys, the held ones first: \"Ctrl+Shift+G\", \"CapsLock+D\", \"LAlt+LMouse\". Any key can be held. [KeyG] is\nthe key in that place, whatever is printed on it."
+        },
+        "hotstring": {"type": "string", "description": "Letters that are typed: \"##\", \"btw\"."},
+        "id": {"type": "string", "description": "Its name, so that a user's own set can change it."},
+        "type": {"description": "\"press\" if left out.", "$ref": "#/$defs/HotkeyType"},
+        "does": {"description": "What it runs.", "$ref": "#/$defs/Does"},
+        "does-twice": {
+          "description": "What it runs when pressed twice, for the type \"twice\".",
+          "$ref": "#/$defs/Does"
+        },
+        "when": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Context"},
+          "description": "Contexts that must all hold. For one or the other, there are two hotkeys."
+        },
+        "within": {
+          "description": "How long it waits for the second press (\"twice\"), or how quick the press must be (\"quick\").",
+          "$ref": "#/$defs/Duration"
+        },
+        "still": {
+          "type": "number",
+          "description": "For \"quick\": how far the mouse may move meanwhile, in points."
+        },
+        "every": {"description": "For \"loop\": the time between two runs.", "$ref": "#/$defs/Duration"},
+        "times": {
+          "type": "integer",
+          "description": "For \"loop\": the most runs. Without it, until the key is released.",
+          "minimum": 0
+        },
+        "then": {
+          "type": "string",
+          "description": "For a hotstring: what must be typed after it, or \"nothing\" to run at once. Without it, a space or\npunctuation."
+        },
+        "passes": {"type": "boolean", "description": "The keys also do what they usually do."},
+        "off": {"type": "boolean", "description": "Turned off."},
+        "title": {
+          "type": "string",
+          "description": "Its name for people. Without it, the keys and the type: \"Ctrl+G (Press)\"."
+        },
+        "about": {"type": "string", "description": "What it is for."},
+        "infos": {"$ref": "#/$defs/Infos"}
+      },
+      "description": "A hotkey: keys, and what they run in which contexts. `hotkey` is pressed, `hotstring` is typed."
+    },
+    "HotkeyType": {
+      "oneOf": [
+        {"type": "string", "const": "press", "description": "Runs once when the last key goes down."},
+        {
+          "type": "string",
+          "const": "drag",
+          "description": "The same, for something that lasts as long as the key is held."
+        },
+        {
+          "type": "string",
+          "const": "twice",
+          "description": "One thing when pressed once, another when pressed twice."
+        },
+        {"type": "string", "const": "loop", "description": "Again and again while the key is held."},
+        {"type": "string", "const": "release", "description": "When the key goes up, whatever else it did."},
+        {
+          "type": "string",
+          "const": "quick",
+          "description": "Only if the key goes up again soon, and the mouse has hardly moved."
+        }
+      ]
+    },
+    "Context": {
+      "anyOf": [{"type": "string"}, {"$ref": "#/$defs/Holds"}],
+      "description": "A condition: the name of a context that a program brings (\"boxcore:caret-in-stak\"), or an object that says what must\nhold."
+    },
+    "Holds": {
+      "type": "object",
+      "properties": {
+        "app": {
+          "description": "The program in front: \"blender.exe\", or several of which one is.",
+          "$ref": "#/$defs/OneOrMany"
+        },
+        "window": {
+          "type": "string",
+          "description": "Text in the title of the window in front. * and ? work as in a search."
+        },
+        "area": {
+          "type": "string",
+          "description": "The area of Umodo under the mouse: \"Explorer/Contents\"."
+        },
+        "text-field": {"type": "boolean", "description": "Whether the cursor is in a field for text."},
+        "track": {
+          "type": "string",
+          "description": "The latest value on a track of trakore, compared as in a search: {\"track\": \"app.idle\", \"is\": \">5m\"}."
+        },
+        "variable": {"type": "string", "description": "A variable that doos and hotkeys can set."},
+        "is": {
+          "description": "What the track or the variable must be: \"draw\", \">5\", \"3..5\". Without it, anything but nothing, false or 0."
+        },
+        "hours": {
+          "type": "array",
+          "items": {"type": "string"},
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Between two times of the day: [\"22:00\", \"06:00\"]."
+        },
+        "days": {"type": "array", "items": {"$ref": "#/$defs/Day"}, "description": "On these days."},
+        "system": {
+          "description": "\"windows\", \"linux\", \"macos\", \"android\" or \"ios\", or several of them.",
+          "$ref": "#/$defs/OneOrMany"
+        },
+        "if": {
+          "type": "string",
+          "description": "A formula over the infos of what is selected, like \"rating > 3\"."
+        },
+        "not": {"description": "What must not hold.", "$ref": "#/$defs/Context"}
+      },
+      "description": "Conditions; all that are named must hold."
+    },
+    "OneOrMany": {
+      "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+      "description": "One text, or a list of them."
+    },
+    "Day": {"type": "string", "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]},
+    "Duration": {
+      "type": "string",
+      "examples": ["250ms"],
+      "pattern": "^([0-9.]+ ?(us|ms|s|m|min|h|d|w|mo|y) ?)+$",
+      "description": "How long: \"250ms\", \"1.5s\", \"1h30m\", \"4d\"."
+    },
+    "Menulet": {
+      "anyOf": [{"type": "string"}, {"$ref": "#/$defs/TilesOfPart"}],
+      "description": "A menu that opens from a button: a .umenu file, or its layout."
+    },
+    "Side": {"type": "string", "enum": ["right", "left", "up", "down"]},
+    "Sizes": {
+      "oneOf": [
+        {"type": "string", "const": "fit", "description": "As large as what is in it."},
+        {"type": "string", "const": "even", "description": "All as large as each other."}
+      ]
+    },
+    "Narrow": {
+      "oneOf": [
+        {"type": "string", "enum": ["scroll"]},
+        {"type": "string", "const": "wrap", "description": "Slots that don't fit go to the next line."},
+        {
+          "type": "string",
+          "const": "steps",
+          "description": "Scrolls slot by slot, with an arrow at the edge."
+        }
+      ]
+    },
+    "Fold": {"type": "string", "enum": ["open", "closed"]},
+    "PaneLook": {
+      "oneOf": [
+        {"type": "string", "enum": ["none"]},
+        {"type": "string", "const": "raised", "description": "A box lighter than what it lies on."},
+        {"type": "string", "const": "sunken", "description": "A box darker than what it lies on."},
+        {"type": "string", "const": "hole", "description": "An edge with a shadow inwards."},
+        {"type": "string", "const": "moat", "description": "A thicker border around the slots."},
+        {"type": "string", "const": "lines", "description": "Thin lines between the slots, as in a table."}
+      ]
+    },
+    "ColumnOfPart": {
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "array",
+          "items": {
+            "properties": {
+              "row": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "column": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "beside": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              },
+              "stacked": {
+                "description": "a row or a column only holds slots; panes lie in `beside` or `stacked`",
+                "not": {}
+              }
+            },
+            "$ref": "#/$defs/Part"
+          },
+          "description": "Its slots, from top to bottom."
+        },
+        "sizes": {"description": "\"even\": all slots are as high as each other.", "$ref": "#/$defs/Sizes"},
+        "narrow": {"description": "What it does when there isn't enough room.", "$ref": "#/$defs/Narrow"},
+        "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
+        "title": {"type": "string", "description": "A header above it."},
+        "icon": {"type": "string", "description": "The icon in the header."},
+        "fold": {
+          "description": "Whether it can be folded away, and how it is at first. Without it, it can't.",
+          "$ref": "#/$defs/Fold"
+        },
+        "look": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/PaneLook"},
+          "description": "What is drawn below or around its slots, from the outside in."
+        },
+        "each": {
+          "type": "boolean",
+          "description": "The look goes around each slot rather than around all of them."
+        },
+        "tint": {
+          "type": "number",
+          "maximum": 360,
+          "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
+          "minimum": 0
+        }
+      },
+      "required": ["column"],
+      "description": "A pane whose slots are on top of each other. Each is as high as what is in it, unless something else is said."
+    },
+    "BesideOfPart": {
+      "type": "object",
+      "properties": {
+        "beside": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/TilesOfPart"},
+          "description": "From left to right."
+        },
+        "widths": {
+          "type": "array",
+          "items": {"type": "number"},
+          "description": "The share of the width that each gets, like [0.6, 0.4]. Only if the user set them."
+        },
+        "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
+        "title": {"type": "string", "description": "A header above it."},
+        "icon": {"type": "string", "description": "The icon in the header."},
+        "fold": {
+          "description": "Whether it can be folded away, and how it is at first. Without it, it can't.",
+          "$ref": "#/$defs/Fold"
+        },
+        "look": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/PaneLook"},
+          "description": "What is drawn below or around its slots, from the outside in."
+        },
+        "each": {
+          "type": "boolean",
+          "description": "The look goes around each slot rather than around all of them."
+        },
+        "tint": {
+          "type": "number",
+          "maximum": 360,
+          "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
+          "minimum": 0
+        }
+      },
+      "required": ["beside"],
+      "description": "Panes next to each other."
+    },
+    "StackedOfPart": {
+      "type": "object",
+      "properties": {
+        "stacked": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/TilesOfPart"},
+          "description": "From top to bottom."
+        },
+        "id": {"type": "string", "description": "A name, so that other parts of the file can speak of it."},
+        "title": {"type": "string", "description": "A header above it."},
+        "icon": {"type": "string", "description": "The icon in the header."},
+        "fold": {
+          "description": "Whether it can be folded away, and how it is at first. Without it, it can't.",
+          "$ref": "#/$defs/Fold"
+        },
+        "look": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/PaneLook"},
+          "description": "What is drawn below or around its slots, from the outside in."
+        },
+        "each": {
+          "type": "boolean",
+          "description": "The look goes around each slot rather than around all of them."
+        },
+        "tint": {
+          "type": "number",
+          "maximum": 360,
+          "description": "A hue from 0 to 360 that tints it. The theme decides how strongly.",
+          "minimum": 0
+        }
+      },
+      "required": ["stacked"],
+      "description": "Panes on top of each other. Each is as high as what is in it."
+    },
+    "Panel": {
+      "type": "object",
+      "properties": {
+        "divisions": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Division"},
+          "description": "Its divisions, from the edge inwards."
+        },
+        "app": {
+          "type": "string",
+          "description": "The app that it belongs to, and the inner area, if it belongs to one."
+        },
+        "area": {"type": "string"},
+        "side": {"$ref": "#/$defs/Edge"}
+      },
+      "required": ["divisions"],
+      "description": "A panel that is saved alone."
+    },
+    "Edge": {"type": "string", "enum": ["left", "right", "top", "bottom"]}
+  }
+}

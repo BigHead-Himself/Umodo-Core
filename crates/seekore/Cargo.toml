@@ -1,0 +1,25 @@
+[package]
+name = "seekore"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Finds files by their names while one types, on every system Umodo runs on"
+
+[dependencies]
+umodo-formats.workspace = true
+memchr = "2.8"
+rayon = "1.12"
+regex = "1.13"
+rustc-hash = "2.1"
+lz4_flex = { version = "0.12", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
+serde.workspace = true
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+fastrand.workspace = true

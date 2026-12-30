@@ -1,23 +1,19 @@
 [package]
 name = "umodo-shell"
-description = "The prototype shell of Umodo: draws the flexible UI and turns gestures into layout commands."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-
-[[bin]]
-name = "umodo"
-path = "src/main.rs"
+description = "Umodo's windows: workspaces, app areas, inner areas, tabs and panels, with whatever apps draw in them"
 
 [dependencies]
-umodo-layout.workspace = true
 umodo-sdk.workspace = true
-umodo-mock-app.workspace = true
-eframe.workspace = true
-egui.workspace = true
+umodo-formats.workspace = true
+metalcore.workspace = true
+tmec.workspace = true
+egui = { workspace = true, features = ["serde"] }
+epaint = { version = "0.37", features = ["serde"] }
 serde.workspace = true
-serde_norway.workspace = true
-dirs.workspace = true
+serde_json = "1"
 
-[dev-dependencies]
-egui_kittest.workspace = true
+[lib]
+doctest = false

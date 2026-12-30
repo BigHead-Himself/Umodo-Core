@@ -1,0 +1,46 @@
+{
+  "umodo": "menu/1",
+  "title": "Files",
+  "about": "Opens beside the mouse in Explorer. The panes on the left hold what was used last.",
+  "layout": {
+    "beside": [
+      {"stacked": [{"category": "Recent", "icon": "clock"}, {"auto": "recent", "max": 8, "grows": "down"}]},
+      {
+        "stacked": [
+          {"button": "Rename", "icon": "pencil", "does": "rename.py", "tip": "Renames what is selected"},
+          {
+            "row": [
+              {"button": "Copy", "does": {"send": "Ctrl+C"}},
+              {"button": "Paste", "does": {"send": "Ctrl+V"}}
+            ]
+          },
+          {
+            "column": [
+              {"doo": "resize.py", "shows": ["width"], "with": {"format": "png"}},
+              {"button": "More", "menu": "More.umenu"},
+              {}
+            ]
+          }
+        ]
+      }
+    ],
+    "widths": [0.6, 0.4]
+  },
+  "width": 440,
+  "autos": [
+    {
+      "auto": "recent",
+      "runs": "recent-files.py",
+      "slot": {"button": "{title}", "icon": "{icon}", "tip": "{file}"},
+      "does": {"open": "{file}"},
+      "keys": [{"hotkey": "Ctrl+LMouse", "does": "umodo:select"}],
+      "sort": ["used desc"]
+    }
+  ],
+  "place": {"at": "mouse", "by": "top-left", "offset": [12, 12]},
+  "look": {
+    "colors": {"accent": "#6ee7c5"},
+    "shape": {"round": 10},
+    "background": {"picture": "screen", "blur": 24, "dark": 0.4, "covers": "monitor"}
+  }
+}

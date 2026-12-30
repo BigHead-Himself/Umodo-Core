@@ -1,0 +1,20 @@
+{
+  "states": {"blender": "linked", "excel": "linked", "obsidian": "silent", "photoshop": "closed"},
+  "contexts": {
+    "blender": ["blender:over/dopesheet", "blender:mode/pose", "blender:type/armature"],
+    "excel": ["excel:workbook", "excel:in-table"]
+  },
+  "messages": [
+    ["2026-11-18T13:02:11Z", "excel", false, "connected"],
+    ["2026-11-18T13:02:12Z", "excel", false, "{\"contexts\":[\"excel:workbook\"],\"variables\":{\"sheet\":\"Orders\",\"workbook\":\"kiln-orders.xlsx\"}}"],
+    ["2026-11-18T13:20:40Z", "blender", false, "connected"],
+    ["2026-11-18T13:20:41Z", "blender", false, "{\"contexts\":[\"blender:over/view-3d\",\"blender:mode/object\"]}"],
+    ["2026-11-18T13:41:05Z", "excel", true, "{\"id\":11,\"run\":\"sheets\",\"with\":{}}"],
+    ["2026-11-18T13:41:05Z", "excel", false, "{\"id\":11,\"gives\":{\"sheets\":[{\"name\":\"Orders\",\"active\":true},{\"name\":\"Glazes\"},{\"name\":\"Prices\"},{\"name\":\"Old prices\",\"hidden\":true}]}}"],
+    ["2026-11-18T14:03:22Z", "blender", true, "{\"id\":12,\"run\":\"frame\",\"with\":{\"to\":96}}"],
+    ["2026-11-18T14:03:22Z", "blender", false, "{\"id\":12,\"gives\":{}}"],
+    ["2026-11-18T14:21:50Z", "excel", true, "{\"id\":13,\"run\":\"macro\",\"with\":{\"name\":\"SortOrders\"}}"],
+    ["2026-11-18T14:21:51Z", "excel", false, "{\"id\":13,\"problem\":\"Excel is busy: a cell is being edited, or a window waits for an answer\"}"],
+    ["2026-11-18T14:28:04Z", "blender", false, "{\"contexts\":[\"blender:over/dopesheet\",\"blender:mode/pose\"]}"]
+  ]
+}

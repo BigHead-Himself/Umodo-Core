@@ -1,0 +1,121 @@
+//! What the tests of the apps share: the made-up world, with windows that nobody sees.
+
+use crate::Make;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+use umodo_core::sys::Sys;
+use umodo_core::{Core, Home, desk, services};
+use umodo_sdk::{Args, Hello, How};
+use umodo_shell::quiet::Quiet;
+
+/// A system without windows, whose trash is really empty.
+pub struct Bare;
+
+impl Sys for Bare {
+    fn trash(&self, p: &Path) -> Result<(), String> {
+        assert!(p.starts_with(std::env::temp_dir()), "{} isn't part of the test", p.display());
+        if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) }.map_err(|e| e.to_string())
+    }
+}
+
+pub struct World {
+    pub home: std::path::PathBuf,
+    pub core: Arc<Core>,
+    apps: Vec<Make>,
+}
+
+impl World {
+    /// A home of its own, with a core.
+    pub fn new(name: &str) -> World {
+        World::with(name, vec![])
+    }
+
+    /// The same with apps that aren't in the core's program.
+    pub fn with(name: &str, more: Vec<Make>) -> World {
+        let apps: Vec<Make> = umodo_apps::all().into_iter().chain(more).collect();
+        let home = std::env::temp_dir().join(format!("umodo-{name}-test-{}", std::process::id()));
+        umodo_demo::make(&home).unwrap();
+        let core = Core::open(Home::open(&home).unwrap(), Arc::new(Bare) as Arc<dyn Sys>, apps.iter().map(|m| m().manifest()).collect()).share();
+        // What the index knows is there from the start on, as it is a moment after Umodo has started.
+        for _ in 0..1000 {
+            if core.index().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        World { home, core, apps }
+    }
+
+    pub fn window(&self, app: &str, kind: &str, state: serde_json::Value) -> Quiet {
+        let hello = Hello { folder: self.home.to_string_lossy().into_owned(), look: services::look(&self.core), now: self.core.stands_at(), ..Default::default() };
+        let mut q = Quiet::new(1400.0, 900.0, hello, Arc::new(desk::Of(self.core.clone())));
+        for (m, make) in self.core.apps.read().unwrap().iter().zip(&self.apps) {
+            q.shell.add(Arc::new(services::For(self.core.clone(), m.name.clone())), *make);
+        }
+        let wants = q.wants.clone();
+        self.core.listen(move |f| wants.lock().unwrap().push(f));
+        q.shell.open_window(app);
+        q.frame();
+        let from = q.shell.window(q.win).and_then(|w| w.now().inner.values().next().and_then(|i| i.tabs.first().map(|t| t.area)));
+        q.shell.open(app, kind, How::Here, from, state);
+        rest(&mut q);
+        q
+    }
+
+    /// Asks a service of the core, as an app does.
+    pub fn call(&self, who: &str, what: &str, with: serde_json::Value) -> serde_json::Value {
+        services::call(&self.core, who, what, with).unwrap_or_else(|e| panic!("{what}: {e}"))
+    }
+
+    /// The contexts that the core knows of now and that begin like this: "calendar:".
+    pub fn held(&self, begin: &str) -> Vec<String> {
+        self.core.world.read().unwrap().said.iter().filter(|c| c.starts_with(begin)).cloned().collect()
+    }
+
+    pub fn file(&self, p: &str) -> String {
+        std::fs::read_to_string(self.home.join("your-stuff").join(p)).unwrap_or_else(|e| panic!("{p}: {e}"))
+    }
+}
+
+/// What is read in threads is there a little later.
+pub fn rest(q: &mut Quiet) {
+    settle(q);
+    if let Some(s) = clash(q) {
+        panic!("{s}");
+    }
+}
+
+pub(crate) fn settle(q: &mut Quiet) {
+    for _ in 0..8 {
+        std::thread::sleep(Duration::from_millis(8));
+        q.settle();
+    }
+}
+
+/// Two parts with the same ID: what is written in one field would go into both.
+pub fn clash(q: &Quiet) -> Option<String> {
+    let (what, at) = q.stage.texts.iter().find(|t| t.0.contains("use of widget ID"))?;
+    let near: Vec<&str> = q.stage.texts.iter().filter(|t| t.1.expand2(egui::vec2(260.0, 26.0)).intersects(*at) && !t.0.contains("widget ID")).map(|t| t.0.as_str()).collect();
+    Some(format!("two parts have the same ID ({}), near {near:?}", what.trim()))
+}
+
+pub fn run(q: &mut Quiet, app: &str, c: &str, with: serde_json::Value) {
+    q.shell.run(app, c, Args(with), None);
+    rest(q);
+}
+
+/// Waits for what other threads do.
+pub fn until(q: &mut Quiet, what: &str, f: impl Fn(&Quiet) -> bool) {
+    let start = std::time::Instant::now();
+    while !f(q) {
+        assert!(start.elapsed() < Duration::from_secs(8), "never came true: {what}. There is {:?}", q.stage.texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+        rest(q);
+    }
+}
+
+pub fn look(p: &Path, f: &mut dyn FnMut(&Path)) {
+    for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
+        if e.path().is_dir() { look(&e.path(), f) } else { f(&e.path()) }
+    }
+}

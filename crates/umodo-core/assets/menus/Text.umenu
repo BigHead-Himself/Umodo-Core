@@ -1,0 +1,26 @@
+{
+  "umodo": "menu/1",
+  "title": "Text",
+  "about": "Copying, pasting and editing, to the left and the right of the mouse.",
+  "icon": "text-cursor",
+  "type": "wings",
+  "center": {"button": "", "icon": "x", "does": "umodo:close"},
+  "center-size": 44,
+  "left": [
+    {"steps": [
+      {"button": "Undo", "icon": "undo-2", "does": {"send": "Ctrl+Z"}},
+      {"button": "Redo", "icon": "redo-2", "does": {"send": "Ctrl+Y"}},
+      {"button": "Select all", "icon": "text-select", "does": {"send": "Ctrl+A"}}
+    ]}
+  ],
+  "right": [
+    {"steps": [
+      {"button": "Copy", "icon": "copy", "does": {"send": "Ctrl+C"}, "far": true},
+      {"button": "Cut", "icon": "scissors", "does": {"send": "Ctrl+X"}, "far": true},
+      {"row": [
+        {"button": "Paste", "icon": "clipboard-paste", "does": {"send": "Ctrl+V"}},
+        {"button": "History", "icon": "clipboard-list", "does": {"menu": "Clipboard"}}
+      ]}
+    ]}
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "umodo": "doo/1",
+  "about": "Puts a file on a server, and gives its link.",
+  "icon": "cloud-upload",
+  "tags": ["web"],
+  "good-for": ["node", "menu"],
+  "inputs": [
+    {"input": "file", "title": "File", "type": "file", "needed": true, "default": "report.pdf"},
+    {"input": "to", "title": "Server", "default": "files.example.org"}
+  ],
+  "outputs": [{"output": "link"}]
+}

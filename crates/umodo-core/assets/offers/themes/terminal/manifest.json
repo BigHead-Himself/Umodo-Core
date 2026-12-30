@@ -1,0 +1,14 @@
+{
+  "umodo": "package/1",
+  "title": "Terminal",
+  "about": "Green letters on black, in one font.",
+  "icon": "palette",
+  "share": {
+    "by": "Umodo",
+    "license": "MIT"
+  },
+  "package": "terminal",
+  "type": "assets",
+  "version": "1.0.0",
+  "core": ">=0.1"
+}

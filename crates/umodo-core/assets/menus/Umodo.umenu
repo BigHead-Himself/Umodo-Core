@@ -1,0 +1,31 @@
+{
+  "umodo": "menu/1",
+  "title": "Umodo",
+  "about": "The menu that comes with Umodo: its apps, and what is open.",
+  "icon": "layout-grid",
+  "layout": {
+    "beside": [
+      {"stacked": [
+        {"category": "Apps", "icon": "layout-grid"},
+        {"auto": "apps", "lines": 14}
+      ]},
+      {"stacked": [
+        {"category": "Open windows", "icon": "app-window"},
+        {"auto": "windows", "lines": 9},
+        {"category": "Umodo", "icon": "settings"},
+        {"row": [
+          {"button": "", "icon": "search", "does": "umodo:palette", "tip": "Search everything"},
+          {"button": "", "icon": "rocket", "does": "umodo:launcher", "tip": "Launcher"},
+          {"button": "", "icon": "sun-moon", "does": "umodo:light-dark", "tip": "Light or dark"},
+          {"button": "", "icon": "settings", "does": "umodo:settings", "tip": "Settings"}
+        ]}
+      ]}
+    ],
+    "widths": [0.42, 0.58]
+  },
+  "width": 470,
+  "autos": [
+    {"auto": "apps", "runs": "umodo:apps"},
+    {"auto": "windows", "runs": "umodo:windows"}
+  ]
+}

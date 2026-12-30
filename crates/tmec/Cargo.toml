@@ -1,0 +1,26 @@
+[package]
+name = "tmec"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The tiling mechanic of menus, boxes and windows: groups, panes and slots, the bullets and edges to build them with, and how they are written to files."
+
+[dependencies]
+serde.workspace = true
+serde_json = { version = "1", features = ["preserve_order"] }
+fastrand.workspace = true
+
+[dev-dependencies]
+egui = { workspace = true, features = ["default_fonts"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu", "wayland", "x11"] }
+egui-wgpu = "0.37"
+wgpu = "30"
+pollster = "1"
+png = "0.18"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[[example]]
+name = "try"
+test = true

@@ -1,0 +1,270 @@
+//! What the shell and an app say to each other.
+
+use crate::manifest::Manifest;
+use egui::{CursorIcon, Event, Key, Modifiers, OutputCommand, Rect, Vec2};
+use epaint::{ImageDelta, Mesh, TextureId};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// A window of the shell.
+pub type Win = u64;
+/// An inner area that is open somewhere. It keeps its number wherever it is moved.
+pub type Area = u64;
+
+/// What an app gets.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum ToApp {
+    /// The first message.
+    Hello(Hello),
+    Look(Look),
+    /// An inner area is there from now on, with what it was saved with.
+    Open(Opened),
+    Close(Area),
+    Frame(Frame),
+    /// A command, from a hotkey, a menu or another app.
+    Run(crate::app::Run),
+    /// Something changed that apps can follow: "settings", "umodex", "file".
+    Event { name: String, #[serde(with = "crate::json_text")] with: Value },
+    /// The answer to a call.
+    Answer { call: u64, #[serde(with = "crate::json_text")] with: Value, error: Option<String> },
+    /// Say what the area has to be saved with.
+    Save(Area),
+    Stop,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Hello {
+    /// The main folder.
+    pub folder: String,
+    /// Where the app may keep what is its own.
+    pub own: String,
+    /// The space in which things are, if one is open.
+    pub space: String,
+    /// The time to go by instead of the clock, as "2026-11-18T14:30": pictures of the same data then look the same on any day.
+    pub now: Option<String>,
+    pub look: Look,
+    /// No GPU, no waiting: every frame is wanted whole.
+    pub quiet: bool,
+    /// It is used with fingers on a small page.
+    pub touch: bool,
+}
+
+/// The theme: the files it is made of, the last one on top, as JSON.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Look {
+    pub files: Vec<String>,
+    pub light: bool,
+    /// The files of single apps that have a look of their own.
+    pub own: BTreeMap<String, Vec<String>>,
+}
+
+impl Look {
+    /// What one app is drawn with.
+    pub fn of(&self, app: &str) -> Look {
+        Look { files: self.own.get(app).unwrap_or(&self.files).clone(), light: self.light, own: BTreeMap::new() }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Opened {
+    pub area: Area,
+    pub kind: String,
+    #[serde(with = "crate::json_text")]
+    pub state: Value,
+}
+
+/// Which part of an area is to be drawn.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Part {
+    Main,
+    Section(String),
+    /// What the section has at the right of its header.
+    Head(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Place {
+    /// For a section of a panel of the app as a whole, the area that was used last.
+    pub area: Area,
+    pub kind: String,
+    pub part: Part,
+    pub rect: Rect,
+    /// What can be seen of it.
+    pub clip: Rect,
+    /// It has the keyboard.
+    pub focus: bool,
+    /// How much of its first row belongs to the icons in the corners, at the left and at the right.
+    pub room: [f32; 2],
+    /// A section that has an area for itself: what doesn't fit into it scrolls.
+    #[serde(default)]
+    pub alone: bool,
+}
+
+/// One frame of one window.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Frame {
+    pub window: Win,
+    pub n: u64,
+    pub size: Vec2,
+    pub ppp: f32,
+    pub time: f64,
+    pub focused: bool,
+    pub max_texture: usize,
+    pub events: Vec<Event>,
+    pub places: Vec<Place>,
+    /// What the mouse carries, from any app.
+    pub drag: Option<Load>,
+    /// Say where all texts are, for tests.
+    pub texts: bool,
+    /// Whether the key left of 1 is held.
+    #[serde(default)]
+    pub vkc0: bool,
+}
+
+/// What is dragged from one place to another.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Load {
+    /// "files", "text", "area", "hotkey", "doo"…
+    pub kind: String,
+    pub icon: String,
+    pub text: String,
+    pub items: Vec<String>,
+    #[serde(with = "crate::json_text")]
+    pub with: Value,
+}
+
+/// Triangles, and the part of the window they are cut to.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Cut {
+    pub clip: Option<Rect>,
+    pub mesh: Mesh,
+}
+
+/// A part of an app that another one, or the same, shows in one of its boxes. The shell opens it, gives it its input, and
+/// paints it at its place among what the app draws.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Embed {
+    /// The area that shows it, and a name for it there. As long as both stay, it is the same one.
+    pub area: Area,
+    pub key: String,
+    pub app: String,
+    pub kind: String,
+    /// One of its sections instead of the area itself.
+    pub section: String,
+    #[serde(with = "crate::json_text")]
+    pub state: Value,
+    pub rect: Rect,
+    pub clip: Rect,
+    /// How large a point of it is: 0.5 when a canvas is seen at half its size.
+    pub scale: f32,
+    /// It only shows: the mouse passes through.
+    pub still: bool,
+    /// It isn't part of what shows it, only there for now.
+    pub faint: bool,
+    /// The area that has jumped into it. 0: none.
+    pub from: Area,
+    /// The box holds a whole app area, of which this is one: `{"app": …, "areas": …}`. The first of them says so.
+    #[serde(with = "crate::json_text")]
+    pub whole: Value,
+    /// Before which of the meshes it is painted.
+    pub at: usize,
+}
+
+/// What an app gives back for a frame.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Drawn {
+    pub window: Win,
+    pub n: u64,
+    pub base: Vec<Cut>,
+    /// What pops up over everything else in the window.
+    pub over: Vec<Cut>,
+    /// Where that is, the topmost last. The mouse belongs to the app there.
+    pub over_at: Vec<Rect>,
+    pub set: Vec<(TextureId, ImageDelta)>,
+    pub free: Vec<TextureId>,
+    /// How much room the sections took.
+    pub used: Vec<(Area, Part, Vec2)>,
+    /// What is left of the wheel after the app has used it.
+    pub wheel: Vec2,
+    pub cursor: CursorIcon,
+    /// What is under the pointer takes a finger's drag at once, instead of scrolling.
+    pub drags: bool,
+    pub ime: Option<(Rect, Rect)>,
+    pub commands: Vec<OutputCommand>,
+    /// In how many seconds the next frame is wanted, however little happens.
+    pub next: f64,
+    /// A text field has the keyboard.
+    pub typing: bool,
+    /// Keys that the app had no use for.
+    pub keys: Vec<(Key, Modifiers)>,
+    pub texts: Vec<(String, Rect)>,
+    pub says: Vec<Say>,
+    /// Parts of apps in its boxes.
+    pub embeds: Vec<Embed>,
+}
+
+/// What the shell gets.
+#[derive(Clone, Serialize, Deserialize)]
+pub enum FromApp {
+    Ready(Box<Manifest>),
+    Drawn(Box<Drawn>),
+    /// Something changed without input, and the app wants to draw.
+    Wake,
+    Say(Say),
+    Saved { area: Area, #[serde(with = "crate::json_text")] state: Value },
+    /// Something is asked of a service.
+    Call { call: u64, what: String, #[serde(with = "crate::json_text")] with: Value },
+    /// It is gone, and why.
+    Gone(String),
+}
+
+/// How something is opened.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum How {
+    /// The one that is there already, or else a tab.
+    #[default]
+    Best,
+    /// In place of the area that asks.
+    Here,
+    Tab,
+    /// A new tab that isn't shown yet.
+    Behind,
+    Beside,
+    Below,
+    PopUp,
+    Window,
+}
+
+/// What an app wants from the shell.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Say {
+    /// What the tab of an area says.
+    Title { area: Area, title: String, icon: String },
+    /// Opens an area. An empty `app` means the one that says it.
+    Open { app: String, kind: String, how: How, from: Option<Area>, #[serde(with = "crate::json_text")] state: Value },
+    Close(Area),
+    /// Turns the area into another kind of the same app.
+    Become { area: Area, kind: String, #[serde(with = "crate::json_text")] state: Value },
+    Focus(Area),
+    /// Shows or hides a section of a panel; `None` turns it around.
+    Section { area: Area, name: String, show: Option<bool> },
+    /// A line about what happened. With a command, it can be taken back.
+    Toast { icon: String, text: String, undo: Option<(String, crate::app::Args)> },
+    /// What the tips bar says now.
+    Tip(String),
+    /// The contexts that hold now, of those that the app has.
+    Contexts(Vec<String>),
+    /// Runs a command, of another app or of the shell ("").
+    Run { app: String, command: String, args: crate::app::Args },
+    /// The mouse carries this from now on, until it is let go.
+    Drag(Load),
+    /// What the area is saved with has changed.
+    Changed(Area),
+    /// Puts a text on the clipboard.
+    Copy(String),
+    /// Other areas can follow this: "selection", "ask".
+    Wire { area: Area, name: String, #[serde(with = "crate::json_text")] value: Value },
+}
+

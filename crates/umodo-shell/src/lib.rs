@@ -1,11 +1,26 @@
-//! The prototype shell of Umodo.
+//! Umodo's windows. They hold workspaces, those hold the areas of apps, and those hold inner areas with their tabs and
+//! panels. Apps only draw what is inside of all that; see [`umodo_sdk`].
+//!
+//! - [`shell`]: the windows, what is opened and closed in them, and who gets which input.
+//! - [`model`]: what is open, and how it is written as a workspace file.
+//! - [`layout`]: where everything is.
+//! - [`view`]: how it looks.
+//! - [`commands`], [`palette`], [`keys`]: what can be done, how it is found, and with which keys.
+//! - [`guests`], [`fly`]: parts of apps in boxes, and the way into them and out of them.
+//! - [`apps`]: the apps that run, and their pictures.
+//! - [`quiet`]: all of it without a window, for tests and pictures.
 
-pub mod drag;
-pub mod host;
+pub mod apps;
+pub mod commands;
+pub mod fly;
+pub mod guests;
 pub mod keys;
-pub mod menu;
+pub mod layout;
 pub mod menus;
+pub mod model;
+pub mod palette;
+pub mod quiet;
 pub mod shell;
-pub mod theme;
+pub mod view;
 
-pub use shell::{Act, Shell};
+pub use shell::{Ask, Carry, Desk, NoDesk, Shell};

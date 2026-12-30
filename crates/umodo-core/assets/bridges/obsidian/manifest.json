@@ -1,0 +1,73 @@
+{
+  "umodo": "package/1",
+  "title": "Obsidian",
+  "about": "Notes, vaults and commands.",
+  "icon": "gem",
+  "share": {"by": "Umodo"},
+  "package": "obsidian",
+  "type": "bridge",
+  "version": "0.1.0",
+  "asks": ["program:read", "program:change"],
+  "contexts": [
+    {"name": "obsidian:note", "title": "A note is open", "about": "In the vault that is in front"},
+    {"name": "obsidian:editing", "title": "The cursor is in the text of a note"},
+    {
+      "name": "obsidian:reading",
+      "title": "A note is being read",
+      "about": "It is shown as a page, not as text to edit"
+    },
+    {
+      "name": "obsidian:vault",
+      "title": "A certain vault is in front",
+      "about": "With its name after it: obsidian:vault/recipes"
+    }
+  ],
+  "doos": [
+    {
+      "name": "obsidian:open",
+      "title": "Open a note",
+      "about": "By its name or its path in the vault",
+      "icon": "file-text",
+      "inputs": [
+        {"input": "note", "title": "Note", "needed": true},
+        {"input": "new-tab", "title": "In a new tab", "type": "yes-no", "default": false}
+      ]
+    },
+    {
+      "name": "obsidian:new-note",
+      "title": "New note",
+      "about": "Makes a note, and opens it",
+      "icon": "file-plus",
+      "inputs": [{"input": "title", "title": "Title", "needed": true}, {"input": "text", "title": "Text"}]
+    },
+    {
+      "name": "obsidian:insert",
+      "title": "Insert text",
+      "about": "Where the cursor is",
+      "icon": "text-cursor-input",
+      "inputs": [{"input": "text", "title": "Text", "needed": true}]
+    },
+    {
+      "name": "obsidian:command",
+      "title": "Run a command",
+      "about": "Any command of Obsidian and its plugins, by its id or its name",
+      "icon": "terminal",
+      "inputs": [{"input": "command", "title": "Command", "needed": true}]
+    },
+    {
+      "name": "obsidian:commands",
+      "title": "Commands",
+      "about": "All commands there are",
+      "icon": "list",
+      "outputs": [{"output": "commands", "title": "Commands", "type": "json", "many": true}]
+    },
+    {
+      "name": "obsidian:read",
+      "title": "Read the note",
+      "about": "The text of the note in front, or what is selected in it",
+      "icon": "eye",
+      "inputs": [{"input": "selected", "title": "Only what is selected", "type": "yes-no", "default": false}],
+      "outputs": [{"output": "text", "title": "Text"}, {"output": "path", "title": "Path"}]
+    }
+  ]
+}

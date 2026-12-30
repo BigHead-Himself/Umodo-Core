@@ -1,0 +1,38 @@
+{
+  "umodo": "recodoo/1",
+  "id": "recodoo-00012",
+  "title": "Rounder corners in the menu editor",
+  "from": "2026-12-26T09:12:03Z",
+  "to": "2026-12-26T09:19:41Z",
+  "tracks": [
+    "pc-main/core/app.focus", "pc-main/core/keys", "pc-main/core/pointer", "pc-main/drawdoo/draw.op"
+  ],
+  "pauses": [["2026-12-26T09:15:00Z", "2026-12-26T09:15:22Z"]],
+  "media": [
+    {
+      "file": "screen.mkv",
+      "shows": "screen",
+      "from": "2026-12-26T09:12:03.120Z",
+      "length": 458.2,
+      "area": [0, 0, 2560, 1440]
+    },
+    {
+      "file": "voice.flac",
+      "shows": "voice",
+      "from": "2026-12-26T09:12:03.050Z",
+      "length": 458.3,
+      "words": "words.tcore"
+    }
+  ],
+  "summary": "The corners of slots should be as round as the theme says, also while dragging.",
+  "task": "recodoo-00012.md",
+  "places": [{"folder": "C:/Work/Umodo-Core", "branch": "round-corners"}],
+  "ai": [
+    {"does": "write the task", "model": "claude-sonnet-5-6"},
+    {"does": "do the task", "model": "claude-opus-5-6", "effort": "high"}
+  ],
+  "files": ["screenshots/001.png"],
+  "commands": ["make issues"],
+  "issues": ["https://example.org/issues/41"],
+  "done": [{"commit": "3fa9c1d", "branch": "round-corners", "about": "Slots follow the theme's rounding"}]
+}

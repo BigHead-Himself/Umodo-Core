@@ -1,0 +1,13 @@
+{
+  "umodo": "doo/1",
+  "about": "Says how large a picture becomes when it has to fit into a certain width.",
+  "icon": "scaling",
+  "tags": ["pictures"],
+  "good-for": ["node", "menu", "effect"],
+  "inputs": [
+    {"input": "file", "title": "Picture", "type": "file", "files": ["png"], "needed": true, "from": "{selection}"},
+    {"input": "width", "title": "Width", "type": "number", "min": 100, "max": 4000, "step": 10, "unit": "px", "default": 1200},
+    {"input": "never-larger", "title": "Never larger", "type": "yes-no", "default": true}
+  ],
+  "outputs": [{"output": "width", "type": "number"}, {"output": "height", "type": "number"}]
+}

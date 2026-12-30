@@ -1,0 +1,12 @@
+{
+ "umodo": "package/1",
+ "title": "Harbor",
+ "about": "Steel blue, rust and fog.",
+ "icon": "palette",
+ "share": {
+  "by": "Robin Vale"
+ },
+ "package": "harbor",
+ "type": "assets",
+ "version": "1.0.0"
+}

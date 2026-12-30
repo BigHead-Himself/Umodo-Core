@@ -1,0 +1,21 @@
+{
+  "umodo": "jinfo/1",
+  "about": "Makes a song of every music file, and an album of every folder that holds some.",
+  "each": [
+    {
+      "files": "{artist}/{album} ({year})/{track} - {title}.flac",
+      "except": ["**/bonus/**"],
+      "item": "song",
+      "title": "{title}",
+      "infos": {"track": "{track}"},
+      "parent": {"album": "{album}"}
+    },
+    {
+      "files": "{artist}/{album} ({year})/",
+      "item": "album",
+      "title": "{album}",
+      "infos": {"year": "{year}", "cover": {"file": "{folder}/cover.jpg"}},
+      "parent": {"artist": "{artist}"}
+    }
+  ]
+}

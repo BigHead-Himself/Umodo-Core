@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://umodo.org/formats/entries-1.line.schema.json",
+  "title": "Entries outside",
+  "description": "Everything that Umodo wrote outside of its main folder, so that it can be taken away again. Every line of the file is a JSON object of its own. This schema is for all but the first one.",
+  "type": "object",
+  "properties": {
+    "entry": {
+      "type": "string",
+      "description": "What it is: \"registry\", \"file\", \"shortcut\", \"service\", \"file-type\"."
+    },
+    "at": {"type": "string", "description": "Where it is."},
+    "time": {"$ref": "#/$defs/Moment"},
+    "about": {"type": "string", "description": "What it is for."},
+    "holds": {"description": "What Umodo wrote there."},
+    "was": {"description": "What was there before."},
+    "package": {"type": "string", "description": "The package that it belongs to."},
+    "gone": {"type": "boolean", "description": "It has been taken away."},
+    "systems": {"$ref": "#/$defs/OneOrMany"}
+  },
+  "required": ["entry", "at"],
+  "$defs": {
+    "Moment": {
+      "anyOf": [{"type": "integer"}, {"type": "string"}],
+      "description": "A moment: microseconds since 1970 (UTC), as programs write it, or a text like \"2026-12-26T09:12:03.25Z\"."
+    },
+    "OneOrMany": {
+      "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+      "description": "One text, or a list of them."
+    }
+  }
+}

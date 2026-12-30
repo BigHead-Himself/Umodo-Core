@@ -1,0 +1,12 @@
+{
+  "umodo": "doo/1",
+  "about": "The number of a frame as a timecode.",
+  "icon": "film",
+  "tags": ["video"],
+  "good-for": ["node", "menu"],
+  "inputs": [
+    {"input": "frame", "title": "Frame", "type": "number", "min": 0, "max": 200000, "step": 1, "default": 1450},
+    {"input": "rate", "title": "Per second", "choices": ["24", "25", "30", "60"], "default": "24"}
+  ],
+  "outputs": [{"output": "time"}]
+}

@@ -1,0 +1,28 @@
+{"umodo":"stak/1","title":"Production plan","theme":"titles"}
+{"text":["A short film of about nine minutes. We shoot on ",{"bold":"three mornings"}," at the old quay and one night at the lighthouse. What still has to be decided is marked ",{"marked":"like this"},"."]}
+{"box":"The days","id":"d4y1","level":1,"tags":["film/harbor"]}
+{"text":["Fog is best before seven, so everybody is at the quay ",{"bold":"at five"},". If there is none, we shoot the stairs instead."]}
+{"table":[["Day","Where","Scenes","Light"],["Oct 28","Old quay","1, 3","dawn"],["Oct 29","Old quay","3","dawn, fog"],["Nov 4","Stairs","2","any"],["Nov 9","Lighthouse","2","night"]],"header":true}
+{"box":"What to bring","id":"br1n","level":2}
+{"bullet":[{"checkbox":true}," Two lamps with real oil, and someone who knows how to put them out"],"level":1}
+{"bullet":[{"checkbox":true}," The 85 mm lens"],"level":1}
+{"bullet":[{"checkbox":false}," Rubber boots in five sizes"],"level":1}
+{"bullet":[{"checkbox":false}," Something warm to drink"],"level":1}
+{"box":"If it rains","id":"r4in","level":2}
+{"text":["Then the boats can't leave. Take the footage of the ",{"italic":"rain on the water"}," for the second scene, and call everybody ",{"marked":"by nine the evening before"},"."]}
+{"box":"How it should look","id":"l00k","level":1}
+{"text":"Two pictures say it better than words. The left one is the first scene, the right one the last."}
+{"panes":{"row":["first","last"]}}
+{"embed":"The first scene","slot":"first","file":"first light.png"}
+{"embed":"The last scene","slot":"last","file":"last lamp.png"}
+{"quote":"The light should feel as if somebody was about to turn it off.","by":"Robin, in the first meeting"}
+{"title":"Colors","level":1}
+{"bullet":"Cold blue for everything that is over","level":1}
+{"bullet":["Warm orange only for what is lit ",{"bold":"by hand"}],"level":1}
+{"bullet":"Never both in one face","level":2}
+{"box":"Money","id":"m0ny","level":1}
+{"text":["The town pays for the quay. All else is ours: see ",{"link":"Posters","to":"../Posters"}," for what the posters cost."]}
+{"embed":"Budget","file":"budget.csv"}
+{"box":"Names of the files","id":"n4me","level":1,"fold":"closed"}
+{"text":"The letter is the camera, the number is the shot. This one gives them the names of their scenes:"}
+{"code":"for shot in sorted(folder.glob(\"*.mp4\")):\n    scene = scenes[shot.stem[:4]]\n    shot.rename(shot.with_stem(f\"{scene} {shot.stem}\"))","language":"python"}

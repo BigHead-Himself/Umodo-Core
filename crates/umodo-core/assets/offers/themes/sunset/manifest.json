@@ -1,0 +1,14 @@
+{
+  "umodo": "package/1",
+  "title": "Sunset",
+  "about": "Violet with orange lights.",
+  "icon": "palette",
+  "share": {
+    "by": "Umodo",
+    "license": "MIT"
+  },
+  "package": "sunset",
+  "type": "assets",
+  "version": "1.0.0",
+  "core": ">=0.1"
+}

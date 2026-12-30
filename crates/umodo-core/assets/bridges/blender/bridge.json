@@ -1,0 +1,20 @@
+{
+  "programs": ["blender.exe", "blender"],
+  "needs": {
+    "run-python": "program:code",
+    "operator": "program:change",
+    "render": "program:change",
+    "editor": "program:change",
+    "frame": "program:change",
+    "objects": "program:read"
+  },
+  "help": "Its part in Blender is loaded when Blender starts. Close Blender and open it again.",
+  "add-on": {
+    "from": "add-on",
+    "to": {
+      "windows": ["%APPDATA%/Blender Foundation/Blender/*/scripts/startup"],
+      "linux": ["~/.config/blender/*/scripts/startup"],
+      "macos": ["~/Library/Application Support/Blender/*/scripts/startup"]
+    }
+  }
+}

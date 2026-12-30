@@ -1,0 +1,1 @@
+{"umodo": "when/1", "title": "Back up the book", "tags": ["writing"], "infos": {"folder": "Projects"}, "on": {"at": "18:00", "days": ["mon", "tue", "wed", "thu", "fri"]}, "does": {"doo": "upload.py", "with": {"file": "Field Guide.zip"}}, "asks-first": true}
