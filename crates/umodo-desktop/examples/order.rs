@@ -194,7 +194,24 @@ mod checks {
             on(t, move |s| s.close_window(w.0));
         }
         on(t, |_| unsafe { W::UnhookWindowsHookEx(HOOK.load(SeqCst) as _) });
+        // From a window that is partly beyond the edge of its monitor, the next one opens wholly on it.
+        let flying = pop(t, main, "trees", "picture", json!({"at": "mouse"}));
+        let place = |h: isize| {
+            let mut r = RECT::default();
+            unsafe { W::GetWindowRect(h as HWND, &mut r) };
+            r
+        };
+        let r = place(flying.1);
+        let (wide, high) = unsafe { (W::GetSystemMetrics(W::SM_CXSCREEN), W::GetSystemMetrics(W::SM_CYSCREEN)) };
+        unsafe { W::SetWindowPos(flying.1 as HWND, std::ptr::null_mut(), wide - (r.right - r.left) * 3 / 5, high - (r.bottom - r.top) * 3 / 5, 0, 0, W::SWP_NOSIZE | W::SWP_NOZORDER | W::SWP_NOACTIVATE) };
+        std::thread::sleep(Duration::from_millis(300));
+        let over = pop(t, flying.0, "launcher", "main", Value::Null);
+        let (r, o) = (place(flying.1), place(over.1));
         unsafe { W::SetForegroundWindow(was as HWND) };
+        println!("flying {:?}, over it {:?}, screen {wide} x {high}", (r.left, r.top, r.right, r.bottom), (o.left, o.top, o.right, o.bottom));
+        assert!(o.left >= 0 && o.top >= 0 && o.right <= wide && o.bottom <= high, "all of it can be seen");
+        assert!(o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top, "it is over the other one");
+        assert!(of(over.1).top && of(over.1).owner == flying.1);
         let keys = std::mem::take(&mut *KEYS.lock().unwrap());
         println!("in front {there} times of 5; keys made up: {keys:x?}");
         assert!(there == 5 && keys.iter().all(|k| *k == (0xE8, 0x554D_4F44)));
