@@ -18,6 +18,8 @@ pub struct Hot {
     pub anywhere: bool,
     pub command: String,
     pub args: Args,
+    /// It runs when the key is pressed twice, one right after the other.
+    pub twice: bool,
 }
 
 /// The hotkeys that the commands of an app come with.
@@ -26,7 +28,7 @@ pub fn of(m: &Manifest) -> Vec<Hot> {
     for c in &m.commands {
         for k in &c.keys {
             match Keys::read(&plain(k)) {
-                Ok(keys) => out.push(Hot { keys, when: c.when.clone(), app: m.name.clone(), area: c.area.clone(), anywhere: c.everywhere, command: c.name.clone(), args: Args::default() }),
+                Ok(keys) => out.push(Hot { keys, when: c.when.clone(), app: m.name.clone(), area: c.area.clone(), anywhere: c.everywhere, command: c.name.clone(), args: Args::default(), twice: false }),
                 Err(e) => eprintln!("{}: {}: {e}", m.name, c.name),
             }
         }
@@ -197,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_key_is_the_hotkey_that_it_is_written_as() {
-        let hot = |s: &str| Hot { keys: Keys::read(&plain(s)).unwrap(), when: vec![], app: String::new(), area: String::new(), anywhere: true, command: String::new(), args: Args::default() };
+        let hot = |s: &str| Hot { keys: Keys::read(&plain(s)).unwrap(), when: vec![], app: String::new(), area: String::new(), anywhere: true, command: String::new(), args: Args::default(), twice: false };
         let none = Leads::default();
         let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
         assert!(hot("Ctrl+N").is(Key::N, None, ctrl, none));

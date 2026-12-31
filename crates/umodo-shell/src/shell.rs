@@ -213,6 +213,10 @@ pub struct Shell {
     pub recent: Vec<(String, String)>,
     /// Hotkeys that apps have besides those of their commands.
     more_hot: BTreeMap<String, Vec<Hot>>,
+    /// The key that repeats itself because somebody holds it.
+    repeats: Option<Key>,
+    /// What was pressed last, for hotkeys that are pressed twice.
+    pressed: Option<(Win, Key, Modifiers, Leads, std::time::Instant)>,
     /// How large windows want to be when they are made.
     pub sizes: HashMap<Win, Vec2>,
     /// Windows that fly: they open beside the mouse and stay in front, whatever program is used.
@@ -240,6 +244,9 @@ pub struct Shell {
 
 /// How long a key may be held and still do its own job when it is let go.
 const LEAD: f64 = 0.3;
+
+/// How soon the second press of a key has to follow for hotkeys that are pressed twice.
+const TWICE: std::time::Duration = std::time::Duration::from_millis(400);
 
 impl Shell {
     pub fn new(hello: Hello, bell: link::Bell, desk: Arc<dyn Desk>) -> Shell {
@@ -272,6 +279,8 @@ impl Shell {
             recent: vec![],
             copied: None,
             more_hot: Default::default(),
+            repeats: None,
+            pressed: None,
             sizes: Default::default(),
             beside_mouse: Default::default(),
             came: Default::default(),
@@ -1136,7 +1145,7 @@ impl Shell {
                 }
             }
             Say::Hotkeys { when, all } => {
-                let l: Vec<Hot> = all.into_iter().filter_map(|(k, command, args)| Some(Hot { keys: umodo_formats::keys::Keys::read(&keys::plain(&k)).ok()?, when: vec![when.clone()], app: app.into(), area: String::new(), anywhere: false, command, args })).collect();
+                let l: Vec<Hot> = all.into_iter().filter_map(|(k, command, args)| { let once = k.strip_suffix(" twice"); Some(Hot { twice: once.is_some(), keys: umodo_formats::keys::Keys::read(&keys::plain(once.unwrap_or(&k))).ok()?, when: vec![when.clone()], app: app.into(), area: String::new(), anywhere: false, command, args }) }).collect();
                 self.more_hot.insert(app.into(), l);
                 self.hot.clear();
             }
@@ -1426,9 +1435,16 @@ impl Shell {
         });
         let (app, kind, area) = self.guest(win).map_or((app, kind, area), |g| (g.app.clone(), g.kind.clone(), Some(g.area)));
         let held = self.contexts(win);
+        let again = self.pressed.take().is_some_and(|p| (p.0, p.1, p.2, p.3) == (win, key, m, leads) && p.4.elapsed() < TWICE);
+        let repeats = self.repeats == Some(key);
         let hot = {
             let holds = |h: &Hot| h.is(key, physical, m, leads) && (h.anywhere || h.app.is_empty() || h.app == app) && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|c| held.contains(&if c.contains(':') || h.app.is_empty() { c.clone() } else { format!("{}:{c}", h.app) }));
-            keys::best(self.hot.iter(), &holds).cloned()
+            let twice = |h: &Hot| h.twice && holds(h);
+            let second = if again && !repeats { keys::best(self.hot.iter(), &twice).cloned() } else { None };
+            if second.is_none() && !repeats && self.hot.iter().any(twice) {
+                self.pressed = Some((win, key, m, leads, std::time::Instant::now()));
+            }
+            second.or_else(|| keys::best(self.hot.iter(), &|h: &Hot| !h.twice && holds(h)).cloned())
         };
         let Some(h) = hot else { return false };
         self.run(&h.app, &h.command, h.args, area);
@@ -1777,6 +1793,7 @@ impl Shell {
                     give(&owner, e);
                 }
                 Event::Key { key, physical_key, pressed, repeat, modifiers } => {
+                    self.repeats = (pressed && repeat).then_some(key);
                     let lead = physical_key == Some(Key::Backtick) || key == Key::Backtick || key == Key::Escape;
                     // Alt before it asks for a new page or canvas.
                     if lead && !shell_types && !modifiers.ctrl && !modifiers.command && !modifiers.shift {

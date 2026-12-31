@@ -457,7 +457,10 @@ impl Panelled<'_> {
         if let (Some(s), None) = (seen.next(), seen.next()) {
             if self.about(s).is_some_and(|a| a.rows) {
                 let room = least(e) - self.row;
-                return ((d.size - room) / self.row).round().max(1.0) * self.row + room;
+                let rows = ((d.size - room) / self.row).round().max(1.0);
+                // A single row can have something higher in it, or a bar to scroll with.
+                let used = if rows < 1.5 { self.used(&s.name).map_or(0.0, |u| u.y + 10.0) } else { 0.0 };
+                return (rows * self.row + room).max(used.min(least(e) + self.row)).round();
             }
         }
         if d.size > 0.0 {

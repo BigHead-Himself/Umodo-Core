@@ -343,6 +343,16 @@
           "type": "array",
           "items": {"type": "string"},
           "description": "The infos named on the graph."
+        },
+        "page": {
+          "type": "integer",
+          "description": "How many things are on a page. Without it, all are below each other.",
+          "minimum": 0
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "What this kind of view offers besides, as far as it isn't as usual: {\"names\": false, \"columns\": 3}."
         }
       },
       "description": "How what was found is shown."
@@ -994,7 +1004,11 @@
         "title": {"type": "string", "description": "The name to show."},
         "place": {"description": "Where it stands.", "$ref": "#/$defs/Place"},
         "width": {"type": "number", "description": "How wide its column is, in points."},
-        "longest": {"type": "integer", "description": "The longest text, in letters.", "minimum": 0}
+        "longest": {"type": "integer", "description": "The longest text, in letters.", "minimum": 0},
+        "look": {
+          "description": "How its values look in a table or a tree, if not as text.",
+          "$ref": "#/$defs/InfoLook"
+        }
       },
       "required": ["info"],
       "description": "An info that is shown."
@@ -1005,6 +1019,14 @@
         {"type": "string", "const": "beside", "description": "Right of the item's name."},
         {"type": "string", "const": "edge", "description": "At the right edge of the item."},
         {"type": "string", "const": "bar", "description": "In a bar along the bottom of the item."}
+      ]
+    },
+    "InfoLook": {
+      "oneOf": [
+        {"type": "string", "enum": ["text", "progress", "stars", "picture"]},
+        {"type": "string", "const": "bars", "description": "As long as the value is large."},
+        {"type": "string", "const": "heat", "description": "The larger the value, the stronger the color."},
+        {"type": "string", "const": "dot", "description": "A dot in the color of the value."}
       ]
     }
   }

@@ -13,6 +13,11 @@ fn now(q: &Quiet) -> (Area, String, String) {
     (t.area, t.app.clone(), t.kind.clone())
 }
 
+/// The list has it in sight. The preview at the right says what is in the folder as well.
+fn lists(q: &Quiet, file: &str) -> bool {
+    q.stage.texts.iter().any(|t| t.0 == file && t.1.min.x < 600.0)
+}
+
 /// Presses the mouse with a key held, and moves it so far, in steps. Without letting go.
 fn pull(q: &mut Quiet, key: Key, b: PointerButton, from: (f32, f32), by: (f32, f32)) {
     q.at(from.0, from.1);
@@ -74,7 +79,7 @@ fn there_and_back() {
     until(&mut q, "the folder", |q| q.says("f03.txt"));
     q.at(700.0, 450.0);
     q.wheel(-600.0);
-    until(&mut q, "further down in it", |q| q.says("f30.txt") && !q.says("f01.txt"));
+    until(&mut q, "further down in it", |q| q.says("f30.txt") && !lists(q, "f01.txt"));
     let (area, app, _) = now(&q);
     assert_eq!(app, "explorer");
     let before = q.need("f30.txt");
@@ -105,7 +110,7 @@ fn there_and_back() {
     let c = q.need("f30.txt").center();
     jump(&mut q, Key::Backtick, L, (c.x, c.y), (60.0, -300.0));
     assert_eq!((now(&q).0, now(&q).1.as_str()), (area, "explorer"));
-    assert!(q.says("f30.txt") && !q.says("f01.txt") && q.shell.guests.is_empty());
+    assert!(q.says("f30.txt") && !lists(&q, "f01.txt") && q.shell.guests.is_empty());
     look(&q, "jump-4");
 
     // To a new canvas, and into the same box again after a dive.
@@ -130,7 +135,7 @@ fn there_and_back() {
     until(&mut q, "it is on the canvas", |q| q.shell.guests.keys().any(|k| q.shell.guests[k].here && !k.2.starts_with("guest")));
     rest(&mut q);
     assert_eq!(q.shell.guests.values().filter(|g| g.here).map(|g| g.area).collect::<Vec<_>>(), [area]);
-    assert!(q.says("f30.txt") && !q.says("f01.txt"));
+    assert!(q.says("f30.txt") && !lists(&q, "f01.txt"));
     until(&mut q, "it is in the file", |_| spaces.join("space-1/_space/idex/_.ican").is_file() && std::fs::read_to_string(spaces.join("space-1/_space/idex/_.ican")).unwrap().contains("studio/Box"));
     look(&q, "jump-6");
     let c = q.need("f30.txt").center();

@@ -44,8 +44,13 @@
       "description": "Explorer's arrangement: its Contents area with its panels and their sections, or the whole app with other areas\nbeside it.",
       "$ref": "#/$defs/Ui"
     },
+    "item": {
+      "type": "string",
+      "description": "The kind of items that it is for, where that isn't in the search: \"song\". One that only holds infos, or only the view,\nis offered for these."
+    },
     "word": {"type": "string", "description": "A word that stands for this search in the search bar."},
-    "hotkey": {"type": "string"}
+    "hotkey": {"type": "string"},
+    "twice": {"type": "boolean", "description": "The hotkey is pressed twice, quickly."}
   },
   "required": ["umodo"],
   "$defs": {
@@ -91,10 +96,19 @@
           "items": {"type": "string"},
           "description": "Where: folders, drives, \"tags\", \"contexts\". Without it, everywhere."
         },
+        "levels": {
+          "type": "integer",
+          "description": "How many levels below that place are searched: 0 is only what is right there. Without it, everything below it.",
+          "minimum": 0
+        },
         "filters": {
           "type": "array",
           "items": {"$ref": "#/$defs/Filter"},
           "description": "Buttons beside the search that narrow it."
+        },
+        "any": {
+          "type": "boolean",
+          "description": "One of the quick filters that are on is enough. Otherwise all of them have to fit."
         },
         "limit": {"type": "integer", "description": "The most results.", "minimum": 0}
       },
@@ -124,7 +138,11 @@
         "title": {"type": "string", "description": "The name to show."},
         "place": {"description": "Where it stands.", "$ref": "#/$defs/Place"},
         "width": {"type": "number", "description": "How wide its column is, in points."},
-        "longest": {"type": "integer", "description": "The longest text, in letters.", "minimum": 0}
+        "longest": {"type": "integer", "description": "The longest text, in letters.", "minimum": 0},
+        "look": {
+          "description": "How its values look in a table or a tree, if not as text.",
+          "$ref": "#/$defs/InfoLook"
+        }
       },
       "required": ["info"],
       "description": "An info that is shown."
@@ -135,6 +153,14 @@
         {"type": "string", "const": "beside", "description": "Right of the item's name."},
         {"type": "string", "const": "edge", "description": "At the right edge of the item."},
         {"type": "string", "const": "bar", "description": "In a bar along the bottom of the item."}
+      ]
+    },
+    "InfoLook": {
+      "oneOf": [
+        {"type": "string", "enum": ["text", "progress", "stars", "picture"]},
+        {"type": "string", "const": "bars", "description": "As long as the value is large."},
+        {"type": "string", "const": "heat", "description": "The larger the value, the stronger the color."},
+        {"type": "string", "const": "dot", "description": "A dot in the color of the value."}
       ]
     },
     "View": {
@@ -201,6 +227,16 @@
           "type": "array",
           "items": {"type": "string"},
           "description": "The infos named on the graph."
+        },
+        "page": {
+          "type": "integer",
+          "description": "How many things are on a page. Without it, all are below each other.",
+          "minimum": 0
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "What this kind of view offers besides, as far as it isn't as usual: {\"names\": false, \"columns\": 3}."
         }
       },
       "description": "How what was found is shown."

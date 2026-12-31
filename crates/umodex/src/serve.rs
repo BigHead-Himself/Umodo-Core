@@ -39,6 +39,7 @@ use serde_json::{Map, Value as Json, json};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use umodo_formats::query::Relation;
 use umodo_formats::time::Now;
 use umodo_formats::types::common::Target;
 use umodo_formats::types::info::{Act, Seek};
@@ -238,8 +239,8 @@ impl Server {
 }
 
 impl Umodex {
-    /// What is known about a file, or about an item by its ID.
-    pub fn row_of(&self, what: &str) -> Option<Row> {
+    /// Something by its path or its ID.
+    fn seen<T>(&self, what: &str, f: impl FnOnce(&See, Ref) -> T) -> Option<T> {
         let path = if read_id(what).is_some() { what.to_string() } else { self.files().real_path(what) };
         self.files().with(|disks| {
             let place = crate::bind::disk_of(disks, &path).and_then(|d| Some((disks.iter().position(|x| x.stamp == d.stamp)?, d.at_path(&path)?)));
@@ -249,7 +250,35 @@ impl Umodex {
                 Some((disk, entry)) => Ref::file(seekore::found::Hit { disk, entry }),
                 None => see.of(state.items.by_id.get(&read_id(what)?).map(|n| state.items.real(*n))?),
             };
-            Some(see.whole_row(r, &[]))
+            Some(f(&see, r))
         })
+    }
+
+    /// What is known about a file, or about an item by its ID.
+    pub fn row_of(&self, what: &str) -> Option<Row> {
+        self.seen(what, |see, r| see.whole_row(r, &[]))
+    }
+
+    /// What something is connected with, and how: the folder that it is in, what is in it, and what somebody has said. At most
+    /// so many of each, folders first and then by title. Other files of the same folder are only its siblings if somebody
+    /// said so.
+    pub fn linked(&self, what: &str, most: usize) -> Vec<(Relation, Row)> {
+        self.seen(what, |see, r| {
+            let mut seen = vec![r];
+            let mut out = vec![];
+            for relation in [Relation::Parent, Relation::Child, Relation::Sibling, Relation::Relative] {
+                let said = || see.item(r).map_or(vec![], |n| see.state.tied(n, relation).into_iter().map(|o| see.of(o)).collect());
+                let mut l: Vec<Ref> = if matches!(relation, Relation::Parent | Relation::Child) { see.next(r, relation, None) } else { said() };
+                l.retain(|x| !seen.contains(x));
+                let mut l: Vec<(bool, String, Ref)> = l.into_iter().map(|x| (!x.hit().is_some_and(|h| see.disks[h.disk].is_folder(h.entry)), see.title(x).to_lowercase(), x)).collect();
+                l.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| umodo_formats::query::natural(&a.1, &b.1)));
+                l.dedup_by_key(|x| x.2);
+                l.truncate(most);
+                seen.extend(l.iter().map(|x| x.2));
+                out.extend(l.into_iter().map(|x| (relation, see.whole_row(x.2, &[]))));
+            }
+            out
+        })
+        .unwrap_or_default()
     }
 }

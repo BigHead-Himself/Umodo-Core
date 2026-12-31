@@ -108,9 +108,14 @@ form! {
         /// Explorer's arrangement: its Contents area with its panels and their sections, or the whole app with other areas
         /// beside it.
         ui: Option<Ui>,
+        /// The kind of items that it is for, where that isn't in the search: "song". One that only holds infos, or only the view,
+        /// is offered for these.
+        item: Option<String>,
         /// A word that stands for this search in the search bar.
         word: Option<String>,
         hotkey: Option<String>,
+        /// The hotkey is pressed twice, quickly.
+        twice: bool,
     }
 
     /// What is searched.
@@ -120,8 +125,12 @@ form! {
         find: Option<String>,
         /// Where: folders, drives, "tags", "contexts". Without it, everywhere.
         r#in: Vec<String>,
+        /// How many levels below that place are searched: 0 is only what is right there. Without it, everything below it.
+        levels: Option<u32>,
         /// Buttons beside the search that narrow it.
         filters: Vec<Filter>,
+        /// One of the quick filters that are on is enough. Otherwise all of them have to fit.
+        any: bool,
         /// The most results.
         limit: Option<u32>,
     }
@@ -183,6 +192,10 @@ form! {
         sideways: bool,
         /// The infos named on the graph.
         labels: Vec<String>,
+        /// How many things are on a page. Without it, all are below each other.
+        page: Option<u32>,
+        /// What this kind of view offers besides, as far as it isn't as usual: {"names": false, "columns": 3}.
+        options: Map<String, Value>,
     }
 
     /// The first line of a list of results.
@@ -300,6 +313,14 @@ words! {
         /// A graph for each.
         Apart,
     }
+    InfoLook { Text,
+        /// As long as the value is large.
+        Bars,
+        /// The larger the value, the stronger the color.
+        Heat, Progress, Stars, Picture,
+        /// A dot in the color of the value.
+        Dot,
+    }
     Place { Column,
         /// Right of the item's name.
         Beside,
@@ -333,6 +354,8 @@ form! {
         width: Option<f64>,
         /// The longest text, in letters.
         longest: Option<u32>,
+        /// How its values look in a table or a tree, if not as text.
+        look: Option<InfoLook>,
     }
 }
 

@@ -54,6 +54,20 @@ pub fn kind_of(name: &str, folder: bool) -> &'static str {
     kind_of_ext(&ext).filter(|k| is_file_kind(k)).unwrap_or("file")
 }
 
+/// What a file looks like among others: its kind, its icon, its hue (or less than 0) and its ending.
+pub fn look_of(name: &str, folder: bool) -> (&'static str, &'static str, f32, String) {
+    let kind = kind_of(name, folder);
+    let look = FILES.iter().find(|k| k.0 == kind).unwrap_or(&FILES[2]);
+    let ext = name.rsplit_once('.').filter(|x| !x.0.is_empty() && !folder).map(|x| x.1.to_lowercase()).unwrap_or_default();
+    let icon = match ext.as_str() { "umenu" => "square-menu", "ulook" => "palette", "ukeys" => "keyboard", "uwhen" => "zap", "seek" => "search", "draw" => "pencil-ruler", "stak" => "layers", "boxy" => "box", "udoo" | "udoos" => "play", _ => look.2 };
+    (kind, icon, look.3, ext)
+}
+
+/// Whether a file with this ending can be shown as a picture.
+pub fn is_picture(ext: &str) -> bool {
+    PICTURES.contains(&ext)
+}
+
 /// Where a path of the index has another one here: "C:/" is written without the slash.
 fn at_of(s: &str) -> String {
     s.trim_end_matches('/').to_string()
@@ -73,13 +87,10 @@ fn item(r: Row) -> Item {
     let mut i = if let Some(f) = &r.file {
         let path = at_of(&f.path);
         let (at, _) = split(&path);
-        let kind = kind_of(&f.name, f.is_folder());
-        let look = FILES.iter().find(|k| k.0 == kind).unwrap_or(&FILES[2]);
-        let ext = f.name.rsplit_once('.').filter(|x| !x.0.is_empty() && !f.is_folder()).map(|x| x.1.to_lowercase()).unwrap_or_default();
-        let icon = match ext.as_str() { "umenu" => "square-menu", "ulook" => "palette", "ukeys" => "keyboard", "uwhen" => "zap", "seek" => "search", "draw" => "pencil-ruler", "stak" => "layers", "boxy" => "box", "udoo" | "udoos" => "play", _ => look.2 };
+        let (kind, icon, hue, ext) = look_of(&f.name, f.is_folder());
         let mut i = Item::new(kind, path.clone(), if f.name.is_empty() { path.clone() } else { f.name.clone() }, icon).at(if at.is_empty() { String::new() } else { at_of(at) }).info("size", f.size).info("ext", ext.clone());
-        if look.3 >= 0.0 {
-            i = i.hue(look.3);
+        if hue >= 0.0 {
+            i = i.hue(hue);
         }
         i.folder = f.is_folder();
         for (k, t) in [("modified", f.time), ("created", f.made)] {
@@ -141,11 +152,16 @@ pub fn text(a: &Ask, kind: &str) -> String {
         l.push(if a.any && yes.len() > 1 { format!("<{}>", yes.join(" | ")) } else { yes.join(" ") });
     }
     l.extend(a.tags.iter().filter(|t| !t.1).map(|t| format!("!#{}", quoted(&t.0))));
-    for (k, v) in a.values.iter().filter(|v| !v.1.is_empty()) {
-        l.push(if k == "kind" { format!("<{}>", v.iter().map(|v| format!("@{v}")).collect::<Vec<_>>().join(" | ")) } else { format!("{}:{}", inner(k), v.iter().map(|v| format!("={}", quoted(v))).collect::<Vec<_>>().join(";")) });
-    }
-    if let Some((k, from, to)) = &a.times {
-        l.push(format!("{}:{}..{}", inner(k), utc_text(*from), utc_text(*to)));
+    for (k, w) in a.wants.iter().filter(|w| !w.1.is_nothing()) {
+        match w.values().filter(|_| k == "kind") {
+            Some((yes, no)) => {
+                if !yes.is_empty() {
+                    l.push(format!("<{}>", yes.iter().map(|v| format!("@{v}")).collect::<Vec<_>>().join(" | ")));
+                }
+                l.extend(no.iter().map(|v| format!("!@{v}")));
+            }
+            None => l.push(w.text(inner(k))),
+        }
     }
     l.join(" ")
 }
@@ -251,9 +267,6 @@ pub struct Everything {
     lives: Vec<(umodex::ask::Ask, Arc<Live>)>,
     told: Arc<AtomicU64>,
     later: Arc<Later>,
-    /// The search that the counts in the filters are about.
-    base: String,
-    kind: String,
     pub hidden: bool,
 }
 
@@ -284,10 +297,16 @@ impl Everything {
         l
     }
 
-    /// The values of an info with how many things have each: worked out by another thread, and the last ones until then.
-    fn later(&mut self, info: &str) -> Arc<Values> {
+    /// Hidden files aren't shown, unless somebody asks for them.
+    fn hides(&self, ask: &Ask) -> &'static str {
+        if self.hidden || ask.find.contains("is:") || !(ask.kind.is_empty() || is_file_kind(&ask.kind)) { "" } else { " !is:hidden !is:system" }
+    }
+
+    /// The values of an info with how many things of a search have each: worked out by another thread, and the last ones until
+    /// then.
+    fn later(&mut self, info: &str, base: &str) -> Arc<Values> {
         let Some(u) = core().index() else { return Default::default() };
-        let key = format!("{info}\n{}", self.base);
+        let key = format!("{info}\n{base}");
         let mark = self.told.load(Relaxed) + core().index.mark();
         let mut m = self.later.values.lock().unwrap();
         if m.len() > 200 {
@@ -298,7 +317,7 @@ impl Everything {
         let known = old.map(|o| o.3).unwrap_or_default();
         if !fresh {
             m.insert(key.clone(), (mark, Instant::now(), true, known.clone()));
-            let (later, waker, info, base) = (self.later.clone(), self.waker.clone(), info.to_string(), self.base.clone());
+            let (later, waker, info, base) = (self.later.clone(), self.waker.clone(), info.to_string(), base.to_string());
             std::thread::spawn(move || {
                 let mut l: Values = vec![];
                 if info == "kind" {
@@ -390,7 +409,6 @@ impl Source for Everything {
     }
 
     fn find(&mut self, ask: &Ask, now: &Now) -> Arc<dyn Found> {
-        self.kind = ask.kind.clone();
         if things::app_of(&ask.kind).is_some() {
             return self.things.find(ask, now);
         }
@@ -408,7 +426,7 @@ impl Source for Everything {
             c.trouble = Some(t).filter(|t| !t.is_empty());
             return Arc::new(c);
         };
-        let hide = if self.hidden || words.contains("is:") || !(ask.kind.is_empty() || is_file_kind(&ask.kind)) { "" } else { " !is:hidden !is:system" };
+        let hide = self.hides(ask);
         let by = |l: &[String]| l.iter().map(|s| { let (n, r) = s.split_once(' ').map_or((s.as_str(), String::new()), |x| (x.0, format!(" {}", x.1))); format!("{}{r}", if n == "kind" && is_file_kind(&ask.kind) { "ext" } else { inner(n) }) }).collect::<Vec<_>>().join("; ");
         let mut trouble = None;
         let mut open = |s: &mut Everything, find: String| {
@@ -432,7 +450,6 @@ impl Source for Everything {
         } else {
             parts.push(open(self, format!("{all}{hide}")));
         }
-        self.base = text(&Ask { values: vec![], kind: String::new(), ..ask.clone() }, if DATA.iter().any(|d| d.0 == ask.kind) { "" } else { &ask.kind }) + hide;
         let mut c = Chain::new(parts);
         c.trouble = trouble;
         c.waits = c.total == 0 && u.files().with(|d| d.is_empty()) && !u.files().disks().is_empty();
@@ -448,7 +465,7 @@ impl Source for Everything {
             Tree::Contexts => self.things.below(tree, path),
             Tree::Tags => {
                 // "work/taxes" is below "work".
-                let all = self.later("tag");
+                let all = self.later("tag", self.hides(&Ask::default()));
                 let mut l: Vec<Fold> = vec![];
                 for (v, n) in all.iter() {
                     let t = v.as_str().unwrap_or("").trim_start_matches('#');
@@ -496,11 +513,22 @@ impl Source for Everything {
         }
     }
 
-    fn values(&mut self, info: &str) -> Vec<(Value, usize)> {
-        if things::app_of(&self.kind).is_some() {
-            return self.things.values(&self.kind.clone(), info);
+    fn values(&mut self, ask: &Ask, info: &str) -> Vec<(Value, usize)> {
+        if things::app_of(&ask.kind).is_some() {
+            return self.things.values(ask, info);
         }
-        (*self.later(info)).clone()
+        let kind = if DATA.iter().any(|d| d.0 == ask.kind) { "" } else { &ask.kind };
+        let of = |a: &Ask| text(&Ask { kind: String::new(), ..a.clone() }, kind) + self.hides(ask);
+        let (all, some) = (Ask { kind: ask.kind.clone(), ..Default::default() }, ask.clone());
+        let (all, some) = (of(&all), of(&some));
+        if all == some {
+            return (*self.later(info, &all)).clone();
+        }
+        // Those that there are at all stay in their places, also when nothing that is found has them.
+        let (all, some) = (self.later(info, &all), self.later(info, &some));
+        let mut l: Values = all.iter().map(|(v, _)| (v.clone(), some.iter().find(|s| s.0 == *v).map_or(0, |s| s.1))).collect();
+        l.extend(some.iter().filter(|s| !all.iter().any(|a| a.0 == s.0)).cloned());
+        l
     }
 
     fn get(&self, id: &str) -> Option<Item> {
@@ -512,6 +540,27 @@ impl Source for Everything {
             return Some(item(Row { kind: k.into(), title: t.into(), ..Default::default() }));
         }
         core().index()?.row_of(&if umodex::id(id).is_some() { id.to_string() } else { whole(id) }).map(item)
+    }
+
+    fn linked(&self, id: &str) -> Vec<(Relation, Item)> {
+        if id.starts_with("value/") || self.things.get(id).is_some() {
+            return vec![];
+        }
+        let Some(u) = core().index() else { return vec![] };
+        u.linked(&if umodex::id(id).is_some() { id.to_string() } else { whole(id) }, 200).into_iter().map(|(r, x)| (r, item(x))).collect()
+    }
+
+    fn takes_infos(&self, kind: &str) -> bool {
+        things::app_of(kind).is_none() && !DATA.iter().any(|d| d.0 == kind)
+    }
+
+    fn ties(&self, kind: &str) -> Vec<(Relation, String)> {
+        // A folder has a folder above it, and things in it.
+        let mut l = if is_file_kind(kind) { vec![(Relation::Parent, "folder".to_string())] } else { vec![] };
+        if kind == "folder" {
+            l.push((Relation::Child, "disk".into()));
+        }
+        l
     }
 }
 
@@ -538,10 +587,22 @@ impl Source for All {
     fn below(&mut self, tree: Tree, path: &str) -> Vec<Fold> {
         self.0.borrow_mut().below(tree, path)
     }
-    fn values(&mut self, info: &str) -> Vec<(Value, usize)> {
-        self.0.borrow_mut().values(info)
+    fn values(&mut self, ask: &Ask, info: &str) -> Vec<(Value, usize)> {
+        self.0.borrow_mut().values(ask, info)
+    }
+    fn twin(&self) -> Option<Box<dyn Source>> {
+        Some(Box::new(self.clone()))
     }
     fn get(&self, id: &str) -> Option<Item> {
         self.0.borrow().get(id)
+    }
+    fn linked(&self, id: &str) -> Vec<(Relation, Item)> {
+        self.0.borrow().linked(id)
+    }
+    fn takes_infos(&self, kind: &str) -> bool {
+        self.0.borrow().takes_infos(kind)
+    }
+    fn ties(&self, kind: &str) -> Vec<(Relation, String)> {
+        self.0.borrow().ties(kind)
     }
 }

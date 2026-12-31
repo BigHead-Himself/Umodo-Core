@@ -1,10 +1,10 @@
 //! Explorer: all files of this computer and everything else that Umodo knows, found while one types.
 
-mod files;
+pub(crate) mod files;
 mod things;
 
 use crate::code;
-use egui::{Rect, Sense, Ui, pos2, vec2};
+use egui::{Sense, Ui, pos2, vec2};
 use files::{All, is_file_kind, kind_of};
 use metalcore::widgets::draw::{line, put};
 use metalcore::*;
@@ -96,7 +96,7 @@ fn draw(ui: &mut Ui, i: &Item, seen: &Seen, w: &Waker) -> bool {
     };
     let t = th(ui);
     let wide = ui.available_width();
-    let high = (ui.available_height() - 130.0).max(80.0);
+    let high = ui.available_height().max(60.0);
     match now {
         Inside::Waiting | Inside::Nothing => return false,
         Inside::Text(s, ext) => {
@@ -433,17 +433,12 @@ impl ExplorerApp {
 
     /// The preview in an area of its own.
     fn preview(&mut self, ui: &mut Ui, cx: &mut Cx) {
-        let now = cx.now();
-        let Some(area) = self.ex.last.or(self.ex.areas.keys().next().copied()) else {
+        let Some(e) = self.ex.last.or(self.ex.areas.keys().next().copied()).and_then(|a| self.ex.get(a)) else {
             show::nothing(ui, "eye", "Nothing to look at yet", "It shows what is selected in the Contents of the Explorer.");
             return;
         };
-        let Some(e) = self.ex.get(area) else { return };
-        match e.active.clone() {
-            Some(i) => e.look_at(ui, &i, &now),
-            None => { show::nothing(ui, "eye", "Nothing is selected", "It shows what is selected in the Contents of the Explorer."); }
-        }
-        let _ = Rect::NOTHING;
+        e.refresh(&cx.now());
+        e.preview(ui, cx);
     }
 }
 

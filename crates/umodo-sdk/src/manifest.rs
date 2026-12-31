@@ -70,6 +70,9 @@ pub struct Manifest {
     pub single: bool,
     /// It runs as long as Umodo does, also while nothing of it is open: for reminders, contexts and the like (`App::beat`).
     pub awake: bool,
+    /// Nearly everything in it is done with hotkeys: its buttons show them, if the settings let them.
+    #[serde(default)]
+    pub many_keys: bool,
 }
 
 impl Manifest {

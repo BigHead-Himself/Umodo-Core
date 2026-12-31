@@ -96,6 +96,19 @@ pub fn ring(ui: &mut Ui, part: f32, size: f32, icon: &str) -> Response {
     resp
 }
 
+/// Something goes on, and nobody knows how long.
+pub fn waits(ui: &mut Ui, size: f32) -> Response {
+    let t = th(ui);
+    let (r, resp) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let (c, rad) = (r.center(), size / 2.0 - 2.5);
+    let from = (ui.input(|i| i.time) * 0.9).fract() as f32;
+    let arc: Vec<_> = (0..=20).map(|i| { let a = (from + i as f32 / 20.0 * 0.3) * std::f32::consts::TAU; c + vec2(a.cos(), a.sin()) * rad }).collect();
+    ui.painter().circle_stroke(c, rad, Stroke::new(3.0, t.c.inset));
+    ui.painter().add(Shape::line(arc, Stroke::new(3.0, t.c.accent_light)));
+    ui.ctx().request_repaint_after_secs(1.0 / 30.0);
+    resp
+}
+
 /// A small line of values.
 pub fn spark(ui: &mut Ui, v: &[f64], size: egui::Vec2, c: Color32) -> Response {
     let (r, resp) = ui.allocate_exact_size(size, Sense::hover());

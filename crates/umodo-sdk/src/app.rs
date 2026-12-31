@@ -155,6 +155,8 @@ pub struct Cx {
     pub drag: Option<Load>,
     pub(crate) says: Vec<Say>,
     pub(crate) contexts: BTreeSet<String>,
+    /// How the panels of areas are, as far as that was asked for.
+    pub(crate) arranged: std::collections::HashMap<Area, Value>,
     /// `App::beat` is to be called now.
     pub(crate) due: bool,
     now: Option<Now>,
@@ -163,7 +165,7 @@ pub struct Cx {
 
 impl Cx {
     pub fn new(name: &str, services: Arc<dyn Services>, waker: Waker) -> Cx {
-        Cx { hello: Hello::default(), services, waker, drag: None, says: vec![], contexts: Default::default(), due: false, now: None, name: name.into() }
+        Cx { hello: Hello::default(), services, waker, drag: None, says: vec![], contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
     }
 
     pub(crate) fn greet(&mut self, h: Hello) {
@@ -250,9 +252,15 @@ impl Cx {
         self.say(Say::Fly { area, name: section.into(), size });
     }
 
-    /// Asks how the panels of an area are. The answer is an event "arrangement" with `area` and `ui`.
+    /// Asks how the panels of an area are. The answer is an event "arrangement" with `area` and `ui`, and [`Cx::arranged`] has it.
     pub fn arrangement(&mut self, area: Area) {
+        self.arranged.remove(&area);
         self.say(Say::Arrange { area, to: Value::Null });
+    }
+
+    /// How the panels of an area are, once: after somebody has asked for it.
+    pub fn arranged(&mut self, area: Area) -> Option<Value> {
+        self.arranged.remove(&area)
     }
 
     /// The panels of an area are as `arrangement` said once.
@@ -261,7 +269,7 @@ impl Cx {
     }
 
     /// Hotkeys that somebody gave to things of the app: the keys, the command and what it is given. They work while the
-    /// context `when` holds. All of them, each time that one changes.
+    /// context `when` holds. Keys that end in " twice" are pressed twice. All of them, each time that one changes.
     pub fn hotkeys(&mut self, when: &str, all: Vec<(String, String, Args)>) {
         self.say(Say::Hotkeys { when: when.into(), all });
     }

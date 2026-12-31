@@ -24,11 +24,17 @@ pub struct Col {
     pub title: String,
     pub tip: String,
     pub wide: f32,
+    /// Its text is at the left, as that of the first column.
+    pub left: bool,
 }
 
 impl Col {
     pub fn new(name: impl Into<String>, icon: impl Into<String>, title: impl Into<String>, wide: f32) -> Col {
-        Col { name: name.into(), icon: icon.into(), title: title.into(), tip: String::new(), wide }
+        Col { name: name.into(), icon: icon.into(), title: title.into(), wide, ..Default::default() }
+    }
+    pub fn left(mut self) -> Self {
+        self.left = true;
+        self
     }
     pub fn tip(mut self, s: impl Into<String>) -> Self {
         self.tip = s.into();
@@ -48,16 +54,22 @@ pub enum HeadDid {
 }
 
 /// The header of a table. The text of the first column is at the left, those of the others are in the middle, as what is below
-/// them. `shift`: how far the table is scrolled sideways. `sort`: the column that it is sorted by, and whether downwards.
-/// `menu` gets each column, for a menu of its own.
-pub fn head(ui: &mut Ui, id: Id, r: Rect, shift: f32, cols: &[Col], sort: Option<(&str, bool)>, mut menu: impl FnMut(&Response, usize)) -> Option<HeadDid> {
+/// them. `shift`: how far the table is scrolled sideways, and whether the first column stays where it is. `sort`: the column
+/// that it is sorted by, and whether downwards. `menu` gets each column, for a menu of its own.
+pub fn head(ui: &mut Ui, id: Id, r: Rect, shift: (f32, bool), cols: &[Col], sort: Option<(&str, bool)>, mut menu: impl FnMut(&Response, usize)) -> Option<HeadDid> {
     let t = th(ui);
-    let clip = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-    clip.rect_filled(r, t.round_small(), t.c.raised);
-    let mut x = r.min.x - shift;
-    let starts: Vec<f32> = cols.iter().map(|c| { let a = x; x += c.wide; a }).collect();
+    ui.painter().rect_filled(r, t.round_small(), t.c.raised);
+    let mut x = r.min.x - shift.0;
+    let mut starts: Vec<f32> = cols.iter().map(|c| { let a = x; x += c.wide; a }).collect();
+    let free = if shift.1 && !cols.is_empty() {
+        starts[0] = r.min.x;
+        r.with_min_x(r.min.x + cols[0].wide)
+    } else { r };
+    let whole = r;
     let mut did = None;
     for (n, c) in cols.iter().enumerate() {
+        let r = if n > 0 { free } else { whole };
+        let clip = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
         let q = Rect::from_min_size(pos2(starts[n], r.min.y), vec2(c.wide, r.height()));
         if q.max.x < r.min.x || q.min.x > r.max.x {
             continue;
@@ -77,7 +89,7 @@ pub fn head(ui: &mut Ui, id: Id, r: Rect, shift: f32, cols: &[Col], sort: Option
         // Less than two letters say nothing: the icon alone does more.
         let text = (!c.title.is_empty() && (icon == 0.0 || room - icon - gap > small * 1.6)).then(|| line(ui, &c.title, t.small(), ink, (room - icon - gap).max(8.0)));
         let long = icon + text.as_ref().map_or(0.0, |g| g.size().x + gap) + arrow;
-        let mut at = if n == 0 { q.min.x + 7.0 } else { (q.center().x - long / 2.0).max(q.min.x + 5.0) };
+        let mut at = if n == 0 && c.wide > 40.0 || c.left { q.min.x + 7.0 } else { (q.center().x - long / 2.0).max(q.min.x + 5.0) };
         if icon > 0.0 {
             icons::paint(&clip, pos2(at + icon / 2.0, q.center().y), &c.icon, icon, if down.is_some() { t.c.text } else { t.c.muted });
             at += icon + gap;
@@ -150,6 +162,7 @@ impl Spot {
 pub struct Node<'a> {
     /// Whether what is in it can be seen. None: nothing can be in it.
     pub open: Option<bool>,
+    /// "●" is a dot in its color.
     pub icon: &'a str,
     pub color: Color32,
     pub title: &'a str,
@@ -167,7 +180,11 @@ impl Node<'_> {
             icons::paint(p, pos2(r.min.x + ARROW, mid), if open { "chevron-down" } else { "chevron-right" }, t.size.text, t.c.muted);
         }
         let at = if self.icon.is_empty() { ICON - 6.0 } else { TEXT };
-        icons::paint(p, pos2(r.min.x + ICON, mid), self.icon, t.size.text * 1.15, self.color);
+        if self.icon == "●" {
+            p.circle_filled(pos2(r.min.x + ICON, mid), t.size.text * 0.34, self.color);
+        } else {
+            icons::paint(p, pos2(r.min.x + ICON, mid), self.icon, t.size.text * 1.15, self.color);
+        }
         let r = r.with_min_x(r.min.x + at);
         if r.width() < 6.0 {
             return (Rect::from_min_size(r.min, vec2(0.0, r.height())), true);
@@ -189,8 +206,11 @@ pub struct Outline<'a> {
     most: Option<f32>,
     shrink: bool,
     lines: bool,
+    drawn: bool,
+    keep: bool,
     reveal: Option<usize>,
     more: f32,
+    grows: usize,
 }
 
 /// What came of it.
@@ -203,7 +223,7 @@ pub struct Outlined {
 impl<'a> Outline<'a> {
     /// `cols`: all columns, the first of which is the name. How wide that one is counts only if it is more than what is left.
     pub fn new(id: Id, cols: &'a [Col]) -> Outline<'a> {
-        Outline { id, cols, head: true, sort: None, high: None, most: None, shrink: false, lines: true, reveal: None, more: 0.0 }
+        Outline { id, cols, head: true, sort: None, high: None, most: None, shrink: false, lines: true, drawn: true, keep: false, reveal: None, more: 0.0, grows: 0 }
     }
     pub fn no_head(mut self) -> Self {
         self.head = false;
@@ -233,6 +253,16 @@ impl<'a> Outline<'a> {
         self.lines = false;
         self
     }
+    /// What is in something begins further in, but without lines.
+    pub fn no_lines(mut self) -> Self {
+        self.drawn = false;
+        self
+    }
+    /// The first column stays in sight while the others scroll.
+    pub fn keep(mut self, k: bool) -> Self {
+        self.keep = k;
+        self
+    }
     /// Scrolls to this row.
     pub fn reveal(mut self, n: Option<usize>) -> Self {
         self.reveal = n;
@@ -244,17 +274,24 @@ impl<'a> Outline<'a> {
         self
     }
 
+    /// Another column than the first one takes the room that is left.
+    pub fn grows(mut self, n: usize) -> Self {
+        self.grows = n;
+        self
+    }
+
     /// `rows`: all of them. `row` draws one of those that can be seen, `menu` gets each column of the header.
     pub fn show(self, ui: &mut Ui, rows: &[Twig], mut row: impl FnMut(&mut Ui, &Spot), menu: impl FnMut(&Response, usize)) -> Outlined {
         let t = th(ui);
         let high = self.high.unwrap_or((t.row() * 0.94).round());
         let room = ui.available_width();
-        let rest: f32 = self.cols.iter().skip(1).map(|c| c.wide).sum();
-        let first = self.cols.first().map_or(0.0, |c| c.wide).max(if self.cols.len() > 1 { 90.0 } else { 0.0 });
+        let grows = self.grows.min(self.cols.len().saturating_sub(1));
+        let rest: f32 = self.cols.iter().enumerate().filter(|c| c.0 != grows).map(|c| c.1.wide).sum();
+        let first = self.cols.get(grows).map_or(0.0, |c| c.wide).max(if self.cols.len() > 1 { 90.0 } else { 0.0 });
         let mut cols: Vec<Col> = self.cols.to_vec();
         // The scroll bar lies over the last of it.
         let spare = room - rest - 2.0;
-        if let Some(c) = cols.first_mut() {
+        if let Some(c) = cols.get_mut(grows) {
             c.wide = first.max(spare);
         }
         let wide = cols.iter().map(|c| c.wide).sum::<f32>().max(room.min(first.max(room)));
@@ -289,16 +326,17 @@ impl<'a> Outline<'a> {
                 if cols.len() > 1 && n % 2 == 1 {
                     ui.painter().rect_filled(r, t.round_small(), t.c.text.gamma_multiply(0.02));
                 }
-                let name = Rect::from_min_size(pos2(r.min.x + d as f32 * STEP, r.min.y), vec2((cols.first().map_or(wide, |c| c.wide) - d as f32 * STEP - 4.0).max(0.0), high));
+                let left = if self.keep { r.min.x + seen.min.x } else { r.min.x };
+                let name = Rect::from_min_size(pos2(left + d as f32 * STEP, r.min.y), vec2((cols.first().map_or(wide, |c| c.wide) - d as f32 * STEP - 4.0).max(0.0), high));
                 let mut x = r.min.x + cols.first().map_or(0.0, |c| c.wide);
                 let cells = cols.iter().skip(1).map(|c| { let q = Rect::from_min_size(pos2(x + 4.0, r.min.y), vec2((c.wide - 8.0).max(0.0), high)); x += c.wide; q }).collect();
-                if self.lines {
-                    b.paint(ui, &t, n, r, STEP, ARROW, if rows[n].arrow { 3.0 } else { ICON - 9.0 });
+                if self.lines && self.drawn {
+                    b.paint(ui, &t, n, r.with_min_x(left), STEP, ARROW, if rows[n].arrow { 3.0 } else { ICON - 9.0 });
                 }
                 row(ui, &Spot { n, all: r, name, cells, open: r.intersect(clip) });
             }
         });
-        let did = bar.and_then(|r| head(ui, self.id, r, out.state.clamped_offset().x, &cols, self.sort, menu));
+        let did = bar.and_then(|r| head(ui, self.id, r, (out.state.clamped_offset().x, self.keep), &cols, self.sort, menu));
         Outlined { did, ground: ground.unwrap() }
     }
 }

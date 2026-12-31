@@ -485,6 +485,71 @@ pub fn icon_button(ui: &mut Ui, id: impl egui::AsIdSalt, now: &str, title: &str,
     out
 }
 
+/// Keys that can be held for a hotkey: as they are written, and as they are said.
+const HELD: [(&str, &str); 11] = [
+    ("", "None"),
+    ("Ctrl", "Ctrl"),
+    ("Shift", "Shift"),
+    ("Alt", "Alt"),
+    ("Win", "Win"),
+    ("Ctrl+Shift", "Ctrl + Shift"),
+    ("Ctrl+Alt", "Ctrl + Alt"),
+    ("Alt+Shift", "Alt + Shift"),
+    ("Esc", "Esc"),
+    ("[Backquote]", "The key left of 1"),
+    ("RMouse", "The right mouse button"),
+];
+
+/// Those that can be pressed.
+fn pressed() -> Vec<String> {
+    let mut l: Vec<String> = ('A'..='Z').chain('0'..='9').map(String::from).collect();
+    l.extend((1..=12).map(|n| format!("F{n}")));
+    l.extend(["Space", "Enter", "Tab", "Backspace", "Delete", "Insert", "Home", "End", "PageUp", "PageDown", "Up", "Down", "Left", "Right", "Plus", "-", "=", ",", ".", "/", ";", "'", "[", "]", "\\"].map(String::from));
+    l
+}
+
+/// The controls that make a hotkey: a key to hold, the key to press, and whether it is pressed once or twice. `keys` is as
+/// hotkeys are written, "Ctrl+G", and ends with "+" while the second key is missing. True if something changed.
+pub fn hotkey(ui: &mut Ui, keys: &mut String, twice: &mut bool, across: bool) -> bool {
+    let before = (keys.clone(), *twice);
+    super::nest::seg().badge("keyboard", "Hotkey").beside().show(ui, |ui| {
+        let all = pressed();
+        let (held, key) = keys.rsplit_once('+').map_or((String::new(), keys.clone()), |x| (x.0.to_string(), x.1.to_string()));
+        // What was pressed can be more than what is in the list.
+        let mut first: Vec<(String, String)> = HELD.iter().map(|h| (h.0.to_string(), h.1.to_string())).collect();
+        if !first.iter().any(|h| h.0 == held) {
+            first.push((held.clone(), held.replace('+', " + ")));
+        }
+        let mut second = all;
+        if !key.is_empty() && !second.contains(&key) {
+            second.push(key.clone());
+        }
+        let mut a = first.iter().position(|h| h.0 == held).filter(|_| !held.is_empty());
+        let mut b = second.iter().position(|k| *k == key);
+        let mut f = |ui: &mut Ui, wide: f32| {
+            Drop::new(first.iter().map(|h| h.1.clone())).faint("First Key").tip("The key that is held").wide(wide).show(ui, &mut a);
+            Drop::new(second.clone()).faint("Second Key").tip("The key that is pressed").wide(wide).show(ui, &mut b);
+            let (text, tip) = if *twice { ("Press Twice", "Press twice quickly to activate") } else { ("Press Once", "Press once to activate") };
+            if ui.add(Btn::new(text).icon(if *twice { "copy" } else { "square" }).wide(wide).tip(tip)).clicked() {
+                *twice = !*twice;
+            }
+        };
+        if across {
+            ui.horizontal(|ui| {
+                let w = ((ui.available_width() - ui.spacing().item_spacing.x * 2.0) / 3.0).floor();
+                f(ui, w);
+            });
+        } else {
+            let w = ui.available_width();
+            f(ui, w);
+        }
+        let held = a.map_or("", |n| first[n].0.as_str());
+        let key = b.map_or("", |n| second[n].as_str());
+        *keys = if held.is_empty() { key.to_string() } else { format!("{held}+{key}") };
+    });
+    before != (keys.clone(), *twice)
+}
+
 /// A button that takes the next keys that are pressed. While it listens it says so; Esc stops it. True if it changed.
 pub fn hotkey_button(ui: &mut Ui, keys: &mut String, faint: &str) -> bool {
     let t = th(ui);

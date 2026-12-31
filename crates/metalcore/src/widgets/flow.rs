@@ -112,7 +112,7 @@ pub fn scroll_y<R>(ui: &mut Ui, id: impl egui::AsIdSalt, f: impl FnOnce(&mut Ui)
 pub fn scroll_x<R>(ui: &mut Ui, id: impl egui::AsIdSalt, f: impl FnOnce(&mut Ui) -> R) -> R {
     beside_bar(ui, |ui, usual| {
         ScrollArea::horizontal().id_salt(id).auto_shrink([false, true]).show(ui, |ui| {
-            ui.spacing_mut().scroll = usual;
+            usual.back(ui);
             ui.horizontal(f).inner
         }).inner
     })
@@ -130,7 +130,7 @@ pub fn strip<R>(ui: &mut Ui, id: impl egui::AsIdSalt, f: impl FnOnce(&mut Ui) ->
         out = Some(beside_bar(ui, |ui, usual| {
             ui.style_mut().always_scroll_the_only_direction = true;
             ScrollArea::horizontal().id_salt(id).auto_shrink([false, true]).show(ui, |ui| {
-                ui.spacing_mut().scroll = usual;
+                usual.back(ui);
                 ui.style_mut().always_scroll_the_only_direction = false;
                 ui.horizontal(|ui| {
                     ui.add_space(((room - was) / 2.0).max(0.0).floor());
@@ -146,12 +146,27 @@ pub fn strip<R>(ui: &mut Ui, id: impl egui::AsIdSalt, f: impl FnOnce(&mut Ui) ->
     out.unwrap()
 }
 
-/// Bars to scroll with that don't lie on the content, but beside it. `f` is told how they are elsewhere.
-pub fn beside_bar<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui, egui::style::ScrollStyle) -> R) -> R {
-    let usual = ui.spacing().scroll;
+/// How the content of [`beside_bar`] looks as usual again.
+pub struct Usual(egui::style::ScrollStyle, egui::style::Widgets);
+
+impl Usual {
+    pub fn back(&self, ui: &mut Ui) {
+        ui.spacing_mut().scroll = self.0;
+        ui.visuals_mut().widgets = self.1.clone();
+    }
+}
+
+/// Bars to scroll with that don't lie on the content, but beside it. In the content, `f` puts everything back as it was.
+pub fn beside_bar<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui, &Usual) -> R) -> R {
+    let t = crate::th(ui);
+    let usual = Usual(ui.spacing().scroll, ui.visuals().widgets.clone());
     ui.scope(|ui| {
-        ui.spacing_mut().scroll = egui::style::ScrollStyle { floating: false, bar_width: 6.0, bar_inner_margin: 3.0, bar_outer_margin: 0.0, ..usual };
-        f(ui, usual)
+        ui.spacing_mut().scroll = egui::style::ScrollStyle { floating: false, bar_width: 6.0, bar_inner_margin: 3.0, bar_outer_margin: 0.0, ..usual.0 };
+        let w = &mut ui.visuals_mut().widgets;
+        for (w, c) in [(&mut w.noninteractive, t.c.scroll_thumb), (&mut w.inactive, t.c.scroll_thumb), (&mut w.hovered, t.c.scroll_thumb_hover), (&mut w.active, t.c.scroll_thumb_hover)] {
+            w.fg_stroke.color = c;
+        }
+        f(ui, &usual)
     }).inner
 }
 
@@ -189,7 +204,7 @@ pub fn names(needs: &[f32], icon: f32, gap: f32, room: f32) -> Names {
         return Names::Whole;
     }
     // Three letters and the dots are the least that says something.
-    let least = icon * 2.1;
+    let least = icon * 2.55;
     if sum(least) > room {
         return Names::Icons;
     }
@@ -208,10 +223,80 @@ pub fn shares(needs: &[(f32, bool)], gap: f32, room: f32) -> Vec<f32> {
     needs.iter().map(|n| if n.1 { n.0 + more } else { n.0 }).collect()
 }
 
+/// Things that are as wide as they need to be, in as many rows as it takes. What a row has left over is shared among those in it
+/// that can be wider, so that it is full; one that would have to stretch them too much is in the middle instead. `needs`: how
+/// wide each is at least, and whether it can be wider; `f` is told how wide it gets. `most`: so many rows are shown at once, and
+/// the wheel brings the others, one at a time.
+pub fn bricks(ui: &mut Ui, id: impl egui::AsIdSalt, needs: &[(f32, bool)], most: usize, mut f: impl FnMut(&mut Ui, usize, f32)) {
+    let gap = ui.spacing().item_spacing.x;
+    let id = ui.scope_id().with(id);
+    let mut room = ui.available_width();
+    let lay = |room: f32| {
+        let mut rows: Vec<(usize, usize, f32)> = vec![];
+        for (n, (w, _)) in needs.iter().enumerate() {
+            let w = w.min(room);
+            match rows.last_mut() {
+                Some(r) if r.2 + gap + w <= room + 0.5 => (r.1, r.2) = (n + 1, r.2 + gap + w),
+                _ => rows.push((n, n + 1, w)),
+            }
+        }
+        rows
+    };
+    let mut rows = lay(room);
+    let start = ui.available_rect_before_wrap();
+    let mut first = 0;
+    let scrolls = rows.len() > most;
+    if scrolls {
+        const BAR: f32 = 9.0;
+        room -= BAR;
+        rows = lay(room);
+        let all = Rect::from_min_size(start.min, vec2(start.width(), most as f32 * (crate::th(ui).row() + ui.spacing().item_spacing.y)));
+        let over = ui.interact(all, id.with("over"), egui::Sense::hover());
+        first = ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0);
+        let steps = super::draw::wheel(ui, &over);
+        let end = rows.len().saturating_sub(most);
+        first = (first as i64 - steps.signum() as i64).clamp(0, end as i64) as usize;
+        ui.data_mut(|d| d.insert_temp(id, first));
+        let t = crate::th(ui);
+        let (x, high) = (all.max.x - 3.0, all.height() - 6.0);
+        let part = most as f32 / rows.len() as f32;
+        let y = all.min.y + 1.0 + high * (1.0 - part) * first as f32 / end.max(1) as f32;
+        ui.painter().vline(x, all.min.y + 1.0..=all.min.y + 1.0 + high, egui::Stroke::new(3.0, t.c.border));
+        ui.painter().vline(x, y..=y + high * part, egui::Stroke::new(3.0, t.c.muted));
+    }
+    let last = rows.len().saturating_sub(1);
+    for (k, (from, to, sum)) in rows.iter().enumerate().skip(first).take(most) {
+        let grow = needs[*from..*to].iter().filter(|n| n.1).count() as f32;
+        let usual = needs[*from..*to].iter().filter(|n| n.1).map(|n| n.0).sum::<f32>() / grow.max(1.0);
+        let more = if grow > 0.0 { ((room - sum) / grow).floor().max(0.0) } else { 0.0 };
+        // A row that others follow is full. The last one only if that hardly changes it.
+        let more = if k < last || more <= usual * 0.35 { more } else { 0.0 };
+        ui.horizontal(|ui| {
+            ui.add_space(((room - sum - more * grow) / 2.0).max(0.0).floor());
+            for n in *from..*to {
+                f(ui, n, needs[n].0.min(room) + if needs[n].1 { more } else { 0.0 });
+            }
+        });
+    }
+}
+
+/// How large each group of [`groups`] was the last time, if they were drawn already.
+pub fn group_sizes(ui: &Ui, id: impl egui::AsIdSalt) -> Option<Vec<Vec2>> {
+    ui.data(|d| d.get_temp(ui.scope_id().with(id)))
+}
+
+/// How wide a row with all groups in it is.
+pub fn groups_wide(sizes: &[Vec2]) -> f32 {
+    let there = sizes.iter().filter(|s| s.x > 0.0).count();
+    sizes.iter().map(|s| s.x).sum::<f32>() + LINE * there.saturating_sub(1) as f32
+}
+
+/// The room of the line between two groups.
+const LINE: f32 = 15.0;
+
 /// Groups of controls: side by side with a thin line between them, and in further rows if there isn't room for all of them.
 /// Each group stays together, and each row is in the middle.
 pub fn groups(ui: &mut Ui, id: impl egui::AsIdSalt, count: usize, mut f: impl FnMut(&mut Ui, usize)) {
-    const LINE: f32 = 15.0;
     let id = ui.scope_id().with(id);
     let old: Vec<Vec2> = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let size = |n: usize| old.get(n).copied().unwrap_or(vec2(60.0, 20.0));
@@ -269,8 +354,8 @@ pub fn lower_edge(ui: &mut Ui, id: Id, r: Rect) -> egui::Response {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         ui.painter().hline(r.x_range().shrink(t.shape.round), r.max.y - 0.5, egui::Stroke::new(2.0, t.c.accent));
     } else {
-        // A short, faint line says that there is something to take hold of.
-        ui.painter().hline(r.center().x - 9.0..=r.center().x + 9.0, r.max.y - 2.5, egui::Stroke::new(1.5, t.c.border_strong));
+        // The edge is a little thicker in its middle: there is something to take hold of.
+        ui.painter().hline(r.center().x - 14.0..=r.center().x + 14.0, r.max.y - 0.5, egui::Stroke::new(3.0, t.c.border_strong));
     }
     e
 }
@@ -278,6 +363,16 @@ pub fn lower_edge(ui: &mut Ui, id: Id, r: Rect) -> egui::Response {
 /// A row that goes on below when it is full, or beyond the edge if there is only place for `one`.
 pub fn wrap_or_scroll<R>(ui: &mut Ui, id: impl egui::AsIdSalt, one: bool, f: impl FnOnce(&mut Ui) -> R) -> R {
     if one { scroll_x(ui, id, f) } else { ui.horizontal_wrapped(f).inner }
+}
+
+/// Runs `f` with all the width that is left, and takes as much height as it needs.
+pub fn grown<R>(ui: &mut Ui, salt: impl egui::AsIdSalt, f: impl FnOnce(&mut Ui) -> R) -> R {
+    let r = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), f32::INFINITY));
+    let mut one = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(r).layout(Layout::top_down(Align::Min)));
+    let out = f(&mut one);
+    let used = Rect::from_min_size(r.min, vec2(r.width(), one.min_rect().height()));
+    ui.allocate_rect(used, egui::Sense::hover());
+    out
 }
 
 /// Runs `f` in a part of the place that a `Ui` has.

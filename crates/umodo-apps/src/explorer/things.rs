@@ -116,29 +116,26 @@ impl Things {
         self.list.mark()
     }
 
-    pub fn find(&mut self, ask: &Ask, now: &Now) -> Arc<dyn Found> {
+    /// Groups of doos and what doos are made with are looked at together with the doos.
+    fn asks(ask: &Ask) -> Ask {
         let mut a = ask.clone();
         if a.kind == "doo" {
             a.kind = String::new();
             a.find = format!("<@doo | @group | @program | @operator> {}", a.find);
         }
-        self.list.find(&a, now)
+        a
+    }
+
+    pub fn find(&mut self, ask: &Ask, now: &Now) -> Arc<dyn Found> {
+        self.list.find(&Self::asks(ask), now)
     }
 
     pub fn below(&mut self, tree: Tree, path: &str) -> Vec<Fold> {
         self.list.below(tree, path)
     }
 
-    pub fn values(&mut self, kind: &str, info: &str) -> Vec<(serde_json::Value, usize)> {
-        let mut m: Vec<(serde_json::Value, usize)> = vec![];
-        for i in self.list.items().iter().filter(|i| app_of(&i.kind) == app_of(kind)) {
-            let l = match i.get(info) { serde_json::Value::Array(a) => a, serde_json::Value::Null => continue, v => vec![v] };
-            for v in l {
-                match m.iter_mut().find(|x| x.0 == v) { Some(x) => x.1 += 1, None => m.push((v, 1)) }
-            }
-        }
-        m.sort_by_key(|x| std::cmp::Reverse(x.1));
-        m
+    pub fn values(&mut self, ask: &Ask, info: &str) -> Vec<(serde_json::Value, usize)> {
+        self.list.values(&Self::asks(ask), info)
     }
 
     pub fn get(&self, id: &str) -> Option<Item> {

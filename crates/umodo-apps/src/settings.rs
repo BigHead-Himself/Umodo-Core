@@ -41,7 +41,7 @@ fn icon_of(app: &str) -> String {
 fn after(app: &str, name: &str) {
     let c = core();
     match (app, name) {
-        ("umodo", "theme" | "mode" | "zoom" | "tips") => c.look_again(),
+        ("umodo", "theme" | "mode" | "zoom" | "tips" | "keys-in-buttons") => c.look_again(),
         ("umodo", "doos-without") => c.reload(),
         ("umodo", "clipboard-most") => c.clips.most.store(c.settings.get(app, name).as_f64().unwrap_or(200.0) as usize, std::sync::atomic::Ordering::Relaxed),
         _ => {}

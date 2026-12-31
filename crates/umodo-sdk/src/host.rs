@@ -15,6 +15,8 @@ use umodo_formats::types::look;
 
 pub struct Host {
     app: Box<dyn App>,
+    /// Its buttons can show their hotkeys.
+    many_keys: bool,
     pub cx: Cx,
     ctx: Context,
     say: Arc<dyn Fn(FromApp) + Send + Sync>,
@@ -62,7 +64,8 @@ impl Host {
         let m = app.manifest();
         let s = say.clone();
         let cx = Cx::new(&m.name, services, Waker(Arc::new(move || s(FromApp::Wake))));
-        Host { app, cx, ctx, say, busy, held: Default::default(), known: Default::default(), wrote: Default::default(), drawn: false }
+        let many_keys = m.many_keys;
+        Host { many_keys, app, cx, ctx, say, busy, held: Default::default(), known: Default::default(), wrote: Default::default(), drawn: false }
     }
 
     /// Takes messages until the last one, and lets the app do what it does while nobody looks.
@@ -140,7 +143,12 @@ impl Host {
                 self.app.run(&mut self.cx, &r);
                 (self.say)(FromApp::Wake);
             }
-            ToApp::Event { name, with } => self.app.event(&mut self.cx, &name, &with),
+            ToApp::Event { name, with } => {
+                if name == "arrangement" && let Some(a) = with["area"].as_u64() {
+                    self.cx.arranged.insert(a as crate::Area, with["ui"].clone());
+                }
+                self.app.event(&mut self.cx, &name, &with)
+            }
             ToApp::Answer { .. } => (),
             ToApp::Save(area) => (self.say)(FromApp::Saved { area, state: self.app.save(area) }),
             ToApp::Stop => return false,
@@ -152,6 +160,7 @@ impl Host {
     fn look(&self, l: &Look) {
         self.busy.store(true, SeqCst);
         Arc::new(theme(l)).apply(&self.ctx);
+        l.set(&self.ctx, self.many_keys);
         self.busy.store(false, SeqCst);
     }
 

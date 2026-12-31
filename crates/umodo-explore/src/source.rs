@@ -1,14 +1,17 @@
 //! Where items come from, and how they are searched, sorted and grouped when they are all in memory.
 
 use crate::item::{Fold, InfoKind, Item, Kind, Shown};
+use crate::want::Want;
 use serde_json::Value as Json;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use umodo_formats::arrange::{By, What};
 use umodo_formats::formula::{self, Formula};
 use umodo_formats::infos::InfoPath;
+pub use umodo_formats::query::Relation;
 use umodo_formats::query::{self, Matcher, Query, Test, TextMatcher, natural};
 use umodo_formats::time::Now;
 use umodo_formats::value::Value;
@@ -27,7 +30,7 @@ impl Tree {
         ["Folders", "Tags", "Contexts"][self as usize]
     }
     pub fn icon(self) -> &'static str {
-        ["folder", "tag", "crosshair"][self as usize]
+        ["folder", "hash", "blend"][self as usize]
     }
     pub fn info(self) -> &'static str {
         ["folder", "tags", "contexts"][self as usize]
@@ -50,10 +53,8 @@ pub struct Ask {
     pub tags: Vec<(String, bool)>,
     /// One of those tags is enough.
     pub any: bool,
-    /// Infos, and the values of which they must have one.
-    pub values: Vec<(String, Vec<String>)>,
-    /// From and to, in microseconds, for an info that is a moment.
-    pub times: Option<(String, i64, i64)>,
+    /// What infos have to be like.
+    pub wants: Vec<(String, Want)>,
     pub sort: Vec<String>,
     pub group: Vec<String>,
 }
@@ -85,8 +86,21 @@ impl Ask {
             l.push(if self.any && yes.len() > 1 { format!("({})", yes.join(" | ")) } else { yes.join(" ") });
         }
         l.extend(self.tags.iter().filter(|t| !t.1).map(|t| format!("!#{}", quoted(&t.0))));
-        l.extend(self.values.iter().filter(|v| !v.1.is_empty()).map(|(k, v)| format!("{k}:{}", v.iter().map(|v| quoted(v)).collect::<Vec<_>>().join(";"))));
+        l.extend(self.wants.iter().filter(|w| !w.1.is_nothing()).map(|(k, w)| w.text(k)));
         l.join(" ")
+    }
+
+    /// What an info has to be like, or nothing at all.
+    pub fn want(&self, info: &str) -> Want {
+        self.wants.iter().find(|w| w.0 == info).map(|w| w.1.clone()).unwrap_or_default()
+    }
+
+    pub fn set_want(&mut self, info: &str, w: Want) {
+        match self.wants.iter_mut().find(|x| x.0 == info) {
+            Some(x) => x.1 = w,
+            None => self.wants.push((info.into(), w)),
+        }
+        self.wants.retain(|x| !x.1.is_nothing());
     }
 }
 
@@ -131,15 +145,72 @@ pub trait Source {
     fn trees(&self) -> Vec<Tree>;
     /// The folders right below one, or the uppermost for "".
     fn below(&mut self, tree: Tree, path: &str) -> Vec<Fold>;
-    /// The values that an info has, with how many things have each.
-    fn values(&mut self, info: &str) -> Vec<(Json, usize)>;
+    /// The values that things of a kind have for an info, with how many of those that are asked for have each: 0 where there
+    /// are such things, but not among them.
+    fn values(&mut self, ask: &Ask, info: &str) -> Vec<(Json, usize)>;
     fn get(&self, id: &str) -> Option<Item>;
+    /// The same things for one more list, which asks for something else at the same time.
+    fn twin(&self) -> Option<Box<dyn Source>> {
+        None
+    }
+    /// The results as a tree, if things are in each other in a way that only the source knows: boxes in staks, titles in texts.
+    /// `on`: which of the [`Source::packs`] are open. `turned`: the keys of the rows that aren't as they are at first.
+    fn outline(&mut self, _ask: &Ask, _on: &[bool], _turned: &HashSet<String>, _now: &Now) -> Option<Rc<Vec<Branch>>> {
+        None
+    }
+    /// What can be shown as one thing, or with everything that is in it. Such sources have no address.
+    fn packs(&self) -> Vec<Pack> {
+        vec![]
+    }
+    /// The things that one is linked with, and how.
+    fn linked(&self, _id: &str) -> Vec<(Relation, Item)> {
+        vec![]
+    }
+    /// Things of a kind can be given infos with any name.
+    fn takes_infos(&self, _kind: &str) -> bool {
+        false
+    }
+    /// The info that says when things of a kind are, for those that belong to a time, such as events: they are looked for by it.
+    fn period(&self, kind: &str) -> Option<String> {
+        const NAMES: [&str; 7] = ["start", "from", "begin", "when", "time", "at", "date"];
+        self.infos(kind).into_iter().find(|k| k.shown == Shown::Time && NAMES.contains(&k.name.as_str())).map(|k| k.name)
+    }
+    /// What things of a kind are connected with: how, and the kind of the others. Infos of those can be shown and searched too.
+    fn ties(&self, _kind: &str) -> Vec<(Relation, String)> {
+        vec![]
+    }
+}
+
+/// A row of a tree that a source makes itself.
+#[derive(Clone, Debug)]
+pub struct Branch {
+    pub depth: usize,
+    pub item: Item,
+    /// Whether it shows what is in it. None: nothing is in it, or it is packed.
+    pub open: Option<bool>,
+}
+
+/// Something that can be shown packed or open.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pack {
+    pub name: String,
+    pub icon: String,
+    /// What shows when it is open.
+    pub about: String,
+    /// It is open at first.
+    pub open: bool,
+    /// Why there is nothing to open. Empty: there is something.
+    pub none: String,
 }
 
 /// A search, ready to be tried on many items.
 pub struct Finder {
     q: Q,
     now: Now,
+    /// The words that are looked for, as they are compared.
+    pub words: Vec<String>,
+    /// Words are looked for in names, tags and texts, not in all the other infos.
+    pub names: bool,
 }
 
 enum Q {
@@ -172,6 +243,12 @@ impl formula::Infos for Of<'_> {
     }
 }
 
+/// What a formula gives for a thing.
+pub(crate) fn worked_out(i: &Item, f: &str) -> Json {
+    let Ok(f) = formula::parse(f.trim()) else { return Json::Null };
+    f.run(&Of(i), &Now::here()).value().map_or(Json::Null, |v| v.write())
+}
+
 impl Finder {
     pub fn new(text: &str, now: &Now) -> Finder {
         fn go(q: &Query, now: &Now) -> Q {
@@ -188,24 +265,42 @@ impl Finder {
                 Query::Near { .. } => Q::Never,
             }
         }
-        Finder { q: go(&query::parse(text).query, now), now: now.clone() }
+        fn words(q: &Query, out: &mut Vec<String>) {
+            match q {
+                Query::All(l) | Query::One(l) => l.iter().for_each(|q| words(q, out)),
+                Query::Text(p) => out.extend(p.plain().filter(|s| !s.is_empty()).map(umodo_formats::fold::fold)),
+                _ => {}
+            }
+        }
+        let q = query::parse(text).query;
+        let mut l = vec![];
+        words(&q, &mut l);
+        Finder { q: go(&q, now), now: now.clone(), words: l, names: false }
     }
 
     pub fn fits(&self, i: &Item) -> bool {
-        self.go(&self.q, i)
+        self.go(&self.q, i, ("", ""))
     }
 
-    fn go(&self, q: &Q, i: &Item) -> bool {
+    /// The same for a thing that has a text in it, given as it is and folded.
+    pub fn fits_text(&self, i: &Item, text: (&str, &str)) -> bool {
+        self.go(&self.q, i, text)
+    }
+
+    fn go(&self, q: &Q, i: &Item, text: (&str, &str)) -> bool {
         match q {
             Q::Any => true,
             Q::Never => false,
-            Q::All(l) => l.iter().all(|q| self.go(q, i)),
-            Q::One(l) => l.iter().any(|q| self.go(q, i)),
-            Q::Not(q) => !self.go(q, i),
+            Q::All(l) => l.iter().all(|q| self.go(q, i, text)),
+            Q::One(l) => l.iter().any(|q| self.go(q, i, text)),
+            Q::Not(q) => !self.go(q, i, text),
             Q::Kind(k) => k.iter().any(|k| k == "any" || i.kind.eq_ignore_ascii_case(k)),
             Q::Tag(t) => t.iter().any(|t| has_tag(i, t)),
+            Q::Text(m, path) if self.names => {
+                !text.0.is_empty() && if m.is_regex() || m.exact() != Default::default() { m.matches(text.0) } else { m.folded(text.1) } || m.matches(&i.title) || *path && m.matches(&format!("{}/{}", i.at, i.title)) || i.list("tags").iter().any(|t| m.matches(t))
+            }
             Q::Text(m, path) => {
-                m.matches(&i.title) || (*path || !i.at.is_empty()) && m.matches(&format!("{}/{}", i.at, i.title)) || i.infos.values().any(|v| match v {
+                !text.0.is_empty() && if m.is_regex() || m.exact() != Default::default() { m.matches(text.0) } else { m.folded(text.1) } || m.matches(&i.title) || (*path || !i.at.is_empty()) && m.matches(&format!("{}/{}", i.at, i.title)) || i.infos.values().any(|v| match v {
                     Json::String(s) => s.len() < 400 && m.matches(s),
                     Json::Array(a) => a.iter().any(|x| x.as_str().is_some_and(|s| m.matches(s))),
                     _ => false,
@@ -229,6 +324,8 @@ pub struct Listed {
     items: Arc<Vec<Item>>,
     /// Folders that are there although nothing is in them.
     pub folders: Vec<Fold>,
+    /// Words are looked for in names, tags and texts, not in all the other infos.
+    pub names: bool,
     mark: u64,
     counted: HashMap<Tree, BTreeMap<String, usize>>,
 }
@@ -248,6 +345,29 @@ impl Listed {
 
     pub fn items(&self) -> &Arc<Vec<Item>> {
         &self.items
+    }
+
+    /// Tells of each thing whether it is one of those that are asked for.
+    pub fn tester<'a>(&'a self, ask: &'a Ask, now: &'a Now) -> impl Fn(&Item) -> bool + 'a {
+        let f = self.text_tester(ask, now);
+        move |i: &Item| f(i, ("", ""))
+    }
+
+    /// The same for things that have a text in them.
+    pub fn text_tester<'a>(&'a self, ask: &'a Ask, now: &'a Now) -> impl Fn(&Item, (&str, &str)) -> bool + 'a {
+        let f = Finder { names: self.names, ..Finder::new(&ask.find, now) };
+        let searching = !ask.find.trim().is_empty();
+        let wants: Vec<_> = ask.wants.iter().map(|(k, w)| (k, w.ready(now), self.infos.iter().find(|x| x.name == *k))).collect();
+        move |i: &Item, text: (&str, &str)| {
+            (ask.kind.is_empty() || i.kind == ask.kind)
+                && (ask.at.is_empty() && ask.levels.is_none() || places(i, ask.tree).iter().any(|p| is_in(p, &ask.at, ask.levels)))
+                && (ask.tags.is_empty() || {
+                    let yes = || ask.tags.iter().filter(|t| t.1);
+                    ask.tags.iter().filter(|t| !t.1).all(|t| !has_tag(i, &t.0)) && (yes().next().is_none() || if ask.any { yes().any(|t| has_tag(i, &t.0)) } else { yes().all(|t| has_tag(i, &t.0)) })
+                })
+                && wants.iter().all(|(k, w, of)| w.fits(i, k, *of))
+                && (!searching || f.fits_text(i, text))
+        }
     }
 
     fn count(&mut self, tree: Tree) -> &BTreeMap<String, usize> {
@@ -320,6 +440,15 @@ impl Found for Sorted {
     }
 }
 
+/// Sorts what stands beside each other: folders first, and then by infos. What doesn't have them is last.
+pub fn sort<'a, T>(l: &mut [T], by: &[String], now: &Now, item: impl Fn(&T) -> &'a Item) {
+    let by: Vec<By> = by.iter().filter_map(|s| By::read(s).ok()).collect();
+    l.sort_by(|a, b| {
+        let (a, b) = (item(a), item(b));
+        b.folder.cmp(&a.folder).then_with(|| by.iter().map(|b2| compare(&value_of(a, &b2.what, now), &value_of(b, &b2.what, now), now, b2.down)).find(|o| *o != Ordering::Equal).unwrap_or(Ordering::Equal)).then_with(|| natural(&a.title.to_lowercase(), &b.title.to_lowercase()))
+    });
+}
+
 /// The values that something is sorted or grouped by.
 fn value_of(i: &Item, w: &What, now: &Now) -> Value {
     match w {
@@ -368,22 +497,7 @@ impl Source for Listed {
     }
 
     fn find(&mut self, ask: &Ask, now: &Now) -> Arc<dyn Found> {
-        let f = Finder::new(&ask.find, now);
-        let searching = !ask.find.trim().is_empty();
-        let fits = |i: &Item| {
-            (ask.kind.is_empty() || i.kind == ask.kind)
-                && (ask.at.is_empty() && ask.levels.is_none() || places(i, ask.tree).iter().any(|p| is_in(p, &ask.at, ask.levels)))
-                && (ask.tags.is_empty() || {
-                    let yes = || ask.tags.iter().filter(|t| t.1);
-                    ask.tags.iter().filter(|t| !t.1).all(|t| !has_tag(i, &t.0)) && (yes().next().is_none() || if ask.any { yes().any(|t| has_tag(i, &t.0)) } else { yes().all(|t| has_tag(i, &t.0)) })
-                })
-                && ask.values.iter().all(|(k, v)| v.is_empty() || {
-                    let has = match i.get(k) { Json::Array(a) => a, j => vec![j] };
-                    has.iter().any(|h| v.contains(&plain(h)))
-                })
-                && ask.times.as_ref().is_none_or(|(k, a, b)| Value::read(&i.get(k), None).span(&now.zone).is_some_and(|s| s.to > *a && s.from < *b))
-                && (!searching || f.fits(i))
-        };
+        let fits = self.tester(ask, now);
         let mut trouble = None;
         let mut read = |l: &[String]| -> Vec<By> {
             l.iter().filter_map(|s| By::read(s).map_err(|e| trouble = Some(e)).ok()).collect()
@@ -479,20 +593,26 @@ impl Source for Listed {
         out
     }
 
-    fn values(&mut self, info: &str) -> Vec<(Json, usize)> {
-        let mut m: BTreeMap<String, (Json, usize)> = BTreeMap::new();
-        for i in self.items.iter() {
+    fn values(&mut self, ask: &Ask, info: &str) -> Vec<(Json, usize)> {
+        let now = Now::here();
+        let fits = self.tester(ask, &now);
+        // With each value: how many things have it at all, and how many of those that are asked for.
+        let mut m: BTreeMap<String, (Json, usize, usize)> = BTreeMap::new();
+        for i in self.items.iter().filter(|i| ask.kind.is_empty() || i.kind == ask.kind) {
+            let n = usize::from(fits(i));
             for v in match i.get(info) { Json::Array(a) => a, Json::Null => continue, j => vec![j] } {
-                m.entry(plain(&v)).or_insert((v, 0)).1 += 1;
+                let e = m.entry(plain(&v)).or_insert((v, 0, 0));
+                (e.1, e.2) = (e.1 + 1, e.2 + n);
             }
         }
-        let mut l: Vec<(Json, usize)> = m.into_values().collect();
+        // The usual order: it stays the same whatever is asked for.
+        let mut l: Vec<(Json, usize, usize)> = m.into_values().collect();
         if let Some(Shown::Choice(c)) = self.infos.iter().find(|k| k.name == info).map(|k| &k.shown) {
             l.sort_by_key(|v| c.iter().position(|c| c.0 == plain(&v.0)).unwrap_or(usize::MAX));
         } else {
             l.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| natural(&plain(&a.0), &plain(&b.0))));
         }
-        l
+        l.into_iter().map(|v| (v.0, v.2)).collect()
     }
 }
 

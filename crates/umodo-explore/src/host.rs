@@ -4,7 +4,7 @@ use crate::explorer::{Did, Explorer};
 use crate::item::{Fold, InfoKind, Item, Kind};
 use crate::pictures::Pictures;
 use crate::shelf::{Saved, Shelf};
-use crate::source::{Ask, Found, Listed, Source, Tree};
+use crate::source::{Ask, Found, Listed, Relation, Source, Tree};
 use egui::Ui;
 use serde_json::Value as Json;
 use std::cell::RefCell;
@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use umodo_formats::time::Now;
-use umodo_sdk::{Area, Cx, Run, View};
+use umodo_sdk::{Area, Cx, Part, Run, View};
 
 /// A list that several areas show at once.
 pub type Shared = Rc<RefCell<Listed>>;
@@ -36,11 +36,23 @@ impl Source for Shared {
     fn below(&mut self, tree: Tree, path: &str) -> Vec<Fold> {
         self.borrow_mut().below(tree, path)
     }
-    fn values(&mut self, info: &str) -> Vec<(Json, usize)> {
-        self.borrow_mut().values(info)
+    fn values(&mut self, ask: &Ask, info: &str) -> Vec<(Json, usize)> {
+        self.borrow_mut().values(ask, info)
+    }
+    fn twin(&self) -> Option<Box<dyn Source>> {
+        Some(Box::new(self.clone()))
     }
     fn get(&self, id: &str) -> Option<Item> {
         self.borrow().get(id)
+    }
+    fn linked(&self, id: &str) -> Vec<(Relation, Item)> {
+        self.borrow().linked(id)
+    }
+    fn takes_infos(&self, kind: &str) -> bool {
+        self.borrow().takes_infos(kind)
+    }
+    fn ties(&self, kind: &str) -> Vec<(Relation, String)> {
+        self.borrow().ties(kind)
     }
 }
 
@@ -56,12 +68,14 @@ pub struct Explores {
     kinds: Vec<String>,
     /// The one that was used last.
     pub last: Option<Area>,
+    /// The saved searches whose hotkeys the shell knows.
+    keys: Option<u64>,
 }
 
 impl Explores {
     /// `kinds`: the names of the areas that show results. `seeks`: the searches that the app comes with.
     pub fn new(kinds: &[&str], make: impl Fn(&str, Rc<RefCell<Shelf>>, Rc<RefCell<Pictures>>) -> Explorer + 'static) -> Explores {
-        Explores { make: Box::new(make), shelf: Default::default(), pictures: Default::default(), areas: BTreeMap::new(), kinds: kinds.iter().map(|k| k.to_string()).collect(), last: None }
+        Explores { make: Box::new(make), shelf: Default::default(), pictures: Default::default(), areas: BTreeMap::new(), kinds: kinds.iter().map(|k| k.to_string()).collect(), last: None, keys: None }
     }
 
     /// The searches that the app comes with, and those in the folder of the app's saved searches.
@@ -95,7 +109,13 @@ impl Explores {
 
     /// Draws the results or one of the usual sections. False: this part is the app's own.
     pub fn view(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) -> bool {
+        let mark = self.shelf.borrow().mark;
+        if self.keys != Some(mark) {
+            self.keys = Some(mark);
+            cx.hotkeys("explorer:here", Explorer::seek_hotkeys(&self.shelf.borrow()));
+        }
         let Some(e) = self.areas.get_mut(&v.area) else { return false };
+        e.area = v.area;
         if v.focus {
             self.last = Some(v.area);
         }
@@ -104,9 +124,12 @@ impl Explores {
             // A view of the app's own.
             return e.custom.is_none();
         }
-        match v.section() {
-            "" => false,
-            s => e.section(ui, cx, s, v),
+        match v.part {
+            Part::Head(s) => e.section_head(ui, s),
+            _ => match v.section() {
+                "" => false,
+                s => e.section(ui, cx, s, v),
+            },
         }
     }
 
@@ -122,6 +145,7 @@ impl Explores {
             for d in e.did() {
                 match d {
                     Did::Changed => cx.changed(*a),
+                    Did::Arrange(ui) => cx.arrange(*a, ui),
                     // Texts for the clipboard are the same for all apps.
                     Did::Act(n, l) if n == "copy-text" => cx.copy(l.first().map_or("", |i| &i.title)),
                     d => out.push((*a, d)),

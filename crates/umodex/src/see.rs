@@ -325,7 +325,7 @@ impl<'a> See<'a> {
     }
 
     /// What it is connected with in this way, of this kind or of any.
-    fn next(&self, r: Ref, relation: Relation, kind: Option<&str>) -> Vec<Ref> {
+    pub(crate) fn next(&self, r: Ref, relation: Relation, kind: Option<&str>) -> Vec<Ref> {
         let mut out = vec![];
         let fits = |x: &Ref| kind.is_none_or(|k| self.is_a(*x, k));
         if let Some(b) = r.is_bundle() {

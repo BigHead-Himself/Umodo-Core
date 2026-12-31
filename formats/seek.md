@@ -44,8 +44,10 @@ A saved search: what is searched, which infos are shown, and how.
 | `show` | list of [Show](#show) | Which infos are shown of what is found, in this order. |
 | `view` | [View](#view) |  |
 | `ui` | [Ui](#ui) | Explorer's arrangement: its Contents area with its panels and their sections, or the whole app with other areas beside it. |
+| `item` | text | The kind of items that it is for, where that isn't in the search: "song". One that only holds infos, or only the view, is offered for these. |
 | `word` | text | A word that stands for this search in the search bar. |
 | `hotkey` | text |  |
+| `twice` | yes or no | The hotkey is pressed twice, quickly. |
 
 ### Search
 
@@ -55,7 +57,9 @@ What is searched.
 | --- | --- | --- |
 | `find` | text | The search, written as in the search bar: "@song rating:>4 #live". |
 | `in` | list of text | Where: folders, drives, "tags", "contexts". Without it, everywhere. |
+| `levels` | whole number | How many levels below that place are searched: 0 is only what is right there. Without it, everything below it. |
 | `filters` | list of [Filter](#filter) | Buttons beside the search that narrow it. |
+| `any` | yes or no | One of the quick filters that are on is enough. Otherwise all of them have to fit. |
 | `limit` | whole number | The most results. |
 
 ### Filter
@@ -88,6 +92,7 @@ An info that is shown.
 | `place` | [Place](#place) | Where it stands. |
 | `width` | number | How wide its column is, in points. |
 | `longest` | whole number | The longest text, in letters. |
+| `look` | [InfoLook](#infolook) | How its values look in a table or a tree, if not as text. |
 
 ### Place
 
@@ -95,6 +100,16 @@ An info that is shown.
 - `beside`: Right of the item's name.
 - `edge`: At the right edge of the item.
 - `bar`: In a bar along the bottom of the item.
+
+### InfoLook
+
+- `text`
+- `progress`
+- `stars`
+- `picture`
+- `bars`: As long as the value is large.
+- `heat`: The larger the value, the stronger the color.
+- `dot`: A dot in the color of the value.
 
 ### View
 
@@ -122,6 +137,8 @@ How what was found is shown.
 | `own-ranges` | yes or no | For graphs: each is drawn over its own range, so that all fill the height. |
 | `sideways` | yes or no | For bars and lines: lying down. |
 | `labels` | list of text | The infos named on the graph. |
+| `page` | whole number | How many things are on a page. Without it, all are below each other. |
+| `options` | object | What this kind of view offers besides, as far as it isn't as usual: {"names": false, "columns": 3}. |
 
 ### ViewKind
 

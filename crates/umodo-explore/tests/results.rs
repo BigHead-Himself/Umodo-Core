@@ -50,7 +50,7 @@ fn finds_sorts_and_groups() {
     assert_eq!(titles(&mut l, Ask { tree: Tree::Folders, at: "Park".into(), ..find("") }), ["Beech", "Birch"]);
     assert_eq!(titles(&mut l, Ask { tree: Tree::Folders, at: "Park".into(), levels: Some(0), ..find("") }), ["Birch"]);
     assert_eq!(titles(&mut l, Ask { tags: vec![("shade".into(), true), ("place".into(), false)], ..find("") }), ["Oak"]);
-    assert_eq!(titles(&mut l, Ask { values: vec![("state".into(), vec!["wanted".into()])], ..find("") }), ["Birch"]);
+    assert_eq!(titles(&mut l, Ask { wants: vec![("state".into(), Want::one_of(&["wanted"]))], ..find("") }), ["Birch"]);
     assert_eq!(titles(&mut l, Ask { sort: vec!["rating desc".into(), "title".into()], ..find("") })[..2], ["Beech", "Oak"]);
     let f = l.find(&Ask { group: vec!["state".into()], ..find("") }, &Now::here());
     let g: Vec<(String, usize)> = f.groups().iter().map(|g| (g.title.clone(), g.count)).collect();

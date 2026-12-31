@@ -57,12 +57,24 @@ pub struct Look {
     pub light: bool,
     /// The files of single apps that have a look of their own.
     pub own: BTreeMap<String, Vec<String>>,
+    /// Programs that are used with many hotkeys show them in their buttons.
+    #[serde(default)]
+    pub keys: bool,
+    /// How much tooltips say: "full", "short" or "off".
+    #[serde(default)]
+    pub tips: String,
 }
 
 impl Look {
+    /// Sets how tooltips and buttons are in a program. `many`: it is used with many hotkeys.
+    pub fn set(&self, ctx: &egui::Context, many: bool) {
+        metalcore::button::show_keys(ctx, self.keys && many);
+        metalcore::tip::say(ctx, match self.tips.as_str() { "short" => metalcore::tip::Say::Short, "off" => metalcore::tip::Say::Off, _ => metalcore::tip::Say::Full });
+    }
+
     /// What one app is drawn with.
     pub fn of(&self, app: &str) -> Look {
-        Look { files: self.own.get(app).unwrap_or(&self.files).clone(), light: self.light, own: BTreeMap::new() }
+        Look { files: self.own.get(app).unwrap_or(&self.files).clone(), light: self.light, own: BTreeMap::new(), keys: self.keys, tips: self.tips.clone() }
     }
 }
 
@@ -259,7 +271,8 @@ pub enum Say {
     /// are: an event "arrangement" with `area` and `ui`.
     Arrange { area: Area, #[serde(with = "crate::json_text")] to: Value },
     /// Hotkeys that aren't in the manifest, because somebody gave them to things of the app's own, such as searches: the keys, the
-    /// command, and what it is given. They work where the context holds. All of them at once, each time.
+    /// command, and what it is given. They work where the context holds. Keys that end in " twice" have to be pressed twice, one
+    /// right after the other. All of them at once, each time.
     Hotkeys { when: String, all: Vec<(String, String, crate::app::Args)> },
     /// A line about what happened. With a command, it can be taken back.
     Toast { icon: String, text: String, undo: Option<(String, crate::app::Args)> },

@@ -57,7 +57,10 @@ fn the_apps_do_what_they_say() {
     let at = |p: &str| studio.join(p).to_string_lossy().replace('\\', "/");
     let mut q = w.window("explorer", "contents", serde_json::json!({"path": at("Kiln & Co")}));
     until(&mut q, "the folder", |q| q.says("Invoices") && q.says("glazes.csv"));
-    q.click("glazes.csv");
+    // The preview of the folder lists it as well, further to the right.
+    let r = q.stage.texts.iter().filter(|t| t.0 == "glazes.csv").map(|t| t.1).min_by(|a, b| a.min.x.total_cmp(&b.min.x)).unwrap();
+    q.click_at(r.center().x, r.center().y);
+    rest(&mut q);
     run(&mut q, "explorer", "item-duplicate", serde_json::Value::Null);
     until(&mut q, "the second one", |q| q.says("glazes (2).csv"));
     run(&mut q, "explorer", "undo", serde_json::Value::Null);

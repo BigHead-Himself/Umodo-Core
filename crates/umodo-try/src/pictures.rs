@@ -106,6 +106,11 @@ pub fn pictures(more: Vec<Make>) {
                         q.shell.section(a, v, Some(true));
                         q.settle();
                     }
+                    // The window that opened last, as large as said.
+                    "window" => {
+                        let (w, h) = v.split_once('x').map(|(w, h)| (w.parse().unwrap(), h.parse().unwrap())).unwrap();
+                        q.newest(w, h);
+                    }
                     "wheel" => { let l: Vec<f32> = v.split(',').map(|x| x.trim().parse().unwrap()).collect(); q.at(l[0], l[1]); q.wheel(l[2]); }
                     "wait" => { std::thread::sleep(std::time::Duration::from_millis(v.parse().unwrap())); q.settle(); }
                     "says" => println!("{s}: {} \"{v}\"", if q.says(v) { "says" } else { "doesn't say" }),

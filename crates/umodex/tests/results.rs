@@ -14,6 +14,24 @@ use umodex::items::{id_text, new_id};
 use umodex::results::{Group, Page, Row};
 use umodex::{Setup, Umodex};
 
+/// What a file and an album are connected with: the folder, what is in it, and what somebody has said.
+#[test]
+fn what_things_are_linked_with() {
+    use umodo_formats::query::Relation::*;
+    let d = Dir::new("linked");
+    let u = music(&d);
+    let said = |what: &str, most: usize| -> Vec<(umodo_formats::query::Relation, String)> { u.linked(what, most).into_iter().map(|(r, x)| (r, if x.title.is_empty() { x.file.map_or(String::new(), |f| f.name) } else { x.title })).collect() };
+    let song = said(&d.path("music/So What.flac"), 100);
+    assert!(song.contains(&(Parent, "Kind of Blue".into())) && song.contains(&(Parent, "music".into())) && song.len() == 2, "{song:?}");
+    let album = u.search("@album \"Kind of Blue\"", 0..1).rows[0].id.map(id_text).unwrap();
+    let l = said(&album, 100);
+    assert_eq!(l.iter().filter(|x| x.0 == Child).map(|x| x.1.as_str()).collect::<Vec<_>>(), ["All Blues", "Blue in Green", "Freddie Freeloader", "So What"]);
+    assert!(l.contains(&(Parent, "Miles Davis".into())), "{l:?}");
+    let folder = said(&d.path("notes"), 2);
+    assert_eq!(folder.iter().filter(|x| x.0 == Child).map(|x| x.1.as_str()).collect::<Vec<_>>(), ["a.txt", "b.txt"], "so many and no more");
+    assert_eq!(said("C:/this/is/not/there.txt", 9), []);
+}
+
 /// Two artists, three albums, eight songs that are files, one that isn't, and some files about which nothing was said.
 fn music(d: &Dir) -> Umodex {
     let u = d.open("pc");

@@ -56,6 +56,12 @@ impl Quiet {
         self
     }
 
+    /// Goes on with the window that opened last, as large as said.
+    pub fn newest(&mut self, w: f32, h: f32) -> &mut Quiet {
+        self.win = self.shell.windows.last().expect("a window").id;
+        self.size(w, h)
+    }
+
     /// Frames until nothing moves any more, the last one drawn.
     pub fn settle(&mut self) -> &mut Quiet {
         for _ in 0..60 {

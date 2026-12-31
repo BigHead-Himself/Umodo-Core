@@ -18,6 +18,7 @@ pub struct Nest<'a> {
     icon: &'a str,
     title: &'a str,
     info: &'a str,
+    says: &'a str,
     tip: &'a str,
     id: Option<Id>,
     open: bool,
@@ -37,13 +38,18 @@ pub struct Nested<R> {
 }
 
 pub fn nest<'a>(icon: &'a str, title: &'a str) -> Nest<'a> {
-    Nest { icon, title, info: "", tip: "", id: None, open: true, fixed: false, mini: false, drag: false, dim: false, tint: None }
+    Nest { icon, title, info: "", says: "", tip: "", id: None, open: true, fixed: false, mini: false, drag: false, dim: false, tint: None }
 }
 
 impl<'a> Nest<'a> {
     /// Faint text at the right end of its header, as how many things are in it.
     pub fn info(mut self, s: &'a str) -> Self {
         self.info = s;
+        self
+    }
+    /// The same, but only while it is folded away: what its controls are set to.
+    pub fn says(mut self, s: &'a str) -> Self {
+        self.says = s;
         self
     }
     pub fn tip(mut self, s: &'a str) -> Self {
@@ -132,9 +138,14 @@ impl<'a> Nest<'a> {
         let mut row = whole.new_child(UiBuilder::new().id_salt("header").max_rect(hr.shrink2(vec2(5.0, 1.0))).layout(Layout::right_to_left(egui::Align::Center)));
         row.spacing_mut().item_spacing.x = 3.0;
         right(&mut row);
-        if !self.info.is_empty() {
+        let info = if open || self.says.is_empty() { self.info.to_string() } else {
+            // The title keeps at least half of the header.
+            let g = line(&row, self.says, t.small(), t.c.muted, (wide * 0.5).max(40.0));
+            if g.elided { self.says.chars().take(g.text().chars().count().min((wide * 0.5 / (t.size.small * 0.55)) as usize)).chain(['…']).collect() } else { self.says.to_string() }
+        };
+        if !info.is_empty() {
             row.add_space(3.0);
-            super::Metal::faint(&mut row, self.info);
+            super::Metal::faint(&mut row, &info);
         }
         let end = row.min_rect().min.x.min(hr.max.x - 4.0);
         let p = whole.painter().clone();
@@ -209,6 +220,7 @@ pub struct Seg<'a> {
     layers: Vec<Layer>,
     tint: Option<f32>,
     badge: Option<(&'a str, &'a str)>,
+    beside: bool,
     pad: Option<f32>,
 }
 
@@ -254,6 +266,11 @@ impl<'a> Seg<'a> {
         self.badge = Some((icon, title));
         self
     }
+    /// The title is at its left instead, along all of its rows, and goes upwards.
+    pub fn beside(mut self) -> Self {
+        self.beside = true;
+        self
+    }
     pub fn pad(mut self, p: f32) -> Self {
         self.pad = Some(p);
         self
@@ -265,8 +282,11 @@ impl<'a> Seg<'a> {
         let shapes: Vec<_> = (0..layers.len() + 1).map(|_| ui.painter().add(egui::Shape::Noop)).collect();
         let step = 3.0;
         let pad = self.pad.unwrap_or(6.0) + step * (layers.len() - 1) as f32;
-        let r = Frame::new().inner_margin(Margin::same(pad as i8)).show(ui, |ui| {
-            if let Some((icon, title)) = self.badge {
+        const BESIDE: f32 = 21.0;
+        let side = self.badge.filter(|_| self.beside);
+        let margin = Margin { left: (pad + if side.is_some() { BESIDE } else { 0.0 }) as i8, ..Margin::same(pad as i8) };
+        let r = Frame::new().inner_margin(margin).show(ui, |ui| {
+            if let Some((icon, title)) = self.badge.filter(|_| side.is_none()) {
                 badge(ui, &t, icon, title);
             }
             f(ui)
@@ -283,6 +303,17 @@ impl<'a> Seg<'a> {
                 Layer::Hole => hole(ui.painter(), &t, r, t.round()),
             }
         }
+        if let Some((icon, title)) = side {
+            // The icon is below the text, where reading begins.
+            let x = all.min.x + pad / 2.0 + BESIDE / 2.0;
+            let ic = if icon.is_empty() { 0.0 } else { 18.0 };
+            let room = all.height() - pad - ic;
+            let long = line(ui, title, t.small(), t.c.text_2, room).size().x;
+            let low = all.center().y + (long + ic) / 2.0;
+            icons::paint(ui.painter(), pos2(x, low - 7.0), icon, 13.0, t.c.accent_2_light);
+            upwards(ui, pos2(x, low - ic - long / 2.0), title, t.small(), t.c.text_2, room);
+            ui.painter().vline((all.min.x + pad / 2.0 + BESIDE).round() + 0.5, all.y_range().shrink(pad / 2.0 + 1.0), Stroke::new(1.0, t.c.border));
+        }
         r.inner
     }
 }
@@ -297,7 +328,9 @@ pub fn moat(ui: &mut Ui, part: &str, high: f32) -> Rect {
     let k = t.shape.round;
     let round = |less: f32| CornerRadius::same((k + 2.0 - less).clamp(0.0, 40.0) as u8);
     let p = ui.painter();
-    p.rect(all, round(0.0), t.c.inset, Stroke::new(1.5, said("border", mix(t.c.border_strong, t.c.text, 0.12))), StrokeKind::Inside);
+    // In a light theme, what is sunken is no darker than the rest.
+    let low = if t.dark { t.c.inset } else { mix(t.c.inset, t.c.text, 0.16) };
+    p.rect(all, round(0.0), said("ground", low), Stroke::new(1.5, said("border", mix(t.c.border_strong, t.c.text, 0.12))), StrokeKind::Inside);
     let inner = all.shrink(4.5);
     p.rect_filled(inner, round(3.5), said("fill", blue(&t)));
     inner

@@ -74,7 +74,8 @@ impl<'a> Btn<'a> {
         self.tip = tip.into();
         self
     }
-    /// The hotkey that does the same, faint at the right; in the tooltip if the button is only an icon.
+    /// The hotkey that does the same: in the tooltip, and faint at the right of the button in programs that are used with many
+    /// hotkeys (see [`show_keys`]).
     pub fn hot(mut self, keys: impl Into<Cow<'a, str>>) -> Self {
         self.hot = keys.into();
         self
@@ -175,7 +176,7 @@ impl<'a> Btn<'a> {
         let t = th(ui);
         let wide = |s: &str, f: egui::FontId| ui.painter().layout_no_wrap(s.to_string(), f, Color32::PLACEHOLDER).size().x;
         if self.big {
-            return Self::around(&t) - 2.0 + if self.text.is_empty() { 0.0 } else { wide(&self.text, t.font()) + 10.0 };
+            return if self.high > 0.0 { self.high } else { Self::around(&t) } + if self.text.is_empty() { 0.0 } else { wide(&self.text, t.font()) + 10.0 };
         }
         let size = if self.small { t.size.small } else { t.size.text };
         let high = if self.high > 0.0 { self.high } else if self.small { (t.row() * 0.82).round() } else { t.row() };
@@ -189,26 +190,25 @@ impl<'a> Btn<'a> {
         }
         if !self.text.is_empty() {
             w += wide(&self.text, egui::FontId::new(size, if self.kind == Kind::Main { crate::fonts::strong() } else { egui::FontFamily::Proportional }));
-            if !self.hot.is_empty() {
+            if !self.hot.is_empty() && shows_keys(ui.ctx()) {
                 w += wide(&self.hot, t.small()) + 16.0;
             }
         }
         w.ceil().max(self.wide).max(high)
     }
 
-    /// How large a round one is: it goes a little beyond its row.
+    /// How large a round one is: a little larger than the others in its row.
     pub fn around(t: &crate::Theme) -> f32 {
-        (t.row() * 1.25).round()
+        (t.row() * 1.2).round()
     }
 
     fn round_one(self, ui: &mut Ui) -> Response {
         let t = th(ui);
-        let d = Self::around(&t);
+        let d = if self.high > 0.0 { self.high } else { Self::around(&t) };
         let text = (!self.text.is_empty()).then(|| line(ui, &self.text, t.font(), t.c.text, 300.0));
         let wide = d + text.as_ref().map_or(0.0, |g| g.size().x + 10.0);
-        // It reaches a little beyond its slot.
-        let (slot, _) = ui.allocate_exact_size(vec2(wide - 2.0, t.row()), Sense::hover());
-        let all = Rect::from_center_size(slot.center(), vec2(wide, d));
+        let (all, _) = ui.allocate_exact_size(vec2(wide, d), Sense::hover());
+        let slot = Rect::from_center_size(all.center(), vec2(wide, t.row().min(d)));
         let circle = Rect::from_min_size(all.min, Vec2::splat(d));
         let id = ui.next_auto_id();
         ui.skip_ahead_auto_ids(1);
@@ -264,7 +264,7 @@ impl Widget for Btn<'_> {
         let mut tip = self.tip.to_string();
         let on = self.on;
         let hot = (!self.hot.is_empty()).then(|| format!("{}  `{}`", if tip.is_empty() { &self.text } else { &self.tip }, self.hot));
-        let mut left_out = self.text.is_empty();
+        let mut left_out = self.text.is_empty() || !shows_keys(ui.ctx());
         let r = if self.big { self.round_one(ui) } else { self.usual(ui, &mut left_out) };
         if let Some(h) = hot.filter(|_| left_out) {
             tip = h;
@@ -286,7 +286,7 @@ impl Btn<'_> {
         let icon = (size * 1.22).round();
         let pad = if self.text.is_empty() { (high - icon) / 2.0 } else { 7.0 };
         let room = if self.fill { ui.available_width() } else { self.most.min(ui.available_width().max(high)) };
-        let mut hot = (!self.hot.is_empty() && !self.text.is_empty()).then(|| line(ui, &self.hot, t.small(), if self.kind == Kind::Main { mix(t.c.on_accent, t.c.accent, 0.25) } else { t.c.muted }, room * 0.5));
+        let mut hot = (!self.hot.is_empty() && !self.text.is_empty() && shows_keys(ui.ctx())).then(|| line(ui, &self.hot, t.small(), if self.kind == Kind::Main { mix(t.c.on_accent, t.c.accent, 0.25) } else { t.c.muted }, room * 0.5));
         let mut used = pad * 2.0;
         if !self.icon.is_empty() {
             used += icon + if self.text.is_empty() { 0.0 } else { 5.0 };
@@ -378,6 +378,16 @@ impl Btn<'_> {
         }
         r
     }
+}
+
+/// Whether buttons show the hotkeys that do the same. It helps where nearly everything is done with keys; elsewhere it is in the
+/// way.
+pub fn show_keys(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("umodo keys in buttons"), on));
+}
+
+pub fn shows_keys(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(egui::Id::unique("umodo keys in buttons"))).unwrap_or(false)
 }
 
 /// An arrow that points down while something is open, and to the right while it is closed.

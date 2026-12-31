@@ -2,9 +2,10 @@
 
 use crate::item::{InfoKind, Item};
 use crate::pictures::Pictures;
-use crate::shelf::{Saved, Shelf, ask_of};
+use crate::shelf::{Saved, Shelf};
 use crate::source::{Ask, Found, Source, Tree};
 use crate::views::Lay;
+use crate::want::Want;
 use egui::Rect;
 use serde_json::{Value as Json, json};
 use std::cell::RefCell;
@@ -12,7 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use umodo_formats::time::Now;
-use umodo_formats::types::info::{Seek, Show, ShowMore, View, ViewKind};
+use umodo_formats::types::info::{Filter, InfoLook, Place, Search, Seek, Show, ShowMore, View, ViewKind};
 use umodo_sdk::{Command, Context, Cx, How, Load, Run};
 
 /// Something that the app can do with items.
@@ -27,6 +28,8 @@ pub struct Action {
     pub line: bool,
     /// Kinds of items that it is for. Without any, all.
     pub kinds: Vec<String>,
+    /// What it does, for the tooltip of a button.
+    pub about: String,
 }
 
 impl Action {
@@ -35,6 +38,10 @@ impl Action {
     }
     pub fn line(mut self) -> Self {
         self.line = true;
+        self
+    }
+    pub fn about(mut self, s: &str) -> Self {
+        self.about = s.into();
         self
     }
     pub fn danger(mut self) -> Self {
@@ -64,7 +71,22 @@ pub enum Did {
     /// What the area is saved with has changed.
     Changed,
     NewFolder(Tree, String),
-    AskAi,
+    /// The panels of the area are as this says.
+    Arrange(Json),
+    /// Back to what was open when this one was saved: [`crate::mini::hop_to`] says what.
+    Hop(Box<Saved>),
+}
+
+/// What was looked at once, to go back to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Step {
+    /// When it was left, in microseconds.
+    pub at: i64,
+    pub ask: Ask,
+    pub seek: Seek,
+    pub on: BTreeSet<String>,
+    pub any: bool,
+    pub custom: Option<String>,
 }
 
 /// Draws a thing for the preview.
@@ -75,6 +97,8 @@ pub(crate) struct Edit {
     pub info: String,
     pub text: String,
     pub fresh: bool,
+    /// All things that get the value, if it isn't only this one.
+    pub also: Vec<String>,
 }
 
 /// How many rows are fetched at once.
@@ -85,6 +109,9 @@ pub struct Explorer {
     pub seek: Seek,
     pub ask: Ask,
     pub shelf: Rc<RefCell<Shelf>>,
+    /// The quick filters that are on, by their names, and whether one of them is enough.
+    pub on: BTreeSet<String>,
+    pub any: bool,
     pub pictures: Rc<RefCell<Pictures>>,
     pub actions: Vec<Action>,
     /// Views that the app draws itself: their names, titles and icons.
@@ -127,14 +154,62 @@ pub struct Explorer {
     pub(crate) focus_find: bool,
     pub(crate) focus_at: bool,
     pub(crate) at_edit: Option<String>,
-    pub(crate) naming: Option<String>,
+    /// How high the search bar is while it has several lines.
+    pub(crate) tall: Option<f32>,
+    pub(crate) saving: Option<crate::seeks::Saving>,
+    pub(crate) seeks: crate::seeks::Seeks,
+    pub(crate) hops: crate::seeks::Seeks,
+    pub(crate) quick: crate::quick::Quick,
+    pub(crate) chooser: crate::infos::Chooser,
+    pub(crate) prompt: Option<crate::ask::Prompt>,
+    pub(crate) twigs: crate::branches::Twigs,
+    /// The values of the infos that things are filtered by, until something else is asked for.
+    pub(crate) facets: HashMap<String, Rc<Vec<(Json, usize)>>>,
     pub(crate) pop: Option<&'static str>,
     pub(crate) open_folds: HashSet<String>,
     pub(crate) lanes: Option<(f64, f64)>,
+    /// The lowest and the highest value of an info, for looks that depend on them.
+    pub(crate) ranges: HashMap<String, (f64, f64)>,
+    /// The rows of the tree, while the results are shown as one.
+    pub(crate) order: Option<Rc<Vec<crate::branches::Row>>>,
+    pub(crate) totals: crate::table::Totals,
+    /// Somebody wants to choose what is shown.
+    pub(crate) wants_infos: bool,
+    /// How often something else was found.
+    pub(crate) finds: u64,
+    pub(crate) made: crate::charts::Made,
+    /// The part of a chart that is looked at alone.
+    pub(crate) dive: Vec<String>,
+    /// The parts of a chart that its legend hides, and the chart that this belongs to.
+    pub(crate) hidden: ((ViewKind, String), HashSet<usize>),
+    /// The menu that is open is about a mark of the chart, not about its ground.
+    pub(crate) mark_menu: bool,
+    /// The node that stays where somebody has dragged it, if the menu is about it, and the one that is to be let go.
+    pub(crate) pinned: Option<usize>,
+    pub(crate) unpin: Option<usize>,
+    /// Filters that somebody has added.
+    pub(crate) added: Vec<String>,
+    pub(crate) know: crate::look::Know,
+    /// It is a Mini-Expo.
+    pub mini: Option<crate::mini::Mini>,
+    pub(crate) minis: crate::mini::Minis,
+    /// The type of things isn't chosen: all of them are looked for.
+    pub locked: bool,
+    /// What usually can be done with things, but not with these: "duplicate", "cut", "copy", "paste", "rename", "beside",
+    /// "delete". "delete:title": not with things of this kind.
+    pub lacks: Vec<&'static str>,
+    /// What can be done when nothing was found: name, icon, title and tooltip of a button. A click is [`Did::Act`].
+    pub missed: Option<Action>,
+    /// The rows of a tree that the source has made, as they were drawn last.
+    pub(crate) outlined: Option<crate::branches::Outlined>,
+    /// When the infos to choose from were last in sight.
+    pub(crate) infos_at: f64,
     pub(crate) results: Option<Rect>,
-    history: Vec<(Ask, Seek)>,
-    here: usize,
+    pub(crate) history: Vec<Step>,
+    pub(crate) here: usize,
     pub(crate) did: Vec<Did>,
+    /// The area that it is in.
+    pub(crate) area: umodo_sdk::Area,
 }
 
 impl Explorer {
@@ -144,6 +219,8 @@ impl Explorer {
             seek: Seek::default(),
             ask: Ask::default(),
             shelf,
+            on: BTreeSet::new(),
+            any: false,
             pictures,
             actions: vec![],
             extra: vec![],
@@ -174,45 +251,168 @@ impl Explorer {
             focus_find: false,
             focus_at: false,
             at_edit: None,
-            naming: None,
+            tall: None,
+            saving: None,
+            seeks: Default::default(),
+            hops: Default::default(),
+            quick: Default::default(),
+            chooser: Default::default(),
+            prompt: None,
+            twigs: Default::default(),
+            facets: HashMap::new(),
             pop: None,
             open_folds: HashSet::new(),
             lanes: None,
+            ranges: HashMap::new(),
+            order: None,
+            totals: Default::default(),
+            wants_infos: false,
+            finds: 0,
+            made: Default::default(),
+            dive: vec![],
+            hidden: ((ViewKind::Table, String::new()), HashSet::new()),
+            mark_menu: false,
+            pinned: None,
+            unpin: None,
+            added: vec![],
+            know: Default::default(),
+            mini: None,
+            minis: Default::default(),
+            locked: false,
+            infos_at: -9.0,
+            lacks: vec![],
+            missed: None,
+            outlined: None,
             results: None,
             history: vec![],
             here: 0,
             did: vec![],
+            area: Default::default(),
         };
-        let first = e.shelf.borrow().seeks.first().cloned();
+        let first = e.shelf.borrow().start().cloned();
         if let Some(s) = first {
-            e.take(&s);
+            e.put(&s);
         }
         e
     }
 
     // ---- What is asked, and what comes back.
 
-    /// Shows a saved search.
+    /// Shows a saved search. What isn't saved with it stays as it is.
     pub fn take(&mut self, s: &Saved) {
-        self.seek = s.seek.clone();
-        self.ask = ask_of(&s.seek);
-        self.custom = s.extra.clone();
-        self.tab = 0;
-        self.lanes = None;
-        self.turned.clear();
+        self.note();
+        self.put(s);
+        self.note();
+        self.shelf.borrow_mut().visit(&s.id());
         self.did.push(Did::Changed);
     }
 
-    /// Which saved search this is, unchanged.
+    fn put(&mut self, s: &Saved) {
+        let own = s.path.is_none();
+        if own || s.seek.search.is_some() {
+            (self.ask, self.on, self.any) = self.read_search(&s.seek.search.clone().unwrap_or_default());
+        }
+        if own || !s.seek.show.is_empty() {
+            self.seek.show = s.seek.show.clone();
+        }
+        if own || s.seek.view.is_some() {
+            let (custom, view) = own_view(&s.seek.view);
+            self.custom = s.extra.clone().or(custom);
+            self.seek.view = view;
+            self.tab = 0;
+            self.lanes = None;
+            self.turned.clear();
+        }
+        if let Some(ui) = &s.seek.ui && let Ok(umodo_formats::types::work::Ui::Area(a)) = serde_json::from_value(json!(ui)) {
+            self.did.push(Did::Arrange(json!(a)));
+        }
+    }
+
+    /// What a saved search asks for, and which quick filters are on with it.
+    fn read_search(&self, q: &Search) -> (Ask, BTreeSet<String>, bool) {
+        let mut find = q.find.clone().unwrap_or_default().trim().to_string();
+        let mut a = Ask::default();
+        // The type of things has a place of its own.
+        if let Some(rest) = find.strip_prefix('@') {
+            let (k, rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            if self.source.kinds().iter().any(|x| x.name == k) {
+                (a.kind, find) = (k.to_string(), rest.trim_start().to_string());
+            }
+        }
+        if let Some(at) = q.r#in.first() {
+            (a.tree, a.at) = match at.split_once(':') {
+                Some(("tags", t)) => (Tree::Tags, t.into()),
+                Some(("contexts", t)) => (Tree::Contexts, t.into()),
+                _ => (Tree::Folders, at.clone()),
+            };
+        }
+        a.levels = q.levels;
+        let mut on = BTreeSet::new();
+        for f in q.filters.iter().filter(|f| f.on) {
+            let text = f.find.clone().unwrap_or_default();
+            if f.filter == "tags" && let Some((l, any)) = read_tags(&text) {
+                (a.tags, a.any) = (l, any);
+            } else if let Some(l) = Want::read(&text).filter(|l| l.len() == 1 && l[0].0 == f.filter) {
+                a.wants.extend(l);
+            } else if self.shelf.borrow().filters.iter().any(|x| x.filter == f.filter) {
+                on.insert(f.filter.clone());
+            } else if !text.trim().is_empty() {
+                find = format!("{find} {text}").trim().to_string();
+            }
+        }
+        a.find = find;
+        (a, on, q.any)
+    }
+
+    /// What is searched now, as it is saved.
+    pub fn as_search(&self) -> Search {
+        let a = &self.ask;
+        let kind = if a.kind.is_empty() { String::new() } else { format!("@{}", a.kind) };
+        let find = format!("{kind} {}", a.find.trim()).trim().to_string();
+        let filter = |name: &str, text: String| Filter { filter: name.into(), find: Some(text), on: true, ..Default::default() };
+        let mut filters = vec![];
+        if !a.tags.is_empty() {
+            filters.push(filter("tags", Ask { tags: a.tags.clone(), any: a.any, ..Default::default() }.text()));
+        }
+        filters.extend(a.wants.iter().filter(|w| !w.1.is_nothing()).map(|(k, w)| filter(k, w.text(k))));
+        filters.extend(self.shelf.borrow().filters.iter().filter(|f| self.on.contains(&f.filter)).map(|f| Filter { on: true, ..f.clone() }));
+        let at = match a.tree { Tree::Folders => a.at.clone(), Tree::Tags => format!("tags:{}", a.at), Tree::Contexts => format!("contexts:{}", a.at) };
+        Search { find: Some(find).filter(|f| !f.is_empty()), r#in: if a.at.is_empty() { vec![] } else { vec![at] }, levels: a.levels, filters, any: self.any, ..Default::default() }
+    }
+
+    /// All that is set now, as a saved search. The panels aren't among it.
+    pub fn as_seek(&self) -> Seek {
+        let mut v = self.view();
+        if let Some(c) = &self.custom {
+            v.options.insert(OWN.into(), json!(c));
+        }
+        // The infos that are usually shown can be others one day.
+        let show = if self.seek.show.is_empty() { self.columns().into_iter().map(|(k, _)| Show::Info(k.name)).collect() } else { self.seek.show.clone() };
+        Seek { head: umodo_formats::types::common::Head::new("seek", 1), search: Some(self.as_search()), show, view: Some(v), ..Default::default() }
+    }
+
+    /// Whether what a saved search has saved is just what is shown now.
     pub fn is(&self, s: &Saved) -> bool {
-        let mut a = ask_of(&s.seek);
-        a.kind = self.ask.kind.clone();
-        self.custom == s.extra && self.seek.view == s.seek.view && self.seek.show == s.seek.show && a == self.ask
+        let own = s.path.is_none();
+        let q = s.seek.search.as_ref();
+        let [search, infos, view, _] = s.parts();
+        if !own && !(search || infos || view) {
+            return false;
+        }
+        let (custom, as_saved) = own_view(&s.seek.view);
+        let custom = s.extra.clone().or(custom);
+        (!own && !search || (self.ask.clone(), self.on.clone(), self.any) == self.read_search(&q.cloned().unwrap_or_default()))
+            && (!own && !infos || self.seek.show == s.seek.show)
+            && (!own && !view || self.custom == custom && self.seek.view == as_saved)
     }
 
     /// The saved search that is shown now.
     pub fn shown(&self) -> Option<String> {
-        self.shelf.borrow().seeks.iter().find(|s| self.is(s)).map(|s| s.name.clone())
+        self.shown_saved().map(|s| s.name)
+    }
+    fn shown_saved(&self) -> Option<Saved> {
+        let s = self.shelf.borrow();
+        s.seeks.iter().find(|s| (s.path.is_none() || s.parts()[0]) && self.is(s)).cloned()
     }
 
     /// Whether only what is right in a place is shown. A search in a folder looks at everything below it, unless
@@ -233,7 +433,7 @@ impl Explorer {
         if !self.is_here_only() {
             a.levels = a.levels.filter(|l| *l > 0);
         }
-        let more = self.shelf.borrow().text();
+        let more = self.shelf.borrow().text(&self.on, self.any);
         if !more.is_empty() {
             a.find = if a.find.trim().is_empty() { more } else { format!("{} {more}", a.find) };
         }
@@ -256,15 +456,19 @@ impl Explorer {
         }
         let other = self.asked.as_ref().is_none_or(|x| x.0 != a);
         self.found = Some(self.source.find(&a, now));
+        self.finds += 1;
+        self.ranges.clear();
         self.rows.clear();
         self.inside.clear();
+        self.facets.clear();
         if other {
             self.reveal = false;
-            if self.asked.is_some() {
-                self.remember();
-            } else {
-                self.history = vec![(self.ask.clone(), self.seek.clone())];
-            }
+            self.note();
+        }
+        // How many things a saved search finds is shown beside it.
+        if self.found.as_ref().is_some_and(|f| !f.waits()) && let Some(s) = self.shown_saved() {
+            let n = self.total() as u64;
+            self.shelf.borrow_mut().found(&s.id(), n);
         }
         self.asked = Some((a, mark, day));
         // What is selected may be gone, or has changed.
@@ -282,17 +486,36 @@ impl Explorer {
         self.asked = None;
     }
 
-    fn remember(&mut self) {
+    /// All that somebody would want back, as it is now.
+    /// Closes a branch of a tree that a source makes itself, or opens it again. `key`: as [`crate::mini::key_of`] says it.
+    pub fn turn(&mut self, key: &str) {
+        if !self.open_folds.remove(key) {
+            self.open_folds.insert(key.into());
+        }
+        self.did.push(Did::Changed);
+    }
+
+    pub(crate) fn step_now(&self) -> Step {
+        Step { at: umodo_formats::time::Now::here().at, ask: self.ask.clone(), seek: self.seek.clone(), on: self.on.clone(), any: self.any, custom: self.custom.clone() }
+    }
+
+    /// Writes down what is looked at, to come back to it, unless it is what was written down last.
+    pub(crate) fn note(&mut self) {
+        let s = self.step_now();
+        let same = |a: &Step, b: &Step| (&a.ask, &a.seek, &a.on, a.any, &a.custom) == (&b.ask, &b.seek, &b.on, b.any, &b.custom);
+        if let Some(n) = self.history.get(self.here) && same(n, &s) {
+            return;
+        }
         self.history.truncate(self.here + 1);
         // Typing goes on in the same step.
-        let bare = |a: &Ask| Ask { find: String::new(), ..a.clone() };
-        let n = self.history.len();
-        if n > 1 && bare(&self.history[n - 1].0) == bare(&self.ask) && self.ask.find.starts_with(&self.history[n - 1].0.find) {
-            self.history[n - 1] = (self.ask.clone(), self.seek.clone());
-        } else {
-            self.history.push((self.ask.clone(), self.seek.clone()));
-            if self.history.len() > 100 {
-                self.history.remove(0);
+        let bare = |s: &Step| Step { at: 0, ask: Ask { find: String::new(), ..s.ask.clone() }, ..s.clone() };
+        match self.history.last_mut() {
+            Some(l) if self.here > 0 && same(&bare(l), &bare(&s)) && s.ask.find.starts_with(&l.ask.find) => *l = s,
+            _ => {
+                self.history.push(s);
+                if self.history.len() > 300 {
+                    self.history.remove(0);
+                }
             }
         }
         self.here = self.history.len() - 1;
@@ -304,6 +527,8 @@ impl Explorer {
     }
 
     pub fn go(&mut self, by: i32) {
+        // What was only set differently since then is a step too.
+        self.note();
         if self.can_go(by) {
             self.go_to((self.here as i32 + by) as usize);
         }
@@ -311,18 +536,22 @@ impl Explorer {
 
     pub(crate) fn go_to(&mut self, n: usize) {
         self.here = n;
-        (self.ask, self.seek) = self.history[n].clone();
-        // Not a step of its own.
-        let a = self.full_ask();
-        if let Some(x) = &mut self.asked {
-            x.0 = a.clone();
-            x.1 = u64::MAX;
-        }
+        let s = self.history[n].clone();
+        (self.ask, self.seek, self.on, self.any, self.custom) = (s.ask, s.seek, s.on, s.any, s.custom);
         self.did.push(Did::Changed);
     }
 
-    pub(crate) fn steps(&self) -> (Vec<String>, usize) {
-        (self.history.iter().map(|(a, _)| { let t = a.text(); if t.is_empty() { "Everything".into() } else { t } }).collect(), self.here)
+    /// The values of an info for the filters: all that there are, with how many things have each if everything else that is
+    /// set stays as it is.
+    pub(crate) fn facet(&mut self, info: &str) -> Rc<Vec<(Json, usize)>> {
+        if let Some(l) = self.facets.get(info) {
+            return l.clone();
+        }
+        let mut a = self.full_ask();
+        a.set_want(info, Want::default());
+        let l = Rc::new(self.source.values(&a, info));
+        self.facets.insert(info.into(), l.clone());
+        l
     }
 
     pub fn total(&self) -> usize {
@@ -380,21 +609,49 @@ impl Explorer {
             .show
             .iter()
             .filter_map(|s| {
-                let (name, title, wide) = match s {
-                    Show::Info(n) => (n.clone(), None, None),
-                    Show::More(m) => (m.info.clone(), m.title.clone(), m.width),
+                let (name, title, wide, more) = match s {
+                    Show::Info(n) => (n.clone(), None, None, None),
+                    Show::More(m) => (m.info.clone(), m.title.clone(), m.width, Some(m)),
                 };
                 if name == "title" {
                     return None;
                 }
-                let mut k = all.iter().find(|k| k.name == name).cloned().unwrap_or_else(|| InfoKind::text(&name, &pretty(&name), ""));
+                let mut k = all.iter().find(|k| k.name == name).cloned().unwrap_or_else(|| self.info_named(&name));
                 if let Some(t) = title {
                     k.title = t;
+                }
+                if let Some(m) = more {
+                    (k.place, k.look, k.longest) = (m.place.clone().filter(|p| *p != Place::Column), m.look.clone().filter(|l| *l != InfoLook::Text), m.longest);
                 }
                 let w = wide.map_or(k.wide, |w| w as f32);
                 Some((k, w))
             })
             .collect()
+    }
+
+    /// How an info is shown that isn't among those of the type: one of a linked thing, or one that is worked out.
+    pub fn info_named(&self, name: &str) -> InfoKind {
+        if let Some(f) = name.strip_prefix('=') {
+            return InfoKind::text(name, f.trim(), "zap").about("Worked out by a formula");
+        }
+        match umodo_formats::infos::InfoPath::read(name).filter(|p| !p.is_own()) {
+            Some(p) => {
+                // It is shown as it is where it comes from.
+                let l = &p.steps;
+                let k = self.source.infos(&l[l.len() - 2].name).into_iter().find(|k| k.name == l[l.len() - 1].name);
+                InfoKind { name: name.into(), title: p.branch(), edit: false, ..k.unwrap_or_else(|| InfoKind::text(name, "", "waypoints")) }
+            }
+            None => InfoKind::text(name, &pretty(name), ""),
+        }
+    }
+
+    /// The view that this type of things has at first.
+    pub(crate) fn default_view(&mut self) {
+        let s = { let s = self.shelf.borrow(); s.seeks.iter().find(|s| s.path.is_none() && s.kind() == self.ask.kind).or(s.start()).cloned() };
+        self.seek.view = s.as_ref().and_then(|s| s.seek.view.clone());
+        self.custom = s.and_then(|s| s.extra);
+        self.lanes = None;
+        self.tab = 0;
     }
 
     /// Writes down which infos are shown, as they are now, to change something about them.
@@ -404,18 +661,23 @@ impl Explorer {
         }
     }
 
-    pub(crate) fn set_width(&mut self, name: &str, w: f32) {
+    /// Changes how one of the infos is shown. The name of the things can be one too.
+    pub(crate) fn set_shown(&mut self, name: &str, f: impl FnOnce(&mut ShowMore)) {
         self.pin_columns();
-        for s in &mut self.seek.show {
-            let n = match s { Show::Info(n) => n.clone(), Show::More(m) => m.info.clone() };
-            if n == name {
-                *s = match s.clone() {
-                    Show::Info(n) => Show::More(Box::new(ShowMore { info: n, width: Some(w as f64), ..Default::default() })),
-                    Show::More(m) => Show::More(Box::new(ShowMore { width: Some(w as f64), ..*m })),
-                };
-            }
+        if name == "title" && !self.seek.show.iter().any(|s| s.path() == name) {
+            self.seek.show.insert(0, Show::Info("title".into()));
+        }
+        if let Some(s) = self.seek.show.iter_mut().find(|s| s.path() == name) {
+            let mut m = match s.clone() { Show::Info(n) => ShowMore { info: n, ..Default::default() }, Show::More(m) => *m };
+            f(&mut m);
+            // What is as usual is only a name.
+            *s = if m == (ShowMore { info: m.info.clone(), ..Default::default() }) { Show::Info(m.info) } else { Show::More(Box::new(m)) };
         }
         self.did.push(Did::Changed);
+    }
+
+    pub(crate) fn set_width(&mut self, name: &str, w: f32) {
+        self.set_shown(name, |m| m.width = Some(w as f64));
     }
 
     pub(crate) fn turn_column(&mut self, name: &str) {
@@ -467,29 +729,50 @@ impl Explorer {
         }
     }
 
+    /// `at`: its row. Things in the trees at the side have none.
     pub(crate) fn click(&mut self, at: usize, item: &Item, ctrl: bool, shift: bool) {
-        if shift {
+        let aside = at == usize::MAX;
+        if shift && !aside {
             let (a, b) = (self.anchor.min(at), self.anchor.max(at));
-            let ids: Vec<String> = self.found.as_ref().map_or(vec![], |f| f.rows(a..b + 1)).into_iter().map(|i| i.id).collect();
+            let ids: Vec<String> = match &self.order {
+                Some(l) => l.iter().take(b + 1).skip(a).filter_map(|r| r.item()).map(|i| i.id.clone()).collect(),
+                None => self.found.as_ref().map_or(vec![], |f| f.rows(a..b + 1)).into_iter().map(|i| i.id).collect(),
+            };
             if !ctrl {
                 self.selected.clear();
             }
             self.selected.extend(ids);
-        } else if ctrl {
-            if !self.selected.remove(&item.id) {
+        } else {
+            if !(ctrl || shift) {
+                self.selected = [item.id.clone()].into();
+            } else if !self.selected.remove(&item.id) {
                 self.selected.insert(item.id.clone());
             }
-            self.anchor = at;
-        } else {
-            self.selected = [item.id.clone()].into();
-            self.anchor = at;
+            if !aside {
+                self.anchor = at;
+            }
         }
-        self.cursor = Some(at);
+        self.cursor = if aside { self.found.as_ref().and_then(|f| f.place(&item.id)) } else { Some(at) };
         self.active = Some(item.clone());
         self.did.push(Did::Picked);
     }
 
     fn step(&mut self, dx: i32, dy: i32, extend: bool) {
+        // In a tree, from one thing to the next, past the folders that they are in.
+        if let Some(l) = self.order.clone() {
+            let by = dx + dy;
+            let mut at = self.cursor.map_or(if by < 0 { l.len() as i32 } else { -1 }, |c| c as i32);
+            loop {
+                at += by.signum();
+                let Some(r) = usize::try_from(at).ok().and_then(|n| l.get(n)) else { return };
+                if let Some(i) = r.item() {
+                    let i = i.clone();
+                    self.click(at as usize, &i, false, extend);
+                    self.reveal = true;
+                    return;
+                }
+            }
+        }
         let n = self.total();
         if n == 0 {
             return;
@@ -506,20 +789,26 @@ impl Explorer {
 
     pub fn clear_filters(&mut self) {
         self.ask.tags.clear();
-        self.ask.values.clear();
-        self.ask.times = None;
-        self.shelf.borrow_mut().filters.iter_mut().for_each(|f| f.on = false);
+        self.ask.wants.clear();
+        self.on.clear();
         self.did.push(Did::Changed);
     }
 
     /// How many filters are on besides the search bar.
     pub fn active_filters(&self) -> usize {
-        self.ask.tags.len() + self.ask.values.iter().filter(|v| !v.1.is_empty()).count() + usize::from(self.ask.times.is_some()) + self.shelf.borrow().filters.iter().filter(|f| f.on).count()
+        self.ask.tags.len() + self.ask.wants.len() + self.on.len()
+    }
+
+    /// The filters that are on, as a text for the search bar.
+    pub(crate) fn filters_text(&self) -> String {
+        let a = Ask { tags: self.ask.tags.clone(), any: self.ask.any, wants: self.ask.wants.clone(), ..Default::default() }.text();
+        let b = self.shelf.borrow().text(&self.on, self.any);
+        format!("{a} {b}").trim().to_string()
     }
 
     pub fn rename(&mut self) {
         if let Some(i) = self.targets().into_iter().next() {
-            self.edit = Some(Edit { id: i.id, info: "title".into(), text: i.title, fresh: true });
+            self.edit = Some(Edit { id: i.id, info: "title".into(), text: i.title, fresh: true, also: vec![] });
         }
     }
 
@@ -558,7 +847,7 @@ impl Explorer {
             "item-paste" => act(self, "paste"),
             "item-tags" => {
                 if let Some(i) = self.targets().into_iter().next() {
-                    self.edit = Some(Edit { text: i.list("tags").join(", "), id: i.id, info: "tags".into(), fresh: true });
+                    self.edit = Some(Edit { text: i.list("tags").join(", "), id: i.id, info: "tags".into(), fresh: true, also: vec![] });
                 }
             }
             "item-path" => {
@@ -577,11 +866,19 @@ impl Explorer {
             }
             "search-back" => self.go(-1),
             "search-forward" => self.go(1),
+            "seek-undo" => { self.shelf.borrow_mut().undo(); }
             "rerun" => self.again(),
-            "infos" => self.pop = if self.pop == Some("infos") { None } else { Some("infos") },
+            "infos" => if let Some(a) = r.area { cx.fly(a, "infos", crate::infos::SIZE) },
             "quick-filters" => self.pop = if self.pop == Some("filters") { None } else { Some("filters") },
             "clear-filters" => self.clear_filters(),
-            "save-seek" => self.naming = Some(String::new()),
+            "save-seek" => self.save_seek(None),
+            "seek-take" => {
+                let s = self.shelf.borrow().get(r.args.get("seek").as_str().unwrap_or(""));
+                if let Some(s) = s {
+                    self.take_told(cx, &s);
+                }
+            }
+            "ask-ai" => self.prompt = if self.prompt.is_some() { None } else { Some(crate::ask::Prompt::new(crate::ask::About::Search)) },
             "open-all" | "close-all" => {
                 // At first all groups are open, and all folders are closed.
                 self.turned.clear();
@@ -660,9 +957,10 @@ impl Explorer {
             Some(r) if !a.at.is_empty() => format!("./{r}"),
             _ => id.to_string(),
         });
-        let mut out = json!({ "seek": self.seek, "find": a.find, "kind": a.kind, "tree": a.tree as usize, "at": a.at, "levels": a.levels, "custom": self.custom, "active": active });
+        let filters = self.as_search().filters;
+        let mut out = json!({ "seek": self.seek, "find": a.find, "kind": a.kind, "tree": a.tree as usize, "at": a.at, "levels": a.levels, "custom": self.custom, "active": active, "filters": filters, "any": self.any, "tall": self.tall, "added": self.added, "minis": self.save_minis(), "mini": self.mini.as_ref().map(crate::mini::write) });
         // Only what isn't as usual.
-        out.as_object_mut().unwrap().retain(|k, v| k == "seek" || k == "levels" && !v.is_null() || !(v.is_null() || *v == json!("") || *v == json!(0)));
+        out.as_object_mut().unwrap().retain(|k, v| k == "seek" || k == "levels" && !v.is_null() || !(v.is_null() || [json!(""), json!(0), json!([]), json!({}), json!(false)].contains(v)));
         out
     }
 
@@ -674,6 +972,18 @@ impl Explorer {
         if j.is_object() && j.get("seek").is_some() {
             self.ask = Ask { find: text("find"), kind: text("kind"), at: text("at"), levels: j["levels"].as_u64().map(|l| l as u32), tree: [Tree::Folders, Tree::Tags, Tree::Contexts][j["tree"].as_u64().unwrap_or(0).min(2) as usize], ..Default::default() };
             self.custom = j["custom"].as_str().map(String::from);
+            let q = Search { filters: serde_json::from_value(j["filters"].clone()).unwrap_or_default(), ..Default::default() };
+            let (a, on, _) = self.read_search(&q);
+            (self.ask.tags, self.ask.any, self.ask.wants, self.on, self.any) = (a.tags, a.any, a.wants, on, j["any"] == json!(true));
+            if !a.find.is_empty() {
+                self.ask.find = format!("{} {}", self.ask.find, a.find).trim().into();
+            }
+            self.tall = j["tall"].as_f64().map(|h| h as f32);
+            self.added = serde_json::from_value(j["added"].clone()).unwrap_or_default();
+        }
+        self.load_minis(&j["minis"]);
+        if let Some(m) = &mut self.mini {
+            crate::mini::read(m, &j["mini"]);
         }
         if let Some(a) = j["active"].as_str() {
             self.pick(&a.strip_prefix("./").map_or(a.to_string(), |r| format!("{}/{r}", self.ask.at)));
@@ -682,6 +992,38 @@ impl Explorer {
             self.ask.find = f.into();
         }
     }
+}
+
+/// The option of a saved view that names the app's own view.
+const OWN: &str = "own-view";
+
+/// The app's own view that a saved one stands for, and the rest of it.
+fn own_view(v: &Option<View>) -> (Option<String>, Option<View>) {
+    let mut v = v.clone();
+    let own = v.as_mut().and_then(|v| v.options.remove(OWN)).and_then(|j| j.as_str().map(String::from));
+    (own, v)
+}
+
+/// Tags as `Ask::text` writes them: "#a #b !#c", or "(#a | #b)" if one of them is enough.
+fn read_tags(s: &str) -> Option<(Vec<(String, bool)>, bool)> {
+    use umodo_formats::query::{Query, parse};
+    let mut l = vec![];
+    let mut any = false;
+    let q = match parse(s).query { Query::All(l) => l, q => vec![q] };
+    for q in q {
+        match q {
+            Query::Tag(t) => l.extend(t.into_iter().map(|t| (t, true))),
+            Query::Not(q) => match *q { Query::Tag(t) => l.extend(t.into_iter().map(|t| (t, false))), _ => return None },
+            Query::One(q) => {
+                any = true;
+                for q in q {
+                    match q { Query::Tag(t) => l.extend(t.into_iter().map(|t| (t, true))), _ => return None }
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some((l, any))
 }
 
 /// "made-by" is "Made by".
@@ -730,6 +1072,7 @@ pub fn commands(areas: &[&str]) -> Vec<Command> {
     l.extend(one("quick-filters", "Quick filters", "funnel", &["Shift+F"], "explorer:here", "Search"));
     l.extend(one("clear-filters", "No filters", "funnel-x", &["Alt+F"], "explorer:here", "Search"));
     l.extend(one("save-seek", "Save this search", "bookmark-plus", &["Ctrl+S"], "explorer:here", "Search"));
+    l.extend(one("ask-ai", "Ask AI", "bot", &["Ctrl+I"], "explorer:here", "Search"));
     l.extend(one("open-all", "Open all groups", "chevrons-up-down", &["Shift+D"], "explorer:here", "View"));
     l.extend(one("close-all", "Close all groups", "chevrons-down-up", &["Shift+A"], "explorer:here", "View"));
     for (n, v) in crate::views::ALL.iter().enumerate().take(9) {

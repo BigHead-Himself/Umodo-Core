@@ -1,6 +1,7 @@
 //! Items and their infos.
 
 use serde_json::{Map, Value as Json};
+use umodo_formats::types::info::{InfoLook, Place};
 use umodo_formats::value::Value;
 
 /// One thing that is shown: a file, a hotkey, a meal.
@@ -63,7 +64,12 @@ impl Item {
             "title" | "name" => Json::String(self.title.clone()),
             "kind" | "type" if !self.infos.contains_key(key) => Json::String(self.kind.clone()),
             "folder" | "path" if !self.infos.contains_key(key) => Json::String(self.at.clone()),
-            _ => self.infos.get(key).cloned().unwrap_or(Json::Null),
+            _ => match (self.infos.get(key), key.strip_prefix('=')) {
+                (Some(v), _) => v.clone(),
+                // Worked out from the others.
+                (None, Some(f)) => crate::source::worked_out(self, f),
+                _ => Json::Null,
+            },
         }
     }
     pub fn text(&self, key: &str) -> &str {
@@ -125,6 +131,16 @@ pub struct InfoKind {
     pub filter: bool,
     /// Shown from the start.
     pub seen: bool,
+    /// Who made it: an app, a plugin, or "You". Empty: it comes with Umodo.
+    pub from: String,
+    /// When it was changed last, in microseconds. 0: that isn't known.
+    pub changed: i64,
+    /// Where it stands beside the name of a thing, if it has no column of its own.
+    pub place: Option<Place>,
+    /// How its values look in a table, if not as usual.
+    pub look: Option<InfoLook>,
+    /// So many letters of it are shown.
+    pub longest: Option<u32>,
 }
 
 impl InfoKind {
@@ -168,6 +184,10 @@ impl InfoKind {
     }
     pub fn filter(mut self) -> Self {
         self.filter = true;
+        self
+    }
+    pub fn from(mut self, s: &str) -> Self {
+        self.from = s.into();
         self
     }
     /// Not shown until it is asked for.

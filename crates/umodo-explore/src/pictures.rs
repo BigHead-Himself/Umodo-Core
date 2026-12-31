@@ -12,11 +12,16 @@ enum State {
 }
 
 type Job = (String, u32);
-type Done = (String, u32, Option<ColorImage>);
+type Done = (String, u32, Option<ColorImage>, Option<f32>);
+
+/// Only the shape of a picture is asked for.
+const SHAPE: u32 = 0;
 
 /// Reads pictures. One for each app is enough.
 pub struct Pictures {
     all: HashMap<Job, State>,
+    /// How many times as wide as high pictures are, as far as that is known.
+    shapes: HashMap<String, Option<f32>>,
     ask: Sender<Job>,
     done: Receiver<Done>,
     frame: u64,
@@ -33,14 +38,14 @@ impl Default for Pictures {
                 loop {
                     let job = { let l = jobs.lock().unwrap(); l.recv() };
                     let Ok((path, size)) = job else { return };
-                    let p = read(&path, size);
-                    if say.send((path, size, p)).is_err() {
+                    let said = if size == SHAPE { let s = shape(&path); (path, size, None, s) } else { let p = read(&path, size); (path, size, p, None) };
+                    if say.send(said).is_err() {
                         return;
                     }
                 }
             });
         }
-        Pictures { all: HashMap::new(), ask, done, frame: 0 }
+        Pictures { all: HashMap::new(), shapes: HashMap::new(), ask, done, frame: 0 }
     }
 }
 
@@ -52,6 +57,18 @@ pub fn read(path: &str, size: u32) -> Option<ColorImage> {
     }
     let img = load(path.as_ref(), size)?;
     Some(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img))
+}
+
+/// How many times as wide as high a picture is, without reading all of it.
+fn shape(path: &str) -> Option<f32> {
+    let (w, h) = if path.ends_with(draw_core::file::ENDING) {
+        let (w, h, _) = draw_core::raster::of_file(path.as_ref(), 64, &|f| load(f, 64).map(|i| (i.width(), i.height(), i.into_raw())))?;
+        (w as f32, h as f32)
+    } else {
+        let (w, h) = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?;
+        (w as f32, h as f32)
+    };
+    (w > 0.0 && h > 0.0).then(|| w / h)
 }
 
 fn load(path: &std::path::Path, size: u32) -> Option<image::RgbaImage> {
@@ -66,14 +83,37 @@ pub fn has(path: &str) -> bool {
 }
 
 impl Pictures {
-    /// The texture of a picture file, as soon as it is there. `size`: 64, 256, 1024…
-    pub fn get(&mut self, ctx: &Context, path: &str, size: f32) -> Option<TextureHandle> {
-        let want = [64u32, 160, 320, 800, 2000].into_iter().find(|s| *s as f32 >= size * ctx.pixels_per_point()).unwrap_or(2000);
-        while let Ok((p, s, img)) = self.done.try_recv() {
+    /// What the threads have read since the last time.
+    fn hear(&mut self, ctx: &Context) {
+        while let Ok((p, s, img, shape)) = self.done.try_recv() {
+            if s == SHAPE {
+                self.shapes.insert(p, shape);
+                continue;
+            }
             let n = self.frame;
             let state = img.map_or(State::None, |i| State::Here(ctx.load_texture(p.clone(), i, TextureOptions::LINEAR), n));
             self.all.insert((p, s), state);
         }
+    }
+
+    /// How many times as wide as high a picture is, as soon as that is known.
+    pub fn shape(&mut self, ctx: &Context, path: &str) -> Option<f32> {
+        self.hear(ctx);
+        match self.shapes.get(path) {
+            Some(s) => return *s,
+            None => {
+                let _ = self.ask.send((path.to_string(), SHAPE));
+                self.shapes.insert(path.to_string(), None);
+            }
+        }
+        ctx.request_repaint_after_secs(0.05);
+        None
+    }
+
+    /// The texture of a picture file, as soon as it is there. `size`: 64, 256, 1024…
+    pub fn get(&mut self, ctx: &Context, path: &str, size: f32) -> Option<TextureHandle> {
+        let want = [64u32, 160, 320, 800, 2000].into_iter().find(|s| *s as f32 >= size * ctx.pixels_per_point()).unwrap_or(2000);
+        self.hear(ctx);
         self.frame += 1;
         let n = self.frame;
         if self.all.len() > 600 {
@@ -101,6 +141,7 @@ impl Pictures {
     /// The file was changed.
     pub fn forget(&mut self, path: &str) {
         self.all.retain(|k, _| k.0 != path);
+        self.shapes.remove(path);
     }
 
     /// Whether it can't be shown.

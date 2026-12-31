@@ -13,6 +13,29 @@ pub trait Tips: Sized {
     fn tip_ui(self, f: impl FnOnce(&mut Ui)) -> Self;
 }
 
+/// How much tooltips say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Say {
+    #[default]
+    Full,
+    /// Only the name of what it is about, and its hotkey.
+    Short,
+    Off,
+}
+
+pub fn say(ctx: &egui::Context, s: Say) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("umodo tips"), s));
+}
+
+pub fn says(ctx: &egui::Context) -> Say {
+    ctx.data(|d| d.get_temp(egui::Id::unique("umodo tips"))).unwrap_or_default()
+}
+
+/// The first line of a text, and up to the first sentence that explains it.
+fn short(text: &str) -> &str {
+    text.lines().next().unwrap_or("")
+}
+
 /// The frame of a tooltip: the outer line is the theme's, the inner one the app's.
 pub fn framed(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
     let t = th(ui);
@@ -29,6 +52,9 @@ pub fn framed(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
 }
 
 fn show(r: &Response, f: impl FnOnce(&mut Ui)) {
+    if says(&r.ctx) == Say::Off {
+        return;
+    }
     for mut tip in [Tooltip::for_enabled(r), Tooltip::for_disabled(r)] {
         if tip.popup.is_open() {
             tip.popup = tip.popup.frame(Frame::NONE);
@@ -63,6 +89,7 @@ impl Tips for Response {
 
     fn tip_head(self, icon: &str, title: &str, what: impl AsRef<str>) -> Self {
         let what = what.as_ref();
+        let what = if says(&self.ctx) == Say::Short { if title.is_empty() { short(what) } else { "" } } else { what };
         if !(what.is_empty() && title.is_empty()) {
             show(&self, |ui| text(ui, icon, title, what));
         }

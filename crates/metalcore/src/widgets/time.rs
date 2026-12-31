@@ -162,12 +162,13 @@ pub struct Day<'a> {
     faint: &'a str,
     text: Option<String>,
     tip: &'a str,
+    wide: Option<f32>,
     marked: &'a dyn Fn(Date) -> bool,
 }
 
 impl<'a> Day<'a> {
     pub fn new(day: &'a mut Option<Date>, today: Date) -> Day<'a> {
-        Day { day, today, faint: "Choose a day", text: None, tip: "", marked: &|_| false }
+        Day { day, today, faint: "Choose a day", text: None, tip: "", wide: None, marked: &|_| false }
     }
     pub fn faint(mut self, s: &'a str) -> Self {
         self.faint = s;
@@ -182,6 +183,10 @@ impl<'a> Day<'a> {
         self.tip = s;
         self
     }
+    pub fn wide(mut self, w: f32) -> Self {
+        self.wide = Some(w);
+        self
+    }
     /// Days that have something.
     pub fn marked(mut self, f: &'a dyn Fn(Date) -> bool) -> Self {
         self.marked = f;
@@ -190,7 +195,11 @@ impl<'a> Day<'a> {
 
     pub fn show(self, ui: &mut Ui) -> Response {
         let text = self.text.unwrap_or_else(|| self.day.map_or(self.faint.to_string(), |d| say(d, self.today)));
-        let mut r = ui.add(Btn::new(text).icon("calendar").tip(self.tip).arrow());
+        let mut b = Btn::new(text).icon("calendar").tip(self.tip).arrow();
+        if let Some(w) = self.wide {
+            b = b.wide(w);
+        }
+        let mut r = ui.add(b);
         let key = r.id.with("month");
         if !pop::is_open(&r) || r.clicked() {
             ui.data_mut(|d| d.insert_temp(key, self.day.unwrap_or(self.today)));
