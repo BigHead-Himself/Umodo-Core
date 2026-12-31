@@ -110,6 +110,7 @@ impl PageView {
         let room = ui.available_rect_before_wrap();
         let mut taken = false;
         let o = egui::ScrollArea::vertical().id_salt(id).auto_shrink(false).show(ui, |ui| {
+            let ground = Editor::ground(ui, id.with("text"), room);
             let r = ui.max_rect();
             let usual = if self.wide > 0.0 { self.wide } else { 760.0 };
             let wide = p.head.width.map_or(usual, |w| w as f32).min(r.width() - 28.0).max(120.0);
@@ -178,7 +179,7 @@ impl PageView {
                 (self.first.hand.bullets, self.tiler.hand.bullets) = (still, still);
             }
             let below = ui.input(|i| i.pointer.interact_pos()).is_some_and(|m| m.y > y + 4.0) && ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(room);
-            self.edit.mouse(ui, p, id.with("text"), id.with("text"), Rect::from_min_max(pos2(r.min.x, top), pos2(r.max.x, end)).intersect(room), taken, &mut out);
+            self.edit.mouse(ui, p, id.with("text"), &ground, taken, &mut out);
             if below && !taken && !self.edit.only_read {
                 self.below(ui, p);
             }
@@ -472,6 +473,7 @@ impl PageView {
             *cx.taken |= resp.hovered();
             if resp.hovered() {
                 ui.painter().rect_filled(q, t.round_small(), t.c.raised_2);
+                self.edit.keep |= ui.input(|i| i.pointer.any_pressed() || i.pointer.any_click());
             }
             icons::paint_in(ui.painter(), q.shrink(2.5), icon, if resp.hovered() { t.c.text_strong } else { t.c.muted });
             if resp.clicked() {

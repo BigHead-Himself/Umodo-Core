@@ -690,8 +690,13 @@ impl CanvasView {
         for s in &mut self.sheets {
             // Whoever has the keyboard says so in every picture.
             let me = Id::unique(("sheet", s.id));
+            let took = std::mem::take(&mut s.edit.took);
             if ui.memory(|m| m.has_focus(me)) {
                 ui.interact(Rect::from_min_size(self.room.min, Vec2::ZERO), me, Sense::focusable_noninteractive());
+                if took {
+                    // A press takes the keyboard from all that it isn't on, and this has no place. But it was in this text.
+                    ui.memory_mut(|m| m.request_focus(me));
+                }
             }
             s.edit.focus = ui.memory(|m| m.has_focus(me));
             s.edit.reveal = false;
@@ -1074,6 +1079,9 @@ impl CanvasView {
             s.edit.mark();
             let mut used = false;
             let inner = r.shrink(3.0 * z);
+            let text = Rect::from_min_max(pos2(inner.min.x, inner.min.y + 5.0), inner.max);
+            let moving = !matches!(self.act, Act::None) || ui.input(|x| x.key_down(Key::V) || x.key_down(Key::B)) && !s.edit.focus || self.tool == Tool::Wire;
+            let ground = (!moving).then(|| Editor::ground(ui, id.with("text"), text.intersect(clip)));
             ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
                 ui.set_clip_rect(clip.intersect(r));
                 contents(ui, t, &mut s.edit, p, &b, r.min - vec2(0.0, down * z), i.r.width(), z, form, i.folded, lend, &mut used, &mut out);
@@ -1085,9 +1093,7 @@ impl CanvasView {
                 ui.painter().rect_filled(bar, 1.5, t.c.border_strong.gamma_multiply(if self.inside.as_deref() == Some(&i.name) { 1.0 } else { 0.5 }));
             }
             let me = Id::unique(("sheet", s.id));
-            let text = Rect::from_min_max(pos2(inner.min.x, inner.min.y + 5.0), inner.max);
-            let moving = !matches!(self.act, Act::None) || ui.input(|x| x.key_down(Key::V) || x.key_down(Key::B)) && !s.edit.focus || self.tool == Tool::Wire;
-            if !moving {
+            if let Some(ground) = ground {
                 if on && self.selected.len() == 1 && form == Form::Own && !i.folded && !self.only_read {
                     let frames = HashMap::from([(b.key, [PAD, s.edit.top, PAD, 11.0])]);
                     let q = crate::tile::Where { kind: tmec::Kind::IdexBox, boxes: std::slice::from_ref(&b), origin: r.min - vec2(0.0, down * z), z, wide: i.r.width(), frames: &frames, shut: &|_| false, room: r.expand(26.0).intersect(clip) };
@@ -1105,7 +1111,7 @@ impl CanvasView {
                         did.push(Did::Changed);
                     }
                 }
-                s.edit.mouse(ui, &mut l.doc.page, me, id.with("text"), text.intersect(clip), used, &mut out);
+                s.edit.mouse(ui, &mut l.doc.page, me, &ground, used, &mut out);
             }
             if s.edit.over.is_some() {
                 self.over = Some(i.name.clone());

@@ -6,7 +6,7 @@ use crate::flat::{Flat, Goes, Look, Thing};
 use crate::md;
 use crate::page::{Block, Boxed, Do, Kind, Page, Sel, Spot, TableDo};
 use egui::text::CCursor;
-use egui::{Event, Galley, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Event, Galley, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use metalcore::theme::{Theme, mix, th};
 use metalcore::*;
 use std::collections::HashMap;
@@ -96,6 +96,10 @@ pub struct Editor {
     since: f64,
     clicks: (f64, u32, Pos2),
     drag: bool,
+    /// A press or a click in the text has just given it the keyboard.
+    pub took: bool,
+    /// A button on the text was pressed or clicked: whoever writes goes on writing.
+    pub keep: bool,
     /// How high blocks are, at this width, as long as they are the same.
     high: HashMap<(u64, usize), (usize, u32, f32)>,
 }
@@ -331,12 +335,16 @@ impl Editor {
         self.from = self.placed.len();
     }
 
-    /// Clicks and drags, after all is drawn. `r`: the room of the page, or of the box on a canvas. `id`: who has the keyboard
-    /// then, and `spot`: what was clicked.
-    #[allow(clippy::too_many_arguments)]
-    pub fn mouse(&mut self, ui: &Ui, p: &mut Page, id: Id, spot: Id, r: Rect, taken: bool, out: &mut Vec<Out>) {
-        let resp = ui.interact(r, spot, Sense::click_and_drag());
+    /// The surface that the text lies on, in the room of the page or of the box on a canvas. It comes before all that is drawn,
+    /// so that the buttons, pictures and parts of apps on it get their own clicks.
+    pub fn ground(ui: &Ui, id: Id, r: Rect) -> Response {
+        let resp = ui.interact(r, id, Sense::click_and_drag());
         metalcore::fingers::held_first(&resp);
+        resp
+    }
+
+    /// Clicks and drags on the text, after all is drawn. `resp`: its [`Editor::ground`]. `id`: who has the keyboard then.
+    pub fn mouse(&mut self, ui: &Ui, p: &mut Page, id: Id, resp: &Response, taken: bool, out: &mut Vec<Out>) {
         let (now, at, shift, ctrl) = ui.input(|i| (i.time, i.pointer.interact_pos(), i.modifiers.shift, i.modifiers.ctrl));
         let t = th(ui);
         let ty = Type::new(&t);
@@ -376,12 +384,19 @@ impl Editor {
                 resp.clone().show_tooltip_text(r.plain());
             }
         }
+        if std::mem::take(&mut self.keep) && self.focus {
+            ui.memory_mut(|m| m.request_focus(id));
+            self.took = true;
+        }
         if taken {
             return;
         }
         let pressed = resp.contains_pointer() && ui.input(|i| i.pointer.primary_pressed());
+        // The click that ends the press takes the keyboard from all that it isn't on, too.
+        self.took |= resp.clicked() || resp.secondary_clicked();
         if pressed {
             ui.memory_mut(|m| m.request_focus(id));
+            self.took = true;
             if thing.is_some() || goes.is_some() && !shift {
                 self.drag = false;
             } else if let Some(s) = self.nearest(at) {
