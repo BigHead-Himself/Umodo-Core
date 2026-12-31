@@ -100,6 +100,16 @@ impl Div {
         self.active().filter(|s| !s.away)
     }
 
+    /// One that is always there and always as large.
+    pub fn is_bar(&self) -> bool {
+        self.stays && self.fixed
+    }
+
+    /// All of its sections are hidden: it takes no room until one of them is brought back.
+    pub fn is_gone(&self) -> bool {
+        self.sections.iter().all(|s| s.state == State::Hidden)
+    }
+
     /// Shows a section, on top of the others.
     pub fn show(&mut self, name: &str) {
         if let Some(i) = self.sections.iter().position(|s| s.name == name) {
@@ -146,6 +156,27 @@ impl Side {
     /// Somebody opens or closes it.
     pub fn turn(&mut self, open: bool) {
         (self.open, self.usual, self.away) = (open, false, false);
+        // What opens has something in it.
+        if open && !self.divisions.iter().any(|d| !d.stays && !d.is_gone()) {
+            if let Some(s) = self.divisions.iter_mut().find(|d| !d.stays).and_then(|d| d.sections.first_mut()) {
+                s.state = State::Active;
+            }
+        }
+    }
+
+    /// The first division whose size can be changed. One with a fixed size also fixes those between it and the edge.
+    pub fn loose(&self) -> usize {
+        self.divisions.iter().rposition(|d| d.fixed).map_or(0, |i| i + 1)
+    }
+
+    /// Closes a division: its sections are hidden, and it comes back with the first one that is brought back. The last one
+    /// that there is closes with the panel, and opens with it.
+    pub fn close(&mut self, n: usize) {
+        let others = self.divisions.iter().enumerate().any(|(i, d)| i != n && !d.stays && !d.is_gone());
+        match self.divisions.get_mut(n) {
+            Some(d) if others => d.sections.iter_mut().for_each(|s| s.state = State::Hidden),
+            _ => self.turn(false),
+        }
     }
 }
 
@@ -177,6 +208,30 @@ impl Panels {
 
     pub fn side_mut(&mut self, e: Edge) -> &mut Side {
         &mut self.0[e as usize]
+    }
+
+    /// Sections that aren't even a button now.
+    pub fn hidden(&self) -> impl Iterator<Item = &Sec> {
+        self.0.iter().flat_map(|s| &s.divisions).flat_map(|d| &d.sections).filter(|s| s.state == State::Hidden)
+    }
+
+    /// Shows a section in a division, wherever in these panels it was before.
+    pub fn bring(&mut self, name: &str, edge: Edge, mut n: usize) {
+        let Some((e, i)) = self.find(name) else { return };
+        if (e, i) != (edge, n) && n < self.side(edge).divisions.len() {
+            let from = &mut self.side_mut(e).divisions;
+            let at = from[i].sections.iter().position(|s| s.name == name).unwrap();
+            let sec = from[i].sections.remove(at);
+            if from[i].sections.is_empty() {
+                from.remove(i);
+                n -= usize::from(e == edge && i < n);
+            }
+            self.side_mut(edge).divisions[n].sections.push(sec);
+        }
+        if let Some(d) = self.side_mut(edge).divisions.get_mut(n) {
+            d.show(name);
+        }
+        self.side_mut(edge).turn(true);
     }
 
     /// Where a section is.
@@ -641,6 +696,11 @@ fn put_in(s: &mut Surface, inner: &mut BTreeMap<Id, Inner>, group: Id, st: Stash
 
 const SIDES: [&str; 4] = ["left", "right", "top", "bottom"];
 
+/// The division that an app has for one with these sections. Somebody may have split it, or put it in another place.
+fn made_for<'a>(usual: &'a Side, n: usize, sections: impl Iterator<Item = &'a str>) -> Option<&'a Div> {
+    sections.filter_map(|s| usual.divisions.iter().find(|d| d.sections.iter().any(|x| x.name == s))).next().or(usual.divisions.get(n))
+}
+
 fn write_panels(p: &Panels, usual: &Panels) -> BTreeMap<String, Vec<work::Division>> {
     let mut out = BTreeMap::new();
     for (i, side) in p.0.iter().enumerate() {
@@ -648,12 +708,14 @@ fn write_panels(p: &Panels, usual: &Panels) -> BTreeMap<String, Vec<work::Divisi
         if side.divisions.is_empty() || (Side { away: false, ..side.clone() }) == usual.0[i] {
             continue;
         }
-        let all = side.divisions.iter().map(|d| work::Division {
+        let all = side.divisions.iter().enumerate().map(|(n, d)| (d, made_for(&usual.0[i], n, d.sections.iter().map(|s| s.name.as_str())).cloned().unwrap_or_default())).map(|(d, base)| work::Division {
             sections: d.active().map(|s| work::Section { section: Some(s.name.clone()), closed: s.folded, size: s.high.map(f64::from), ..Default::default() }).collect(),
             inactive: d.sections.iter().filter(|s| s.state == State::Inactive).map(|s| s.name.clone()).collect(),
             size: (d.size > 0.0).then_some(d.size.round() as f64),
             closed: !side.open && !d.stays,
             hover: d.hover,
+            fixed: (d.fixed != base.fixed).then_some(d.fixed),
+            stays: (d.stays != base.stays).then_some(d.stays),
             ..Default::default()
         });
         out.insert(SIDES[i].to_string(), all.collect());
@@ -669,19 +731,22 @@ fn read_panels(saved: &BTreeMap<String, Vec<work::Division>>, usual: Panels) -> 
         let known: Vec<&Sec> = was.divisions.iter().flat_map(|d| &d.sections).collect();
         let mut seen = vec![];
         let mut divisions: Vec<Div> = all.iter().enumerate().map(|(n, d)| {
-            let base = was.divisions.get(n).cloned().unwrap_or_default();
+            let base = made_for(&was, n, d.sections.iter().filter_map(|s| s.section.as_deref()).chain(d.inactive.iter().map(String::as_str))).cloned().unwrap_or_default();
             let mut sections: Vec<Sec> = d.sections.iter().filter_map(|s| Some(Sec { name: s.section.clone()?, state: State::Active, folded: s.closed, high: s.size.map(|x| x as f32), away: false })).collect();
             sections.extend(d.inactive.iter().map(|n| Sec { name: n.clone(), state: State::Inactive, ..Default::default() }));
             seen.extend(sections.iter().map(|s| s.name.clone()));
-            Div { size: d.size.map_or(base.size, |s| s as f32), sections, hover: d.hover, scroll: 0.0, ..base }
+            Div { size: d.size.map_or(base.size, |s| s as f32), sections, hover: d.hover, fixed: d.fixed.unwrap_or(base.fixed), stays: d.stays.unwrap_or(base.stays), scroll: 0.0, ..base }
         }).collect();
-        // Sections that came to the app since then are there as a button; what isn't said is hidden.
+        // What isn't said is hidden, in a division that has a button to bring it back.
         for s in known.into_iter().filter(|s| !seen.contains(&s.name)) {
-            if let Some(d) = divisions.last_mut() {
+            let at = divisions.iter().rposition(|d| !d.stays).or(divisions.len().checked_sub(1));
+            if let Some(d) = at.map(|n| &mut divisions[n]) {
                 d.sections.push(Sec { name: s.name.clone(), state: State::Hidden, ..Default::default() });
             }
         }
-        out.0[i] = Side { open: !all.iter().all(|d| d.closed), usual: false, away: false, divisions };
+        // A bar that always stays says nothing about whether the panel is open.
+        let open = !divisions.iter().zip(all).any(|(d, w)| !d.stays && w.closed);
+        out.0[i] = Side { open, usual: false, away: false, divisions };
     }
     out
 }

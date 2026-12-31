@@ -276,7 +276,7 @@ pub fn bar(s: &Shell, ui: &mut Ui, geo: &Geo, group: Id, slot: Option<Id>) {
 /// The hue of badges.
 fn badge(s: &Shell, ui: &mut Ui, win: Win, group: Id, slot: Option<Id>, n: Option<usize>, now: Option<f32>) {
     let mut h = now.unwrap_or(0.0);
-    let colors: Vec<egui::Color32> = (0..=12).map(|n| metalcore::theme::hsv(n as f32 * 30.0, 0.62, 0.9)).collect();
+    let colors: Vec<egui::Color32> = (0..=12).map(|n| metalcore::theme::hsv(n as f32 * 30.0, 62.0, 90.0)).collect();
     ui.horizontal(|ui| {
         ui.spacing_mut().slider_width = 150.0;
         let r = ui.add(metalcore::Slide::new(&mut h, 0.0, 360.0).colors(colors).long(170.0).name("Hue"));
@@ -328,16 +328,16 @@ fn sides(e: Edge) -> (&'static str, &'static str) {
     if e.upright() { ("left", "right") } else { ("up", "down") }
 }
 
-/// Sections that a division has, but doesn't show. A click brings one in.
+/// Sections that are hidden, whichever panel had them last. A click brings one into this division.
 #[allow(clippy::too_many_arguments)]
-pub fn hidden(s: &Shell, ui: &mut Ui, d: &Div, m: &Manifest, win: Win, group: Id, slot: Option<Id>, edge: Edge, n: usize) {
-    for x in d.sections.iter().filter(|x| x.state == State::Hidden) {
+pub fn hidden(s: &Shell, ui: &mut Ui, all: &Panels, m: &Manifest, win: Win, group: Id, slot: Option<Id>, edge: Edge, n: usize) {
+    for x in all.hidden() {
         let Some(a) = m.section(&x.name) else { continue };
         if menu_item(ui, &a.icon, &a.title, "").clicked() {
             let name = x.name.clone();
             s.later(move |s| {
-                if let Some(d) = s.division(win, group, slot, edge, n) {
-                    d.show(&name);
+                if let Some(p) = s.panels(win, group, slot) {
+                    p.bring(&name, edge, n);
                 }
                 s.changed();
             });
@@ -388,6 +388,8 @@ pub fn division(s: &Shell, ui: &mut Ui, geo: &Geo, group: Id, slot: Option<Id>, 
             }));
         }
     }
+    // Bars that are always there, such as the one with an address, take nothing in and stay where they are.
+    let has = |by: i32| has(by) && !side.divisions[(n as i32 + by) as usize].is_bar();
     for (by, word) in [(to_before, before), (to_after, after)] {
         if ui.only_if(has(by), |ui| menu_item(ui, "combine", &format!("Join with the {word} one"), "")).clicked() {
             change(Box::new(move |side| {
@@ -416,6 +418,9 @@ pub fn division(s: &Shell, ui: &mut Ui, geo: &Geo, group: Id, slot: Option<Id>, 
     let active: Vec<String> = d.sections.iter().map(|x| x.name.clone()).collect();
     let app = s.about(geo, slot, group).map(|a| a.0).unwrap_or_default();
     let m = s.apps.known.get(&app).map(|k| k.manifest.clone()).unwrap_or_default();
+    if panels.hidden().next().is_some() {
+        submenu(ui, "plus", "Bring back a hidden section", |ui| hidden(s, ui, panels, &m, win, group, slot, edge, n));
+    }
     submenu(ui, "move-up-right", &format!("Give a section to the {other}"), |ui| {
         for name in &active {
             let Some(a) = m.section(name) else { continue };
@@ -467,27 +472,25 @@ pub fn close(s: &Shell, ui: &mut Ui, geo: &Geo, group: Id, slot: Option<Id>, edg
     let panels = match slot { Some(x) => &k.inner[&x].now().panels, None => &k.apps[&group].now().panels };
     let side = panels.side(edge);
     let Some(d) = side.divisions.get(n) else { return };
-    let count = d.sections.len();
+    let count = d.sections.iter().filter(|s| s.state != State::Hidden).count();
     let (before, after) = sides(edge);
     let (a, b): (i32, i32) = if edge.first() { (-1, 1) } else { (1, -1) };
-    let several = side.divisions.len() > 1;
-    if menu_item(ui, "x", &format!("Close it and hide its {count} sections"), "").clicked() {
+    let several = side.divisions.iter().filter(|d| !d.stays && !d.is_gone()).count() > 1;
+    let text = match (several, count) {
+        (false, _) => "Close the panel".to_string(),
+        (_, 1) => "Close it and hide its section".to_string(),
+        _ => format!("Close it and hide its {count} sections"),
+    };
+    if menu_item(ui, "x", &text, "").clicked() {
         s.later(move |s| {
             if let Some(p) = s.panels(win, group, slot) {
-                let side = p.side_mut(edge);
-                if several {
-                    let mut d = side.divisions.remove(n);
-                    d.sections.iter_mut().for_each(|x| x.state = State::Hidden);
-                    side.divisions[0].sections.extend(d.sections);
-                } else {
-                    side.turn(false);
-                }
+                p.side_mut(edge).close(n);
             }
             s.changed();
         });
     }
     for (by, word) in [(a, before), (b, after)] {
-        let there = n as i32 + by >= 0 && ((n as i32 + by) as usize) < side.divisions.len();
+        let there = n as i32 + by >= 0 && side.divisions.get((n as i32 + by) as usize).is_some_and(|d| !d.is_bar());
         if there && menu_item(ui, "combine", &format!("Close it, its sections go to the {word} one"), "").clicked() {
             s.later(move |s| {
                 if let Some(p) = s.panels(win, group, slot) {

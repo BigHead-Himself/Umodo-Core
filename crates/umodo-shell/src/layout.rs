@@ -9,19 +9,28 @@ use umodo_sdk::{Area, Edge, Manifest, Part, Shown, Win};
 
 /// The header of a window.
 pub const HEAD: f32 = 30.0;
-/// A row of a tab bar.
-pub const BAR: f32 = 25.0;
+/// A small button of the shell: in the corners of areas, in tab bars and in panels.
+pub const CELL: Vec2 = vec2(24.0, 21.0);
+/// How far such buttons and tabs are from each other, and from the edge of their bar.
+pub const GAP: f32 = 3.0;
+/// From one row of such buttons to the next.
+pub const ROW: f32 = CELL.y + GAP;
+/// A bar with one row of them: of tabs, or of the buttons of a panel.
+pub const BAR: f32 = ROW + GAP;
 pub const TIPS: f32 = 22.0;
-/// The buttons or the tabs of a division.
-pub const STRIP: f32 = 24.0;
 /// The header of a section.
 pub const HEADER: f32 = 23.0;
-/// An icon in a corner.
-pub const ICON: f32 = 20.0;
 /// How long and wide the handle of a panel is.
 pub const HANDLE: (f32, f32) = (100.0, 6.0);
+/// Dragged as near to its edge as this, a panel closes.
+pub const SHUT: f32 = 24.0;
 /// What an area keeps for itself, however large its panels are.
 const KEEP: f32 = 90.0;
+
+/// The smallest that a division can be made: a few buttons beside each other, or one row at the top and the bottom.
+pub fn least(e: Edge) -> f32 {
+    if e.upright() { 60.0 } else { 36.0 }
+}
 
 #[derive(Clone, Debug)]
 pub struct Bar_ {
@@ -47,20 +56,32 @@ pub struct SecGeo {
     pub folded: bool,
 }
 
+/// The buttons or tabs of a division, and the two that are about the division itself.
+#[derive(Clone, Debug)]
+pub struct StripGeo {
+    pub rect: Rect,
+    /// A button for each section that isn't hidden. Tabs are as long as their titles, so they are laid out where they are
+    /// drawn.
+    pub cells: Vec<Rect>,
+    /// The one that brings hidden sections back.
+    pub plus: Option<Rect>,
+    /// Its gear and its X, side by side or one above the other.
+    pub zone: [Rect; 2],
+}
+
 #[derive(Clone, Debug)]
 pub struct DivGeo {
     pub edge: Edge,
     pub n: usize,
     pub rect: Rect,
-    /// The buttons, and the zone at its end.
-    pub strip: Option<(Rect, Rect)>,
+    pub strip: Option<StripGeo>,
     pub shown: Shown,
     pub body: Rect,
     /// How long the content is, and how much of it is scrolled away.
     pub long: f32,
     pub scroll: f32,
     pub sections: Vec<SecGeo>,
-    /// The line to size it with.
+    /// The line to the next one, if both can be sized: one gets what the other loses.
     pub line: Option<Rect>,
     /// It lies over the area, instead of pushing it aside.
     pub lies: bool,
@@ -73,6 +94,10 @@ pub struct SideGeo {
     pub rect: Rect,
     pub divisions: Vec<DivGeo>,
     pub handle: Option<Rect>,
+    /// Its whole inner edge, which can be dragged as the handle can.
+    pub line: Option<Rect>,
+    /// Where those of its divisions begin that can be sized.
+    pub from: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -188,10 +213,19 @@ pub fn side_of(r: Rect, e: Edge) -> f32 {
     }
 }
 
+/// A line along an edge of a rectangle, as wide as the mouse needs it to be.
+fn along(r: Rect, e: Edge) -> Rect {
+    let at = side_of(r, e);
+    if e.upright() { Rect::from_min_max(pos2(at - 3.0, r.min.y), pos2(at + 3.0, r.max.y)) } else { Rect::from_min_max(pos2(r.min.x, at - 3.0), pos2(r.max.x, at + 3.0)) }
+}
+
 /// How wide a text is.
 pub fn wide(ui: &Ui, font: FontId, text: &str) -> f32 {
     ui.painter().layout_no_wrap(text.to_string(), font, egui::Color32::WHITE).size().x
 }
+
+/// An area that is narrower than this has only few icons in its corners.
+const FEW: f32 = 700.0;
 
 /// How many icons an area has at the left and at the right, all of them or only the two that are always there.
 pub fn icons(app: bool, few: bool) -> [usize; 2] {
@@ -203,8 +237,47 @@ pub fn icons(app: bool, few: bool) -> [usize; 2] {
 }
 
 fn plate(n: usize) -> f32 {
-    n as f32 * ICON + 6.0
+    n as f32 * CELL.x + 2.0 * GAP
 }
+
+/// Lays out the buttons of a division, and takes their room from what it has for its sections. `many`: how many there are;
+/// `more`: with one that brings hidden sections back.
+fn buttons(body: &mut Rect, e: Edge, many: usize, more: bool) -> StripGeo {
+    let all = many + usize::from(more);
+    let step = CELL.x + GAP;
+    let (rect, mut cells, zone);
+    if e.upright() {
+        // In lines, as many as they need, with the two of the division at the end of the first one.
+        let at = |x: f32, line: usize| Rect::from_min_size(pos2(x, body.min.y + GAP + line as f32 * ROW), CELL);
+        let fit = |w: f32| ((w - GAP) / step).floor().max(0.0) as usize;
+        let (first, row) = (fit(body.width() - 2.0 * CELL.x - GAP), fit(body.width()).max(1));
+        cells = (0..all).map(|i| if i < first { at(body.min.x + GAP + i as f32 * step, 0) } else { at(body.min.x + GAP + ((i - first) % row) as f32 * step, 1 + (i - first) / row) }).collect::<Vec<_>>();
+        zone = [2.0, 1.0].map(|n| at(body.max.x - GAP - n * CELL.x, 0));
+        let lines = 1 + all.saturating_sub(first).div_ceil(row);
+        rect = cut(body, Edge::Top, lines as f32 * ROW + GAP);
+    } else {
+        // In columns, as high as the panel is. In a panel with a single row, everything is in that.
+        let high = (((body.height() - GAP) / ROW).floor().max(1.0)) as usize;
+        let x = |n: usize| body.min.x + GAP + n as f32 * step;
+        if high == 1 {
+            let y = body.center().y - CELL.y / 2.0;
+            cells = (0..all).map(|i| Rect::from_min_size(pos2(x(i), y), CELL)).collect::<Vec<_>>();
+            zone = [0.0, 1.0].map(|n| Rect::from_min_size(pos2(x(all) + n * CELL.x, y), CELL));
+            rect = cut(body, Edge::Left, all as f32 * step + 2.0 * (CELL.x + GAP));
+        } else {
+            cells = (0..all).map(|i| Rect::from_min_size(pos2(x(i / high), body.min.y + GAP + (i % high) as f32 * ROW), CELL)).collect::<Vec<_>>();
+            let left = all.div_ceil(high) * high - all;
+            let columns = all.div_ceil(high).max(1) + usize::from(left < 2 && all > 0);
+            zone = [2.0, 1.0].map(|n| Rect::from_min_size(pos2(x(columns - 1), body.max.y - GAP - n * CELL.y), CELL));
+            rect = cut(body, Edge::Left, columns as f32 * step + GAP);
+        }
+    }
+    let plus = if more { cells.pop() } else { None };
+    StripGeo { rect, cells, plus, zone }
+}
+
+/// How long the badge of a tab is.
+pub const BADGE: f32 = 11.0;
 
 /// What a tab of a bar says.
 pub struct TabText {
@@ -221,10 +294,12 @@ pub fn bar(ui: &Ui, t: &Theme, b: &Bar, tabs: &[TabText], room: &mut Rect, free:
             return 130.0;
         }
         let title = if x.title.is_empty() { 0.0 } else { wide(ui, font.clone(), &x.title).min(220.0) + 6.0 };
-        10.0 + if x.badge { 12.0 } else { 0.0 } + if x.icon { 18.0 } else { 0.0 } + title + 18.0
+        2.0 * GAP + if x.badge { BADGE } else { 0.0 } + if x.icon { 18.0 } else { 3.0 } + title + 18.0 + GAP
     };
-    let zone = if metalcore::fingers::are_used(ui.ctx()) { 21.0 } else { 40.0 };
+    // Fingers have only one button there.
+    let buttons = if metalcore::fingers::are_used(ui.ctx()) { 1.0 } else { 2.0 };
     if b.edge.upright() {
+        let zone = buttons * CELL.y;
         let r = cut(room, b.edge, BAR);
         let mut y = r.min.y + free[0].max(4.0);
         let mut out = vec![];
@@ -233,15 +308,17 @@ pub fn bar(ui: &Ui, t: &Theme, b: &Bar, tabs: &[TabText], room: &mut Rect, free:
             if y + long > r.max.y - zone - BAR && !out.is_empty() {
                 break;
             }
-            out.push((n, Rect::from_min_size(pos2(r.min.x + 1.0, y), vec2(BAR - 2.0, long - 2.0))));
+            out.push((n, Rect::from_min_size(pos2(r.min.x + 1.0, y), vec2(BAR - 2.0, long - GAP))));
             y += long;
         }
-        let plus = Rect::from_min_size(pos2(r.min.x + 2.0, y), vec2(BAR - 4.0, 20.0));
-        let zone = Rect::from_min_max(pos2(r.min.x, r.max.y - zone - 2.0), pos2(r.max.x, r.max.y - 2.0));
+        let plus = Rect::from_min_size(pos2(r.center().x - CELL.x / 2.0, y), CELL);
+        let zone = Rect::from_min_max(pos2(r.min.x, r.max.y - zone - GAP), pos2(r.max.x, r.max.y - GAP));
         let more = tabs.len() - out.len();
         return Bar_ { edge: b.edge, rect: r, tabs: out, plus, zone, rows: (1 + more, 1) };
     }
     // Between the corners, left to right and then down.
+    let zone = buttons * CELL.x;
+    let more = CELL.x + GAP;
     let (from, to) = (room.min.x + free[0] + 4.0, room.max.x - free[1] - zone - 4.0);
     let wide = (to - from).max(60.0);
     let mut rows: Vec<Vec<(usize, f32, f32)>> = vec![vec![]];
@@ -249,12 +326,12 @@ pub fn bar(ui: &Ui, t: &Theme, b: &Bar, tabs: &[TabText], room: &mut Rect, free:
     let one = tabs.len() == 1;
     let fit = {
         // In a single row they get narrower before one of them goes out of sight.
-        let all: f32 = tabs.iter().map(&size).sum::<f32>() + 24.0;
-        if b.rows == 1 && all > wide { (wide - 24.0) / (all - 24.0) } else { 1.0 }
+        let all: f32 = tabs.iter().map(&size).sum::<f32>() + more;
+        if b.rows == 1 && all > wide { (wide - more) / (all - more) } else { 1.0 }
     };
     for (n, s) in tabs.iter().enumerate() {
         let w = (size(s) * fit).max(if one { 40.0 } else { 44.0 }).min(wide);
-        if x + w > wide - 24.0 && x > 0.0 {
+        if x + w > wide - more && x > 0.0 {
             rows.push(vec![]);
             x = 0.0;
         }
@@ -267,10 +344,10 @@ pub fn bar(ui: &Ui, t: &Theme, b: &Bar, tabs: &[TabText], room: &mut Rect, free:
     let mut out = vec![];
     for (i, row) in rows.iter().skip(first).take(fits).enumerate() {
         let y = r.min.y + i as f32 * BAR;
-        out.extend(row.iter().map(|(n, x, w)| (*n, Rect::from_min_size(pos2(from + x, y + 1.0), vec2(w - 2.0, BAR - 2.0)))));
+        out.extend(row.iter().map(|(n, x, w)| (*n, Rect::from_min_size(pos2(from + x, y + 1.0), vec2(w - GAP, BAR - 2.0)))));
     }
     let end = out.last().map_or(pos2(from, r.min.y + 1.0), |t| t.1.right_top());
-    let plus = Rect::from_min_size(end + vec2(3.0, 2.0), vec2(20.0, BAR - 6.0));
+    let plus = Rect::from_min_size(end + vec2(GAP, GAP - 1.0), CELL);
     let zone = Rect::from_min_size(pos2(r.max.x - free[1] - zone, r.min.y), vec2(zone, BAR));
     Bar_ { edge: b.edge, rect: r, tabs: out, plus, zone, rows: (rows.len(), fits) }
 }
@@ -287,6 +364,10 @@ pub struct Panelled<'a> {
     pub bare: bool,
     /// There is no place beside a panel at the left or right: it lies over the area.
     pub narrow: bool,
+    /// What the icons in the corners take of the first row, at its left and at its right.
+    pub free: [f32; 2],
+    /// How far one row of controls is from the next.
+    pub row: f32,
 }
 
 impl Panelled<'_> {
@@ -294,9 +375,15 @@ impl Panelled<'_> {
         self.apps.running.get(self.app)?.used.get(&(self.area, Part::Section(name.into()))).copied()
     }
 
+    fn about(&self, s: &Sec) -> Option<&umodo_sdk::Section> {
+        self.manifest.and_then(|m| m.section(&s.name))
+    }
+
     /// Lays out the panels of an area, and leaves in `room` what is left for the rest.
     pub fn sides(&self, panels: &Panels, room: &mut Rect) -> Vec<SideGeo> {
         let mut out = vec![];
+        let mut free = self.free;
+        let more = panels.hidden().next().is_some();
         // Those that lie over the area lie between the other two.
         let order = if self.narrow { [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] } else { Edge::ALL };
         for e in order {
@@ -305,10 +392,10 @@ impl Panelled<'_> {
                 continue;
             }
             let open = side.is_open() && !self.bare;
-            let there: Vec<usize> = (0..side.divisions.len()).filter(|i| if side.divisions[*i].stays { side.divisions[*i].active().next().is_some() } else { open && !side.divisions[*i].sections.is_empty() }).collect();
+            let there: Vec<usize> = (0..side.divisions.len()).filter(|i| if side.divisions[*i].stays { side.divisions[*i].active().next().is_some() } else { open && !side.divisions[*i].is_gone() }).collect();
             let whole = *room;
             let length = if e.upright() { whole.height() } else { whole.width() };
-            let mut sizes: Vec<f32> = there.iter().map(|i| self.across(&side.divisions[*i], e, length)).collect();
+            let mut sizes: Vec<f32> = there.iter().map(|i| self.across(&side.divisions[*i], e)).collect();
             // The area itself keeps some room, so in a small one they are smaller than they were made.
             let lies = self.narrow && e.upright();
             let most = (if e.upright() { whole.width() } else { whole.height() } - if lies { 44.0 } else { KEEP }).max(20.0);
@@ -317,17 +404,32 @@ impl Panelled<'_> {
                 sizes.iter_mut().for_each(|s| *s *= most / sum);
             }
             let mut all = Rect::NOTHING;
-            let mut divisions = vec![];
+            let mut divisions: Vec<DivGeo> = vec![];
             let mut over = *room;
             for (i, size) in there.iter().zip(&sizes) {
                 let d = &side.divisions[*i];
                 let size = size.round();
                 let r = if d.hover || lies { cut(&mut over, e, size) } else { let r = cut(room, e, size); over = *room; r };
                 all = all.union(r);
-                divisions.push(DivGeo { lies: d.hover || lies, ..self.division(d, *i, e, r) });
+                let free = if e == Edge::Top && divisions.is_empty() { free } else { [0.0; 2] };
+                divisions.push(DivGeo { lies: d.hover || lies, ..self.division(d, *i, e, r, free, more) });
+            }
+            if e.upright() && divisions.iter().any(|d| !d.lies) {
+                // Panels at the sides have a blank row at their top, on which the icons in the corners are.
+                let n = usize::from(e == Edge::Right);
+                free[n] = (free[n] - all.width()).max(0.0);
+            }
+            // What is nearer to the edge than one with a fixed size is fixed with it.
+            let loose = side.loose();
+            for i in 1..divisions.len() {
+                if divisions[i - 1].n >= loose {
+                    divisions[i - 1].line = Some(along(divisions[i - 1].rect, e.other()));
+                }
             }
             let movable = side.divisions.iter().any(|d| !d.stays);
             let at = if divisions.is_empty() { side_of(whole, e) } else { side_of(all, e.other()) };
+            let from = divisions.iter().find(|d| d.n >= loose).map_or(at, |d| side_of(d.rect, e));
+            let line = divisions.last().filter(|d| d.n >= loose).map(|d| along(d.rect, e.other()));
             let handle = movable.then(|| {
                 let long = HANDLE.0.min(length * 0.4);
                 // Inside of what it belongs to, so that it never lies on a neighbour.
@@ -341,59 +443,54 @@ impl Panelled<'_> {
                     Edge::Bottom => Rect::from_center_size(pos2(c.x, at - half), vec2(long, HANDLE.1)),
                 }
             });
-            out.push(SideGeo { edge: e, open, rect: all, divisions, handle });
+            out.push(SideGeo { edge: e, open, rect: all, divisions, handle, line, from });
         }
         out
     }
 
-    fn across(&self, d: &Div, e: Edge, length: f32) -> f32 {
-        if d.size > 0.0 {
-            return d.size.max(40.0);
-        }
+    fn across(&self, d: &Div, e: Edge) -> f32 {
         if e.upright() {
-            return 240.0;
+            return if d.size > 0.0 { d.size.max(least(e)) } else { 240.0 };
+        }
+        // Rows of buttons aren't cut: it is as high as some of them.
+        let mut seen = d.seen();
+        if let (Some(s), None) = (seen.next(), seen.next()) {
+            if self.about(s).is_some_and(|a| a.rows) {
+                let room = least(e) - self.row;
+                return ((d.size - room) / self.row).round().max(1.0) * self.row + room;
+            }
+        }
+        if d.size > 0.0 {
+            return d.size.max(least(e));
         }
         // As high as what is in it.
-        let names: Vec<&Sec> = d.seen().collect();
-        let most = names.iter().map(|s| self.used(&s.name).map_or(26.0, |u| u.y)).fold(20.0, f32::max);
-        let _ = length;
+        let most = d.seen().map(|s| self.used(&s.name).map_or(26.0, |u| u.y)).fold(20.0, f32::max);
         (most + 10.0).round()
     }
 
-    fn division(&self, d: &Div, n: usize, e: Edge, r: Rect) -> DivGeo {
+    /// `free`: what the icons in the corners take of it. `more`: there are hidden sections that it can bring back.
+    fn division(&self, d: &Div, n: usize, e: Edge, r: Rect, free: [f32; 2], more: bool) -> DivGeo {
         let mut body = r;
         // Room for the icons of the corners at the top, except in a bar along the top, where the app leaves it itself.
         if self.blank && e.upright() {
             body.min.y += BAR;
         }
-        let several = d.sections.len() > 1;
-        let strip = (several && !d.stays).then(|| {
+        let strip = (!d.stays && !d.sections.is_empty()).then(|| {
+            (body.min.x, body.max.x) = (body.min.x + free[0], body.max.x - free[1]);
             if d.shown == Shown::Tabs {
-                let s = cut(&mut body, if e.upright() { e } else { e }, STRIP);
-                let zone = if e.upright() { Rect::from_min_size(s.min, vec2(STRIP, 42.0)) } else { Rect::from_min_size(s.min, vec2(42.0, STRIP)) };
-                (s, zone)
-            } else if e.upright() {
-                // In rows, as many as the buttons need.
-                let shown = d.sections.iter().filter(|s| s.state != State::Hidden).count() + 1;
-                let row = ((r.width() - 46.0 - 6.0) / 25.0).floor().max(1.0) as usize;
-                let rows = shown.div_ceil(row) as f32;
-                let s = cut(&mut body, Edge::Top, STRIP * rows + 3.0);
-                (s, Rect::from_min_size(pos2(s.max.x - 44.0, s.min.y + 2.0), vec2(42.0, STRIP - 3.0)))
-            } else {
-                let s = cut(&mut body, Edge::Left, STRIP + 3.0);
-                (s, Rect::from_min_size(pos2(s.min.x + 2.0, s.max.y - 44.0), vec2(STRIP - 1.0, 42.0)))
+                let rect = cut(&mut body, e, BAR);
+                let zone = [0.0, 1.0].map(|n| Rect::from_min_size(if e.upright() { pos2(rect.center().x - CELL.x / 2.0, rect.min.y + GAP + n * CELL.y) } else { rect.min + vec2(GAP + n * CELL.x, GAP) }, CELL));
+                return StripGeo { rect, cells: vec![], plus: None, zone };
             }
+            buttons(&mut body, e, d.sections.iter().filter(|s| s.state != State::Hidden).count(), more)
         });
-        let line = (!d.fixed && !d.stays).then(|| {
-            let at = side_of(r, e.other());
-            if e.upright() { Rect::from_min_max(pos2(at - 3.0, r.min.y), pos2(at + 3.0, r.max.y)) } else { Rect::from_min_max(pos2(r.min.x, at - 3.0), pos2(r.max.x, at + 3.0)) }
-        });
-        let mut g = DivGeo { edge: e, n, rect: r, strip, shown: d.shown, body, long: 0.0, scroll: 0.0, sections: vec![], lies: false, line };
+        let mut g = DivGeo { edge: e, n, rect: r, strip, shown: d.shown, body, long: 0.0, scroll: 0.0, sections: vec![], lies: false, line: None };
         let active: Vec<&Sec> = d.seen().collect();
-        let about = |s: &Sec| self.manifest.and_then(|m| m.section(&s.name));
         let alone = active.len() == 1;
-        let bare = |s: &Sec| (alone && about(s).is_some_and(|a| a.bare)) || d.stays;
-        let fills = |s: &Sec| about(s).is_some_and(|a| a.fills) && s.high.is_none();
+        // A header that stands beside a single section needs some height. In a lower one, its button says what it is.
+        let low = alone && !e.upright() && body.height() < 60.0;
+        let bare = |s: &Sec| (alone && self.about(s).is_some_and(|a| a.bare)) || d.stays || low;
+        let fills = |s: &Sec| self.about(s).is_some_and(|a| a.fills) && s.high.is_none();
         if e.upright() {
             const PAD: f32 = 12.0;
             // Those that take what is left share it.
@@ -465,7 +562,7 @@ impl Plan<'_> {
         let m = self.apps.known.get(&a.now().app).map(|k| &k.manifest);
         let mut room = rect;
         let shows = a.bar.shows(a.tabs.len()) && !self.popup;
-        let few = !shows && rect.width() < 640.0;
+        let few = !shows && rect.width() < FEW;
         let more = !self.popup && self.desk.versions(&a.now().app).several();
         let mut n = icons(true, false);
         n[0] += usize::from(more);
@@ -475,7 +572,10 @@ impl Plan<'_> {
         // Panels of an app are about the inner area that was used last.
         let last = a.now().last.and_then(|s| w.inner.get(&s)).or_else(|| w.surface.group.get(&id).and_then(|g| g.panes.leaves().first().copied()).and_then(|p| w.surface.pane.get(&p)).and_then(|p| w.inner.get(&p.line.leaves()[0])));
         let area = last.map_or(0, |i| i.now().area);
-        let p = Panelled { apps: self.apps, app: &a.now().app, manifest: m, area, blank: !matches!(&bar, Some(b) if b.edge == Edge::Top), bare: self.bare, narrow: false };
+        let top = matches!(&bar, Some(b) if b.edge == Edge::Top);
+        let n = if few { icons(true, true) } else { n };
+        let free = if top || self.popup { [0.0; 2] } else { [plate(n[0]), plate(n[1])] };
+        let p = Panelled { apps: self.apps, app: &a.now().app, manifest: m, area, blank: !top, bare: self.bare, narrow: false, free, row: self.t.row() + self.t.gap() };
         let sides = p.sides(&a.now().panels, &mut room);
         GroupGeo { id, rect, bar, sides, tips, inside: room, few, more }
     }
@@ -486,7 +586,7 @@ impl Plan<'_> {
         let m = self.apps.known.get(&now.app).map(|k| &k.manifest);
         let mut room = rect;
         let shows = i.bar.shows(i.tabs.len()) && !self.popup;
-        let few = !shows && rect.width() < 640.0;
+        let few = !shows && rect.width() < FEW;
         // The app's own icons are nearer to the corner, where the inner area has that of its app.
         let app_bar = matches!(&g.bar, Some(b) if b.edge == Edge::Top);
         let top = !app_bar && rect.min.y < g.rect.min.y + 2.0 && !self.popup;
@@ -503,7 +603,7 @@ impl Plan<'_> {
         if at_top {
             free = [0.0, 0.0];
         }
-        let p = Panelled { apps: self.apps, app: &now.app, manifest: m, area: now.area, blank: !at_top && !self.popup, bare: self.bare, narrow: self.touch && rect.width() < 520.0 };
+        let p = Panelled { apps: self.apps, app: &now.app, manifest: m, area: now.area, blank: !at_top && !self.popup, bare: self.bare, narrow: self.touch && rect.width() < 520.0, free, row: self.t.row() + self.t.gap() };
         let sides = p.sides(&now.panels, &mut room);
         for s in &sides {
             // Panels at the sides have a blank row at their top, on which the icons are.
@@ -515,7 +615,7 @@ impl Plan<'_> {
         let over = sides.iter().any(|s| s.edge == Edge::Top && !s.divisions.is_empty());
         let up = m.and_then(|m| m.area(&now.kind)).is_some_and(|a| a.up);
         if !over && !up && !at_top && free.iter().any(|f| *f > 0.0) {
-            room.min.y += BAR - 1.0;
+            room.min.y += BAR;
             // The row is there, but it is the shell's.
         }
         let mut clear = room;
@@ -563,11 +663,10 @@ impl Plan<'_> {
                     }
                 };
                 let m = self.apps.known.get(&app).map(|k| &k.manifest);
-                let p = Panelled { apps: self.apps, app: &app, manifest: m, area, blank: false, bare: false, narrow: false };
+                let p = Panelled { apps: self.apps, app: &app, manifest: m, area, blank: false, bare: false, narrow: false, free: [0.0; 2], row: self.t.row() + self.t.gap() };
                 if let Some(d) = panels.side(edge).divisions.get(n) {
-                    let mut g = p.division(d, n, edge, at);
-                    g.line = None;
-                    let side = SideGeo { edge, open: true, rect: at, divisions: vec![g], handle: None };
+                    let g = p.division(d, n, edge, at, [0.0; 2], panels.hidden().next().is_some());
+                    let side = SideGeo { edge, open: true, rect: at, divisions: vec![g], handle: None, line: None, from: side_of(at, edge) };
                     let kind = slot.map_or(String::new(), |s| w.inner[&s].now().kind.clone());
                     let nothing = Rect::from_min_size(at.min, Vec2::ZERO);
                     if let Some(s) = slot {

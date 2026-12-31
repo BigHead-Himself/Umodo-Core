@@ -648,6 +648,8 @@ A division of a panel: a strip along the edge.
 | `size` | number | How wide it is, or how high at the top and the bottom, in points. |
 | `closed` | yes or no | Folded away. |
 | `hover` | yes or no | It lies over what is beside it. Without it, it pushes that aside. |
+| `fixed` | yes or no | Its size can't be dragged, nor that of the divisions between it and the edge. Without it, as the app has it. |
+| `stays` | yes or no | It is still there when the panel is closed, as a bar with an address is. Without it, as the app has it. |
 
 ### Section
 

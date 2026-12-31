@@ -111,7 +111,7 @@ fn what_was_done_is_not_worked_off_later() {
 #[test]
 fn an_edge_moves_together_with_what_is_beside_it() {
     let (mut q, seen) = open(40);
-    let line = |q: &Quiet| q.shell.live[&q.win].geo.inner[0].sides[0].divisions[0].line.unwrap().center();
+    let line = |q: &Quiet| q.shell.live[&q.win].geo.inner[0].sides[0].line.unwrap().center();
     let from = line(&q);
     q.stage.mouse(from.x, from.y);
     q.frame();

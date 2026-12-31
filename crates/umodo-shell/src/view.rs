@@ -77,15 +77,21 @@ fn tab(ui: &Ui, t: &Theme, r: Rect, resp: &Response, v: &TabView) -> bool {
     let inner = mix(t.tinted(t.c.raised_2, v.hue), sub, if v.active { 0.3 } else { 0.08 });
     let ink = if v.active { t.c.text_strong } else { mix(t.c.text, base, 0.22) };
     let badge = v.look.badge.map_or(mix(sub, Color32::WHITE, 0.15), |h| t.hue(h));
+    // The badge and what is behind the icon and the title are one rounded shape, which a line divides. The border keeps the
+    // badge in sight if it has the color of the tab.
+    let marked = !v.look.no_badge && v.level.is_some();
+    let edge = Stroke::new(1.5, mix(badge, t.c.text_strong, if v.active { 0.7 } else { 0.5 }));
+    const ROUND: u8 = 4;
     if v.upright {
         // Upwards, as the tabs beside a panel are.
-        let mut y = r.max.y - 5.0;
-        if !v.look.no_badge && v.level.is_some() {
-            p.rect_filled(Rect::from_center_size(pos2(r.center().x, y - 4.0), vec2(8.0, 8.0)), 2.0, badge);
-            y -= 13.0;
+        let mut y = r.max.y - GAP;
+        let body = Rect::from_min_max(pos2(r.min.x + GAP, r.min.y + 17.0), pos2(r.max.x - GAP, y - if marked { BADGE } else { 0.0 }));
+        p.rect_filled(body, if marked { CornerRadius { nw: ROUND, ne: ROUND, sw: 0, se: 0 } } else { CornerRadius::same(ROUND) }, inner);
+        if marked {
+            let b = Rect::from_min_max(body.left_bottom(), pos2(body.max.x, y));
+            p.rect(b, CornerRadius { sw: ROUND, se: ROUND, nw: 0, ne: 0 }, badge, edge, StrokeKind::Inside);
+            y -= BADGE;
         }
-        let body = Rect::from_min_max(pos2(r.min.x + 3.0, r.min.y + 16.0), pos2(r.max.x - 3.0, y));
-        p.rect_filled(body, 3.0, inner);
         if !v.look.no_icon {
             icons::paint(&p, pos2(r.center().x, y - 10.0), v.icon, 13.0, ink);
             y -= 18.0;
@@ -96,23 +102,24 @@ fn tab(ui: &Ui, t: &Theme, r: Rect, resp: &Response, v: &TabView) -> bool {
             nest::upwards(ui, pos2(r.center().x, y - long / 2.0 - 1.0), v.title, t.font(), ink, room);
         }
     } else {
-        let mut x = r.min.x + 5.0;
-        if !v.look.no_badge && v.level.is_some() {
-            p.rect_filled(Rect::from_center_size(pos2(x + 4.0, r.center().y), vec2(8.0, 8.0)), 2.0, badge);
-            x += 12.0;
-        }
-        let end = if v.look.pinned && v.look.no_title { r.max.x - 4.0 } else { r.max.x - 17.0 };
-        let body = Rect::from_min_max(pos2(x, r.min.y + 3.0), pos2(end, r.max.y - 3.0));
+        let mut x = r.min.x + GAP + if marked { BADGE } else { 0.0 };
+        let end = if v.look.pinned && v.look.no_title { r.max.x - 4.0 } else { r.max.x - 18.0 };
+        let body = Rect::from_min_max(pos2(x, r.min.y + GAP), pos2(end, r.max.y - GAP));
         if v.level.is_some() {
-            p.rect_filled(body, 3.0, inner);
+            p.rect_filled(body, if marked { CornerRadius { ne: ROUND, se: ROUND, nw: 0, sw: 0 } } else { CornerRadius::same(ROUND) }, inner);
+        }
+        if marked {
+            let b = Rect::from_min_max(pos2(r.min.x + GAP, body.min.y), body.left_bottom());
+            p.rect(b, CornerRadius { nw: ROUND, sw: ROUND, ne: 0, se: 0 }, badge, edge, StrokeKind::Inside);
         }
         if !v.look.no_icon {
             icons::paint(&p, pos2(x + 10.0, r.center().y), v.icon, 13.0, ink);
             x += 18.0;
         }
         if !v.look.no_title {
-            let g = draw::line(ui, v.title, t.font(), ink, (end - x - 4.0).max(6.0));
-            p.galley(pos2(x + if v.look.no_icon { 4.0 } else { 1.0 }, r.center().y - g.size().y / 2.0), g, ink);
+            let from = x + if v.look.no_icon { 4.0 } else { 1.0 };
+            let g = draw::line(ui, v.title, t.font(), ink, (end - from - 3.0).max(6.0));
+            p.galley(pos2(from, r.center().y - g.size().y / 2.0), g, ink);
         }
     }
     let close = if v.upright { Rect::from_center_size(pos2(r.center().x, r.min.y + 9.0), vec2(14.0, 14.0)) } else { Rect::from_center_size(pos2(r.max.x - 9.0, r.center().y), vec2(14.0, 14.0)) };
@@ -178,7 +185,7 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
         }
     }
     for i in &geo.inner {
-        ui.painter().rect_filled(i.rect, 0.0, t.c.panel);
+        ui.painter().rect_filled(i.rect, 0.0, t.c.main);
         if let Some(b) = &i.bar {
             inner_bar(s, ui, &t, geo, i, b);
         }
@@ -195,7 +202,7 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
             let guests = |n: usize, last: bool| {
                 for g in s.guests_before(win, name, n, last).filter(|g| !g.base.is_empty()) {
                     // What its host has there until it comes is under it.
-                    ui.painter().rect_filled(g.rect.intersect(g.clip), 0.0, t.c.panel);
+                    ui.painter().rect_filled(g.rect.intersect(g.clip), 0.0, t.c.main);
                     for (clip, mesh) in &g.base {
                         ui.painter().with_clip_rect(*clip).add(Shape::Mesh(mesh.clone()));
                     }
@@ -534,7 +541,7 @@ fn zone(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, b: &Bar_, group: Id, slot:
     let h = hue(t, slot.is_none());
     let win = geo.win;
     let z = b.zone;
-    let (one, two) = if b.edge.upright() { (Rect::from_min_size(z.min + vec2(2.0, 0.0), vec2(20.0, 20.0)), Rect::from_min_size(z.min + vec2(2.0, 20.0), vec2(20.0, 20.0))) } else { (Rect::from_center_size(pos2(z.min.x + 10.0, z.center().y), vec2(19.0, 20.0)), Rect::from_center_size(pos2(z.min.x + 29.0, z.center().y), vec2(19.0, 20.0))) };
+    let [one, two] = [0.5, 1.5].map(|n| Rect::from_center_size(if b.edge.upright() { pos2(z.center().x, z.min.y + n * CELL.y) } else { pos2(z.min.x + n * CELL.x, z.center().y) }, CELL));
     let key = (win, group, slot);
     // Fingers have only the menu, which has the edges too.
     let touch = metalcore::fingers::are_used(ui.ctx());
@@ -696,21 +703,21 @@ fn sides(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, all: &[SideGeo], group: I
             if side.edge.upright() { p.vline(at - if side.edge == Edge::Left { 0.5 } else { -0.5 }, d.rect.y_range(), line) } else { p.hline(d.rect.x_range(), at - if side.edge == Edge::Top { 0.5 } else { -0.5 }, line) };
             let back = ui.interact(d.rect, id(("division", key)), Sense::click());
             pop::context_menu(&back, |ui| menus::division(s, ui, geo, group, slot, side.edge, d.n));
-            if let Some((strip, zone)) = d.strip {
+            if let Some(strip) = &d.strip {
                 let edge = side.edge;
                 let n = d.n;
                 let tabs = d.shown == Shown::Tabs;
                 if tabs {
-                    p.rect_filled(strip, 0.0, h.back);
+                    p.rect_filled(strip.rect, 0.0, h.back);
                 }
                 // Its own two buttons, on a surface a little brighter than what is around them.
-                p.rect_filled(zone.shrink(1.0), 4.0, mix(if tabs { h.back } else { t.c.panel }, t.c.text, 0.07));
-                let (one, two) = if zone.width() > zone.height() { zone.split_left_right_at_x(zone.center().x) } else { zone.split_top_bottom_at_y(zone.center().y) };
+                let [one, two] = strip.zone;
+                p.rect_filled(one.union(two), 4.0, mix(if tabs { h.back } else { t.c.panel }, t.c.text, 0.07));
                 let gear = ico(ui, one, id(("gear", key)), "settings-2", h.main, false, "How this part of the panel is");
                 pop::panel(&gear, |ui| menus::division(s, ui, geo, group, slot, edge, n));
                 let x = ico(ui, two, id(("close", key)), "x", t.c.danger, false, "Close this part of the panel");
                 pop::menu(&x, |ui| menus::close(s, ui, geo, group, slot, edge, n));
-                strip_of(s, ui, t, StripOf { strip, zone, tabs, h, model, m: &m, key: (win, group, slot, edge, n), area });
+                strip_of(s, ui, t, StripOf { strip, tabs, h, model, panels, m: &m, key: (win, group, slot, edge, n), area });
             }
             for x in &d.sections {
                 let Some(about) = m.section(&x.name) else { continue };
@@ -723,11 +730,11 @@ fn sides(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, all: &[SideGeo], group: I
 }
 
 struct StripOf<'a> {
-    strip: Rect,
-    zone: Rect,
+    strip: &'a StripGeo,
     tabs: bool,
     h: Hue,
     model: &'a Div,
+    panels: &'a Panels,
     m: &'a umodo_sdk::Manifest,
     key: (Win, Id, Option<Id>, Edge, usize),
     area: umodo_sdk::Area,
@@ -738,41 +745,29 @@ fn strip_of(s: &Shell, ui: &mut Ui, t: &Theme, v: StripOf) {
     let (win, group, slot, edge, n) = v.key;
     let upright = edge.upright();
     let shown: Vec<&Sec> = v.model.sections.iter().filter(|x| x.state != State::Hidden).collect();
-    let hidden = v.model.sections.iter().any(|x| x.state == State::Hidden);
-    let mut at = v.strip.min + vec2(3.0, 2.0);
-    if v.tabs {
-        at = if upright { pos2(v.strip.min.x, v.zone.max.y + 3.0) } else { pos2(v.zone.max.x + 3.0, v.strip.min.y) };
-    }
-    let mut cell = |ui: &Ui, title: &str| -> Rect {
-        if v.tabs {
-            let long = wide(ui, t.font(), title) + 32.0;
-            let r = Rect::from_min_size(at, if upright { vec2(STRIP, long) } else { vec2(long, STRIP) });
-            if upright { at.y += long + 1.0 } else { at.x += long + 1.0 }
-            r
-        } else {
-            let r = Rect::from_min_size(at, vec2(24.0, STRIP - 3.0));
-            if upright {
-                at.x += 25.0;
-                if at.x + 24.0 > if at.y < v.zone.max.y { v.zone.min.x } else { v.strip.max.x } {
-                    at = pos2(v.strip.min.x + 3.0, at.y + STRIP);
-                }
-            } else {
-                at.y += STRIP - 2.0;
-            }
-            r
+    // Tabs are as long as their titles, one after the other behind the zone.
+    let end = v.strip.zone[1];
+    let mut at = if upright { pos2(v.strip.rect.min.x, end.max.y + GAP) } else { pos2(end.max.x + GAP, v.strip.rect.min.y) };
+    let mut cell = |ui: &Ui, n: usize, title: &str| -> Rect {
+        if !v.tabs {
+            return v.strip.cells.get(n).copied().unwrap_or(Rect::NOTHING);
         }
+        let long = wide(ui, t.font(), title) + 32.0;
+        let r = Rect::from_min_size(at, if upright { vec2(BAR, long) } else { vec2(long, BAR) });
+        if upright { at.y += long + GAP } else { at.x += long + GAP }
+        r
     };
-    for sec in shown {
+    for (i, sec) in shown.into_iter().enumerate() {
         let Some(about) = v.m.section(&sec.name) else { continue };
         let on = sec.state == State::Active;
-        let r = cell(ui, &about.title);
+        let r = cell(ui, i, &about.title);
         let resp = ui.interact(r, id(("strip", win, group, slot, edge as u8, n, &sec.name)), Sense::click_and_drag());
         let p = ui.painter();
         let lit = mix(t.c.raised_2, v.h.main, if on { 0.3 } else { 0.0 });
         let ink = if on { t.c.text_strong } else if resp.hovered() { t.c.text } else { t.c.muted };
         if v.tabs {
             let fill = if on { lit } else if resp.hovered() { mix(v.h.back, v.h.main, 0.18) } else { mix(v.h.back, v.h.main, 0.06) };
-            p.rect_filled(r.shrink2(if upright { vec2(1.5, 0.0) } else { vec2(0.0, 1.5) }), 4.0, fill);
+            p.rect_filled(r.shrink2(if upright { vec2(GAP, 0.0) } else { vec2(0.0, GAP) }), 4.0, fill);
             if upright {
                 icons::paint(p, pos2(r.center().x, r.max.y - 11.0), &about.icon, 13.0, ink);
                 let long = r.height() - 32.0;
@@ -805,14 +800,10 @@ fn strip_of(s: &Shell, ui: &mut Ui, t: &Theme, v: StripOf) {
         }
         resp.tip_head(&about.icon, &about.title, format!("{}{}Alt+click {}", about.about, if about.about.is_empty() { "" } else { "\n\n" }, if on { "puts it away" } else { "hides its button" }));
     }
-    let r = if v.tabs {
-        Rect::from_min_size(at, vec2(STRIP, STRIP))
-    } else {
-        cell(ui, "")
-    };
-    if hidden {
+    let more = if v.tabs { v.panels.hidden().next().map(|_| Rect::from_min_size(at, vec2(BAR, BAR))) } else { v.strip.plus };
+    if let Some(r) = more {
         let plus = ico(ui, r, id(("more", win, group, slot, edge as u8, n)), "plus", v.h.main, false, "Sections that are hidden");
-        pop::menu(&plus, |ui| menus::hidden(s, ui, v.model, v.m, win, group, slot, edge, n));
+        pop::menu(&plus, |ui| menus::hidden(s, ui, v.panels, v.m, win, group, slot, edge, n));
     }
 }
 
@@ -893,6 +884,14 @@ fn section_head(s: &Shell, ui: &mut Ui, t: &Theme, v: SectionOf) {
     }
 }
 
+/// What was taken hold of when a line of a panel began to be dragged: how far from the line the mouse is, and what the
+/// divisions measured.
+#[derive(Clone, Default)]
+struct Hold {
+    off: f32,
+    were: Vec<(usize, f32)>,
+}
+
 /// What lies over a panel: its scroll bar, the lines between its parts, and its handle. Returns where the mouse belongs to
 /// these and not to the app.
 fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, group: Id, slot: Option<Id>) -> Vec<Rect> {
@@ -955,25 +954,70 @@ fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, grou
             }
             covers.push(r);
         }
-        if let Some(r) = d.line.filter(|_| !tiling) {
-            let resp = ui.interact(r, id(("size", key)), Sense::click_and_drag());
-            if resp.hovered() || resp.dragged() {
-                let c = r.center();
-                let line = Stroke::new(2.0, h.line);
-                if upright { ui.painter().vline(c.x, r.y_range(), line) } else { ui.painter().hline(r.x_range(), c.y, line) };
-                ui.ctx().set_cursor_icon(if upright { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical });
-            }
-            let size = if upright { d.rect.width() } else { d.rect.height() };
-            let by = if upright { resp.drag_delta().x } else { resp.drag_delta().y } * if edge.first() { 1.0 } else { -1.0 };
-            if resp.dragged() && by != 0.0 {
-                s.later(move |s| s.size(win, group, slot, edge, n, size + by));
-            }
-            covers.push(r);
+    }
+    let across = |r: Rect| if upright { r.width() } else { r.height() };
+    let along = |p: Pos2| if upright { p.x } else { p.y };
+    let inward = if side.edge.first() { 1.0 } else { -1.0 };
+    let edge = side.edge;
+    // A line that can be dragged lights up over its whole length.
+    let shine = |ui: &Ui, r: Rect, resp: &Response| {
+        if resp.hovered() || resp.dragged() {
+            let (c, line) = (r.center(), Stroke::new(2.0, h.line));
+            if upright { ui.painter().vline(c.x, r.y_range(), line) } else { ui.painter().hline(r.x_range(), c.y, line) };
+            ui.ctx().set_cursor_icon(if upright { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical });
         }
+    };
+    // Between two divisions: one gets what the other loses.
+    for pair in side.divisions.windows(2) {
+        let Some(r) = pair[0].line.filter(|_| !tiling) else { continue };
+        let me = id(("size", win, group, slot, edge as u8, pair[0].n));
+        let resp = ui.interact(r, me, Sense::click_and_drag());
+        shine(ui, r, &resp);
+        let sizes = [(pair[0].n, across(pair[0].rect)), (pair[1].n, across(pair[1].rect))];
+        if resp.drag_started() {
+            ui.data_mut(|d| d.insert_temp(me, sizes));
+        }
+        if let (true, Some([(a, x), (b, y)]), Some(by)) = (resp.dragged(), ui.data(|d| d.get_temp::<[(usize, f32); 2]>(me)), resp.total_drag_delta()) {
+            let x2 = (x + along(by.to_pos2()) * inward).clamp(least(edge), (x + y - least(edge)).max(least(edge)));
+            if (x2 - sizes[0].1).abs() > 0.5 {
+                s.later(move |s| s.share(win, group, slot, edge, [(a, x2), (b, x + y - x2)]));
+            }
+        }
+        covers.push(r);
+    }
+    // The handle, and the inner edge that it is on, scale all of them that aren't fixed.
+    let k = s.window(win).map(|w| w.now());
+    let model = k.map(|k| match slot { Some(x) => k.inner[&x].now().panels.side(edge), None => k.apps[&group].now().panels.side(edge) });
+    let (open, loose) = (side.open, model.map_or(0, |m| m.loose()));
+    let pulled = |ui: &Ui, me: Eid, resp: &Response| {
+        let Some(at) = ui.ctx().input(|i| i.pointer.latest_pos()) else { return };
+        if resp.drag_started() {
+            let end = side.divisions.last().map_or(side.from, |d| side_of(d.rect, edge.other()));
+            let at = ui.ctx().input(|i| i.pointer.press_origin()).unwrap_or(at);
+            let mut were: Vec<(usize, f32)> = side.divisions.iter().filter(|d| d.n >= loose).map(|d| (d.n, across(d.rect))).collect();
+            if !open {
+                // As it was when it was closed.
+                let all = model.into_iter().flat_map(|m| m.divisions.iter().enumerate().skip(loose));
+                were = all.filter(|(_, d)| !d.stays && !d.is_gone()).map(|(n, d)| (n, if d.size > 0.0 { d.size } else { least(edge).max(if upright { 240.0 } else { 0.0 }) })).collect();
+            }
+            ui.data_mut(|d| d.insert_temp(me, Hold { off: (end - along(at)) * inward, were }));
+        }
+        if resp.dragged() {
+            let hold = ui.data(|d| d.get_temp::<Hold>(me)).unwrap_or_default();
+            let to = (along(at) - side.from) * inward + hold.off;
+            s.later(move |s| s.pull(win, group, slot, edge, &hold.were, to));
+        }
+    };
+    if let Some(r) = side.line.filter(|_| open && !tiling) {
+        let me = id(("edge", win, group, slot, edge as u8));
+        let resp = ui.interact(r, me, Sense::drag());
+        shine(ui, r, &resp);
+        pulled(ui, me, &resp);
+        covers.push(r);
     }
     if let Some(r) = side.handle {
-        let edge = side.edge;
-        let resp = ui.interact(r, id(("handle", win, group, slot, edge as u8)), Sense::click_and_drag());
+        let me = id(("handle", win, group, slot, edge as u8));
+        let resp = ui.interact(r, me, Sense::click_and_drag());
         let on = (resp.hovered() || resp.dragged()) && !tiling;
         ui.painter().rect_filled(if on { r.expand(1.0) } else { r }, 3.0, h.main.gamma_multiply(if tiling { 0.12 } else if on { 0.95 } else { 0.38 }));
         if !tiling {
@@ -981,7 +1025,6 @@ fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, grou
             if on {
                 ui.ctx().set_cursor_icon(if resp.dragged() { if upright { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical } } else { CursorIcon::PointingHand });
             }
-            let open = side.open;
             if resp.clicked() {
                 s.later(move |s| {
                     let touch = s.touch;
@@ -994,11 +1037,7 @@ fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, grou
                     s.changed();
                 });
             }
-            let by = if upright { resp.drag_delta().x } else { resp.drag_delta().y } * if edge.first() { 1.0 } else { -1.0 };
-            if resp.dragged() && by != 0.0 {
-                let last = side.divisions.last().map(|d| if upright { d.rect.width() } else { d.rect.height() });
-                s.later(move |s| s.pull(win, group, slot, edge, last, by));
-            }
+            pulled(ui, me, &resp);
             resp.tip(if open { "Click: closes the panel. Drag: its size" } else { "Click: opens the panel" });
         }
     }
@@ -1015,7 +1054,7 @@ fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
     let k = w.now();
     if matches!(k.full, Some(Full::Division { .. })) {
         // Only the way back.
-        let r = Rect::from_min_size(pos2(geo.work.max.x - 30.0, geo.work.min.y + 3.0), vec2(24.0, 20.0));
+        let r = Rect::from_min_size(pos2(geo.work.max.x - CELL.x - 2.0 * GAP, geo.work.min.y + GAP), CELL);
         plate(ui, t, r.expand(1.0), t.c.inner);
         if ico(ui, r, id(("back", win)), "minimize-2", t.c.inner, true, "Back to the window (F11)").clicked() {
             s.later(move |s| {
@@ -1030,12 +1069,12 @@ fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
         let Some(a) = k.apps.get(&g.id) else { continue };
         let group = g.id;
         let m = s.apps.known.get(&a.now().app).map(|k| &k.manifest);
-        let y = g.rect.min.y + if matches!(&g.bar, Some(b) if b.edge == Edge::Top) { 2.0 } else { 3.0 };
+        let y = g.rect.min.y + GAP;
         let c = t.c.app;
         let n = g.icons();
-        let left = Rect::from_min_size(pos2(g.rect.min.x + 3.0, y), vec2(n[0] as f32 * ICON, 20.0));
+        let left = Rect::from_min_size(pos2(g.rect.min.x + GAP, y), vec2(n[0] as f32 * CELL.x, CELL.y));
         plate(ui, t, left, c);
-        let cell = |r: Rect, n: usize| Rect::from_min_size(r.min + vec2(n as f32 * ICON, 0.0), vec2(ICON, 20.0));
+        let cell = |r: Rect, n: usize| Rect::from_min_size(r.min + vec2(n as f32 * CELL.x, 0.0), CELL);
         let swi = ico(ui, cell(left, 0), id(("aswi", win, group)), m.map_or("circle-help", |m| &m.icon), c, false, &format!("**{}**. Another app in its place", m.map_or("App", |m| &m.title)));
         pop::menu(&swi, |ui| menus::apps(s, ui, win, group));
         if n[0] > 1 {
@@ -1045,7 +1084,7 @@ fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
         if n[0] > 2 {
             version(s, ui, cell(left, 2), ("aver", win, group), c, &a.now().app, m.map_or("The app", |m| &m.title));
         }
-        let right = Rect::from_min_size(pos2(g.rect.max.x - 3.0 - n[1] as f32 * ICON, y), vec2(n[1] as f32 * ICON, 20.0));
+        let right = Rect::from_min_size(pos2(g.rect.max.x - GAP - n[1] as f32 * CELL.x, y), vec2(n[1] as f32 * CELL.x, CELL.y));
         plate(ui, t, right, c);
         if n[1] > 1 {
             let jump = ico(ui, cell(right, 0), id(("ajp", win, group)), "waypoints", c, false, "Jump with this app to a page or a canvas");
@@ -1074,17 +1113,17 @@ fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
         let Some(i) = k.inner.get(&g.slot) else { continue };
         let (slot, group) = (g.slot, g.group);
         let now = i.now();
-        let y = g.rect.min.y + if matches!(&g.bar, Some(b) if b.edge == Edge::Top) { 2.0 } else { 3.0 };
+        let y = g.rect.min.y + GAP;
         let c = t.c.inner;
         let n = icons(false, g.few);
         let outer = g.outer;
         // Nearer to the middle than those of the app, if they share a corner.
-        let shift = |at: usize| if g.corner[at] { outer[at] as f32 * ICON + 5.0 } else { 0.0 };
-        let left = Rect::from_min_size(pos2(g.rect.min.x + 3.0 + shift(0), y), vec2(n[0] as f32 * ICON, 20.0));
-        let right = Rect::from_min_size(pos2(g.rect.max.x - 3.0 - shift(1) - n[1] as f32 * ICON, y), vec2(n[1] as f32 * ICON, 20.0));
+        let shift = |at: usize| if g.corner[at] { outer[at] as f32 * CELL.x + 2.0 * GAP } else { 0.0 };
+        let left = Rect::from_min_size(pos2(g.rect.min.x + GAP + shift(0), y), vec2(n[0] as f32 * CELL.x, CELL.y));
+        let right = Rect::from_min_size(pos2(g.rect.max.x - GAP - shift(1) - n[1] as f32 * CELL.x, y), vec2(n[1] as f32 * CELL.x, CELL.y));
         plate(ui, t, left, c);
         plate(ui, t, right, c);
-        let cell = |r: Rect, n: usize| Rect::from_min_size(r.min + vec2(n as f32 * ICON, 0.0), vec2(ICON, 20.0));
+        let cell = |r: Rect, n: usize| Rect::from_min_size(r.min + vec2(n as f32 * CELL.x, 0.0), CELL);
         let swi = ico(ui, cell(left, 0), id(("iswi", win, slot)), if now.icon.is_empty() { "layout-grid" } else { &now.icon }, c, false, &format!("**{}**. Another area in its place", now.title));
         pop::menu(&swi, |ui| menus::areas(s, ui, win, slot));
         if n[0] > 1 {
@@ -1102,7 +1141,7 @@ fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
                 for other in links {
                     if let Some(o) = geo.slot(other) {
                         let n = icons(false, o.few);
-                        let to = pos2(o.rect.max.x - 3.0 - if o.corner[1] { o.outer[1] as f32 * ICON + 5.0 } else { 0.0 } - (n[1] as f32 - 0.5) * ICON, o.rect.min.y + 13.0);
+                        let to = pos2(o.rect.max.x - GAP - if o.corner[1] { o.outer[1] as f32 * CELL.x + 2.0 * GAP } else { 0.0 } - (n[1] as f32 - 0.5) * CELL.x, o.rect.min.y + BAR / 2.0);
                         let over = ui.ctx().layer_painter(LayerId::new(Order::Middle, id("wires")));
                         over.line_segment([cell(right, 0).center(), to], Stroke::new(2.5, c));
                         over.circle_filled(to, 4.0, c);

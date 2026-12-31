@@ -1958,10 +1958,12 @@ impl Shell {
         }
     }
 
-    /// Gives a division another size. As small as nothing closes the panel.
-    pub(crate) fn size(&mut self, win: Win, group: Id, slot: Option<Id>, edge: Edge, n: usize, to: f32) {
-        if let Some(d) = self.division(win, group, slot, edge, n) {
-            d.size = to.max(60.0);
+    /// The line between two divisions is dragged: one gets what the other loses.
+    pub(crate) fn share(&mut self, win: Win, group: Id, slot: Option<Id>, edge: Edge, sizes: [(usize, f32); 2]) {
+        for (n, size) in sizes {
+            if let Some(d) = self.division(win, group, slot, edge, n) {
+                d.size = size;
+            }
         }
         self.sized();
     }
@@ -1973,29 +1975,21 @@ impl Shell {
         self.changed();
     }
 
-    /// The handle of a panel is dragged: all its divisions that aren't fixed share what it gains or loses.
-    pub(crate) fn pull(&mut self, win: Win, group: Id, slot: Option<Id>, edge: Edge, last: Option<f32>, by: f32) {
+    /// The handle of a panel is dragged. `to`: how much room its divisions have now, of those whose size isn't fixed. They
+    /// share it as they did when the drag began, when they had the sizes `were`. Near to the edge, the panel closes.
+    pub(crate) fn pull(&mut self, win: Win, group: Id, slot: Option<Id>, edge: Edge, were: &[(usize, f32)], to: f32) {
         let Some(p) = self.panels(win, group, slot) else { return };
         let side = p.side_mut(edge);
-        if !side.open {
-            if by > 0.0 {
-                side.open = true;
-                self.changed();
-            }
-            return;
+        if (to >= crate::layout::SHUT) != side.is_open() {
+            side.turn(!side.is_open());
         }
-        let sum: f32 = side.divisions.iter().filter(|d| !d.fixed && !d.stays).map(|d| d.size.max(60.0)).sum();
-        let mut small = false;
-        for d in side.divisions.iter_mut().filter(|d| !d.fixed && !d.stays) {
-            if d.size <= 0.0 {
-                d.size = last.unwrap_or(200.0);
+        if side.is_open() {
+            let sum: f32 = were.iter().map(|w| w.1).sum::<f32>().max(1.0);
+            for (n, size) in were {
+                if let Some(d) = side.divisions.get_mut(*n) {
+                    d.size = (size * to / sum).max(crate::layout::least(edge));
+                }
             }
-            let to = d.size + by * d.size.max(60.0) / sum;
-            small |= to < 48.0;
-            d.size = to.max(60.0);
-        }
-        if small {
-            side.open = false;
         }
         self.sized();
     }

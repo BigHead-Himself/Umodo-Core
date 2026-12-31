@@ -1098,6 +1098,14 @@
         "hover": {
           "type": "boolean",
           "description": "It lies over what is beside it. Without it, it pushes that aside."
+        },
+        "fixed": {
+          "type": "boolean",
+          "description": "Its size can't be dragged, nor that of the divisions between it and the edge. Without it, as the app has it."
+        },
+        "stays": {
+          "type": "boolean",
+          "description": "It is still there when the panel is closed, as a bar with an address is. Without it, as the app has it."
         }
       },
       "description": "A division of a panel: a strip along the edge."

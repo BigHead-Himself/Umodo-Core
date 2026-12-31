@@ -197,6 +197,10 @@ form! {
         closed: bool,
         /// It lies over what is beside it. Without it, it pushes that aside.
         hover: bool,
+        /// Its size can't be dragged, nor that of the divisions between it and the edge. Without it, as the app has it.
+        fixed: Option<bool>,
+        /// It is still there when the panel is closed, as a bar with an address is. Without it, as the app has it.
+        stays: Option<bool>,
     }
 
     /// A section of a panel.

@@ -261,6 +261,9 @@ pub struct Section {
     pub head: f32,
     /// There can only be one of it.
     pub single: bool,
+    /// At the top and at the bottom it is as high as a number of rows of controls, and shows more of them when somebody
+    /// makes it higher.
+    pub rows: bool,
 }
 
 impl Section {
@@ -277,6 +280,10 @@ impl Section {
     }
     pub fn head(mut self, w: f32) -> Self {
         self.head = w;
+        self
+    }
+    pub fn rows(mut self) -> Self {
+        self.rows = true;
         self
     }
 }
