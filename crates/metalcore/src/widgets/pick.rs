@@ -99,7 +99,6 @@ impl<'a> Drop<'a> {
         let longest = self.all.iter().filter(|c| !c.line).map(|c| c.text.chars().count()).max().unwrap_or(4).max(self.faint.len()) as f32;
         let wide = self.wide.unwrap_or((longest * t.size.text * 0.56 + extra + 8.0).clamp(60.0, 220.0)).min(ui.available_width().max(40.0));
         let (r, mut resp) = ui.allocate_exact_size(vec2(wide, t.row()), Sense::click());
-        let id = resp.id;
         let steps = wheel(ui, &resp);
         if steps != 0.0 {
             let mut at = n.map_or(-1, |n| n as i64);

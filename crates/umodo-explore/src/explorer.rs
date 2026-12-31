@@ -137,6 +137,10 @@ pub struct Explorer {
     pub only_here: bool,
     /// Draws what a thing looks like, in the room that there is. False: its picture or its icon will do.
     pub look: Option<Look>,
+    /// Says which things are sounds and films, and where their files are: they play in the preview.
+    pub sounds: Option<crate::plays::Sounds>,
+    pub(crate) open: Option<crate::plays::Open>,
+    pub(crate) way: crate::plays::Way,
     pub(crate) found: Option<Arc<dyn Found>>,
     asked: Option<(Ask, u64, String)>,
     pub(crate) rows: HashMap<usize, Vec<Item>>,
@@ -245,6 +249,9 @@ impl Explorer {
             one_level: false,
             only_here: false,
             look: None,
+            sounds: None,
+            open: None,
+            way: Default::default(),
             found: None,
             asked: None,
             rows: HashMap::new(),
@@ -916,6 +923,7 @@ impl Explorer {
             }
             "item-preview" => self.preview = !self.preview,
             "preview-keep" => self.keep_seen(cx),
+            "play" | "play-back" | "play-on" | "play-again" => self.play_key(&r.command),
             "views" => self.pop = if self.pop == Some("views") { None } else { Some("views") },
             "seek-previous" => self.step_seek(cx, -1),
             "seek-next" => self.step_seek(cx, 1),
@@ -1137,6 +1145,10 @@ pub fn commands(areas: &[&str]) -> Vec<Command> {
     l.extend(one("item-open-tab", "Open in a new tab", "square-plus", &["Ctrl+E"], "explorer:here", "Items"));
     l.extend(one("item-preview", "Look at it", "eye", &["Space"], "explorer:here", "Items"));
     l.extend(one("preview-keep", "Keep it in the preview, or let it go", "lock", &["P"], "explorer:here", "Items"));
+    l.extend(one("play", "Play or pause", "play", &["Space"], "explorer:here", "Preview").into_iter().map(|c| c.when("explorer:plays")));
+    for (name, title, icon, key) in [("play-back", "A step back", "step-back", "Left"), ("play-on", "A step forward", "step-forward", "Right"), ("play-again", "Over and over", "repeat", "Ctrl+L")] {
+        l.extend(one(name, title, icon, &[key], "explorer:over-preview", "Preview").into_iter().map(|c| c.when("explorer:plays")));
+    }
     l.extend(one("item-new", "New", "plus", &["N"], "explorer:here", "Items"));
     l.extend(one("item-rename", "Rename", "pencil", &["F2"], "explorer:here", "Items"));
     l.extend(one("item-duplicate", "Duplicate", "copy-plus", &["Ctrl+D"], "explorer:here", "Items"));
@@ -1188,6 +1200,8 @@ pub fn contexts() -> Vec<Context> {
         Context::new("explorer:in-search", "Caret in the search", "The caret is in the search bar or in the address bar"),
         Context::new("explorer:on-header", "Over the header", "The mouse is over the header of a table or of a tree with columns"),
         Context::new("explorer:on-branch", "The active item is a branch", "It has others under it"),
+        Context::new("explorer:over-preview", "Over the preview", "The mouse is over what the selected thing looks like"),
+        Context::new("explorer:plays", "A sound or a film", "The preview shows something that can be played. core:playing: it plays"),
         Context::new("explorer:read-only", "Only to look at", "The results can't be changed here"),
     ]
 }

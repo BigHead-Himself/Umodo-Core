@@ -17,6 +17,7 @@ pub mod show;
 pub mod time;
 pub mod tip;
 pub mod toggle;
+pub mod transport;
 pub mod tree;
 
 pub use button::Btn;
@@ -31,6 +32,7 @@ pub use pop::{Pop, context_menu, menu, menu_item, menu_line};
 pub use setv::Setv;
 pub use time::{Day, TimeBox};
 pub use tip::Tips;
+pub use transport::{Played, Plays};
 pub use outline::{Col, HeadDid, Node, Outline, Spot, Twig};
 pub use tree::Branches;
 

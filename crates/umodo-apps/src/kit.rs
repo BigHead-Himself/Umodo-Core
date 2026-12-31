@@ -398,6 +398,7 @@ pub fn when_editor(ui: &mut Ui, id: &str, l: &mut Vec<When>) -> bool {
         l.extend(open_programs().into_iter().map(|a| (format!("app:{a}"), format!("In {}", theme::pretty(a.trim_end_matches(".exe"))), "app-window".to_string(), "Open programs".to_string())));
         l.push(("core:text-field".into(), "While typing".into(), "text-cursor".into(), "Keyboard".into()));
         l.push(("!core:text-field".into(), "Not while typing".into(), "text-cursor".into(), "Keyboard".into()));
+        l.push(("core:playing".into(), "While something plays".into(), "play".into(), "Umodo's windows".into()));
         l
     };
     if let Some(p) = picker(ui, id, "", if l.is_empty() { "Everywhere: add a context" } else { "And in" }, ui.available_width(), all) {

@@ -182,6 +182,7 @@ impl Default for ExplorerApp {
             e.folders = true;
             e.one_level = true;
             let (s, w) = (s.clone(), w.clone());
+            e.sounds = Some(Rc::new(|i| matches!(i.kind.as_str(), "audio" | "video").then(|| PathBuf::from(&i.id))));
             e.look = Some(Rc::new(move |ui, i| match &*w.borrow() { Some(w) => draw(ui, i, &s, w), None => false }));
             e
         });
@@ -479,6 +480,10 @@ impl App for ExplorerApp {
             Command::new("hidden", "Hidden files", "eye-off", &["Ctrl+H"]).when(when).area("contents").group("View").about("Shows or hides what the system hides"),
             Command::new("next", "Next", "arrow-right", &["D", "Right"]).area("preview").group("Items").quiet(),
             Command::new("previous", "The one before", "arrow-left", &["A", "Left"]).area("preview").group("Items").quiet(),
+            Command::new("play", "Play or pause", "play", &["Space"]).when("explorer:plays").area("preview").group("Preview"),
+            Command::new("play-back", "A step back", "step-back", &["Left"]).when("explorer:plays").area("preview").group("Preview"),
+            Command::new("play-on", "A step forward", "step-forward", &["Right"]).when("explorer:plays").area("preview").group("Preview"),
+            Command::new("play-again", "Over and over", "repeat", &["Ctrl+L"]).when("explorer:plays").area("preview").group("Preview"),
         ]);
         m
     }
@@ -573,6 +578,7 @@ impl App for ExplorerApp {
 
     fn run(&mut self, cx: &mut Cx, r: &Run) -> bool {
         let ok = match r.command.as_str() {
+            "play" | "play-back" | "play-on" | "play-again" if r.area.is_none_or(|a| self.ex.get(a).is_none()) => self.ex.run(cx, &Run { area: self.ex.last, ..r.clone() }),
             "next" | "previous" => {
                 let to = Run { command: if r.command == "next" { "item-down" } else { "item-up" }.into(), area: self.ex.last, ..r.clone() };
                 self.ex.run(cx, &to)

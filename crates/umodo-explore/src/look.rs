@@ -144,6 +144,8 @@ impl Explorer {
         let id = ui.scope_id().with("preview-below");
         let mut open = false;
         let mut menu = None;
+        let plays = self.plays(ui, cx, i);
+        let mut did = vec![];
         let infos = self.source.infos(&i.kind);
         let place = ui.available_rect_before_wrap();
         let r = {
@@ -154,6 +156,9 @@ impl Explorer {
             }).take(7).collect();
             let about = i.text("about").to_string();
             self.above(ui, id, |ui| {
+                if let Some(p) = &plays {
+                    did = crate::plays::strip(ui, p);
+                }
                 ui.vertical_centered(|ui| {
                     ui.add(egui::Label::new(egui::RichText::new(&i.title).font(t.strong()).color(t.c.text_strong)).wrap());
                     if !about.is_empty() {
@@ -182,6 +187,15 @@ impl Explorer {
         }
         let mut inner = ui.new_child(UiBuilder::new().id_salt("content").max_rect(r));
         inner.set_clip_rect(r.intersect(ui.clip_rect()));
+        if ui.rect_contains_pointer(place) {
+            cx.context("explorer:over-preview");
+        }
+        if let Some(p) = &plays {
+            self.played(did);
+            let resp = self.stage(&mut inner, r, i, p);
+            pop::context_menu(&resp, |ui| self.item_rows(ui, &i.clone()));
+            return;
+        }
         if let Some(l) = self.look.clone() && l(&mut inner, i) {
             return;
         }
@@ -233,12 +247,15 @@ impl Explorer {
         let n = l.len().min(36);
         let cols = ((n as f32 * r.width() / r.height().max(1.0)).sqrt().ceil() as usize).clamp(1, n);
         let rows = n.div_ceil(cols);
-        let cell = vec2(r.width() / cols as f32, r.height() / rows as f32);
+        // Not higher than wide, so that each name is right below its picture, and all of them together are in the middle.
+        let wide = r.width() / cols as f32;
+        let cell = vec2(wide, (r.height() / rows as f32).min(wide.min(180.0) + t.size.small * 1.5));
+        let top = r.center().y - rows as f32 * cell.y / 2.0;
         for (k, i) in l.iter().take(n).enumerate() {
             // The last row is in the middle too.
             let last = if k / cols == rows - 1 { n - (rows - 1) * cols } else { cols };
             let x = r.center().x + (k % cols) as f32 * cell.x - last as f32 * cell.x / 2.0;
-            let q = Rect::from_min_size(pos2(x, r.min.y + (k / cols) as f32 * cell.y), cell).shrink(3.0);
+            let q = Rect::from_min_size(pos2(x, top + (k / cols) as f32 * cell.y), cell).shrink(3.0);
             let resp = ui.interact(q, Id::unique(("many", ui.scope_id(), &i.id)), Sense::click());
             if resp.hovered() {
                 ui.painter().rect_filled(q, t.round(), t.c.row_hover);
