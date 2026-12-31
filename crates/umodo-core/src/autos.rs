@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 use umodo_formats::types::menu::{Autos as Said, Thing};
 use umodo_formats::types::metal::{Control, More, Part};
 use umodo_formats::types::run::{Call, Does, Input};
@@ -33,8 +34,13 @@ pub struct Autos {
     pub all: RwLock<Vec<Auto>>,
     last: Mutex<HashMap<Key, Vec<Thing>>>,
     busy: Mutex<Vec<Key>>,
+    /// For [`Autos::lately`]: when, at which mark, and what.
+    drawn: Mutex<HashMap<Key, (Instant, u64, Vec<Thing>)>>,
     pub mark: AtomicU64,
 }
+
+/// So long an editor shows what an automenu found before it asks again.
+const LATELY: Duration = Duration::from_millis(500);
 
 fn input(name: &str, title: &str, kind: &str, usual: Value, choices: &[(&str, &str)]) -> Input {
     let mut v = json!({"input": name, "title": title, "type": kind});
@@ -122,6 +128,21 @@ impl Autos {
             });
         }
         before.unwrap_or_default()
+    }
+
+    /// The same for what is drawn again with every move of the mouse, such as an editor: what was found a moment ago is good
+    /// enough there.
+    pub fn lately(&self, core: &Arc<Core>, name: &str, with: &Map<String, Value>, news: impl FnOnce() + Send + 'static) -> Vec<Thing> {
+        let key = (name.to_string(), Value::Object(with.clone()).to_string());
+        let mark = self.mark.load(Ordering::Relaxed);
+        if let Some((at, m, l)) = self.drawn.lock().unwrap().get(&key) && *m == mark && at.elapsed() < LATELY {
+            return l.clone();
+        }
+        let l = self.ask(core, name, with, news);
+        let mut drawn = self.drawn.lock().unwrap();
+        drawn.retain(|_, d| d.0.elapsed() < LATELY * 10);
+        drawn.insert(key, (Instant::now(), mark, l.clone()));
+        l
     }
 
     /// How its things look and what they do, unless the menu says so.

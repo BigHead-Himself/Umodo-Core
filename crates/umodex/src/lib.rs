@@ -637,6 +637,7 @@ impl Core {
             let mut l: Vec<u32> = read.into_iter().zip(spread).flat_map(|(r, x)| s.give(r, x, disks)).collect();
             l.sort_unstable();
             l.dedup();
+            s.told(&l, disks);
             l.into_iter().map(|n| s.items.list[n as usize].id).collect::<Vec<_>>()
         });
         self.items_changed(ids, seeker);

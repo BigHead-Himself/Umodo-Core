@@ -6,7 +6,7 @@
 //! that was read in the second in which it was changed, the exact time is kept too (`exactly`, in billionths of a second). It
 //! can have been changed once more in that second, after Umodex had ended.
 
-use crate::bind::disk_of;
+use crate::bind::{disk_of, numbers_of};
 use crate::facts::Facts;
 use crate::items::Id;
 use crate::{Core, inside, lock, side_by_side};
@@ -176,11 +176,8 @@ impl Core {
             }
             // As the index knows them: if they are changed while they are read, it says so afterwards.
             let there: Vec<(String, Meta)> = seeker.with(|disks| {
-                let meta = |p: String| {
-                    let m = disk_of(disks, &p).and_then(|d| as_known(d, d.at_path(&p)?))?;
-                    Some((p, m))
-                };
-                l.iter().cloned().filter_map(meta).collect()
+                let known = as_known(disks, l.iter().map(|p| p.as_str()));
+                l.iter().zip(known).filter_map(|(p, k)| Some((p.clone(), k?.2))).collect()
             });
             let read = side_by_side(AT_ONCE, &there, |(p, m)| {
                 let exactly = if is_fresh(m.time) { Some(exact_time(p)?) } else { None };
@@ -297,17 +294,17 @@ impl Core {
             return;
         }
         seeker.with(|disks| {
+            let known = as_known(disks, done.iter().map(|x| x.0.as_str()));
             let (mut s, mut r) = (self.write(), lock(&self.reading));
-            for (path, was, exactly, act) in done {
+            for ((path, was, exactly, act), known) in done.into_iter().zip(known) {
                 // The index may have heard by now that another file is there: that one is read again.
-                let is = |d: &Disk, e: u32| as_known(d, e).is_some_and(|m| is_same(&was, &m) && (m.time, m.size) == (was.time, was.size));
-                let Some((d, e)) = disk_of(disks, &path).and_then(|d| Some((d, d.at_path(&path).filter(|e| is(d, *e))?))) else { continue };
+                let Some((d, e, now)) = known.filter(|k| is_same(&was, &k.2) && (k.2.time, k.2.size) == (was.time, was.size)) else { continue };
                 let (time, size) = (was.time, was.size);
                 let facts = act.map(|a| Facts::new(&mut s.items, &a, inside::is_said(&path), (time, size, exactly))).filter(|f| !f.is_empty());
                 let n = match facts {
                     Some(f) => {
                         r.silent.remove(&short(&path));
-                        Some(s.give_facts(d, e, Box::new(f)))
+                        Some(s.give_facts(d, e, now.id, Box::new(f)))
                     }
                     None => {
                         r.silent.insert(short(&path), (time, size));
@@ -321,9 +318,15 @@ impl Core {
     }
 }
 
-/// What the index knows of a file, with its number.
-fn as_known(d: &Disk, e: u32) -> Option<Meta> {
-    (!d.is_folder(e)).then(|| Meta { id: d.id(e), ..d.meta_but_id(e) })
+/// What the index knows of files, with their numbers.
+fn as_known<'a, 'b>(disks: &[&'a Disk], paths: impl Iterator<Item = &'b str>) -> Vec<Option<(&'a Disk, u32, Meta)>> {
+    let find = |p: &str| {
+        let k = disk_of(disks, p).and_then(|d| disks.iter().position(|x| x.stamp == d.stamp))?;
+        Some((k, disks[k].at_path(p).filter(|e| !disks[k].is_folder(*e))?))
+    };
+    let at: Vec<Option<(usize, u32)>> = paths.map(find).collect();
+    let numbers = numbers_of(disks, &at);
+    at.into_iter().zip(numbers).map(|(x, id)| x.map(|(k, e)| (disks[k], e, Meta { id, ..disks[k].meta_but_id(e) }))).collect()
 }
 
 /// Is it still the same file? Where files have no numbers, their time and size have to say so. (Where they have, a folder may

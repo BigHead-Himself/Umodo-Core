@@ -18,7 +18,7 @@ use umodo_formats::formula::{Formula, V};
 use umodo_formats::infos::InfoPath;
 use umodo_formats::query::words::{file_kind, is_disk, kind_of_ext, kind_stem};
 use umodo_formats::query::{Relation, natural};
-use umodo_formats::time::Now;
+use umodo_formats::time::{Micros, Now};
 use umodo_formats::value::Value;
 
 /// One result: a file or folder on a disk, an item that is none here, or a bundle of infos.
@@ -159,6 +159,13 @@ impl<'a> See<'a> {
                 }
             }
         }
+    }
+
+    /// The one value that it has, if that is a time that its disk knows. Much quicker than [`See::values`].
+    pub(crate) fn moment(&self, r: Ref, g: &Get) -> Option<Micros> {
+        let Get::Info(Way { steps, relation: Relation::Relative, disk: Some(key), .. }) = g else { return None };
+        let h = r.hit().filter(|_| steps.is_empty())?;
+        self.disks[h.disk].moment(*key, h.entry)
     }
 
     /// The item that it is, if it is one.

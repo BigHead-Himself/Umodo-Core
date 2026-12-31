@@ -430,12 +430,13 @@ impl ApplicationHandler<Tell> for Desktop {
     fn user_event(&mut self, events: &ActiveEventLoop, t: Tell) {
         match t {
             Tell::Bell => {
-                // Only what there is to see of it is drawn.
-                self.windows.values_mut().for_each(|o| o.next = Some(Instant::now()));
-                if self.windows.is_empty() {
-                    self.shell.before(&self.ctx);
-                    self.asked(events);
+                // Mostly a frame has waited for what was said, and has it already.
+                self.shell.before(&self.ctx);
+                if std::mem::take(&mut self.shell.apps.news) {
+                    // Only what there is to see of it is drawn.
+                    self.windows.values_mut().for_each(|o| o.next = Some(Instant::now()));
                 }
+                self.asked(events);
             }
             Tell::Paint(v, after) => {
                 if let Some(o) = self.windows.values_mut().find(|o| o.viewport == v) {
@@ -475,6 +476,9 @@ impl ApplicationHandler<Tell> for Desktop {
                 }
             }
             WindowEvent::Occluded(o) => one.hidden = *o,
+            // The real mouse never is where these windows are, so the system says after each move that it has left. What a try
+            // says about the mouse has to hold until it says something else, or nothing could be dragged.
+            WindowEvent::CursorLeft { .. } if self.options.shy => return,
             // The mouse leaves over the border. If the window went on having it there, it would set the cursor for the border
             // whenever it is drawn, wherever the mouse is by then. Nor does it set another one now: the cursor belongs to
             // what the mouse has come to.

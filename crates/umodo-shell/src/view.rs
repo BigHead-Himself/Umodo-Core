@@ -944,6 +944,7 @@ fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, grou
                     if let Some(x) = s.division(win, group, slot, edge, n).and_then(|d| d.sections.iter_mut().find(|x| x.name == name)) {
                         x.high = Some((was + by).max(30.0));
                     }
+                    s.sized();
                 });
             } else if resp.double_clicked() {
                 s.later(move |s| {
@@ -1346,8 +1347,7 @@ fn tiling(s: &mut Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
                         k.note();
                     }
                     k.surface = from;
-                    s.changed();
-                    ctx.request_repaint();
+                    s.sized();
                 }
             }
         }

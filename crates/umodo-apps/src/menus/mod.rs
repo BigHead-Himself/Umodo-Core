@@ -185,7 +185,7 @@ struct Show<'a> {
 
 impl Behind for Show<'_> {
     fn things(&mut self, name: &str) -> Vec<Thing> {
-        front::things(core(), self.menu, name)
+        front::things_lately(core(), self.menu, name)
     }
     fn auto_slot(&self, name: &str) -> (Option<Part>, Option<Does>) {
         front::auto_slot(core(), self.menu, name)

@@ -198,6 +198,18 @@ pub struct Noted {
 
 pub use seekore::seeker::disk_of;
 
+/// The numbers that the disks have for these entries, each with the place of its disk in the list. (Looking for one of them
+/// takes as long as looking for all.)
+pub(crate) fn numbers_of(disks: &[&Disk], at: &[Option<(usize, u32)>]) -> Vec<u32> {
+    let mut out = vec![0; at.len()];
+    for (k, d) in disks.iter().enumerate() {
+        let here: Vec<(usize, u32)> = at.iter().enumerate().filter_map(|(i, x)| x.filter(|x| x.0 == k).map(|x| (i, x.1))).collect();
+        let numbers = d.ids_of(&here.iter().map(|x| x.1).collect::<Vec<_>>());
+        here.into_iter().zip(numbers).for_each(|((i, _), n)| out[i] = n);
+    }
+    out
+}
+
 impl State {
     pub fn new(device: &str) -> State {
         let mut s = State::default();
@@ -233,9 +245,9 @@ impl State {
         &mut self.on[i]
     }
 
-    pub(crate) fn place_at(&mut self, d: &Disk, e: u32, n: u32) {
+    pub(crate) fn place_at(&mut self, d: &Disk, e: u32, number: u32, n: u32) {
         self.place.resize(self.items.list.len(), Place::default());
-        self.put(d, n, State::look(d, e, d.id(e)));
+        self.put(d, n, State::look(d, e, number));
     }
 
     fn put(&mut self, d: &Disk, n: u32, p: Place) {
@@ -425,12 +437,8 @@ impl State {
                 At { item: *n, path, disk, entry, number: 0 }
             })
             .collect();
-        // Asking for the numbers of many files at once is quicker.
-        for (k, d) in disks.iter().enumerate() {
-            let here: Vec<(usize, u32)> = at.iter().enumerate().filter(|x| x.1.disk == Some(k)).filter_map(|(i, x)| Some((i, x.entry?))).collect();
-            let numbers = d.ids_of(&here.iter().map(|x| x.1).collect::<Vec<_>>());
-            here.into_iter().zip(numbers).for_each(|((i, _), n)| at[i].number = n);
-        }
+        let numbers = numbers_of(disks, &at.iter().map(|x| Some((x.disk?, x.entry?))).collect::<Vec<_>>());
+        at.iter_mut().zip(numbers).for_each(|(x, n)| x.number = n);
         let away = if anew { self.elsewhere(&at, disks, lost) } else { Default::default() };
         for x in &at {
             let (n, before) = (x.item, lost.get(&x.item).copied());

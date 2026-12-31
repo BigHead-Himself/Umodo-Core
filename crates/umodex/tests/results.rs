@@ -162,6 +162,30 @@ fn in_groups() {
     }
 }
 
+/// The disk says at once when a file was changed, and a formula in the slow way: both have to lead to the same groups.
+#[test]
+fn in_groups_of_times() {
+    let d = Dir::new("times");
+    let u = d.open("pc");
+    for n in 0..120u64 {
+        let p = d.write(&format!("{n}.txt"), "x");
+        // A day and some minutes from one to the next, over the years: near midnight too, wherever this runs.
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000 + n * (86_400 * (1 + n / 12) + 740));
+        fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+    }
+    let of = |group: &str| {
+        let p = get(&u, "ext:txt", "title", group, "");
+        (p.groups.iter().map(|g| (g.title.clone(), g.value.clone(), g.to.clone(), g.start, g.count)).collect::<Vec<_>>(), titles(&p).join(","))
+    };
+    let of_years = || of("modified by year").0.iter().map(|g| (g.0.clone(), g.4)).collect::<Vec<_>>();
+    until("the times", || of_years().iter().map(|y| y.1).sum::<usize>() == 120 && !of_years().iter().any(|y| y.0 > "2025".into()));
+    for step in ["hour", "day", "3 days", "week", "2 weeks", "month", "quarter", "year", "decade"] {
+        let (a, b) = (of(&format!("modified by {step}")), of(&format!("=modified by {step}")));
+        assert!(!a.0.is_empty() && a.0.iter().map(|g| g.4).sum::<usize>() == 120, "{step}: {a:?}");
+        assert_eq!(a, b, "{step}");
+    }
+}
+
 #[test]
 fn shown() {
     let d = Dir::new("shown");
