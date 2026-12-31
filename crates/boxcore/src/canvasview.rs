@@ -872,13 +872,13 @@ impl CanvasView {
 
     fn dots(&self, ui: &Ui, t: &Theme, space: &Space) {
         let p = ui.painter();
-        p.rect_filled(self.room, 0.0, t.c.bg);
+        p.rect_filled(self.room, 0.0, t.c.main);
         let g = grid(space.canvas());
         let mut step = g;
         while step * self.zoom < 15.0 {
             step *= 2.0;
         }
-        let c = mix(t.c.bg, t.c.border_strong, 0.55);
+        let c = mix(t.c.main, t.c.border_strong, 0.55);
         let (a, b) = (self.to_canvas(self.room.min), self.to_canvas(self.room.max));
         let mut mesh = egui::Mesh::default();
         let s = (1.1 * self.zoom.sqrt()).clamp(0.7, 1.6);
@@ -991,7 +991,7 @@ impl CanvasView {
             if resp.hovered() || resp.dragged() {
                 ui.ctx().set_cursor_icon(if k[0] == k[1] { CursorIcon::ResizeNwSe } else { CursorIcon::ResizeNeSw });
             }
-            ui.painter().rect(Rect::from_center_size(at, vec2(7.0, 7.0)), 1.5, t.c.bg, Stroke::new(1.5, t.c.accent), StrokeKind::Middle);
+            ui.painter().rect(Rect::from_center_size(at, vec2(7.0, 7.0)), 1.5, t.c.main, Stroke::new(1.5, t.c.accent), StrokeKind::Middle);
             if resp.drag_started_by(PointerButton::Primary) {
                 self.act = Act::Size(name.clone(), self.items[n].r, k);
             }

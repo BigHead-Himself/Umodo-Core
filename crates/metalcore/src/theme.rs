@@ -39,7 +39,8 @@ macro_rules! palette {
 
 palette! {
     bg "bg" 0x0a0c10 0xe7eaf0;
-    panel "panel" 0x12151c 0xf4f6fa;
+    main "main" 0x06080a 0xe9ecf1;
+    panel "panel" 0x151921 0xf9fbff;
     raised "raised" 0x1b1f28 0xffffff;
     raised_2 "raised-2" 0x272c39 0xe9edf4;
     inset "inset" 0x0e1016 0xffffff;
@@ -325,6 +326,7 @@ impl Theme {
         };
         // What it is, and the two between which it lies, and where.
         let rules: &[(&str, &str, &str, f32)] = &[
+            ("main", "bg", if self.dark { "near" } else { "text" }, if self.dark { 0.4 } else { 0.0 }),
             ("panel", "bg", "text", 0.05),
             ("raised", "panel", "text", 0.05),
             ("raised-2", "raised", "text", 0.07),

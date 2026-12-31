@@ -517,7 +517,7 @@ impl Menus {
         }
         let all = ui.available_rect_before_wrap();
         let resp = ui.allocate_rect(all, Sense::click_and_drag());
-        ui.painter().rect_filled(all, 0.0, theme::mix(t.c.bg, t.c.inset, 0.5));
+        ui.painter().rect_filled(all, 0.0, t.c.main);
         let Some(file) = self.eds.get(&area).and_then(|e| c.menus.get(&e.menu)) else {
             ui.scope_builder(UiBuilder::new().max_rect(all.shrink(12.0)), |ui| self.none(ui, cx, area));
             return;
@@ -590,7 +590,7 @@ impl Menus {
             (all.center() - size * k / 2.0, None)
         };
         if let Some(f) = frame {
-            ui.painter().rect(f, 4.0, theme::mix(t.c.bg, t.c.raised, 0.6), Stroke::new(1.0, t.c.border_strong), StrokeKind::Outside);
+            ui.painter().rect(f, 4.0, theme::mix(t.c.main, t.c.raised, 0.6), Stroke::new(1.0, t.c.border_strong), StrokeKind::Outside);
             put(ui.painter(), Rect::from_min_size(f.left_bottom() + vec2(0.0, 2.0), vec2(200.0, 16.0)), widgets::draw::line(ui, &format!("{} x {}", (mon.x * scr.scale) as i32, (mon.y * scr.scale) as i32), t.small(), t.c.muted, 200.0), t.c.muted);
         }
         // The anchor on the screen of this area.

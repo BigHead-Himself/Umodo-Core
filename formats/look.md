@@ -104,6 +104,7 @@ Those that a file doesn't set follow from the ones that it does: a file with onl
 | Name | What is drawn with it |
 | --- | --- |
 | `bg` | the lowest surface |
+| `main` | the main parts of areas, between the panels |
 | `panel` | panels |
 | `raised` | what lies on a panel |
 | `raised-2` | what lies on that |

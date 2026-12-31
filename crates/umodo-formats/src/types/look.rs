@@ -89,6 +89,7 @@ words! {
 /// The names of the colors, and what they are for.
 pub const COLORS: &[(&str, &str)] = &[
     ("bg", "the lowest surface"),
+    ("main", "the main parts of areas, between the panels"),
     ("panel", "panels"),
     ("raised", "what lies on a panel"),
     ("raised-2", "what lies on that"),
