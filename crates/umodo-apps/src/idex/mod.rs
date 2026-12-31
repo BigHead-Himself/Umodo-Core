@@ -8,6 +8,7 @@ mod overview;
 mod paper;
 mod parts;
 mod side;
+mod space_tree;
 mod visit;
 
 use boxcore::canvasview::CanvasView;
@@ -351,6 +352,10 @@ impl Idex {
         }
         let Some(a) = self.paper(area) else { return };
         let l = a.page.borrow();
+        if let Some(k) = part.strip_prefix("title-of=").and_then(|t| overview::title_at(&l.doc.page, t)) {
+            (a.view.to, a.view.active) = (Some(k), l.doc.page.box_of(k));
+            return;
+        }
         let b = &l.doc.page.blocks;
         let key = part.strip_prefix("box=").and_then(|id| b.iter().find(|b| b.line.id.as_deref() == Some(id))).or_else(|| part.strip_prefix("title=").and_then(|t| b.iter().find(|b| matches!(b.kind, Kind::Box | Kind::Title) && b.text.text().trim() == t.trim()))).map(|b| b.key);
         match key.and_then(|k| l.doc.page.box_of(k)) {
@@ -372,14 +377,14 @@ impl Idex {
                     return cx.toast("file-text", "This has no page: it is only on the canvas");
                 }
                 let part = i.id.as_ref().map_or(String::new(), |id| format!("box={id}"));
-                cx.say(Say::Become { area, kind: "page".into(), state: json!({ "path": i.path, "part": part, "only": only }) });
+                cx.say(Say::Become { area, kind: "page".into(), state: json!({ "path": i.path, "part": part, "only": only, "slid": true }) });
             }
             Some(Surface::Page(p)) => {
                 let l = p.page.borrow();
                 let Some(at) = l.doc.path.clone() else { return cx.toast("shapes", "An empty page has no canvas yet") };
                 let root = Space::of(&at).unwrap_or_else(|| l.doc.home.clone());
                 let id = p.view.active.and_then(|k| l.doc.page.get(k)).and_then(|b| b.line.id.clone());
-                cx.say(Say::Become { area, kind: "canvas".into(), state: json!({ "path": root, "show": at, "box": id }) });
+                cx.say(Say::Become { area, kind: "canvas".into(), state: json!({ "path": root, "show": at, "box": id, "slid": true }) });
             }
             None => {}
         }
@@ -494,7 +499,7 @@ impl App for Idex {
                 .panel(Panel::at(Edge::Bottom).with(Division::bar("tools")).with(Division::bar("canvas-view").off()))
                 .tiles(),
         ];
-        m.panels = vec![Panel::at(Edge::Right).with(Division::new(250.0, &["overview"])).closed()];
+        m.panels = vec![Panel::at(Edge::Right).with(Division::new(270.0, &["overview"]).hidden(&["infos"]))];
         m.sections = vec![
             Section::new("search", "Search and Replace", "search", "Finds words in all boxes").bare(),
             Section::new("text", "Text", "type", "How words and lines look").bare(),
@@ -507,7 +512,8 @@ impl App for Idex {
             Section::new("page-view", "Page View", "file-sliders", "How the page looks").bare(),
             Section::new("tools", "Tools", "wrench", "What is needed most for what is selected").bare(),
             Section::new("canvas-view", "Canvas View", "grid-3x3", "How the canvas is looked at").bare(),
-            Section::new("overview", "Space Overview", "folder-tree", "Everything in the space, as a tree").fills(),
+            Section::new("overview", "Overview", "folder-tree", "Everything in the space, as a tree").fills().many(),
+            Section::new("infos", "Info Selector", "list-checks", "Which infos the Overview shows, and where").fills(),
         ];
         m.start = "page".into();
         m.accepts = Accepts::Any;
@@ -536,6 +542,7 @@ impl App for Idex {
             c("go-left", "To the box on the left, on a page to its parent", "arrow-big-left", &["A"]).group("Boxes").quiet(),
             c("go-down", "To the box below", "arrow-big-down", &["S"]).group("Boxes").quiet(),
             c("go-right", "To the box on the right, on a page to its first child", "arrow-big-right", &["D"]).group("Boxes").quiet(),
+            c("rename", "Rename", "pencil", &["F2"]).group("Boxes").about("What is selected in the Overview, or on the canvas"),
             c("delete", "Delete", "trash-2", &["Delete", "X"]).group("Boxes").about("Boxes with their files, or the wire that is selected"),
             c("slide", "Slide to the canvas or to its page", "panel-bottom-open", &[]).group("View"),
             c("dive", "Dive into the box", "log-in", &[]).group("View"),
@@ -571,6 +578,10 @@ impl App for Idex {
         // What a workspace names is told from your-stuff, so it is found on another device too.
         let p = ["path", "file", "opens"].iter().find_map(|k| get(k)).map(|p| core().home.stuff().join(p));
         self.last = Some(area);
+        self.over.load(&state["overview"]);
+        if state["slid"] == json!(true) {
+            self.slid(kind == "canvas");
+        }
         if state["jump"].is_object() {
             return self.jumped(cx, area, kind == "canvas", &state["jump"]);
         }
@@ -579,6 +590,10 @@ impl App for Idex {
             let root = p.as_ref().and_then(|p| Space::of(p).or_else(|| if p.is_dir() { Some(p.clone()) } else { p.parent().map(Path::to_path_buf) }));
             let to = get("show").map(PathBuf::from).or(p.filter(|p| p.is_file()));
             self.show_canvas(cx, area, root.as_deref(), to.map(|t| (t, get("box").map(str::to_string))));
+            let at = &state["at"];
+            if let (Some(x), Some(y), Some(z), Some(b)) = (at["middle"][0].as_f64(), at["middle"][1].as_f64(), at["zoom"].as_f64(), self.board(area)) {
+                b.view.look_at(egui::pos2(x as f32, y as f32), z as f32);
+            }
             return self.guests_from_json(area, &state["guests"]);
         }
         match p {
@@ -630,6 +645,12 @@ impl App for Idex {
             }
             v["guests"] = l;
         }
+        if !self.over.is_empty() && self.last == Some(area) {
+            if !v.is_object() {
+                v = json!({});
+            }
+            v["overview"] = self.over.save();
+        }
         v
     }
 
@@ -641,8 +662,10 @@ impl App for Idex {
         if v.focus || self.last.is_none_or(|l| !self.all.contains_key(&l)) && self.all.contains_key(&v.area) {
             self.last = Some(v.area);
         }
-        if v.section() == "overview" {
-            return self.overview(ui, cx, v);
+        match v.section().split('~').next().unwrap_or("") {
+            "overview" => return self.overview(ui, cx, v),
+            "infos" => return self.over_infos(ui, cx, v),
+            _ => {}
         }
         if !self.all.contains_key(&v.area) {
             return;

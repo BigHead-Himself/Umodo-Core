@@ -194,6 +194,7 @@ impl Idex {
         let now = ui.input(|i| i.time);
         let mut link = None;
         let mut insert = None;
+        let mut add = false;
         let on = match self.all.get(&v.area) { Some(Surface::Page(_)) => true, Some(Surface::Canvas(b)) => b.view.active.is_some(), None => false };
         let md = self.form(v.area) == Some(Form::Markdown);
         v.first_row(ui, |ui| {
@@ -245,7 +246,8 @@ impl Idex {
                     }
                 }
                 ui.separator();
-                let m = ui.add(Btn::new(if room > 750.0 { "Insert" } else { "" }).icon("plus").arrow().tip("A small table, a line, a date, a control"));
+                add = ui.add(Btn::new(if room > 460.0 { "Add box" } else { "" }).icon("square-plus").main().tip("A new box below the one with the caret").hot("Ctrl+Enter")).clicked();
+                let m = ui.add(Btn::new(if room > 860.0 { "Insert" } else { "" }).icon("plus").arrow().tip("A small table, a line, a date, a control"));
                 pop::menu(&m, |ui| {
                     if pop::menu_item(ui, "table", "Small table", "").clicked() { e.does(p, Do::Insert(vec![super::paper::small_table()]), now) }
                     if pop::menu_item(ui, "minus", "Divider", "---").clicked() { e.does(p, Do::Insert(vec![Block::new(Kind::Divider, "")]), now) }
@@ -259,13 +261,16 @@ impl Idex {
                         if pop::menu_item(ui, icon, name, "").clicked() { insert = Some((w, m.rect.left_bottom())) }
                     }
                 });
-                if ui.btn("scissors", if room > 750.0 { "Divide here" } else { "" }, "What follows the caret becomes a box of its own (Ctrl+Shift+D)").clicked() { e.does(p, Do::Divide, now) }
+                if ui.btn("scissors", if room > 860.0 { "Divide here" } else { "" }, "What follows the caret becomes a box of its own (Ctrl+Shift+D)").clicked() { e.does(p, Do::Divide, now) }
             });
             if shown.is_none() {
                 ui.faint(if on { "There is no text in it" } else { "Click a text to change how it looks" });
             }
             let _ = md;
         });
+        if add {
+            self.want(ui, cx, v.area, "new-box");
+        }
         if let Some(p) = link {
             self.menu.choose(v.area, None, "link", p);
         }

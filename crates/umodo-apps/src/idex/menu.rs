@@ -139,8 +139,13 @@ impl Idex {
             row(ui, "link", "Link…", "Ctrl+K", "link");
             pop::menu_line(ui);
         }
-        row(ui, "log-in", "Dive in", "", "dive");
-        row(ui, if canvas { "file-text" } else { "shapes" }, if canvas { "Slide to its page" } else { "Slide to the canvas" }, "Alt+Wheel", "slide");
+        if what == What::Frame {
+            row(ui, "pencil", "Rename", "F2", "rename");
+            row(ui, "scan", "Fit", "Shift+Z", "fit");
+        } else {
+            row(ui, "log-in", "Dive in", "", "dive");
+            row(ui, if canvas { "file-text" } else { "shapes" }, if canvas { "Slide to its page" } else { "Slide to the canvas" }, "Alt+Wheel", "slide");
+        }
         pop::menu_line(ui);
         pop::submenu(ui, "brush", "Look", |ui| {
             for (h, n) in [(None, "No color"), (Some(5.0), "Red"), (Some(28.0), "Orange"), (Some(45.0), "Yellow"), (Some(150.0), "Green"), (Some(215.0), "Blue"), (Some(262.0), "Purple"), (Some(320.0), "Pink")] {
@@ -185,6 +190,8 @@ impl Idex {
         let mut row = |ui: &mut Ui, icon: &str, text: &str, hot: &str, what: &str| if pop::menu_item(ui, icon, text, hot).clicked() { out = Some(what.to_string()) };
         if canvas {
             row(ui, "pin", "Pin in place, or let go", "", "pin");
+        }
+        if canvas && what != What::Frame {
             row(ui, "chevrons-up-down", "Fold away, or open", "", "fold");
         }
         if matches!(what, What::Box | What::File) {
@@ -348,6 +355,9 @@ impl Idex {
     // ---- Commands.
 
     pub(super) fn does(&mut self, cx: &mut Cx, r: &Run) -> bool {
+        if self.over_key(cx, r) {
+            return true;
+        }
         match r.command.as_str() {
             "new-page" => {
                 let s = r.area.or(self.last).and_then(|a| self.space_of(a));
@@ -449,7 +459,7 @@ impl Idex {
                 let mut l = p.page.borrow_mut();
                 let page = &mut l.doc.page;
                 if page.blocks[0].key == k {
-                    return cx.toast("circle-alert", "This box is the whole page. Delete it on the canvas or in the Space Overview");
+                    return cx.toast("circle-alert", "This box is the whole page. Delete it on the canvas or in the Overview");
                 }
                 // The next one is active then.
                 let boxes = page.boxes();
@@ -463,7 +473,7 @@ impl Idex {
         cx.changed(area);
     }
 
-    fn want(&mut self, ui: &Ui, cx: &mut Cx, area: Area, w: &str) {
+    pub(super) fn want(&mut self, ui: &Ui, cx: &mut Cx, area: Area, w: &str) {
         let now = ui.input(|i| i.time);
         if let Some(s) = STYLES.iter().find(|s| s.0 == w) {
             self.edit(area, |e, p| e.toggle(p, s.4, now));
@@ -560,6 +570,13 @@ impl Idex {
                         (e.focus, e.reveal) = (true, true);
                         ui.memory_mut(|m| m.request_focus(Id::unique(("page", area)).with("text")));
                     }
+                    // The title of the box is written anew.
+                    "rename" => {
+                        e.go(Spot::new(active, 0), now);
+                        e.sel.to = Spot::new(active, page.get(active).map_or(0, |b| b.text.len()));
+                        (e.focus, e.reveal) = (true, true);
+                        ui.memory_mut(|m| m.request_focus(Id::unique(("page", area)).with("text")));
+                    }
                     "new-beside" if i > 0 => {
                         p.view.tiler.wants = Some((Level::Box, tmec::Edge::Right));
                         ui.memory_mut(|m| m.request_focus(Id::unique(("page", area)).with("text")));
@@ -616,6 +633,9 @@ impl Idex {
                         }
                     }
                     "enter" => v.enter(ui),
+                    "rename" => if !v.rename(ui) && active.as_ref().is_some_and(|i| i.what != What::Frame) {
+                        cx.toast("pencil", "The name of its file can be changed in the Overview");
+                    },
                     "new-box" | "new-beside" => {
                         let r = active.as_ref().map(|i| i.r);
                         let below = w == "new-box";

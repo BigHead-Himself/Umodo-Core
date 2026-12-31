@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 use umodo_shell::quiet::Quiet;
-use umodo_try::{World, rest, until};
+use umodo_try::{World, look, rest, run, until};
 
 /// Clicks a button in the heading of a box on a page: the n-th from the right.
 fn heading(q: &mut Quiet, title: &str, n: usize) {
@@ -20,6 +20,8 @@ fn boxes_and_the_mouse() {
     let w = World::new("boxes");
     let spaces = w.core.home.spaces();
     let mut q = w.window("idex", "page", Value::Null);
+    // The page alone: the Overview has a row for each box, with the same name.
+    run(&mut q, "", "app-right", Value::Null);
     q.click("Title");
     q.write("Night walk");
     for (title, text) in [("The way", "Along the river"), ("The way back", "Over the hill")] {
@@ -71,6 +73,7 @@ fn boxes_and_the_mouse() {
     let t = std::fs::read_to_string(&place).unwrap();
     std::fs::write(&place, t.replacen("\"things\": [", "\"things\": [\n    {\"box\": \"Rain.stak\", \"at\": [1130, 380], \"size\": [280, 0], \"placed\": true},", 1)).unwrap();
     let mut q = w.window("idex", "canvas", json!({ "path": space }));
+    run(&mut q, "", "app-right", Value::Null);
     until(&mut q, "the canvas", |q| q.says("Harbor Lights") && q.says("Otto") && q.says("Rain"));
     // One in a frame, with text in it.
     let r = q.need("Otto");
@@ -84,4 +87,16 @@ fn boxes_and_the_mouse() {
     q.wait(0.4);
     q.write("Jackets for everybody");
     until(&mut q, "an empty box is written", |_| std::fs::read_to_string(&empty).is_ok_and(|t| t.contains("Jackets for everybody")));
+
+    // One click puts a box on an empty page, and what is typed goes into it.
+    let mut q = w.window("idex", "page", Value::Null);
+    q.click("Add box");
+    rest(&mut q);
+    q.write("Things to bring");
+    rest(&mut q);
+    if let Ok(p) = std::env::var("UMODO_LOOK") {
+        q.save(&format!("{p}/add-box.png"));
+    }
+    let written = |what: &str| { let mut n = 0; look(&spaces, &mut |p| if std::fs::read_to_string(p).is_ok_and(|t| t.contains(what)) { n += 1 }); n };
+    until(&mut q, "a page with a box", |_| written("Things to bring") == 1);
 }

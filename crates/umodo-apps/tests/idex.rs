@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use umodo_try::{World, rest, until};
+use umodo_try::{World, rest, run, until};
 
 /// Waits until a file is there and has something in it.
 fn has(q: &mut umodo_shell::quiet::Quiet, p: &std::path::Path, what: &str) {
@@ -21,6 +21,8 @@ fn pages_and_canvases() {
 
     // A page is written like a document, and gets its space, its file and its name by itself.
     let mut q = w.window("idex", "page", Value::Null);
+    // Without the Overview, which has a row for each box, with the same name.
+    run(&mut q, "", "app-right", Value::Null);
     q.click("Title");
     q.write("Night walk");
     q.hot("Enter");
@@ -70,6 +72,7 @@ fn pages_and_canvases() {
     let space = spaces.parent().unwrap().join("Spaces/Harbor Lights");
     assert!(space.is_dir(), "{}", space.display());
     let mut q = w.window("idex", "canvas", json!({ "path": space }));
+    run(&mut q, "", "app-right", Value::Null);
     until(&mut q, "the canvas", |q| q.says("Harbor Lights") && q.says("Otto"));
     q.click_at(1012.0, 500.0);
     q.click_at(1012.0, 500.0);
@@ -110,11 +113,15 @@ fn pages_and_canvases() {
     q.drag((r.center().x + 60.0, r.min.y - 4.0), (r.center().x + 100.0, r.min.y + 60.0));
     until(&mut q, "the place of a box", |_| std::fs::read_to_string(&f).is_ok_and(|t| t != was));
 
-    // The Space Overview finds what is in the boxes.
+    // The Overview finds what is in the boxes.
     q.shell.section(area(&q), "overview", Some(true));
     q.settle();
-    until(&mut q, "the tree", |q| q.says("Space Overview") && q.says("Production plan"));
-    q.click("Search this space");
+    until(&mut q, "the tree", |q| q.says("Overview") && q.says("Production plan"));
+    // The tips at the bottom name a hotkey that is called the same.
+    let r = q.stage.texts.iter().filter(|t| t.0 == "Search").map(|t| t.1).min_by(|a, b| a.min.y.total_cmp(&b.min.y)).unwrap();
+    q.click_at(r.center().x, r.center().y);
     q.write("boots");
+    until(&mut q, "no box has that name", |q| q.says("Nothing fits"));
+    q.click("Look into the texts too");
     until(&mut q, "a piece of a text", |q| q.stage.texts.iter().any(|t| t.0.contains("Rubber boots") && t.0.contains('…')));
 }

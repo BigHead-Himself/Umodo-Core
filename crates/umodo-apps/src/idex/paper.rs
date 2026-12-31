@@ -154,6 +154,13 @@ impl Idex {
     /// What was let go over a page or a canvas.
     pub(super) fn take(&mut self, ui: &Ui, cx: &mut Cx, area: Area, l: Load, at: Option<egui::Pos2>) {
         match l.kind.as_str() {
+            // Results that are files, or boxes of one.
+            "items" => {
+                let l: Vec<_> = l.items.iter().map(|i| umodo_core::index::path(i.split(['#', '~']).next().unwrap_or(i).trim_end_matches('/'))).filter(|p| p.exists()).collect();
+                for (n, p) in l.iter().enumerate() {
+                    self.add_file(ui, cx, area, p, at.map(|a| a + vec2(40.0, 40.0) * n as f32));
+                }
+            }
             "files" => for (n, p) in l.items.iter().enumerate() {
                 self.add_file(ui, cx, area, &umodo_core::index::path(p), at.map(|a| a + vec2(40.0, 40.0) * n as f32));
             },
@@ -218,4 +225,4 @@ impl Idex {
     }
 }
 
-pub const DROPS: &[&str] = &["files", "text", "part", "add", "doo"];
+pub const DROPS: &[&str] = &["files", "items", "text", "part", "add", "doo"];

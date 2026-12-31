@@ -149,6 +149,8 @@ pub struct Space {
     pub root: PathBuf,
     pub file: File<Canvas>,
     pub entries: Vec<Entry>,
+    /// Its ordinary folders, also those without anything in them: "Trip", "Trip/Pictures".
+    pub folders: Vec<String>,
     /// Another number after each change.
     pub version: u64,
     saved: u64,
@@ -181,7 +183,7 @@ pub(crate) fn is_beside(name: &str, all: &[String]) -> bool {
     false
 }
 
-fn scan(root: &Path, dir: &Path, deep: usize, out: &mut Vec<Entry>) {
+fn scan(root: &Path, dir: &Path, deep: usize, out: &mut Vec<Entry>, folders: &mut Vec<String>) {
     let Ok(l) = std::fs::read_dir(dir) else { return };
     let mut l: Vec<(String, bool, std::fs::DirEntry)> = l.flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e.file_type().is_ok_and(|t| t.is_dir()), e)).collect();
     l.sort_by(|a, b| by_name(&a.0, &b.0));
@@ -201,7 +203,8 @@ fn scan(root: &Path, dir: &Path, deep: usize, out: &mut Vec<Entry>) {
             } else if let Some(i) = ["_.stak", "_.boxy"].iter().map(|n| p.join(n)).find(|i| i.is_file()) {
                 add(&i, Sort::Page);
             } else if deep < 8 {
-                scan(root, &p, deep + 1, out);
+                folders.push(rel(root, &p));
+                scan(root, &p, deep + 1, out, folders);
             }
         } else {
             add(&p, Sort::Page);
@@ -242,7 +245,7 @@ impl Space {
         }
         let at = root.join("_space/idex/_.ican");
         let file = if at.exists() { File::<Canvas>::load(&at).map_err(|e| e.to_string())? } else { File::new(Canvas { head: Head { umodo: "ican/1".into(), ..Default::default() }, ..Default::default() }) };
-        let mut s = Space { root: root.into(), file, entries: vec![], version: 1, saved: 1, changed: Instant::now(), scanned: None, seen: None, undo: vec![], redo: vec![] };
+        let mut s = Space { root: root.into(), file, entries: vec![], folders: vec![], version: 1, saved: 1, changed: Instant::now(), scanned: None, seen: None, undo: vec![], redo: vec![] };
         s.seen = std::fs::metadata(s.path()).ok().and_then(|m| m.modified().ok());
         s.look(true);
         Ok(s)
@@ -259,8 +262,18 @@ impl Space {
         }
     }
 
+    /// When its folder was looked through the last time.
+    pub fn looked(&self) -> Option<Instant> {
+        self.scanned
+    }
+
     pub fn path(&self) -> PathBuf {
         self.root.join("_space/idex/_.ican")
+    }
+
+    /// Everything that is drawn on its canvas is in one file.
+    pub fn drawing(root: &Path) -> PathBuf {
+        root.join("_space/idex/_.draw")
     }
 
     pub fn name(&self) -> String {
@@ -287,9 +300,9 @@ impl Space {
                 self.saved = self.version;
             }
         }
-        let mut l = vec![];
-        scan(&self.root, &self.root, 0, &mut l);
-        let same = l.len() == self.entries.len() && l.iter().zip(&self.entries).all(|(a, b)| a.name == b.name && a.what == b.what);
+        let (mut l, mut folders) = (vec![], vec![]);
+        scan(&self.root, &self.root, 0, &mut l, &mut folders);
+        let same = l.len() == self.entries.len() && l.iter().zip(&self.entries).all(|(a, b)| a.name == b.name && a.what == b.what) && folders == self.folders;
         if !same {
             // One is gone and another one of its kind is new: it was renamed.
             let gone: Vec<String> = self.entries.iter().filter(|e| !l.iter().any(|n| n.name == e.name)).map(|e| e.name.clone()).collect();
@@ -300,7 +313,7 @@ impl Space {
                 self.renamed(a, b);
             }
         }
-        self.entries = l;
+        (self.entries, self.folders) = (l, folders);
         !same
     }
 

@@ -190,6 +190,8 @@ pub struct CanvasView {
     pub tiler: crate::tile::Tiler,
     /// Boxes that aren't part of the canvas.
     pub guests: Vec<crate::guest::Guest>,
+    /// The frame that gets another name: which one, how it is called now, and whether that has only begun.
+    naming: Option<(String, String, bool)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -202,7 +204,7 @@ impl Default for CanvasView {
     fn default() -> Self {
         CanvasView {
             middle: Pos2::ZERO, zoom: 1.0, selected: vec![], active: None, wire: None, tool: Tool::Select, kind: Wires::Tree, trees: true, links: true, flows: true, plain: true, numbers: true, snap: false, only_read: false, far: 0.3,
-            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(), guests: vec![],
+            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(), guests: vec![], naming: None,
         }
     }
 }
@@ -275,6 +277,16 @@ impl CanvasView {
     fn near(&mut self, r: Rect) {
         if self.zoom < self.far.max(0.45) {
             self.go(r.center(), (self.room.height() * 0.9 / r.height().max(1.0)).clamp(0.5, 1.0));
+        }
+    }
+
+    /// Moves the canvas no more than it takes to have a part of it in sight.
+    fn bring(&mut self, r: Rect) {
+        let (r, room) = (self.on_screen(r), self.room.shrink(24.0));
+        let by = |a: f32, b: f32, from: f32, to: f32| if a < from { a - from } else if b > to { (b - to).min(a - from) } else { 0.0 };
+        let d = vec2(by(r.min.x, r.max.x, room.min.x, room.max.x), by(r.min.y, r.max.y, room.min.y, room.max.y));
+        if d != Vec2::ZERO {
+            self.go(self.middle + d / self.zoom, self.zoom);
         }
     }
 
@@ -905,18 +917,71 @@ impl CanvasView {
         p.rect(r, 8.0 * self.zoom, c.gamma_multiply(if t.dark { 0.07 } else { 0.10 }), Stroke::new(if on { 2.0 } else { 1.2 }, c.gamma_multiply(if on { 1.0 } else { 0.55 })), StrokeKind::Inside);
         let g = metalcore::draw::line(ui, if i.title.is_empty() { "Frame" } else { &i.title }, FontId::new((17.0 * z).clamp(9.0, 40.0), fonts::title()), c, r.width().max(40.0));
         let head = Rect::from_min_size(r.min - vec2(0.0, g.size().y + 5.0), vec2(g.size().x + 14.0, g.size().y + 5.0));
-        p.galley(head.min + vec2(4.0, 1.0), g, c);
         let id = Id::unique(("frame", &i.name));
+        if let Some((_, mut text, fresh)) = self.naming.take_if(|n| n.0 == i.name) {
+            // Its name is written where it stands.
+            let font = FontId::new((17.0 * z).clamp(12.0, 40.0), fonts::title());
+            let wide = metalcore::draw::line(ui, &text, font.clone(), c, f32::INFINITY).size().x + 34.0;
+            let at = Rect::from_min_size(pos2(r.min.x, r.min.y - font.size * 1.5 - 9.0), vec2(wide.max(160.0), font.size * 1.5 + 6.0));
+            let f = flow::within(ui, at, id.with("name"), |ui| Field::new(&mut text).id(id.with("text")).faint("Name of the frame").font(font).wide(at.width()).high(at.height()).enter_ends().focus(fresh).show(ui));
+            if fresh {
+                metalcore::widgets::number::select_all(ui, f.response.id, text.chars().count());
+            }
+            let left = !fresh && !f.has_focus();
+            if left && !ui.input(|i| i.key_pressed(Key::Escape)) || f.entered {
+                let name = text.trim().to_string();
+                if name != i.title {
+                    space.change("Name", |k| set(k, &i, |t| t.frame = Some(name)));
+                    did.push(Did::Changed);
+                }
+            } else if !left {
+                self.naming = Some((i.name.clone(), text, false));
+                ui.ctx().request_repaint();
+            }
+        } else {
+            p.galley(head.min + vec2(4.0, 1.0), g, c);
+        }
         let band = 7.0;
         let sides = [head, Rect::from_min_max(r.min, pos2(r.max.x, r.min.y + band)), Rect::from_min_max(pos2(r.min.x, r.max.y - band), r.max), Rect::from_min_max(r.min, pos2(r.min.x + band, r.max.y)), Rect::from_min_max(pos2(r.max.x - band, r.min.y), r.max)];
         for (k, s) in sides.into_iter().enumerate() {
+            if k == 0 && self.naming.as_ref().is_some_and(|n| n.0 == i.name) {
+                continue;
+            }
             let resp = ui.interact(s, id.with(k), Sense::click_and_drag());
             self.grabbed(ui, &resp, n, did);
+            if k == 0 && resp.double_clicked() {
+                self.rename(ui);
+            }
         }
         if on {
             self.corners(ui, t, n, r);
         }
-        let _ = space;
+    }
+
+    /// Writes another name for what is active: a frame has it above it, a box in its title. False: it has none of its own.
+    pub fn rename(&mut self, ui: &Ui) -> bool {
+        let Some(i) = self.active.as_ref().and_then(|a| self.item(a)).cloned() else { return false };
+        if self.only_read {
+            return false;
+        }
+        if i.what == What::Frame {
+            self.naming = Some((i.name.clone(), i.title.clone(), true));
+            // Its name stands above its corner.
+            self.bring(Rect::from_min_max(i.r.min - vec2(0.0, 44.0) / self.zoom, i.r.min + vec2(240.0, 0.0) / self.zoom));
+            ui.ctx().request_repaint();
+            return true;
+        }
+        if i.what != What::Box {
+            return false;
+        }
+        self.enter(ui);
+        let s = &mut self.sheets[i.sheet];
+        let Some(p) = &s.page else { return false };
+        let l = p.borrow();
+        let Some(b) = l.doc.page.get(i.key) else { return false };
+        s.edit.go(Spot::new(i.key, 0), ui.input(|i| i.time));
+        s.edit.sel.to = Spot::new(i.key, b.text.len());
+        true
     }
 
     /// What a click or a drag on something does that isn't one in its text.

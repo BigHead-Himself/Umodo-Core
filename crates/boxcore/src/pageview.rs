@@ -63,6 +63,8 @@ pub struct PageView {
     drag: Option<u64>,
     drop: Option<(u64, Where)>,
     pub scroll: f32,
+    /// Where it is to be scrolled to.
+    pub scroll_to: Option<f32>,
     /// Boxes that aren't part of the page, each in a row to itself, and the one to go to with the next picture.
     pub guests: Vec<Guest>,
     pub to_guest: Option<String>,
@@ -109,7 +111,11 @@ impl PageView {
         let style = Style::of(p.head.theme.as_deref());
         let room = ui.available_rect_before_wrap();
         let mut taken = false;
-        let o = egui::ScrollArea::vertical().id_salt(id).auto_shrink(false).show(ui, |ui| {
+        let mut area = egui::ScrollArea::vertical().id_salt(id).auto_shrink(false);
+        if let Some(y) = self.scroll_to.take() {
+            area = area.vertical_scroll_offset(y);
+        }
+        let o = area.show(ui, |ui| {
             let ground = Editor::ground(ui, id.with("text"), room);
             let r = ui.max_rect();
             let usual = if self.wide > 0.0 { self.wide } else { 760.0 };
