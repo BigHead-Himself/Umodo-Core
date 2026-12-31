@@ -106,6 +106,8 @@ pub struct Shelf {
     /// How often each was opened, and how many things it found the last time.
     counts: BTreeMap<String, (u64, u64)>,
     undo: Option<Undo>,
+    /// What was searched before, in all areas of the app.
+    pub past: crate::past::Past,
     /// Another number when something has changed.
     pub mark: u64,
 }

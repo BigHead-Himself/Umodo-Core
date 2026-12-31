@@ -73,8 +73,10 @@ impl Explorer {
         let ctx = ui.ctx().clone();
         let all = ui.max_rect();
         self.saving_pop(ui, cx);
-        if self.pop == Some("filters") {
-            self.quick_pop(ui, cx);
+        match self.pop {
+            Some("filters") => self.quick_pop(ui, cx),
+            Some("views") => self.views_pop(ui, cx),
+            _ => {}
         }
         self.ask_pop(ui, cx);
         if self.preview {

@@ -374,24 +374,55 @@ impl Explorer {
     fn steps_menu(&mut self, ui: &mut Ui, now: &umodo_formats::time::Now) {
         pop::menu_title(ui, "Looked at before");
         let kinds = self.source.kinds();
-        let l: Vec<(usize, String, String, String)> = self.history.iter().enumerate().rev().take(200).map(|(n, s)| {
-            let k = kinds.iter().find(|k| k.name == s.ask.kind);
-            let what = [s.ask.find.trim(), s.ask.at.rsplit('/').next().unwrap_or("")].into_iter().find(|s| !s.is_empty()).map(String::from).or(k.map(|k| k.title.clone())).unwrap_or("Everything".into());
+        let today = now.local().date();
+        let say = |ask: &crate::Ask, at: i64| {
+            let k = kinds.iter().find(|k| k.name == ask.kind);
+            let what = [ask.find.trim(), ask.at.rsplit('/').next().unwrap_or("")].into_iter().find(|s| !s.is_empty()).map(String::from).or(k.map(|k| k.title.clone())).unwrap_or("Everything".into());
             let short: String = what.chars().take(20).collect();
-            let when = crate::item::say_time(&serde_json::json!(umodo_formats::time::utc_text(s.at)), now);
-            (n, k.map_or("search".into(), |k| k.icon.clone()), if short.len() < what.len() { format!("{short}…") } else { short }, when)
-        }).collect();
+            let d = umodo_formats::time::Now { at, ..now.clone() }.local();
+            let when = if d.date() == today { format!("{:02}:{:02}", d.hour(), d.minute()) } else { format!("{:02}/{:02}/{:02}", d.year() % 100, d.month(), d.day()) };
+            (k.map_or("search".into(), |k| k.icon.clone()), if short.len() < what.len() { format!("{short}…") } else { short }, when)
+        };
+        // Those of this area, and then what is known from other areas and other days.
+        let mut l: Vec<(Result<usize, i64>, (String, String, String))> = self.history.iter().enumerate().rev().take(200).map(|(n, s)| (Ok(n), say(&s.ask, s.at))).collect();
+        let own = l.len();
+        let mine: std::collections::HashSet<i64> = self.history.iter().map(|s| s.at / 1000).collect();
+        let times: Vec<i64> = self.shelf.borrow().past.times().filter(|t| !mine.contains(&(t / 1000))).take(300).collect();
+        for at in times {
+            let s = self.shelf.borrow_mut().past.get(at);
+            if let Some(s) = s {
+                l.push((Err(at), say(&self.ask_of(&s), at)));
+            }
+        }
         let mut to = None;
+        let mut clear = false;
         egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-            for (n, icon, what, when) in &l {
-                if pop::menu_item(ui, if *n == self.here { "check" } else { icon }, what, when).clicked() {
+            for (i, (n, (icon, what, when))) in l.iter().enumerate() {
+                if i == own && own > 0 {
+                    pop::menu_title(ui, "Earlier");
+                }
+                if pop::menu_item(ui, if *n == Ok(self.here) { "check" } else { icon }, what, when).clicked() {
                     to = Some(*n);
                 }
             }
         });
-        if let Some(n) = to {
+        if l.len() > 1 {
+            pop::menu_line(ui);
+            clear = pop::menu_danger(ui, "trash-2", "Forget all of these", "").clicked();
+        }
+        if clear {
+            self.shelf.borrow_mut().past.clear();
+            (self.history, self.here, self.noted) = (vec![], 0, None);
             self.note();
-            self.go_to(n);
+            self.noted = None;
+        }
+        match to {
+            Some(Ok(n)) => {
+                self.note();
+                self.go_to(n);
+            }
+            Some(Err(at)) => self.go_past(at),
+            None => {}
         }
     }
 
@@ -454,6 +485,7 @@ impl Explorer {
         let (slot, _) = ui.allocate_exact_size(vec2(w, t.row()), Sense::hover());
         let shown = Rect::from_min_size(slot.min, vec2(w, self.tall.unwrap_or(t.row())));
         let typed = flow::within(ui, shown, "find", |ui| f.show(ui));
+        self.in_search = typed.has_focus() || self.at_edit.is_some();
         if typed.has_focus() {
             self.focus_find = false;
         }

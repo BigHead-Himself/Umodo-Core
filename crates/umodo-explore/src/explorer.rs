@@ -206,6 +206,16 @@ pub struct Explorer {
     pub(crate) infos_at: f64,
     pub(crate) results: Option<Rect>,
     pub(crate) history: Vec<Step>,
+    /// When the step that is shown was noted, until it is written down.
+    pub(crate) noted: Option<std::time::Instant>,
+    /// The caret is in the search or in the address.
+    pub(crate) in_search: bool,
+    /// The active thing has others under it.
+    pub(crate) on_branch: bool,
+    /// The things can only be looked at.
+    pub read_only: bool,
+    /// The views were gone through with the wheel while their key is held.
+    pub(crate) wheeled: bool,
     pub(crate) here: usize,
     pub(crate) did: Vec<Did>,
     /// The area that it is in.
@@ -285,6 +295,11 @@ impl Explorer {
             outlined: None,
             results: None,
             history: vec![],
+            noted: None,
+            in_search: false,
+            on_branch: false,
+            read_only: false,
+            wheeled: false,
             here: 0,
             did: vec![],
             area: Default::default(),
@@ -486,7 +501,6 @@ impl Explorer {
         self.asked = None;
     }
 
-    /// All that somebody would want back, as it is now.
     /// Closes a branch of a tree that a source makes itself, or opens it again. `key`: as [`crate::mini::key_of`] says it.
     pub fn turn(&mut self, key: &str) {
         if !self.open_folds.remove(key) {
@@ -495,6 +509,7 @@ impl Explorer {
         self.did.push(Did::Changed);
     }
 
+    /// All that somebody would want back, as it is now.
     pub(crate) fn step_now(&self) -> Step {
         Step { at: umodo_formats::time::Now::here().at, ask: self.ask.clone(), seek: self.seek.clone(), on: self.on.clone(), any: self.any, custom: self.custom.clone() }
     }
@@ -506,11 +521,16 @@ impl Explorer {
         if let Some(n) = self.history.get(self.here) && same(n, &s) {
             return;
         }
-        self.history.truncate(self.here + 1);
         // Typing goes on in the same step.
         let bare = |s: &Step| Step { at: 0, ask: Ask { find: String::new(), ..s.ask.clone() }, ..s.clone() };
+        let goes_on = self.here > 0 && self.history.get(self.here).is_some_and(|l| same(&bare(l), &bare(&s)) && s.ask.find.starts_with(&l.ask.find));
+        if !goes_on {
+            self.keep_step();
+        }
+        self.history.truncate(self.here + 1);
+        self.noted = Some(std::time::Instant::now());
         match self.history.last_mut() {
-            Some(l) if self.here > 0 && same(&bare(l), &bare(&s)) && s.ask.find.starts_with(&l.ask.find) => *l = s,
+            Some(l) if goes_on => *l = s,
             _ => {
                 self.history.push(s);
                 if self.history.len() > 300 {
@@ -519,6 +539,52 @@ impl Explorer {
             }
         }
         self.here = self.history.len() - 1;
+    }
+
+    /// Writes the last step down for the time after a restart.
+    pub(crate) fn keep_step(&mut self) {
+        let Some(s) = self.noted.take().and(self.history.get(self.here)).cloned() else { return };
+        // What everything begins with says nothing.
+        if s.ask == Ask::default() && s.on.is_empty() {
+            return;
+        }
+        let now = self.step_now();
+        self.set_step(s.clone());
+        let mut seek = self.as_seek();
+        seek.item = Some(s.ask.kind).filter(|k| !k.is_empty());
+        self.set_step(now);
+        let at = self.shelf.borrow_mut().past.keep(s.at, &seek);
+        self.history[self.here].at = at;
+    }
+
+    fn set_step(&mut self, s: Step) {
+        (self.ask, self.seek, self.on, self.any, self.custom) = (s.ask, s.seek, s.on, s.any, s.custom);
+    }
+
+    /// Back to a search of another time, whose file is there.
+    pub(crate) fn go_past(&mut self, at: i64) {
+        let s = self.shelf.borrow_mut().past.get(at);
+        if let Some(s) = s {
+            self.take(&s);
+            self.did.push(Did::Changed);
+        }
+    }
+
+    /// What a saved search asks for.
+    pub(crate) fn ask_of(&self, s: &Saved) -> Ask {
+        self.read_search(&s.seek.search.clone().unwrap_or_default()).0
+    }
+
+    /// The saved search before or after the one that is shown, in the order of the bar.
+    fn step_seek(&mut self, cx: &mut Cx, by: i32) {
+        let mut l: Vec<Saved> = self.shelf.borrow().seeks.iter().filter(|s| !crate::mini::is_hop(s)).cloned().collect();
+        l.sort_by_key(|s| (s.path.is_some(), !s.folder.is_empty()));
+        if l.is_empty() {
+            return;
+        }
+        let at = self.shown_saved().and_then(|s| l.iter().position(|x| x.id() == s.id()));
+        let n = match at { Some(n) => (n as i32 + by).rem_euclid(l.len() as i32) as usize, None if by > 0 => 0, None => l.len() - 1 };
+        self.take_told(cx, &l[n]);
     }
 
     pub fn can_go(&self, by: i32) -> bool {
@@ -536,8 +602,7 @@ impl Explorer {
 
     pub(crate) fn go_to(&mut self, n: usize) {
         self.here = n;
-        let s = self.history[n].clone();
-        (self.ask, self.seek, self.on, self.any, self.custom) = (s.ask, s.seek, s.on, s.any, s.custom);
+        self.set_step(self.history[n].clone());
         self.did.push(Did::Changed);
     }
 
@@ -837,6 +902,10 @@ impl Explorer {
                 }
             }
             "item-preview" => self.preview = !self.preview,
+            "preview-keep" => self.keep_seen(cx),
+            "views" => self.pop = if self.pop == Some("views") { None } else { Some("views") },
+            "seek-previous" => self.step_seek(cx, -1),
+            "seek-next" => self.step_seek(cx, 1),
             "item-new" => act(self, "new"),
             "item-rename" => self.rename(),
             "item-duplicate" => act(self, "duplicate"),
@@ -927,6 +996,14 @@ impl Explorer {
         // A view of the app's own has no results to move through.
         if self.custom.is_some() {
             return;
+        }
+        let view = match &self.custom { Some(c) => c.clone(), None => json!(self.kind_of_view()).as_str().unwrap_or("table").to_string() };
+        cx.context(&format!("explorer:view/{view}"));
+        cx.context(&format!("explorer:item-type/{}", if self.ask.kind.is_empty() { "any" } else { &self.ask.kind }));
+        for (on, name) in [(self.in_search, "in-search"), (self.on_branch || self.active.as_ref().is_some_and(|i| i.folder), "on-branch"), (self.read_only, "read-only")] {
+            if on {
+                cx.context(&format!("explorer:{name}"));
+            }
         }
         if let Some(i) = &self.over {
             cx.context(&format!("explorer:over-item/{}", i.kind));
@@ -1044,6 +1121,7 @@ pub fn commands(areas: &[&str]) -> Vec<Command> {
     l.extend(one("item-open", "Open", "arrow-up-right", &["E", "Enter"], "explorer:here", "Items"));
     l.extend(one("item-open-tab", "Open in a new tab", "square-plus", &["Ctrl+E"], "explorer:here", "Items"));
     l.extend(one("item-preview", "Look at it", "eye", &["Space"], "explorer:here", "Items"));
+    l.extend(one("preview-keep", "Keep it in the preview, or let it go", "lock", &["P"], "explorer:here", "Items"));
     l.extend(one("item-new", "New", "plus", &["N"], "explorer:here", "Items"));
     l.extend(one("item-rename", "Rename", "pencil", &["F2"], "explorer:here", "Items"));
     l.extend(one("item-duplicate", "Duplicate", "copy-plus", &["Ctrl+D"], "explorer:here", "Items"));
@@ -1073,6 +1151,9 @@ pub fn commands(areas: &[&str]) -> Vec<Command> {
     l.extend(one("clear-filters", "No filters", "funnel-x", &["Alt+F"], "explorer:here", "Search"));
     l.extend(one("save-seek", "Save this search", "bookmark-plus", &["Ctrl+S"], "explorer:here", "Search"));
     l.extend(one("ask-ai", "Ask AI", "bot", &["Ctrl+I"], "explorer:here", "Search"));
+    l.extend(one("seek-previous", "Previous saved search", "book-up", &["RMouse+Q"], "explorer:here", "Search"));
+    l.extend(one("seek-next", "Next saved search", "book-down", &["RMouse+E"], "explorer:here", "Search"));
+    l.extend(one("views", "Views", "layout-grid", &["V"], "explorer:here", "View").into_iter().map(|c| c.about("With the wheel while the key is held, one goes through them")));
     l.extend(one("open-all", "Open all groups", "chevrons-up-down", &["Shift+D"], "explorer:here", "View"));
     l.extend(one("close-all", "Close all groups", "chevrons-down-up", &["Shift+A"], "explorer:here", "View"));
     for (n, v) in crate::views::ALL.iter().enumerate().take(9) {
@@ -1087,5 +1168,11 @@ pub fn contexts() -> Vec<Context> {
         Context::new("explorer:over-item", "Over an item", "The mouse is over a result. explorer:over-item/doo: over one of this type"),
         Context::new("explorer:over-empty", "Over an empty place", "The mouse is over results, but on none of them"),
         Context::new("explorer:selection", "Something is selected", "One or more results are selected. explorer:selection/image: one of this type"),
+        Context::new("explorer:item-type", "Type of the results", "explorer:item-type/image: the results are of this type. explorer:item-type/any: of any type"),
+        Context::new("explorer:view", "View of the results", "explorer:view/table: the results are shown in this view"),
+        Context::new("explorer:in-search", "Caret in the search", "The caret is in the search bar or in the address bar"),
+        Context::new("explorer:on-header", "Over the header", "The mouse is over the header of a table or of a tree with columns"),
+        Context::new("explorer:on-branch", "The active item is a branch", "It has others under it"),
+        Context::new("explorer:read-only", "Only to look at", "The results can't be changed here"),
     ]
 }

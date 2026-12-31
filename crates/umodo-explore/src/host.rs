@@ -93,7 +93,9 @@ impl Explores {
     }
 
     pub fn close(&mut self, area: Area) {
-        self.areas.remove(&area);
+        if let Some(mut e) = self.areas.remove(&area) {
+            e.keep_step();
+        }
         if self.last == Some(area) {
             self.last = None;
         }
@@ -113,6 +115,12 @@ impl Explores {
         if self.keys != Some(mark) {
             self.keys = Some(mark);
             cx.hotkeys("explorer:here", Explorer::seek_hotkeys(&self.shelf.borrow()));
+        }
+        if !self.shelf.borrow().past.is_open() {
+            let mb = cx.call("setting", serde_json::json!({ "app": "umodo", "name": "searches-kept" })).ok().and_then(|v| v.as_f64()).unwrap_or(10.0);
+            // An app without a folder of its own keeps them only as long as it runs.
+            let own = Some(cx.own()).filter(|p| p.is_absolute()).map(|p| p.join("searches"));
+            self.shelf.borrow_mut().past = crate::past::Past::open(own.as_deref(), (mb.max(0.0) * 1e6) as u64);
         }
         let Some(e) = self.areas.get_mut(&v.area) else { return false };
         e.area = v.area;

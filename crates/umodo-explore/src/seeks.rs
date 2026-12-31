@@ -815,4 +815,3 @@ pub(crate) fn preset_of(s: &Saved, part: usize, kind: &str) -> bool {
     let p = s.parts();
     s.path.is_some() && p[part] && p.iter().filter(|x| **x).count() == 1 && (s.kind().is_empty() || s.kind() == kind)
 }
-

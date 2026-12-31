@@ -292,6 +292,11 @@ impl Explorer {
         self.over = None;
         self.results = ui.rect_contains_pointer(ui.max_rect()).then(|| ui.max_rect());
         self.order = None;
+        self.on_branch = false;
+        if self.noted.is_some_and(|n| n.elapsed().as_secs_f32() > 2.0) {
+            self.keep_step();
+        }
+        self.wheel_views(ui);
         if self.custom.is_none() {
             self.show(ui, cx, &now);
         }

@@ -15,6 +15,7 @@ mod look;
 pub mod mini;
 mod options;
 pub mod panels;
+pub mod past;
 pub mod pictures;
 mod quick;
 mod seeks;

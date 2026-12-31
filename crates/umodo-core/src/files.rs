@@ -23,6 +23,22 @@ fn say(p: &Path, e: std::io::Error) -> String {
     format!("{}: {e}", p.file_name().unwrap_or_default().to_string_lossy())
 }
 
+/// Whether somebody could change what is in a folder: not so in those of the system.
+pub fn can_change(folder: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::CString::new(folder.as_os_str().as_bytes()).is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::W_OK) } == 0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let low = |p: &Path| p.to_string_lossy().replace('\\', "/").to_lowercase();
+        let at = low(folder);
+        !["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"].iter().filter_map(std::env::var_os).map(|r| low(Path::new(&r))).any(|r| at.strip_prefix(&*r).is_some_and(|x| x.is_empty() || x.starts_with('/')))
+            && std::fs::metadata(folder).is_ok_and(|m| cfg!(windows) || !m.permissions().readonly())
+    }
+}
+
 /// A file, or a folder with everything in it.
 pub fn copy_all(from: &Path, to: &Path) -> Result<(), String> {
     let m = std::fs::symlink_metadata(from).map_err(|e| say(from, e))?;

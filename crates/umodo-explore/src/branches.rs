@@ -523,6 +523,10 @@ impl Explorer {
         let twigs: Vec<Twig> = rows.iter().map(|r| Twig { depth: r.depth, arrow: r.arrow }).collect();
         let tree = self.ask.tree;
         self.cursor = self.active.as_ref().and_then(|a| rows.iter().position(|r| r.item().is_some_and(|i| i.id == a.id)));
+        self.on_branch = self.cursor.is_some_and(|n| rows[n].arrow);
+        if table && ui.rect_contains_pointer(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), t.row()))) {
+            cx.context("explorer:on-header");
+        }
         let reveal = std::mem::take(&mut self.reveal).then(|| self.active.as_ref().and_then(|a| rows.iter().position(|r| r.item().is_some_and(|i| i.id == a.id)))).flatten();
         let id = ui.scope_id().with("tree");
         let mut w = Outline::new(id, &cols).row(high).more(30.0).sort((!sort.0.is_empty()).then_some(sort)).reveal(reveal);

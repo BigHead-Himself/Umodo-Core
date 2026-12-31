@@ -63,7 +63,7 @@ pub fn pictures(more: Vec<Make>) {
         let (app, kind) = what.split_once('/').unwrap_or((what, ""));
         let _ = core.settings.set("umodo", "mode", get("light").map(|_| serde_json::json!("light")));
         let (w, h) = get("size").and_then(|s| s.split_once('x')).map_or((1280.0, 800.0), |(w, h)| (w.parse().unwrap(), h.parse().unwrap()));
-        let hello = Hello { folder: home.to_string_lossy().into_owned(), look: services::look(&core), now: core.stands_at(), ..Default::default() };
+        let hello = Hello { folder: home.to_string_lossy().into_owned(), own: home.join("local/apps").to_string_lossy().into_owned(), look: services::look(&core), now: core.stands_at(), ..Default::default() };
         let mut q = Quiet::new(w, h, hello, Arc::new(desk::Of(core.clone())));
         for (m, make) in core.apps.read().unwrap().iter().zip(&apps) {
             q.shell.add(Arc::new(services::For(core.clone(), m.name.clone())), *make);

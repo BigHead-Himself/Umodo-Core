@@ -4688,6 +4688,7 @@ version = "0.1.0"
 dependencies = [
  "bindcore",
  "egui",
+ "metalcore",
  "serde_json",
  "umodo-apps",
  "umodo-core",

@@ -6,7 +6,7 @@ mod world;
 
 pub use pictures::pictures;
 pub use umodo_shell::quiet::Quiet;
-pub use world::{Bare, World, clash, look, rest, run, until};
+pub use world::{Bare, World, clash, icon, look, rest, run, until};
 
 /// What makes an app.
 pub type Make = fn() -> Box<dyn umodo_sdk::App>;

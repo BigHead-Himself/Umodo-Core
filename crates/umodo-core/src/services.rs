@@ -35,6 +35,7 @@ pub fn settings() -> Vec<Setting> {
         Setting::new("Clipboard", "clipboard-most", "How many", "Older ones are forgotten, except those that are pinned.", n(10.0, 2000.0, 10.0, ""), 200),
         Setting::new("Doos", "doos-without", "Folders that are left out", "Files and folders whose names have one of these in them, separated by commas.", SetBy::Text, "!,node_modules,__pycache__"),
         Setting::new("Doos", "editor", "Editor for code", "The program that opens a doo's code. Empty: Umodo's own.", SetBy::Text, ""),
+        Setting::new("Privacy", "searches-kept", "Earlier searches", "The clock beside a search lists them, also after a restart. So much room they may take for each app; the oldest make room. 0 keeps none.", n(0.0, 200.0, 5.0, "MB"), 10),
         Setting::new("Time", "stands-at", "Stand still at", "For demonstrations and tests: everything goes by this moment, as 2026-11-18T14:30, instead of the clock.", SetBy::Text, ""),
         Setting::new("Privacy", "ask-permissions", "Ask before a package may do more", "Packages say what they need; new needs are asked for once.", SetBy::Switch, true),
         Setting::new("Privacy", "catalog", "Look for updates", "Once a day, the catalogue is asked for newer versions.", SetBy::Switch, true),

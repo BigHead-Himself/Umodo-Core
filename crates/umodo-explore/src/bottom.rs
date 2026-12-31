@@ -181,6 +181,51 @@ impl Explorer {
         }
     }
 
+    /// All views and what belongs to them, in the middle: for the key V.
+    pub(crate) fn views_pop(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        const WIDE: f32 = 420.0;
+        let p = metalcore::Pop::long(("views", ui.scope_id()), "layout-grid", "View Selector").at(Explorer::pop_at(ui.max_rect(), WIDE)).wide(WIDE).show(ui.ctx(), |ui| self.view_upright(ui, cx));
+        if p.ended.is_some() {
+            self.pop = None;
+        }
+    }
+
+    /// The wheel goes through the views while the key V is held.
+    pub(crate) fn wheel_views(&mut self, ui: &mut Ui) {
+        let held = ui.input(|i| i.key_down(egui::Key::V) && !i.modifiers.any()) && ui.memory(|m| m.focused().is_none());
+        if !held {
+            // The list of them was only there to see where one is.
+            if std::mem::take(&mut self.wheeled) && self.pop == Some("views") {
+                self.pop = None;
+            }
+            return;
+        }
+        let mut steps = 0.0;
+        if self.results.is_some() || self.wheeled {
+            ui.input_mut(|i| {
+                i.events.retain(|e| {
+                    let egui::Event::MouseWheel { unit, delta, .. } = e else { return true };
+                    steps += if *unit == egui::MouseWheelUnit::Point { delta.y / 40.0 } else { delta.y };
+                    false
+                });
+                i.smooth_scroll_delta = egui::Vec2::ZERO;
+            });
+        }
+        if steps == 0.0 {
+            return;
+        }
+        self.wheeled = true;
+        let l: Vec<_> = self.view_names().into_iter().map(|v| v.0).filter(|k| k.as_ref().ok().is_none_or(|k| self.lacks(k).is_none())).collect();
+        let now = self.kind_of_view();
+        let at = l.iter().position(|k| match k { Ok(k) => self.custom.is_none() && *k == now, Err(c) => self.custom.as_ref() == Some(c) });
+        let by = if steps > 0.0 { -1 } else { 1 };
+        let n = at.map_or(0, |n| (n as i32 + by).rem_euclid(l.len() as i32) as usize);
+        match l[n].clone() {
+            Ok(k) => self.show_as(k),
+            Err(c) => { self.custom = Some(c); self.did.push(Did::Changed) }
+        }
+    }
+
     fn view_button(&mut self, ui: &mut Ui, n: usize, names: Names, wide: Option<f32>) {
         let (k, title, icon) = self.view_names().swap_remove(n);
         let on = match &k { Ok(k) => self.custom.is_none() && self.kind_of_view() == *k, Err(c) => self.custom.as_ref() == Some(c) };

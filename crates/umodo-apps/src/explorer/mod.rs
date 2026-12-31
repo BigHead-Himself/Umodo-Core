@@ -142,6 +142,8 @@ pub struct ExplorerApp {
     cut: Vec<PathBuf>,
     /// What came of work on files, for the window that is told of it.
     done: Arc<Mutex<Vec<Done>>>,
+    /// The folder of an area, and whether nothing can be changed in it.
+    fixed: HashMap<Area, (String, bool)>,
 }
 
 struct Done {
@@ -183,7 +185,7 @@ impl Default for ExplorerApp {
             e.look = Some(Rc::new(move |ui, i| match &*w.borrow() { Some(w) => draw(ui, i, &s, w), None => false }));
             e
         });
-        ExplorerApp { all, ex, waker, cut: vec![], done: Default::default() }
+        ExplorerApp { all, ex, waker, cut: vec![], done: Default::default(), fixed: Default::default() }
     }
 }
 
@@ -526,6 +528,7 @@ impl App for ExplorerApp {
 
     fn close(&mut self, _: &mut Cx, area: Area) {
         self.ex.close(area);
+        self.fixed.remove(&area);
     }
 
     fn save(&self, area: Area) -> Value {
@@ -558,6 +561,14 @@ impl App for ExplorerApp {
         if v.kind == "preview" {
             self.preview(ui, cx);
         } else {
+            if let Some(e) = self.ex.areas.get_mut(&v.area) {
+                let at = if e.ask.tree == Tree::Folders { e.ask.at.as_str() } else { "" };
+                let f = self.fixed.entry(v.area).or_default();
+                if f.0 != at {
+                    *f = (at.into(), at.contains('/') && !umodo_core::files::can_change(&index::path(at)));
+                }
+                e.read_only = f.1;
+            }
             self.ex.view(ui, cx, v);
         }
         self.did(cx);

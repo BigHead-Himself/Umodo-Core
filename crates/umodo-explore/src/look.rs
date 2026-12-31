@@ -92,6 +92,18 @@ impl Explorer {
         true
     }
 
+    /// The thing stays in the preview, or the preview follows what is selected again.
+    pub(crate) fn keep_seen(&mut self, cx: &mut Cx) {
+        if self.know.seen.take().is_some() {
+            return cx.toast("lock-open", "The preview follows what is selected again");
+        }
+        let l: Vec<String> = self.known(&None).into_iter().map(|i| i.id).collect();
+        if !l.is_empty() {
+            cx.toast("lock", if l.len() == 1 { "It stays in the preview".to_string() } else { "They stay in the preview".into() });
+            self.know.seen = Some(l);
+        }
+    }
+
     // ---- What it looks like.
 
     /// What is selected, as large as it fits, and below it what counts.

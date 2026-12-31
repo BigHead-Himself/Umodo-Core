@@ -53,7 +53,7 @@ impl World {
     }
 
     pub fn window(&self, app: &str, kind: &str, state: serde_json::Value) -> Quiet {
-        let hello = Hello { folder: self.home.to_string_lossy().into_owned(), look: services::look(&self.core), now: self.core.stands_at(), ..Default::default() };
+        let hello = Hello { folder: self.home.to_string_lossy().into_owned(), own: self.home.join("local/apps").to_string_lossy().into_owned(), look: services::look(&self.core), now: self.core.stands_at(), ..Default::default() };
         let mut q = Quiet::new(1400.0, 900.0, hello, Arc::new(desk::Of(self.core.clone())));
         for (m, make) in self.core.apps.read().unwrap().iter().zip(&self.apps) {
             q.shell.add(Arc::new(services::For(self.core.clone(), m.name.clone())), *make);
@@ -96,6 +96,13 @@ pub(crate) fn settle(q: &mut Quiet) {
         std::thread::sleep(Duration::from_millis(8));
         q.settle();
     }
+}
+
+/// Where a button with this icon is: the highest one, and of those in a row the first.
+pub fn icon(q: &Quiet, name: &str) -> egui::Rect {
+    let c = metalcore::icons::find(name).unwrap_or_else(|| panic!("there is no icon {name:?}"));
+    let l = q.stage.texts.iter().filter(|t| t.0.contains(c)).map(|t| t.1);
+    l.min_by(|a, b| (a.center().y.round(), a.min.x).partial_cmp(&(b.center().y.round(), b.min.x)).unwrap()).unwrap_or_else(|| panic!("the icon {name:?} can't be seen"))
 }
 
 /// Two parts with the same ID: what is written in one field would go into both.
