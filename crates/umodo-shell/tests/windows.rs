@@ -6,7 +6,7 @@ mod demo;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use umodo_sdk::{Edge, Hello, How, NoServices};
-use umodo_shell::NoDesk;
+use umodo_shell::{Ask, NoDesk};
 use umodo_shell::model::{Full, State};
 use umodo_shell::quiet::Quiet;
 
@@ -176,6 +176,33 @@ fn panels() {
     q.drag((h.x, h.y), (h.x + 60.0, h.y));
     let w = q.shell.live[&q.win].geo.inner[0].sides.iter().find(|s| s.edge == Edge::Left).unwrap().rect.width();
     assert!((w - 250.0).abs() < 2.0, "{w}");
+}
+
+/// Only the icon beside the clock is there. The core gives these commands to the shell, so the shell mustn't give them back.
+#[test]
+fn commands_without_a_window() {
+    struct Core(std::sync::atomic::AtomicUsize);
+    impl umodo_shell::shell::Desk for Core {
+        fn run(&self, _: &str, _: &Value, _: Option<umodo_sdk::Area>) -> Result<Value, String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(Value::Null)
+        }
+    }
+    let core = Arc::new(Core(Default::default()));
+    let mut q = with(core.clone(), "trees");
+    let mut alone = |command: &str| {
+        q.shell.windows.iter().map(|w| w.id).collect::<Vec<_>>().into_iter().for_each(|w| q.shell.close_window(w));
+        q.shell.asks.clear();
+        q.shell.run("umodo", command, Default::default(), None);
+        (q.shell.windows.len(), q.shell.asks.contains(&Ask::End))
+    };
+    assert_eq!(alone("quit"), (0, true));
+    assert_eq!(alone("new-window"), (1, false));
+    assert_eq!(alone("palette"), (1, false));
+    q.win = q.shell.front;
+    q.settle();
+    assert!(q.says("What do you want to do?"), "in the window that was opened for it");
+    assert_eq!(core.0.load(std::sync::atomic::Ordering::Relaxed), 0, "nothing went back to the core");
 }
 
 #[test]

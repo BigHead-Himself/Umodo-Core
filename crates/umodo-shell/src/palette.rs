@@ -80,7 +80,9 @@ pub fn marked(t: &Theme, text: &str, typed: &str, font: egui::FontId, c: Color32
 impl Shell {
     pub fn open_palette(&mut self, win: Win, sheet: bool) {
         let area = self.window(win).and_then(|w| w.now().focus.and_then(|s| w.now().inner.get(&s))).map(|i| i.now().area);
-        if let Some(l) = self.live.get_mut(&win) {
+        // It may not have been drawn yet.
+        if self.window(win).is_some() {
+            let l = self.live.entry(win).or_default();
             let same = l.palette.as_ref().is_some_and(|p| p.sheet == sheet);
             l.palette = (!same).then(|| Palette { sheet, fresh: true, here: true, area, ..Default::default() });
         }

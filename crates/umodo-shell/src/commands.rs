@@ -87,9 +87,23 @@ impl Shell {
         Some((w.id, k.group_of(s)?, s))
     }
 
+    /// Those of the shell's own commands that make sense without a window, while only the icon beside the clock is there.
+    fn does_alone(&mut self, command: &str) -> bool {
+        match command {
+            "quit" => self.asks.push(Ask::End),
+            "new-window" => drop(self.open_window(LAUNCHER)),
+            "palette" => {
+                let win = self.open_window(LAUNCHER);
+                self.open_palette(win, false);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Does one of the shell's own commands. False: it isn't one.
     pub fn does(&mut self, command: &str, args: &Args, area: Option<Area>) -> bool {
-        let Some((win, group, slot)) = self.here(area) else { return false };
+        let Some((win, group, slot)) = self.here(area) else { return self.does_alone(command) };
         let round = |n: usize, len: usize, by: i32| ((n as i32 + by).rem_euclid(len.max(1) as i32)) as usize;
         match command {
             "palette" => self.open_palette(win, false),
