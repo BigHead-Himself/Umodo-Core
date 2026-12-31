@@ -735,6 +735,10 @@ fn sides(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, all: &[SideGeo], group: I
             if side.edge.upright() { p.vline(at - if side.edge == Edge::Left { 0.5 } else { -0.5 }, d.rect.y_range(), line) } else { p.hline(d.rect.x_range(), at - if side.edge == Edge::Top { 0.5 } else { -0.5 }, line) };
             let back = ui.interact(d.rect, id(("division", key)), Sense::click());
             pop::context_menu(&back, |ui| menus::division(s, ui, geo, group, slot, side.edge, d.n));
+            // What is in a section has menus of its own.
+            for x in d.sections.iter().filter(|x| !x.folded) {
+                ui.interact(x.body.intersect(x.clip), id(("in a section", key, &x.name)), Sense::click());
+            }
             if let Some(strip) = &d.strip {
                 let edge = side.edge;
                 let n = d.n;
