@@ -130,6 +130,8 @@ impl Menus {
         let t = th(ui);
         let w = ui.available_width();
         let mut group = false;
+        // Where the slot is then, if others beside it went.
+        let mut at = slot.clone();
         flow::scroll_y(ui, "item", |ui| {
             ui.spacing_mut().item_spacing.y = 5.0;
             let mut kind = holds(&p);
@@ -154,7 +156,9 @@ impl Menus {
                 Holds::Hotkeys => self.item_keys(ui, &file, &m, &slot, &mut p),
                 Holds::Doo => group = self.item_doo(ui, &m, &slot, &mut p),
                 Holds::Auto => {
-                    self.item_auto(ui, &mut new, &mut p);
+                    if let Some(s) = self.item_auto(ui, cx, &mut new, &slot, &mut p) {
+                        at = s;
+                    }
                     if ui.add(Btn::new("Categories and hotkeys").icon("wand-sparkles").wide(w).hot("Shift+S").tip("What belongs to which category, and what keys do over its items")).clicked() {
                         cx.run(NAME, "automenu", Value::Null);
                     }
@@ -187,8 +191,13 @@ impl Menus {
                 self.keep(cx, &file, new);
             }
         } else if p != was || new != m {
-            put_part(&mut new, &slot, &p);
+            put_part(&mut new, &at, &p);
             self.keep(cx, &file, new);
+            if at != slot && let Some(e) = self.about(area).and_then(|a| self.eds.get_mut(&a)) {
+                e.slot = at.clone();
+                e.on = at;
+                e.more.clear();
+            }
         }
     }
 
@@ -360,7 +369,9 @@ impl Menus {
         radial && ui.add(Btn::new("A slot for each").icon("ungroup").wide(w).tip("Puts its controls into slots of their own")).clicked()
     }
 
-    fn item_auto(&mut self, ui: &mut Ui, m: &mut Menu, p: &mut Part) {
+    /// Returns where its slot is, if that is another place now.
+    fn item_auto(&mut self, ui: &mut Ui, cx: &mut Cx, m: &mut Menu, slot: &str, p: &mut Part) -> Option<String> {
+        let mut moved = None;
         let w = ui.available_width();
         let name = p.is(Control::Auto).and_then(Value::as_str).unwrap_or("").to_string();
         let c = core();
@@ -383,13 +394,43 @@ impl Menus {
         Setv::new("list-end", "At most").tip("Things. 0 is all that there are; what has no room is scrolled").slide(ui, &mut most, 0.0, 60.0, 1.0, "", 0.0);
         if radial {
             // In this band, or in all of its group.
-            let mut g = p.more.grows.is_some();
-            Setv::new("expand", "Grows in").choose(ui, &mut g, &[(false, "This band"), (true, "Its group")], Some(false));
-            p.more.grows = g.then(|| p.more.grows.unwrap_or(Side::Down));
+            let had = p.more.grows.is_some();
+            let mut g = had;
+            let line = match round::spot(slot) { Some(Spot::Slot(l, _)) => Some(l), _ => None };
+            let (band, group, usual) = match line { Some(round::Line::Head { .. }) => ("heads", "pie", 4.0), Some(round::Line::Ray { .. }) => ("rays", "pie", 0.0), Some(round::Line::Curve { .. }) => ("rings", "slice", 3.0), _ => ("steps", "face", 9.0) };
+            Setv::new("expand", "Grows in").tip(&format!("In its {group}, it goes on with other {band}. What has no room is scrolled")).choose(ui, &mut g, &[(false, "This band"), (true, "Its group")], Some(false));
+            if g != had {
+                match line.filter(|_| g).map(|l| round::own_group(m, l)) {
+                    Some(Err(e)) => cx.toast("circle-alert", e),
+                    Some(Ok(l)) => {
+                        p.more.grows = Some(Side::Down);
+                        moved = Some(round::path(m, Spot::Slot(l, 0))).filter(|s| s != slot);
+                    }
+                    None => (p.more.grows, p.more.lines) = (None, None),
+                }
+            }
+            if g && had {
+                let mut n = p.more.lines.map_or(usual, |n| n as f64);
+                let title = theme::pretty(band);
+                if Setv::new("list-end", &title).tip(if usual == 0.0 { "At most, before they are scrolled. 0: as many as there is room for" } else { "At most, before they are scrolled" }).slide(ui, &mut n, if usual == 0.0 { 0.0 } else { 1.0 }, 20.0, 1.0, "", usual).changed {
+                    p.more.lines = Some(n as u32).filter(|_| n != usual);
+                }
+                if let Some(round::Line::Head { pie, .. } | round::Line::Ray { pie, .. }) = line && let Some(x) = m.pies.get_mut(pie) {
+                    let usual = if band == "heads" { 4.0 } else { 1.0 };
+                    let mut n = x.most.map_or(usual, |n| n as f64);
+                    if Setv::new("ellipsis", "Slots in each").tip(&format!("So many, and then other {band}")).slide(ui, &mut n, 1.0, 12.0, 1.0, "", usual).changed {
+                        x.most = Some(n as u32).filter(|_| n != usual);
+                    }
+                }
+            }
         } else {
             let mut g = p.more.grows;
             Setv::new("expand", "Grows").choose(ui, &mut g, &[(None, "As its pane lies"), (Some(Side::Down), "Down"), (Some(Side::Right), "To the right")], Some(None));
             p.more.grows = g;
+            let mut n = p.more.lines.unwrap_or(0) as f64;
+            if Setv::new("list-end", "Rows").tip("So many are in sight at once, and more are scrolled. 0 is all").slide(ui, &mut n, 0.0, 40.0, 1.0, "", 0.0).changed {
+                p.more.lines = Some(n as u32).filter(|n| *n > 0);
+            }
         }
         Setv::new("bookmark", "Category item first").tip("Its first slot says what the others are").switch(ui, &mut p.more.category_first, false);
         let mut sort = own.as_ref().map_or(vec![], |a| a.sort.clone());
@@ -414,6 +455,7 @@ impl Menus {
                 None => m.autos.push(new),
             }
         }
+        moved
     }
 
     /// What the automenus of the menu are set to: what they ask for, their categories and what belongs to each, and the

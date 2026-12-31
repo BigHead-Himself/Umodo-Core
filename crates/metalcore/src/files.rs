@@ -30,6 +30,10 @@ pub trait Behind {
     fn category(&self, _auto: &str, name: &str) -> Part {
         Part::new(Control::Category, name)
     }
+    /// The slot that says what an automenu finds, where its things have no category.
+    fn head(&self, auto: &str) -> Part {
+        Part::new(Control::Category, theme::pretty(auto))
+    }
     /// The control for an input or an output that is declared elsewhere.
     fn holds(&mut self, _name: &str) -> Option<Part> {
         None
@@ -615,6 +619,9 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
             let mut category: Option<String> = None;
             let most = m.lines.map_or(f32::INFINITY, |n| n as f32 * (t.row() + 2.0));
             let across = matches!(m.grows, Some(umodo_formats::types::metal::Side::Left | umodo_formats::types::metal::Side::Right));
+            if m.category_first && !across && l.iter().all(|x| x.category.is_none()) {
+                slot(ui, &b.head(&from), &format!("{path}/category/0"), b, &Map::new());
+            }
             let mut body = |ui: &mut Ui| {
                 let draw = |ui: &mut Ui, b: &mut dyn Behind| {
                     for (i, x) in l.iter().enumerate() {

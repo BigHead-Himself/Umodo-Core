@@ -503,7 +503,8 @@ form! {
         choices: Vec<Choice>,
         /// Shown faintly while there is no value.
         faint: Option<String>,
-        /// How many lines high a field is.
+        /// How many lines high a field is. For an automenu, how many rows, steps, rays or rings of it are in sight at once;
+        /// more are scrolled.
         lines: Option<u32>,
         /// How a graph or a list is shown.
         r#as: Option<String>,
@@ -536,9 +537,11 @@ form! {
         inside: Option<Box<Tiles<Part>>>,
         /// The category it belongs to, shown as a badge.
         badge: Option<String>,
-        /// For an automenu: where the next slots go, "right", "left", "up" or "down". Without it, where there is room.
+        /// For an automenu: where the next slots go, "right", "left", "up" or "down". Without it, where there is room. In a
+        /// radial menu, whatever it says, it fills all of its group: step below step, ray beside ray, ring after ring. Without
+        /// it, it stays in its band there.
         grows: Option<Side>,
-        /// For an automenu: its first slot holds the name of its category.
+        /// For an automenu: its first slot says what the others are, by the name of their category or of the automenu.
         category_first: bool,
         /// Its name on the screen can be frozen while the rest scrolls.
         frozen: bool,

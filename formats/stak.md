@@ -255,7 +255,7 @@ What a slot holds: one control, a text, a picture. The first key says which, and
 | `unit` | text | Shown behind the number: "px", "%". |
 | `choices` | list of [Choice](#choice) | What there is to choose from: texts, or {"choice": "png", "title": "PNG"}. "-" is a line between them. |
 | `faint` | text | Shown faintly while there is no value. |
-| `lines` | whole number | How many lines high a field is. |
+| `lines` | whole number | How many lines high a field is. For an automenu, how many rows, steps, rays or rings of it are in sight at once; more are scrolled. |
 | `as` | text | How a graph or a list is shown. |
 | `arrows` | [Arrows](#arrows) | Little arrows beside it, to go up and down. |
 | `big` | yes or no | A larger, round button with only an icon. |
@@ -271,8 +271,8 @@ What a slot holds: one control, a text, a picture. The first key says which, and
 | `with` | object | Values for the inputs of a doo that aren't shown. |
 | `inside` | [TilesOfPart](#tilesofpart) | What lies in it, for a button that is a region of its own. |
 | `badge` | text | The category it belongs to, shown as a badge. |
-| `grows` | [Side](#side) | For an automenu: where the next slots go, "right", "left", "up" or "down". Without it, where there is room. |
-| `category-first` | yes or no | For an automenu: its first slot holds the name of its category. |
+| `grows` | [Side](#side) | For an automenu: where the next slots go, "right", "left", "up" or "down". Without it, where there is room. In a radial menu, whatever it says, it fills all of its group: step below step, ray beside ray, ring after ring. Without it, it stays in its band there. |
+| `category-first` | yes or no | For an automenu: its first slot says what the others are, by the name of their category or of the automenu. |
 | `frozen` | yes or no | Its name on the screen can be frozen while the rest scrolls. |
 | `height` | number | How high its slot is, in points, if the user made it higher than what is in it. |
 

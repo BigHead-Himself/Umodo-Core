@@ -15,7 +15,7 @@ struct Fake;
 impl Sys for Fake {
     fn windows(&self) -> Vec<Window> {
         let w = |id, title: &str, path: &str| Window { id, title: title.into(), app: path.rsplit('/').next().unwrap().into(), path: path.into(), ..Default::default() };
-        vec![w(1, "Trip to Lisbon - Page", "C:/Windows/explorer.exe"), w(2, "budget-2026.xlsx - Excel", "C:/Windows/System32/notepad.exe"), w(3, "untitled.blend - Blender 5.2", "C:/Windows/System32/mspaint.exe"), w(4, "A window whose title is so long that it can't be shown as a whole in a menu", "C:/Windows/System32/cmd.exe"), w(5, "Something else", "C:/Windows/System32/charmap.exe"), w(6, "Letter - Notepad", "C:/Windows/System32/notepad.exe")]
+        vec![w(1, "Trip to Lisbon - Page", "C:/Windows/explorer.exe"), w(2, "budget-2026.xlsx - Excel", "C:/Windows/System32/notepad.exe"), w(3, "untitled.blend - Blender 5.2", "C:/Windows/System32/mspaint.exe"), w(4, "A window whose title is so long that it can't be shown as a whole in a menu", "C:/Windows/System32/cmd.exe"), w(5, "Something else", "C:/Windows/System32/charmap.exe"), w(6, "Letter - Notepad", "C:/Windows/System32/notepad.exe"), w(7, "Kiln plan - Paint", "C:/Windows/System32/mspaint.exe"), w(8, "Recipes - Obsidian", "C:/Windows/System32/write.exe"), w(9, "Shop - Browser", "C:/Windows/explorer.exe"), w(10, "Mail", "C:/Windows/System32/charmap.exe"), w(11, "Calculator", "C:/Windows/System32/calc.exe"), w(12, "Photos of June", "C:/Windows/explorer.exe"), w(13, "Radio", "C:/Windows/System32/notepad.exe"), w(14, "Terminal", "C:/Windows/System32/cmd.exe")]
     }
     fn shortcuts(&self, folder: &std::path::Path) {
         umodo_core::os::sys().shortcuts(folder)

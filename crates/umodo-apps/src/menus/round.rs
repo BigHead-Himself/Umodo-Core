@@ -4,7 +4,7 @@
 
 use egui::{Pos2, Vec2, vec2};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
-use umodo_core::menus::draw::{Radial, Shape, polar};
+use umodo_core::menus::draw::{Radial, Shape, polar, slot_of};
 use umodo_formats::types::menu::{Band, Curve, Face, Menu, MenuType, Pie, Ring, Slice, Slots};
 use umodo_formats::types::metal::{Control, Part, Sizes};
 
@@ -157,6 +157,50 @@ pub fn lines(m: &Menu) -> Vec<Line> {
 /// Whether an automenu fills this band. Nothing can be added inside of it.
 pub fn is_auto(m: &Menu, l: Line) -> bool {
     get(m, l).is_some_and(|s| s.slots.iter().any(|p| p.is(Control::Auto).is_some()))
+}
+
+/// Whether it fills all of the group. No band can be added there.
+pub fn fills_group(m: &Menu, l: Line) -> bool {
+    get(m, l).is_some_and(|s| s.slots.iter().any(|p| p.is(Control::Auto).is_some() && p.more.grows.is_some()))
+}
+
+/// An automenu gets all of its group: a face, the rays or the heads of a pie, or a slice. What else is there has to be empty,
+/// and goes. Returns where the band is then.
+pub fn own_group(m: &mut Menu, l: Line) -> Result<Line, &'static str> {
+    let me = get(m, l).ok_or("Choose a slot first")?;
+    let free = |s: &Strip| s.slots.iter().all(|p| *p == Part::default());
+    let in_group = |x: &Line| match (*x, l) {
+        (Line::Step { left: a, face: b, .. }, Line::Step { left, face, .. }) => (a, b) == (left, face),
+        (Line::Head { pie: a, .. }, Line::Head { pie, .. }) | (Line::Ray { pie: a, .. }, Line::Ray { pie, .. }) => a == pie,
+        _ => false,
+    };
+    const FULL: &str = "The other slots of its group have to be empty first";
+    if let Line::Curve { ring, curve } = l {
+        let x = mid(arcs(m, ring)[curve]);
+        let Some(s) = slice_at(m, ring, x) else {
+            // Nothing keeps it from growing outwards, if it is a ring of its own.
+            return if arcs(m, ring).len() == 1 { Ok(l) } else { slice(m, ring, &[curve]).map(|()| l) };
+        };
+        let (arc, first) = (m.slices[s].arc, m.slices[s].ring.unwrap_or(0) as usize);
+        let there = |m: &Menu| -> Vec<Line> { (first..m.rings.len()).flat_map(|ring| arcs(m, ring).into_iter().enumerate().filter(|(_, a)| within(mid(*a), arc)).map(move |(curve, _)| Line::Curve { ring, curve }).collect::<Vec<_>>()).collect() };
+        let all = there(m);
+        if all.iter().filter(|x| **x != l).any(|x| !get(m, *x).is_some_and(|s| free(&s))) {
+            return Err(FULL);
+        }
+        // It goes into the first of them, and all others are taken out.
+        put(m, all[0], Strip { arc: get(m, all[0]).and_then(|s| s.arc), ..me });
+        while let Some(x) = there(m).get(1).copied() {
+            take_out(m, What::Band(x));
+        }
+        return Ok(all[0]);
+    }
+    if lines(m).iter().filter(|x| **x != l && in_group(x)).any(|x| !get(m, *x).is_some_and(|s| free(&s))) {
+        return Err(FULL);
+    }
+    let Some((all, n)) = bands(m, l) else { return Ok(l) };
+    let one = all.swap_remove(n);
+    *all = vec![one];
+    Ok(moved(l, 0))
 }
 
 /// How a new radial menu begins.
@@ -594,12 +638,14 @@ pub fn join(m: &mut Menu, l: Line, keep: usize, gone: usize) {
 /// The slot beside, above or below this one: the nearest one whose middle lies in that direction.
 pub fn beside(l: &Radial, from: &str, to: Vec2) -> Option<String> {
     let c = |s: &umodo_core::menus::draw::Slot| s.shape.room(true).0;
-    let at = l.slots.iter().find(|s| s.path == from).map(c)?;
-    l.slots.iter().filter(|s| s.path != from).filter_map(|s| {
+    // All that an automenu makes is one slot here.
+    let me: Vec<Pos2> = l.slots.iter().filter(|s| slot_of(&s.path) == from).map(c).collect();
+    let at = (me.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / me.len().max(1) as f32).to_pos2();
+    l.slots.iter().filter(|s| !me.is_empty() && slot_of(&s.path) != from).filter_map(|s| {
         let d = c(s) - at;
         let along = d.dot(to);
         let across = (d - to * along).length();
-        (along > 4.0 && across < along * 2.2).then(|| (along + across * 1.8, s.path.clone()))
+        (along > 4.0 && across < along * 2.2).then(|| (along + across * 1.8, slot_of(&s.path).to_string()))
     }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
 }
 
@@ -622,11 +668,13 @@ const OFF: f32 = 11.0;
 /// The shape of a whole band.
 pub fn shape_of(l: &Radial, line: Line) -> Option<Shape> {
     let mut out: Option<Shape> = None;
-    for s in l.slots.iter().filter(|s| matches!(spot(&s.path), Some(Spot::Slot(x, _)) if x == line)) {
+    // What says what the rays of an automenu are is a head, but it is none of them.
+    let other = |s: &Shape| matches!((line, s), (Line::Ray { .. }, Shape::Sector { .. }));
+    for s in l.slots.iter().filter(|s| matches!(spot(&s.path), Some(Spot::Slot(x, _)) if x == line) && !other(&s.shape)) {
         out = Some(match (out, &s.shape) {
             (None, s) => s.clone(),
             (Some(Shape::Sector { c, r, a }), Shape::Sector { r: q, a: b, .. }) => Shape::Sector { c, r: [r[0].min(q[0]), r[1].max(q[1])], a: [a[0].min(b[0]), a[1].max(b[1])] },
-            (Some(Shape::Strip { c, a, r, side }), Shape::Strip { r: q, .. }) => Shape::Strip { c, a, r: [r[0].min(q[0]), r[1].max(q[1])], side },
+            (Some(Shape::Strip { c, a, r, side }), Shape::Strip { r: q, side: t, .. }) => Shape::Strip { c, a, r: [r[0].min(q[0]), r[1].max(q[1])], side: [side[0].min(t[0]), side[1].max(t[1])] },
             (Some(Shape::Step { r, inner, left }), Shape::Step { r: q, .. }) => Shape::Step { r: r.union(*q), inner, left },
             (o, _) => o?,
         });
@@ -637,9 +685,9 @@ pub fn shape_of(l: &Radial, line: Line) -> Option<Shape> {
 /// The bullets of the slot that the mouse is on, of its band and of its group.
 pub fn dots(m: &Menu, l: &Radial, path: &str) -> Vec<Dot> {
     let Some(Spot::Slot(line, n)) = spot(path) else { return vec![] };
-    let auto = is_auto(m, line);
-    let Some(slot) = l.slots.iter().find(|s| s.path == path).map(|s| s.shape.clone()) else { return vec![] };
+    let (auto, whole) = (is_auto(m, line), fills_group(m, line));
     let Some(band) = shape_of(l, line) else { return vec![] };
+    let slot = if auto { band.clone() } else { let Some(s) = l.slots.iter().find(|s| s.path == path) else { return vec![] }; s.shape.clone() };
     let mut out = vec![];
     let mut dot = |level: u8, at: Pos2, to: f32, act: Act, tip: &'static str| out.push(Dot { level, at, out: to, act, tip });
     let c = Pos2::ZERO;
@@ -741,6 +789,8 @@ pub fn dots(m: &Menu, l: &Radial, path: &str) -> Vec<Dot> {
         }
         Line::Curve { .. } => {}
     }
+    // An automenu that fills its group only has other groups beside it.
+    out.retain(|d| !whole || d.level == 2);
     out
 }
 
@@ -773,7 +823,7 @@ pub fn rim(m: &Menu, l: &Radial, p: Pos2, wide: bool) -> Option<Rim> {
     for s in &l.slots {
         let Some(Spot::Slot(line, n)) = spot(&s.path) else { continue };
         let many = get(m, line).map_or(1, |s| s.slots.len());
-        if s.path.contains("/auto/") {
+        if slot_of(&s.path) != s.path {
             continue;
         }
         let inner = n + 1 < many;
@@ -1036,6 +1086,54 @@ mod tests {
         assert_eq!(m.slices.len(), 1);
         assert!((m.slices[0].arc[1] - m.slices[0].arc[0] - 0.25).abs() < 1e-3);
         sound(&m, "after all of it");
+    }
+
+    /// An automenu gets a group of its own: what is empty there goes, and nothing else does.
+    #[test]
+    fn an_automenu_takes_its_group() {
+        let auto = |grows: bool| { let mut p = Part::new(Control::Auto, "windows"); p.more.grows = grows.then_some(umodo_formats::types::metal::Side::Down); p };
+        let set = |m: &mut Menu, l: Line, p: Part| put(m, l, Strip { slots: vec![p], ..get(m, l).unwrap() });
+        let with = |kind| { let mut m = fresh(kind); m.autos.push(serde_json::from_value(serde_json::json!({"auto": "windows", "runs": "umodo:windows"})).unwrap()); m };
+        for kind in [MenuType::Wings, MenuType::Shine, MenuType::Rings] {
+            let mut m = with(kind);
+            let first = lines(&m)[0];
+            let new = act(&mut m, match kind { MenuType::Rings => Act::Ring { by: first, out: true }, _ => Act::Band { by: first, after: true } });
+            let Some(Spot::Slot(other, _)) = new else { panic!("{kind:?}") };
+            let all = lines(&m).len();
+            // Something else is there.
+            set(&mut m, first, Part::new(Control::Button, "One"));
+            set(&mut m, other, auto(false));
+            let was = m.clone();
+            let at = own_group(&mut m, other);
+            if kind == MenuType::Rings {
+                // A ring around others has all that is further out, and a curve among others becomes a slice.
+                assert!(at.is_ok(), "{at:?}");
+            } else {
+                assert!(at.is_err() && m == was, "{kind:?}: {at:?}");
+                set(&mut m, first, Part::default());
+                let at = own_group(&mut m, other).unwrap();
+                assert!(lines(&m).len() < all && is_auto(&m, at), "{kind:?}: {m:?}");
+                set(&mut m, at, auto(true));
+                assert!(fills_group(&m, at) && !fills_group(&was, other));
+                // The rest of the menu is as it was.
+                assert_eq!(m.right.len().max(m.pies.len()), was.right.len().max(was.pies.len()));
+            }
+            sound(&m, &format!("{kind:?}"));
+        }
+        // Curves: one of four becomes a slice, and takes what is around it there.
+        let mut m = with(MenuType::Rings);
+        let l = Line::Curve { ring: 0, curve: 0 };
+        act(&mut m, Act::Band { by: l, after: true });
+        act(&mut m, Act::Band { by: l, after: true });
+        set(&mut m, l, auto(true));
+        assert_eq!((own_group(&mut m, l), m.slices.len()), (Ok(l), 1));
+        let Some(Spot::Slot(out, _)) = act(&mut m, Act::Ring { by: l, out: true }) else { panic!() };
+        assert_eq!(m.rings.len(), 2);
+        assert_eq!((own_group(&mut m, l), m.rings.len(), m.slices.len()), (Ok(l), 1, 1));
+        act(&mut m, Act::Ring { by: l, out: true });
+        set(&mut m, out, Part::new(Control::Button, "Far"));
+        assert!(own_group(&mut m, l).is_err() && m.rings.len() == 2);
+        sound(&m, "slices");
     }
 
     #[test]

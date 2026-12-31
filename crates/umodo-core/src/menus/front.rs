@@ -76,6 +76,8 @@ struct Open {
     mouse: Option<Pos2>,
     marked: Option<String>,
     slots: Vec<Drawn>,
+    /// Its automenus that have more than there is room for.
+    scrolls: Vec<draw::Scroll>,
     /// The slot that the mouse is over.
     over: Option<String>,
     /// It is drawn anew again and again until then.
@@ -229,6 +231,14 @@ pub fn category(m: &Menu, auto: &str, name: &str) -> Part {
     p
 }
 
+/// The slot that says what an automenu of a menu finds.
+pub fn head(core: &Core, m: &Menu, auto: &str) -> Part {
+    let a = core.autos.get(&auto_of(m, auto).0);
+    let mut p = Part::new(Control::Category, a.as_ref().map_or_else(|| metalcore::theme::pretty(auto), |a| a.title.clone()));
+    p.more.icon = a.map(|a| a.icon);
+    p
+}
+
 pub fn auto_slot(core: &Core, m: &Menu, name: &str) -> (Option<Part>, Option<Does>) {
     let (n, _, a) = auto_of(m, name);
     let mut own = a.as_ref().and_then(|a| a.slot.clone()).unwrap_or_else(|| core.autos.slot(&n));
@@ -267,6 +277,9 @@ impl Behind for Of<'_> {
     }
     fn category(&self, auto: &str, name: &str) -> Part {
         category(&self.file.doc, auto, name)
+    }
+    fn head(&self, auto: &str) -> Part {
+        head(self.core, &self.file.doc, auto)
     }
     fn doo(&mut self, name: &str, shows: &[String]) -> Vec<Part> {
         doo_parts(self.core, name, shows)
@@ -323,7 +336,7 @@ impl Stand for Nowhere {
 /// A picture of a menu as it would open now, `scale` pixels per point.
 pub fn picture(core: &Arc<Core>, file: MenuFile, scale: f32) -> ColorImage {
     let mut f = Front::new(core.clone(), Box::new(Nowhere));
-    let mut o = Open { file, with: Map::new(), window: Box::new(Nowhere), ctx: Context::default(), raster: Raster::default(), icons: Icons::default(), scale, at: (0, 0), size: Vec2::ZERO, center: Vec2::ZERO, events: vec![], mouse: None, marked: None, slots: vec![], over: None, watch: None, back: None, parent: None, again: None, hover: false };
+    let mut o = Open { file, with: Map::new(), window: Box::new(Nowhere), ctx: Context::default(), raster: Raster::default(), icons: Icons::default(), scale, at: (0, 0), size: Vec2::ZERO, center: Vec2::ZERO, events: vec![], mouse: None, marked: None, slots: vec![], scrolls: vec![], over: None, watch: None, back: None, parent: None, again: None, hover: false };
     f.theme(&o.ctx, &o.file.doc);
     let mut size = f.measure(&mut o);
     for round in 0.. {
@@ -575,9 +588,10 @@ impl Front {
             },
         };
         self.theme(&ctx, &file.doc);
+        draw::unrolled(&ctx);
         let mouse = self.core.sys.mouse();
         let s = self.core.sys.screen(mouse);
-        let mut o = Open { file, with, window, ctx, raster, icons, scale: s.scale, at: mouse, size: Vec2::ZERO, center: Vec2::ZERO, events: vec![Event::PointerGone], mouse: None, marked: None, slots: vec![], over: None, watch: None, back: None, parent, again: None, hover };
+        let mut o = Open { file, with, window, ctx, raster, icons, scale: s.scale, at: mouse, size: Vec2::ZERO, center: Vec2::ZERO, events: vec![Event::PointerGone], mouse: None, marked: None, slots: vec![], scrolls: vec![], over: None, watch: None, back: None, parent, again: None, hover };
         // Once to measure it, then where it belongs.
         let size = self.measure(&mut o);
         let (at, moved) = self.place(&o, size, mouse, &s);
@@ -640,6 +654,7 @@ impl Front {
             center = vec2(l.reach[0], l.reach[1]) + Vec2::splat(PAD);
             size = vec2(l.reach[0] + l.reach[2], l.reach[1] + l.reach[3]) + Vec2::splat(PAD * 2.0);
             draw::radial(ui, &l, center.to_pos2(), doc.upright, &mut b);
+            o.scrolls = l.scrolls;
         } else {
             let w = draw::width(ui, &doc);
             let r = Rect::from_min_size(pos2(PAD, PAD), vec2(w + 12.0, 0.0));
@@ -864,7 +879,11 @@ impl Front {
                     }
                 }
             }
-            Happened::Wheel(d) => o.events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, d), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() }),
+            Happened::Wheel(d) => {
+                // What the keys are on no longer has to stay in sight.
+                o.marked = None;
+                o.events.push(Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, d), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Default::default() });
+            }
         }
         o.again = Some(Instant::now());
         self.hovers(n);
@@ -914,6 +933,20 @@ impl Front {
         }
         let dir = if is("Up") { vec2(0.0, -1.0) } else if is("Down") { vec2(0.0, 1.0) } else if is("Left") { vec2(-1.0, 0.0) } else if is("Right") { vec2(1.0, 0.0) } else { return };
         let from = usable.iter().find(|s| Some(&s.path) == top.marked.as_ref()).map(|s| s.rect);
+        // At the end of what is in sight of an automenu, it goes on with what isn't yet.
+        let hidden = top.marked.as_ref().and_then(|m| {
+            let s = top.scrolls.iter().find(|s| draw::slot_of(m) == s.path)?;
+            let l: Vec<&Drawn> = usable.iter().filter(|x| draw::slot_of(&x.path) == s.path).collect();
+            let n = l.iter().position(|x| x.path == *m)?;
+            let way = |from: usize| if l.len() > 1 { l[n].rect.center() - l[from].rect.center() } else { vec2(1.0, 1.0) };
+            let along = |d: Vec2| d.dot(dir) > d.length() * 0.6;
+            if n + 1 == l.len() && s.after.is_some() && along(way(n.saturating_sub(1))) { s.after.clone() } else if n == 0 && s.before.is_some() && along(if l.len() > 1 { way(1) } else { vec2(-1.0, -1.0) }) { s.before.clone() } else { None }
+        });
+        if hidden.is_some() {
+            top.marked = hidden;
+            top.again = Some(Instant::now());
+            return;
+        }
         let next = match from {
             None => usable.first(),
             Some(f) => {
@@ -1026,6 +1059,114 @@ mod tests {
         assert_eq!(say(in_categories(l.clone(), &all, true)), "Browsers: News, Browsers: Mail, Notes: Garden, Notes: To do.txt - Notepad, Code: -, General: Sky");
         // Without one for the rest, they come first and belong to none.
         assert_eq!(say(in_categories(l, &all[..1], false)), "-: Sky, -: Garden, -: To do.txt - Notepad, Browsers: News, Browsers: Mail");
+    }
+
+    /// Fourteen windows are open.
+    struct Many;
+    impl crate::sys::Sys for Many {
+        fn windows(&self) -> Vec<crate::sys::Window> {
+            (1..=14).map(|n| crate::sys::Window { id: n, title: format!("Window {n}"), app: "notepad.exe".into(), path: "C:/Windows/notepad.exe".into(), ..Default::default() }).collect()
+        }
+        fn screen(&self, _: (i32, i32)) -> crate::sys::Screen {
+            crate::sys::Screen { work: [0, 0, 1920, 1040], whole: [0, 0, 1920, 1080], scale: 1.0 }
+        }
+    }
+
+    #[test]
+    fn automenus_fill_a_band_or_all_of_its_group() {
+        let home = std::env::temp_dir().join(format!("umodo-menus-test-{}", std::process::id()));
+        let core = Core::open(crate::Home::open(&home).unwrap(), Arc::new(Many), vec![]).share();
+        let mut f = Front::new(core, Box::new(Nowhere));
+        let show = |f: &mut Front, v: Value| {
+            let mut v = v;
+            (v["umodo"], v["title"], v["center"], v["autos"]) = (json!("menu/1"), json!("Around"), json!({"button": "", "icon": "x"}), json!([{"auto": "windows", "runs": "umodo:windows"}]));
+            f.close_all();
+            f.show(MenuFile { name: "Around".into(), title: "Around".into(), icon: String::new(), path: Default::default(), at: String::new(), from: "umodo".into(), doc: Arc::new(serde_json::from_value(v).unwrap()), trouble: None }, Map::new(), None, false);
+        };
+        // What each slot says, without the center, and where it is, seen from there.
+        let slots = |f: &Front| -> Vec<(String, Rect)> {
+            let o = f.open.last().unwrap();
+            o.slots.iter().skip(1).map(|s| (s.part.what.as_ref().and_then(|w| w.1.as_str()).unwrap_or("").to_string(), s.rect.translate(-o.center))).collect()
+        };
+        let names = |f: &Front| slots(f).into_iter().map(|s| s.0.replace("Window ", "")).collect::<Vec<_>>().join(" ");
+        let turn = |f: &mut Front, at: usize, by: f32| {
+            let r = f.open.last().unwrap().slots[at + 1].rect.center();
+            f.happened(0, Happened::Move(r.x, r.y));
+            f.happened(0, Happened::Wheel(by));
+            for _ in 0..50 {
+                f.draw_due();
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        };
+        let key = |f: &mut Front, k: &str| { f.ask(Ask::Key(Code::named(k).unwrap())); f.draw_due(); f.open.last().unwrap().marked.clone().unwrap_or_default() };
+        let all = |more: Value| { let mut v = json!({"auto": "windows"}); more.as_object().unwrap().iter().for_each(|(k, x)| v[k] = x.clone()); v };
+        let group = || all(json!({"grows": "down", "category-first": true}));
+
+        // Wings: one step below the other, until the face is full. The first one says what they are, and stays.
+        show(&mut f, json!({"type": "wings", "right": [{"steps": [group()]}]}));
+        assert_eq!(names(&f), "Open windows 1 2 3 4 5 6 7 8");
+        let l = slots(&f);
+        let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+        assert!(l.windows(2).all(|w| near(w[1].1.min.y, w[0].1.max.y) && near(w[0].1.max.x, w[1].1.max.x)), "{l:?}");
+        let size = f.open[0].size;
+        turn(&mut f, 3, -2.0);
+        assert_eq!(names(&f), "Open windows 3 4 5 6 7 8 9 10");
+        turn(&mut f, 0, -50.0);
+        assert_eq!(names(&f), "Open windows 7 8 9 10 11 12 13 14");
+        turn(&mut f, 1, 50.0);
+        assert_eq!((names(&f), f.open[0].size), ("Open windows 1 2 3 4 5 6 7 8".into(), size));
+        // Keys go on to what isn't in sight.
+        let mut last = String::new();
+        for _ in 0..20 {
+            last = key(&mut f, "Down");
+        }
+        assert_eq!((names(&f).as_str(), last.as_str()), ("Open windows 7 8 9 10 11 12 13 14", "/right/0/steps/0/auto/13"));
+        for _ in 0..20 {
+            last = key(&mut f, "Up");
+        }
+        assert!(names(&f).starts_with("Open windows 1 2") && last.ends_with("/auto/0") || last == "/center", "{last}: {}", names(&f));
+        // A limit of its own, or that of the face.
+        show(&mut f, json!({"type": "wings", "left": [{"steps": [all(json!({"grows": "down", "lines": 4}))]}], "right": [{"steps": [all(json!({"grows": "down", "max": 2}))]}]}));
+        assert_eq!(names(&f), "1 2 3 4 1 2");
+        show(&mut f, json!({"type": "wings", "right": [{"steps": [group()], "most": 3}]}));
+        assert_eq!(names(&f), "Open windows 1 2");
+
+        // In its band alone, it stays in one step.
+        show(&mut f, json!({"type": "wings", "right": [{"steps": [all(json!({}))]}]}));
+        let l = slots(&f);
+        assert!(l.len() >= 3 && l.len() < 14 && l.iter().all(|s| near(s.1.min.y, l[0].1.min.y)), "{l:?}");
+        turn(&mut f, 0, -3.0);
+        assert!(names(&f).starts_with("4 5 6"), "{}", names(&f));
+
+        // Shine: ray beside ray above the center, and what they are is a head below them. Or some along each ray.
+        show(&mut f, json!({"type": "shine", "pies": [{"rays": [group()]}]}));
+        let l = slots(&f);
+        assert_eq!(names(&f), "Open windows 1 2 3 4 5 6 7 8 9 10 11 12 13 14");
+        assert!(l[1..].iter().all(|s| s.1.max.y <= l[0].1.min.y + 1.0) && l[1..].windows(2).all(|w| near(w[1].1.min.x, w[0].1.max.x)), "{l:?}");
+        show(&mut f, json!({"type": "shine", "pies": [{"rays": [group()], "most": 3}, {"heads": [{"category": "Below"}]}]}));
+        let l = slots(&f);
+        let ray = |n: usize| l[1 + n].1.center().x;
+        assert!(near(ray(0), ray(2)) && ray(3) > ray(2) && l[1].1.center().y > l[3].1.center().y, "{l:?}");
+        // Heads: one around the other, with so many in each.
+        show(&mut f, json!({"type": "shine", "pies": [{"heads": [all(json!({"grows": "down", "lines": 2}))], "most": 3}, {"rays": [{"button": "One"}]}]}));
+        assert_eq!(names(&f), "1 2 3 4 5 6 One");
+        turn(&mut f, 1, -1.0);
+        assert_eq!(names(&f), "4 5 6 7 8 9 One");
+        turn(&mut f, 1, -9.0);
+        assert_eq!(names(&f), "10 11 12 13 14 One");
+
+        // Rings: from the first one outwards, three of them if nothing else is said. The last one is scrolled.
+        show(&mut f, json!({"type": "rings", "rings": [{"curves": [group()]}]}));
+        let l = slots(&f);
+        let far = |r: &Rect| r.center().to_vec2().length();
+        assert!(names(&f).starts_with("Open windows 1 2 3") && l.len() == 15 && far(&l[14].1) > far(&l[0].1) + 40.0, "{l:?}");
+        show(&mut f, json!({"type": "rings", "rings": [{"curves": [group(), {"button": "Else"}]}], "slices": [{"arc": [0, 0.5], "ring": 0, "most": 2}]}));
+        let (l, n) = (slots(&f), names(&f));
+        assert!(l.len() < 14 && l[..l.len() - 1].iter().all(|s| s.1.max.x > 0.0) && l[l.len() - 1].0 == "Else", "{n}");
+        turn(&mut f, l.len() - 2, -20.0);
+        assert!(names(&f).ends_with("13 14 Else") && names(&f).starts_with(&n[..14]), "{} was {n}", names(&f));
+        f.ask(Ask::End);
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

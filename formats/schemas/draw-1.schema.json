@@ -526,7 +526,11 @@
           "description": "What there is to choose from: texts, or {\"choice\": \"png\", \"title\": \"PNG\"}. \"-\" is a line between them."
         },
         "faint": {"type": "string", "description": "Shown faintly while there is no value."},
-        "lines": {"type": "integer", "description": "How many lines high a field is.", "minimum": 0},
+        "lines": {
+          "type": "integer",
+          "description": "How many lines high a field is. For an automenu, how many rows, steps, rays or rings of it are in sight at once;\nmore are scrolled.",
+          "minimum": 0
+        },
         "as": {"type": "string", "description": "How a graph or a list is shown."},
         "arrows": {"description": "Little arrows beside it, to go up and down.", "$ref": "#/$defs/Arrows"},
         "big": {"type": "boolean", "description": "A larger, round button with only an icon."},
@@ -570,12 +574,12 @@
         },
         "badge": {"type": "string", "description": "The category it belongs to, shown as a badge."},
         "grows": {
-          "description": "For an automenu: where the next slots go, \"right\", \"left\", \"up\" or \"down\". Without it, where there is room.",
+          "description": "For an automenu: where the next slots go, \"right\", \"left\", \"up\" or \"down\". Without it, where there is room. In a\nradial menu, whatever it says, it fills all of its group: step below step, ray beside ray, ring after ring. Without\nit, it stays in its band there.",
           "$ref": "#/$defs/Side"
         },
         "category-first": {
           "type": "boolean",
-          "description": "For an automenu: its first slot holds the name of its category."
+          "description": "For an automenu: its first slot says what the others are, by the name of their category or of the automenu."
         },
         "frozen": {
           "type": "boolean",

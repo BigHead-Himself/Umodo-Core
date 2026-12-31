@@ -193,6 +193,9 @@ impl Behind for Show<'_> {
     fn category(&self, auto: &str, name: &str) -> Part {
         front::category(self.menu, auto, name)
     }
+    fn head(&self, auto: &str) -> Part {
+        front::head(core(), self.menu, auto)
+    }
     fn doo(&mut self, name: &str, shows: &[String]) -> Vec<Part> {
         front::doo_parts(core(), name, shows)
     }
@@ -743,7 +746,7 @@ impl Menus {
                 }
                 hot = true;
             } else if let Some(p) = p {
-                let under = l.slots.iter().find(|s| s.shape.has(p)).map(|s| s.path.split("/auto/").next().unwrap_or("").to_string());
+                let under = l.slots.iter().find(|s| s.shape.has(p)).map(|s| draw::slot_of(&s.path).to_string());
                 let mut dots = if e.hand.bullets { round::dots(&m, l, &e.on) } else { vec![] };
                 let near = |d: &round::Dot| d.at.distance(p) * k;
                 let mut best = dots.iter().enumerate().filter(|(_, d)| near(d) < 12.0).min_by(|a, b| near(a.1).total_cmp(&near(b.1))).map(|x| x.0);
@@ -776,6 +779,13 @@ impl Menus {
                         e.taken = Some(Taken { edge: x, from: p, menu: m.clone(), lay: l.clone() });
                     }
                 }
+                // The wheel goes on to what an automenu has no room for.
+                if let Some(s) = under.as_ref().and_then(|u| l.scrolls.iter().find(|s| s.path == *u)) && !ui.input(|i| i.key_down(Key::R)) {
+                    let by = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta));
+                    if by != Vec2::ZERO {
+                        s.wheel(ui.ctx(), by.x + by.y);
+                    }
+                }
                 on_slot = under;
                 // Bright near the mouse only, as the edges of all that is tiled.
                 if e.taken.is_none() && let Some(x) = edge {
@@ -791,7 +801,7 @@ impl Menus {
                 }
             }
             for (n, s) in std::iter::once(&e.slot).chain(&e.more).enumerate() {
-                for x in l.slots.iter().filter(|x| x.path.split("/auto/").next() == Some(s)) {
+                for x in l.slots.iter().filter(|x| draw::slot_of(&x.path) == s) {
                     let mut o: Vec<Pos2> = x.shape.outline(0.0).into_iter().map(|q| at + q.to_vec2() * k).collect();
                     o.push(o[0]);
                     top.add(egui::Shape::line(o, Stroke::new(if n == 0 { 2.0 } else { 1.5 }, if n == 0 { t.c.accent } else { t.c.accent.gamma_multiply(0.6) })));
@@ -1317,7 +1327,7 @@ impl Menus {
                     self.radial_lay(cx, area).and_then(|l| round::beside(&l, &slot, to))
                 };
                 if let (Some(n), Some(e)) = (next, self.eds.get_mut(&area)) {
-                    e.slot = n.split("/auto/").next().unwrap_or("").to_string();
+                    e.slot = n;
                     e.on = e.slot.clone();
                     e.more.clear();
                 }
