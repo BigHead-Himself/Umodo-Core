@@ -655,6 +655,14 @@ impl Menus {
                 if Setv::new("circle-dot", "Large and round").switch(ui, &mut big, false).changed {
                     set(&|p, _| p.more.big = big);
                 }
+                // Radial menus put them above each other by themselves, where there is room.
+                let button = |p: &Part| matches!(p.what.as_ref().map(|w| w.0), Some(Control::Button | Control::MenuButton));
+                if !radial && parts.iter().all(button) {
+                    let mut tile = parts.iter().all(|p| p.more.r#as.as_deref() == Some("tile"));
+                    if Setv::new("grid-2x2", "Icon above the text").tip("Buttons as large as those of the Launcher").switch(ui, &mut tile, false).changed {
+                        set(&|p, _| p.more.r#as = tile.then(|| "tile".into()));
+                    }
+                }
             });
             if !file.from.is_empty() {
                 ui.faint("It comes with Umodo. Your first change makes a copy of it that is yours.");
@@ -1176,7 +1184,17 @@ fn look(ui: &mut Ui, m: &mut Menu) {
 
 /// The same items in a menu of another type.
 pub fn turned_into(m: &Menu, kind: MenuType) -> Menu {
-    let items: Vec<Part> = slots(m).into_iter().filter(|s| s.0 != "/center").map(|s| s.1).filter(|p| !is_empty(p)).collect();
+    let mut items: Vec<Part> = slots(m).into_iter().filter(|s| s.0 != "/center").map(|s| s.1).filter(|p| !is_empty(p)).collect();
+    if kind != MenuType::Standard {
+        // An automenu that shows several groups below each other gets a band for each of them.
+        items = items.into_iter().flat_map(|p| {
+            let all: Vec<String> = p.text(Control::Auto).filter(|_| p.more.shows.len() != 1).and_then(|n| m.autos.good().find(|a| a.auto == n)).map(|a| a.categories.iter().map(|c| c.category.clone()).filter(|c| p.more.shows.is_empty() || p.more.shows.contains(c)).collect()).unwrap_or_default();
+            if all.len() < 2 {
+                return vec![p];
+            }
+            all.into_iter().map(|c| { let mut p = p.clone(); (p.more.shows, p.more.category_first, p.more.grows) = (vec![c], true, Some(umodo_formats::types::metal::Side::Down)); p }).collect()
+        }).collect();
+    }
     let mut new = if kind == MenuType::Standard { Menu::default() } else { round::fresh(kind) };
     new.head = m.head.clone();
     (new.autos, new.place, new.look, new.stays) = (m.autos.clone(), m.place.clone(), m.look.clone(), m.stays);

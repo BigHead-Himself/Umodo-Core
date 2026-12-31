@@ -443,27 +443,9 @@ pub fn places(l: &[When]) -> Vec<String> {
 
 /// A big button of an app: its icon, and its name below.
 pub fn tile(ui: &mut Ui, ic: &str, text: &str, tip: &str, hue: f32, dot: bool, size: Vec2) -> Response {
-    let t = th(ui);
-    let (r, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
-    let round = t.round();
-    let over = resp.hovered();
-    if over || resp.is_pointer_button_down_on() {
-        ui.painter().rect_filled(r, round, if resp.is_pointer_button_down_on() { t.c.inset } else { t.c.hover });
-    }
-    let s = (size.y * 0.5).min(44.0);
-    let at = Rect::from_center_size(pos2(r.center().x, r.min.y + 8.0 + s / 2.0), Vec2::splat(s));
-    let c = t.hue(hue);
-    ui.painter().rect_filled(at, s * 0.26, theme::mix(t.c.raised_2, c, if over { 0.34 } else { 0.24 }));
-    icon(ui, Rect::from_center_size(at.center(), Vec2::splat(s * 0.56)), ic, theme::mix(c, t.c.text_strong, 0.35));
-    if dot {
-        ui.painter().circle_filled(pos2(r.center().x, at.max.y + 4.0), 1.8, t.c.accent);
-    }
-    let mut j = egui::text::LayoutJob::simple(text.into(), t.font(), t.c.text, r.width() - 4.0);
-    j.halign = egui::Align::Center;
-    j.wrap.max_rows = 2;
-    let g = ui.ctx().fonts_mut(|f| f.layout_job(j));
-    ui.painter().galley(pos2(r.center().x, at.max.y + 7.0), g, t.c.text);
-    if tip.is_empty() { resp } else { resp.tip(tip) }
+    let c = th(ui).hue(hue);
+    let r = widgets::button::tile(ui, text, c, dot, size, |ui, r, c| icon(ui, r, ic, c));
+    if tip.is_empty() { r } else { r.tip(tip) }
 }
 
 /// A text that is only taken once its field is left. True: it is another one now.

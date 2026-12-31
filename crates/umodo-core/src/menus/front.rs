@@ -178,11 +178,12 @@ fn in_order(mut l: Vec<Thing>, auto: Option<umodo_formats::types::menu::Auto>) -
     l
 }
 
-/// The names by which a thing can be an entry of a category: its program, its file, or what people see.
+/// The names by which a thing can be an entry of a category: that by which its automenu knows it, its program, its file, or what
+/// people see.
 pub fn names_of(t: &Thing) -> Vec<String> {
-    let app = t.with.get("app").and_then(Value::as_str).map(str::to_string);
+    let said = |k: &str| t.with.get(k).and_then(Value::as_str).map(str::to_string);
     let file = t.file.as_deref().map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).to_string());
-    app.into_iter().chain(file).chain(t.title.clone()).collect()
+    said("id").into_iter().chain(said("app")).chain(file).chain(t.title.clone()).collect()
 }
 
 /// Without the ending that programs and links have, in small letters.
@@ -191,7 +192,8 @@ pub fn plain_name(s: &str) -> String {
     [".exe", ".lnk", ".url", ".desktop", ".app"].iter().find_map(|e| s.strip_suffix(e)).map(str::to_string).unwrap_or(s)
 }
 
-/// Things in the order of the categories that they belong to. Those that belong to none come first, without one.
+/// Things in the order of the categories that they belong to. Those that belong to none come first, without one. A category can
+/// have all things of a kind, too, which it names as the automenu does. A thing that is named itself goes before that.
 pub fn in_categories(l: Vec<Thing>, all: &[Category], empty: bool) -> Vec<Thing> {
     let entries: Vec<Vec<String>> = all.iter().map(|c| c.entries.iter().map(|e| plain_name(e)).collect()).collect();
     let rest = all.iter().position(|c| c.rest);
@@ -200,7 +202,8 @@ pub fn in_categories(l: Vec<Thing>, all: &[Category], empty: bool) -> Vec<Thing>
     for mut t in l {
         // What only says that something is wrong belongs nowhere.
         let names: Vec<String> = names_of(&t).iter().map(|n| plain_name(n)).collect();
-        let at = if t.off && t.with.is_empty() && t.file.is_none() { None } else { entries.iter().position(|e| names.iter().any(|n| e.contains(n))).or(rest) };
+        let kind = t.with.get("kind").and_then(Value::as_str).map(plain_name);
+        let at = if t.off && t.with.is_empty() && t.file.is_none() { None } else { entries.iter().position(|e| names.iter().any(|n| e.contains(n))).or_else(|| entries.iter().position(|e| kind.as_ref().is_some_and(|k| e.contains(k)))).or(rest) };
         match at {
             Some(n) => {
                 t.category = Some(all[n].category.clone());
@@ -947,19 +950,8 @@ impl Front {
             top.again = Some(Instant::now());
             return;
         }
-        let next = match from {
-            None => usable.first(),
-            Some(f) => {
-                let score = |r: &Rect| {
-                    let d = r.center() - f.center();
-                    let along = d.dot(dir);
-                    (along > 1.0).then_some(along + (d - dir * along).length() * 2.5)
-                };
-                usable.iter().filter_map(|s| Some((score(&s.rect)?, s))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
-            }
-        };
-        if let Some(n) = next {
-            top.marked = Some(n.path.clone());
+        if let Some(n) = beside(from, dir, usable.iter().map(|s| s.rect)) {
+            top.marked = Some(usable[n].path.clone());
             top.again = Some(Instant::now());
         }
     }
@@ -997,6 +989,18 @@ impl Front {
         }
         self.open.iter().filter_map(|o| o.again).min().map(|a| a.saturating_duration_since(Instant::now()))
     }
+}
+
+/// Which of these is next to `from` in a direction. Without a place to go from, it is the first one.
+pub fn beside(from: Option<Rect>, dir: Vec2, all: impl Iterator<Item = Rect>) -> Option<usize> {
+    let mut all = all.enumerate();
+    let Some(f) = from else { return all.next().map(|x| x.0) };
+    let score = |r: Rect| {
+        let d = r.center() - f.center();
+        let along = d.dot(dir);
+        (along > 1.0).then_some(along + (d - dir * along).length() * 2.5)
+    };
+    all.filter_map(|(n, r)| Some((score(r)?, n))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
 }
 
 /// Shift keeps a menu open while something in it is clicked.

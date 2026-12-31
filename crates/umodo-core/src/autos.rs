@@ -1,4 +1,4 @@
-//! Automenus: what fills parts of menus by itself. Six are built in; others are programs in any language that print the
+//! Automenus: what fills parts of menus by itself. Seven are built in; others are programs in any language that print the
 //! same JSON.
 
 use crate::core::Core;
@@ -73,6 +73,9 @@ fn built() -> Vec<Auto> {
         ]),
         one("apps", "Umodo's apps", "layout-grid", "A click goes to the window that has the app, or opens a new one with it.", vec![
             input("show", "Show", "choice", json!("all"), &[("all", "All"), ("core", "Core apps"), ("main", "Main apps"), ("running", "Running")]),
+        ]),
+        one("launcher", "The Launcher's buttons", "rocket", "What the Launcher shows, in the order and with the names that it has there. Or, for an app, its areas and the workspaces that were saved of it.", vec![
+            input("of", "Of the app", "text", Value::Null, &[]),
         ]),
         one("clipboard", "Clipboard history", "clipboard-list", "What was copied before, each in a pane of its own. A click pastes it.", vec![
             input("show", "Show", "choice", json!("all"), &[("all", "All"), ("text", "Texts"), ("picture", "Pictures"), ("files", "Files"), ("link", "Links"), ("pinned", "Pinned")]),
@@ -235,6 +238,7 @@ pub fn found(core: &Arc<Core>, a: &Auto, with: &Map<String, Value>) -> Result<Ve
             let l = core.apps.read().unwrap();
             Ok(l.iter().filter(|m| match show.as_str() { "core" => m.kind == umodo_sdk::AppKind::Core, "main" => m.kind != umodo_sdk::AppKind::Core, "running" => open.contains(&m.name), _ => true }).map(|m| Thing { title: Some(m.title.clone()), icon: Some(m.icon.clone()), tip: Some(format!("{}\n{}", m.about, if open.contains(&m.name) { "Goes to the window that has it" } else { "Opens a window with it" })), does: call("umodo:open-app", json!({"app": m.name, "how": "window"})), with: [("app".to_string(), json!(m.name)), ("running".to_string(), json!(open.contains(&m.name)))].into_iter().collect(), ..Default::default() }).collect())
         }
+        crate::launcher::AUTO => Ok(crate::launcher::things(core, &text("of"))),
         "umodo:clipboard" => {
             let show = text("show");
             let now = core.now();

@@ -429,3 +429,31 @@ pub fn ask_ai(ui: &mut Ui) -> Response {
     let c = th(ui).c.accent_2_light;
     ui.add(Btn::new("").icon("bot").ink(c).tip("Ask AI"))
 }
+
+/// A large button: an icon in its color, and its name below. `pic` paints the icon. `dot`: a mark between the two, for what is
+/// running.
+pub fn tile(ui: &mut Ui, text: &str, color: Color32, dot: bool, size: Vec2, pic: impl FnOnce(&mut Ui, Rect, Color32)) -> Response {
+    let t = th(ui);
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    crate::fingers::held_first(&resp);
+    let (over, down) = (resp.hovered(), resp.is_pointer_button_down_on());
+    if over || down {
+        ui.painter().rect_filled(r, t.round(), if down { t.c.inset } else { t.c.hover });
+    }
+    let large = size.y > 100.0;
+    let s = if large { size.y * 0.5 } else { (size.y * 0.5).min(44.0) };
+    let at = Rect::from_center_size(pos2(r.center().x, r.min.y + size.y * 0.1 + s / 2.0), Vec2::splat(s));
+    ui.painter().rect_filled(at, s * 0.26, crate::theme::mix(t.c.raised_2, color, if over { 0.34 } else { 0.24 }));
+    pic(ui, Rect::from_center_size(at.center(), Vec2::splat(s * 0.56)), crate::theme::mix(color, t.c.text_strong, 0.35));
+    if dot {
+        ui.painter().circle_filled(pos2(r.center().x, at.max.y + 4.0), 1.8, t.c.accent);
+    }
+    let font = egui::FontId::proportional(t.size.text * (size.y / 95.0).clamp(1.0, 1.2));
+    let mut j = egui::text::LayoutJob::simple(text.into(), font, t.c.text, r.width() - 4.0);
+    j.halign = egui::Align::Center;
+    j.wrap.max_rows = 2;
+    let g = ui.ctx().fonts_mut(|f| f.layout_job(j));
+    ui.painter().galley(pos2(r.center().x, at.max.y + 7.0), g, t.c.text);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text));
+    resp
+}

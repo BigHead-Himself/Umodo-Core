@@ -506,7 +506,8 @@ form! {
         /// How many lines high a field is. For an automenu, how many rows, steps, rays or rings of it are in sight at once;
         /// more are scrolled.
         lines: Option<u32>,
-        /// How a graph or a list is shown.
+        /// How it is shown. A graph: "bars" or "pie". A button: "tile", with a large icon above its text. A category: "middle",
+        /// with its name in the middle.
         r#as: Option<String>,
         /// Little arrows beside it, to go up and down.
         arrows: Option<Arrows>,

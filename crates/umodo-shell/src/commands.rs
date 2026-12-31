@@ -99,8 +99,9 @@ impl Shell {
     }
 
     /// Those of the shell's own commands that make sense without a window, while only the icon beside the clock is there.
-    fn does_alone(&mut self, command: &str) -> bool {
+    fn does_alone(&mut self, command: &str, args: &Args) -> bool {
         match command {
+            "open-workspace" | "load-workspace" => self.load_as_said(None, args),
             "quit" => self.asks.push(Ask::End),
             "new-window" => drop(self.open_window(LAUNCHER)),
             "palette" => {
@@ -112,9 +113,15 @@ impl Shell {
         true
     }
 
+    fn load_as_said(&mut self, at: Option<(Win, Id, Id)>, args: &Args) {
+        let (what, name) = (args.text("what").to_string(), args.text("name").to_string());
+        let how = args.0.get("how").and_then(|h| serde_json::from_value(h.clone()).ok()).unwrap_or(How::Here);
+        self.load(at, if what.is_empty() { "window" } else { &what }, &name, how);
+    }
+
     /// Does one of the shell's own commands. False: it isn't one.
     pub fn does(&mut self, command: &str, args: &Args, area: Option<Area>) -> bool {
-        let Some((win, group, slot)) = self.here(area) else { return self.does_alone(command) };
+        let Some((win, group, slot)) = self.here(area) else { return self.does_alone(command, args) };
         let round = |n: usize, len: usize, by: i32| ((n as i32 + by).rem_euclid(len.max(1) as i32)) as usize;
         match command {
             "palette" => self.open_palette(win),
@@ -255,8 +262,9 @@ impl Shell {
                 self.save(win, level, &name, args.0.get("bare").and_then(|b| b.as_bool()) == Some(true));
             }
             "open-workspace" | "load-workspace" => {
-                let (what, name) = (args.text("what").to_string(), args.text("name").to_string());
-                self.load(win, group, slot, if what.is_empty() { "window" } else { &what }, &name);
+                // From the Launcher, what it says in `area` is where that is.
+                let at = args.0.get("area").and_then(serde_json::Value::as_u64).and_then(|a| self.here(Some(a))).unwrap_or((win, group, slot));
+                self.load_as_said(Some(at), args);
             }
             "larger" | "smaller" | "usual-size" => {
                 let z = match command { "larger" => (self.zoom * 1.1).min(3.0), "smaller" => (self.zoom / 1.1).max(0.5), _ => 1.0 };
@@ -274,7 +282,7 @@ impl Shell {
                     let what = self.what(win, if level == "app" { Level::App(group) } else { Level::Inner(slot) });
                     let all = self.desk.saved(&what);
                     if let Some(name) = n.parse::<usize>().ok().and_then(|n| all.get(n - 1)).cloned() {
-                        self.load(win, group, slot, &what, &name);
+                        self.load(Some((win, group, slot)), &what, &name, How::Here);
                     }
                     return true;
                 }
@@ -290,7 +298,7 @@ impl Shell {
         let Some(k) = self.work(win) else { return };
         let Some(i) = k.inner.get(&slot) else { return };
         let (n, tab) = (i.active, i.now().clone());
-        let app = tab.app.clone();
+        let app = tab.of().to_string();
         self.close_inner(win, slot, n);
         self.forget_closed();
         let mut w = self.make(|m| m.work(&app, "", serde_json::Value::Null));
@@ -307,7 +315,7 @@ impl Shell {
         match level {
             Level::Window => "window".into(),
             Level::App(g) => format!("app/{}", k.apps.get(&g).map_or("", |a| &a.now().app)),
-            Level::Inner(s) => format!("inner/{}/{}", k.inner.get(&s).map_or("", |a| &a.now().app), k.inner.get(&s).map_or("", |a| &a.now().kind)),
+            Level::Inner(s) => k.inner.get(&s).map(|i| i.now()).map_or("inner//".into(), |t| format!("inner/{}/{}", t.of(), if t.is_list() { "" } else { &t.kind })),
         }
     }
 
@@ -332,28 +340,65 @@ impl Shell {
         }
     }
 
-    /// Opens a workspace that was saved.
-    pub fn load(&mut self, win: Win, group: Id, slot: Id, what: &str, name: &str) {
+    /// Opens a workspace that was saved: in place of what is there, in a tab beside it, or in a window of its own.
+    pub fn load(&mut self, at: Option<(Win, Id, Id)>, what: &str, name: &str, how: How) {
         let Some(w) = self.desk.load(what, name) else { return self.toast("circle-alert", format!("\"{name}\" can't be read"), None) };
+        let at = at.filter(|_| !matches!(how, How::Window | How::PopUp));
         if what == "window" {
-            return self.open_work(&w, Some(win));
+            return self.open_work(&w, at.map(|a| a.0));
         }
+        // "inner/explorer/contents" says of which app it is.
+        let app = what.split('/').nth(1).unwrap_or("").to_string();
         if let (Some(a), true) = (&w.apps, what.starts_with("app/")) {
-            // It takes the place of the app tab that is shown.
             let mut new = self.make(|m| m.read(a));
             let g = *new.apps.keys().next().unwrap();
-            if let (Some(t), Some(k)) = (new.take_app(g, 0), self.work(win)) {
-                let n = k.apps[&group].active;
-                k.note();
-                k.put_app(group, t);
-                k.take_app(group, n);
+            if let Some((win, group, _)) = at {
+                // It takes the place of the app tab that is shown.
+                if let (Some(t), Some(k)) = (new.take_app(g, 0), self.work(win)) {
+                    let n = k.apps[&group].active;
+                    k.note();
+                    k.put_app(group, t);
+                    if how != How::Tab {
+                        k.take_app(group, n);
+                    }
+                }
+            } else {
+                self.add_window(new, false);
             }
         } else if let Some(umodo_formats::types::work::Areas::One(a)) = &w.areas {
-            let app = self.work(win).map(|k| k.inner[&slot].now().app.clone()).unwrap_or_default();
             let new = self.make(|m| m.read_inner(a, &app));
-            if let Some(i) = self.work(win).and_then(|k| k.inner.get_mut(&slot)) {
-                let bar = i.bar.clone();
-                *i = Inner { bar, ..new };
+            let here = at.and_then(|(win, group, _)| Some(self.work(win)?.apps[&group].now().app.clone())).unwrap_or_default();
+            match at {
+                None => {
+                    let mut w = self.make(|m| m.work(&app, "", serde_json::Value::Null));
+                    *w.inner.values_mut().next().unwrap() = new;
+                    self.add_window(w, false);
+                }
+                Some((win, group, _)) if here == LAUNCHER || !self.accepts(&here, &app) => {
+                    // It brings its app along, in place of what was there.
+                    let t = self.make(|m| m.app(&app));
+                    if let Some(k) = self.work(win) {
+                        let was = k.apps[&group].active;
+                        k.note();
+                        k.add_app(group, t, new);
+                        if how != How::Tab || here == LAUNCHER {
+                            k.take_app(group, was);
+                        }
+                        let last = k.apps[&group].tabs.len() - 1;
+                        k.switch(group, last);
+                    }
+                }
+                Some((win, _, slot)) => {
+                    if let Some(i) = self.work(win).and_then(|k| k.inner.get_mut(&slot)) {
+                        if how == How::Tab && !i.now().is_list() {
+                            i.tabs.extend(new.tabs);
+                            i.active = i.tabs.len() - 1;
+                        } else {
+                            let bar = i.bar.clone();
+                            *i = Inner { bar, ..new };
+                        }
+                    }
+                }
             }
         }
         self.changed();

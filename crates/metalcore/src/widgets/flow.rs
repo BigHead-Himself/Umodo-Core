@@ -179,7 +179,8 @@ pub fn middle<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
     let all = ui.available_rect_before_wrap();
     measured(ui, id, |ui, was| {
         let r = ui.horizontal(|ui| {
-            ui.add_space(((all.width() - was) / 2.0).max(0.0).floor());
+            // Until its width is known, it begins at the left, where it takes no more room than it needs.
+            ui.add_space(if was > 0.0 { ((all.width() - was) / 2.0).max(0.0).floor() } else { 0.0 });
             let from = ui.cursor().min.x;
             out = Some(f(ui));
             (ui.min_rect().max.x - from).max(0.0)
@@ -187,6 +188,32 @@ pub fn middle<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
         r.inner
     });
     out.unwrap()
+}
+
+/// Things of one size in rows. Each row is in the middle, and all are about as long. `f` draws one of them in the room that it
+/// gets.
+pub fn grid(ui: &mut Ui, n: usize, size: Vec2, gap: Vec2, mut f: impl FnMut(&mut Ui, usize)) {
+    if n == 0 {
+        return;
+    }
+    let (top, wide, one) = (ui.cursor().min, ui.available_width(), size + gap);
+    let rows = grid_rows(n, size.x, gap.x, wide);
+    let mut i = 0;
+    for r in 0..rows {
+        let k = (n - i).div_ceil(rows - r);
+        let x = top.x + ((wide - k as f32 * one.x + gap.x) / 2.0).max(0.0).floor();
+        for c in 0..k {
+            let q = Rect::from_min_size(pos2(x + c as f32 * one.x, top.y + r as f32 * one.y), size);
+            f(&mut ui.new_child(UiBuilder::new().id_salt(("grid", i)).max_rect(q)), i);
+            i += 1;
+        }
+    }
+    ui.advance_cursor_after_rect(Rect::from_min_size(top, vec2(wide, rows as f32 * one.y - gap.y)));
+}
+
+/// How many rows [`grid`] makes of them.
+pub fn grid_rows(n: usize, size: f32, gap: f32, room: f32) -> usize {
+    n.div_ceil((((room + gap) / (size + gap)) as usize).max(1))
 }
 
 /// How much of their names buttons in a row can show: all of it, only the beginning, or nothing but the icons.

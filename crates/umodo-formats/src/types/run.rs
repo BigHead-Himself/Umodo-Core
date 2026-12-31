@@ -48,7 +48,7 @@ form! {
         open: Option<String>,
         /// Shows what a search finds: a .seek file, or the text of a search.
         seek: Option<String>,
-        /// Restores a workspace, by its .uwork file.
+        /// Restores a workspace, by its .uwork file. One of an app or of an area with its folder: "app-explorer/Reading.uwork".
         workspace: Option<String>,
         /// Values for its inputs. "{selection}" stands for what is selected, "=…" for a formula.
         with: Map<String, Value>,

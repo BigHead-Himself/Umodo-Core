@@ -105,6 +105,18 @@ impl Shape {
         Rect::from_points(&self.outline(0.0))
     }
 
+    /// So much larger, seen from (0, 0).
+    fn times(&mut self, k: f32) {
+        let two = |l: &mut [f32; 2]| *l = l.map(|x| x * k);
+        let at = |p: &mut Pos2| *p = (p.to_vec2() * k).to_pos2();
+        match self {
+            Shape::Circle { c, r } => { at(c); *r *= k; }
+            Shape::Sector { c, r, .. } => { at(c); two(r); }
+            Shape::Strip { c, r, side, .. } => { at(c); two(r); two(side); }
+            Shape::Step { r, inner, .. } => { at(&mut r.min); at(&mut r.max); two(inner); }
+        }
+    }
+
     /// Where an icon with a text below it fits best near a point, if it can be moved in and out a little: their middle, and how
     /// wide the text can be there. `above`: how much of its height is not text, `icon`: how wide that is.
     fn best(&self, at: Pos2, out: Vec2, above: f32, icon: f32, text: Vec2) -> (Pos2, f32) {
@@ -220,7 +232,8 @@ fn grown(b: &mut dyn Behind, slots: &Filled) -> Option<Grown> {
         all.push((format!("{path}/auto/{n}"), p, w));
     }
     if all.is_empty() {
-        all.push((format!("{path}/auto/0"), Part::new(Control::Label, p.more.faint.as_deref().unwrap_or("Nothing here")), Map::new()));
+        let of = p.more.shows.first().map(|s| ("category".to_string(), Value::from(s.as_str()))).into_iter().collect();
+        all.push((format!("{path}/auto/0"), Part::new(Control::Label, p.more.faint.as_deref().unwrap_or("Nothing here")), of));
     }
     Some(Grown { path: path.clone(), head, all, on: p.more.grows.is_some(), most: p.more.lines.map(|n| n.max(1) as usize) })
 }
@@ -276,6 +289,15 @@ impl Scroll {
 }
 
 impl Radial {
+    /// The same so much larger, for a theme whose texts are larger by as much.
+    pub fn times(mut self, k: f32) -> Radial {
+        self.slots.iter_mut().for_each(|s| s.shape.times(k));
+        self.scrolls.iter_mut().flat_map(|s| &mut s.bar).for_each(|p| *p = (p.to_vec2() * k).to_pos2());
+        self.center *= k;
+        self.reach = self.reach.map(|x| x * k);
+        self
+    }
+
     /// The first thing of an automenu that is in sight, if there is room for so many of those that begin at `from`. What the
     /// keys are on stays in sight.
     #[allow(clippy::too_many_arguments)]
@@ -518,12 +540,13 @@ pub fn lay(ui: &Ui, m: &Menu, b: &mut dyn Behind) -> Radial {
             let level = |p: &Part, a: f32| { let k = a.cos().abs().powi(2); (wide(ui, &t, p) - 6.0) * k + thick(&t, p) * (1.0 - k) };
             let most_heads = m.pies.iter().map(|p| p.heads.len()).max().unwrap_or(0);
             let rounds: Vec<f32> = (0..most_heads).map(|h| m.pies.iter().enumerate().filter_map(|(pi, p)| { let a = -FRAC_PI_2 + turn + pi as f32 * TAU / n; let l: Vec<&Part> = match p.heads.get(h)? { Band::Slot(p) => vec![p], Band::Row(r) => r.row.iter().collect() }; l.iter().filter(|p| p.is(Control::Auto).is_none()).map(|p| level(p, a)).max_by(f32::total_cmp) }).fold(t.row(), f32::max)).collect();
+            let half = PI / n;
+            // What is in each head, their widths, whether each is as long as what is in it, and how thick it is.
+            type Head = (Filled, Vec<f64>, bool, f32);
+            let mut pies: Vec<(Vec<Head>, Vec<Strap>)> = vec![];
             for (pi, pie) in m.pies.iter().enumerate() {
                 let mid = -FRAC_PI_2 + turn + (pi as f32) * TAU / n;
-                let half = PI / n;
-                let mut r = rc + gap;
-                // What is in each, their widths, whether each is as long as what is in it, and how thick it is.
-                let mut heads: Vec<(Filled, Vec<f64>, bool, f32)> = vec![];
+                let mut heads: Vec<Head> = vec![];
                 // Titles of an automenu can go on in a second line, and what is at the edges of a pie is read level as well.
                 let tall = |l: &Filled, n: usize| {
                     let n = n.max(1);
@@ -591,16 +614,22 @@ pub fn lay(ui: &Ui, m: &Menu, b: &mut dyn Behind) -> Radial {
                         None => rays.push(Strap::new(ui, &t, slots, w, fit)),
                     }
                 }
+                pies.push((heads, rays));
+            }
+            for (pi, (heads, rays)) in pies.iter().enumerate() {
+                let mid = -FRAC_PI_2 + turn + (pi as f32) * TAU / n;
+                let mut r = rc + gap;
                 let count = heads.len();
-                for (hi, (l, w, fit, th)) in heads.iter().enumerate() {
-                    let th = *th;
+                for (hi, (l, w, fit, _)) in heads.iter().enumerate() {
+                    // All of a round are alike.
+                    let th = pies.iter().filter_map(|p| p.0.get(hi)).map(|h| h.3).fold(0.0, f32::max);
                     // Wide enough for what is in it.
                     let need: f32 = l.iter().map(|p| wide(ui, &t, &p.1).min(90.0)).sum();
                     r = r.max((need / (2.0 * half.min(PI * 0.98)) - th / 2.0).min(140.0));
                     let mut a = mid - half;
                     let k = l.len();
                     for (i, ((path, p, with), s)) in l.iter().zip(shares(ui, &t, l, w, *fit, 2.0 * half)).enumerate() {
-                        out.slots.push(Slot { path: path.clone(), part: p.clone(), with: with.clone(), shape: Shape::Sector { c, r: [r, r + th], a: [a, a + s] }, last: i + 1 == k && pie.rays.is_empty() && hi + 1 == count });
+                        out.slots.push(Slot { path: path.clone(), part: p.clone(), with: with.clone(), shape: Shape::Sector { c, r: [r, r + th], a: [a, a + s] }, last: i + 1 == k && rays.is_empty() && hi + 1 == count });
                         a += s;
                     }
                     r += th;
@@ -745,7 +774,9 @@ pub fn radial(ui: &mut Ui, l: &Radial, c: Pos2, turned: bool, b: &mut dyn Behind
         if plain {
             let c = if on { t.c.accent_light } else { hue.filter(|_| what == Some(Control::Category)).unwrap_or(if what == Some(Control::Category) { t.c.accent_2_light } else { t.c.text }) };
             let around = matches!(h, Shape::Sector { .. } | Shape::Circle { .. });
-            let (mid, q) = inside(ui, &t, &s.part, h, (mid, room, turn), c, b);
+            // The icon has the color that the thing says it has, or that of a slot which only shows it.
+            let own = s.with.get("hue").and_then(Value::as_f64).map(|h| t.hue(h as f32)).or(hue.filter(|_| what == Some(Control::Label)));
+            let (mid, q) = inside(ui, &t, &s.part, h, (mid, room, turn), (c, own.map_or(c, |o| theme::mix(o, t.c.text_strong, 0.35))), b);
             if s.with.get("running") == Some(&Value::Bool(true)) {
                 ui.painter().circle_filled(if around { mid + vec2(0.0, q.y / 2.0 + 4.0) } else { mid - vec2(turn.cos(), turn.sin()) * (q.x / 2.0 + 6.0) }, 1.8, t.c.accent);
             }
@@ -817,11 +848,11 @@ fn solid(ui: &Ui, h: &Shape, fill: Color32, edge: Stroke) {
 }
 
 /// The icon and the text of a slot, turned with it. Returns their middle, and how much room they take.
-fn inside(ui: &mut Ui, t: &Theme, p: &Part, h: &Shape, (mut mid, room, turn): (Pos2, Vec2, f32), c: Color32, b: &mut dyn Behind) -> (Pos2, Vec2) {
+fn inside(ui: &mut Ui, t: &Theme, p: &Part, h: &Shape, (mut mid, room, turn): (Pos2, Vec2, f32), (c, ink): (Color32, Color32), b: &mut dyn Behind) -> (Pos2, Vec2) {
     let over_each_other = matches!(h, Shape::Sector { .. } | Shape::Circle { .. });
     let text = text_of(p);
     let icon = p.more.icon.as_deref().unwrap_or("");
-    let big = over_each_other && !text.is_empty() && !icon.is_empty() && room.y > 34.0;
+    let big = over_each_other && !text.is_empty() && !icon.is_empty() && room.y > t.size.text * 2.6;
     let size = if big { t.size.text * 1.6 } else if text.is_empty() { (t.size.text * 1.6).max(if over_each_other { room.min_elem().min(90.0) * 0.55 } else { 0.0 }) } else { t.size.text * 1.25 };
     let left = if icon.is_empty() || big { 0.0 } else { size + if text.is_empty() { 0.0 } else { 6.0 } };
     let g = if over_each_other {
@@ -861,7 +892,7 @@ fn inside(ui: &mut Ui, t: &Theme, p: &Part, h: &Shape, (mut mid, room, turn): (P
             let q = s * (size * 1.1 / s.x.max(s.y));
             ui.painter().image(tx.id(), Rect::from_center_size(at, q), Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
         } else if !icon.is_empty() {
-            icons::paint(ui.painter(), at, icon, size, c);
+            icons::paint(ui.painter(), at, icon, size, ink);
         }
     };
     if big {

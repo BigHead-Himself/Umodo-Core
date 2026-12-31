@@ -10,6 +10,8 @@ use umodo_sdk::{Area, Edge, Manifest, Shown, Win};
 
 /// The app whose area says which apps there are.
 pub const LAUNCHER: &str = "launcher";
+/// Its area that says what one app has: its areas, and the workspaces that were saved of it.
+pub const AREAS: &str = "areas";
 
 /// How a tab looks, as far as the user decides.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -325,6 +327,18 @@ pub struct InnerTab {
     pub opened: bool,
 }
 
+impl InnerTab {
+    /// Nothing is open in it yet: it shows what its app has.
+    pub fn is_list(&self) -> bool {
+        self.kind.is_empty() || self.app == LAUNCHER && self.kind == AREAS
+    }
+
+    /// The app that it is about: that whose areas it lists, if it is such a list.
+    pub fn of(&self) -> &str {
+        self.state["app"].as_str().filter(|_| self.app == LAUNCHER && self.is_list()).unwrap_or(&self.app)
+    }
+}
+
 /// An inner area.
 #[derive(Clone, Debug, Default)]
 pub struct Inner {
@@ -470,6 +484,13 @@ impl Maker<'_> {
         if (self.known)(app).is_some_and(|m| m.accepts == umodo_sdk::Accepts::Any) {
             return self.tab(app, "", Value::Null);
         }
+        if app == LAUNCHER {
+            return self.tab(app, "", Value::Null);
+        }
+        if (self.known)(LAUNCHER).is_some_and(|m| m.area(AREAS).is_some()) {
+            return self.tab(LAUNCHER, AREAS, serde_json::json!({ "app": app }));
+        }
+        // Without a Launcher, the windows list them by themselves.
         *self.next += 1;
         InnerTab { area: *self.next, app: app.into(), kind: String::new(), part: String::new(), leads: *self.next, title: "Open…".into(), icon: "layout-grid".into(), state: Value::Null, panels: Panels::default(), look: TabLook::default(), opened: false }
     }
@@ -802,11 +823,14 @@ fn unshape<S>(a: &work::Areas<S>, make: &mut dyn FnMut(&S) -> Id) -> Node {
 type Known<'a> = &'a dyn Fn(&str) -> Option<Manifest>;
 
 pub(crate) fn write_tab(t: &InnerTab, known: Known, app: &str) -> work::Area {
+    if t.is_list() {
+        return work::Area { app: (t.of() != app).then(|| t.of().into()), ..Default::default() };
+    }
     let usual = known(&t.app).and_then(|m| m.area(&t.kind).map(|a| Panels::new(&a.panels))).unwrap_or_default();
     let mut state = t.state.as_object().cloned().unwrap_or_default();
     let opens = state.remove("opens").and_then(|v| v.as_str().map(str::to_string));
     work::Area {
-        area: (!t.kind.is_empty()).then(|| t.kind.clone()),
+        area: Some(t.kind.clone()),
         app: (t.app != app).then(|| t.app.clone()),
         opens: opens.map(Link::At),
         panels: if t.part.is_empty() { write_panels(&t.panels, &usual) } else { Default::default() },

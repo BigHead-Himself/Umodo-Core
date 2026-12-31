@@ -81,7 +81,8 @@ impl View<'_> {
             let o = f(&mut one);
             (o, one.min_rect().width())
         };
-        if (wide - was).abs() > 0.5 {
+        // What is drawn once more anyway, since something in it has another width now, says it then.
+        if (wide - was).abs() > 0.5 && !one.ctx().will_discard() {
             one.data_mut(|d| d.insert_temp(key, wide));
             if (wide > at.width() + 0.5) != (was > at.width() + 0.5) {
                 one.ctx().request_discard("a first row that didn't fit, or does now");

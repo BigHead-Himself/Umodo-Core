@@ -521,9 +521,8 @@ impl Core {
             let s = text(s);
             self.window(move |sh| { sh.open("explorer", "contents", How::Best, None, json!({"seek": s})); });
         }
-        if let Some(w) = &c.workspace {
-            let n = text(w).trim_end_matches(".uwork").to_string();
-            self.window(move |sh| sh.run("umodo", "load-workspace", Args(json!({"what": "window", "name": n})), None));
+        if let Some(w) = &c.workspace && let crate::launcher::To::Work { what, name } = crate::launcher::work_at(&text(w)) {
+            self.window(move |sh| sh.run("umodo", "load-workspace", Args(json!({"what": what, "name": name})), None));
         }
         Ok(Map::new())
     }

@@ -305,7 +305,10 @@
           "type": "string",
           "description": "Shows what a search finds: a .seek file, or the text of a search."
         },
-        "workspace": {"type": "string", "description": "Restores a workspace, by its .uwork file."},
+        "workspace": {
+          "type": "string",
+          "description": "Restores a workspace, by its .uwork file. One of an app or of an area with its folder: \"app-explorer/Reading.uwork\"."
+        },
         "with": {
           "type": "object",
           "additionalProperties": true,
@@ -519,7 +522,10 @@
           "description": "How many lines high a field is. For an automenu, how many rows, steps, rays or rings of it are in sight at once;\nmore are scrolled.",
           "minimum": 0
         },
-        "as": {"type": "string", "description": "How a graph or a list is shown."},
+        "as": {
+          "type": "string",
+          "description": "How it is shown. A graph: \"bars\" or \"pie\". A button: \"tile\", with a large icon above its text. A category: \"middle\",\nwith its name in the middle."
+        },
         "arrows": {"description": "Little arrows beside it, to go up and down.", "$ref": "#/$defs/Arrows"},
         "big": {"type": "boolean", "description": "A larger, round button with only an icon."},
         "round": {"type": "boolean", "description": "Drawn around a circle instead of along a line."},

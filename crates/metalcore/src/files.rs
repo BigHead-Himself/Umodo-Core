@@ -62,9 +62,22 @@ pub trait Behind {
     }
 }
 
+/// How large a button is that has its icon above its text. None: it isn't one of those.
+pub fn tile_size(p: &Part) -> Option<Vec2> {
+    let is = p.more.r#as.as_deref() == Some("tile") && matches!(p.what.as_ref().map(|w| w.0), Some(Control::Button | Control::MenuButton | Control::Plus | Control::Delete | Control::AskAi));
+    let high = p.more.height.map_or(82.0, |h| h.clamp(40.0, 400.0) as f32);
+    is.then(|| vec2((high * 1.12).round(), high))
+}
+
+/// Between such buttons.
+pub const TILES: Vec2 = vec2(4.0, 6.0);
+
 /// How wide a part would like to be.
 fn natural(ui: &Ui, t: &Theme, p: &Part) -> f32 {
     let m = &p.more;
+    if let Some(s) = tile_size(p) {
+        return s.x;
+    }
     let text = p.what.as_ref().and_then(|w| w.1.as_str()).or(m.title.as_deref()).unwrap_or("");
     let w = line(ui, text, t.font(), t.c.text, 2000.0).size().x;
     let icon = if m.icon.is_some() { t.size.text * 1.3 + 5.0 } else { 0.0 };
@@ -358,7 +371,25 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
     let resp = match c {
         Control::Button | Control::Plus | Control::MenuButton | Control::Delete | Control::AskAi => {
             let icon = match c { Control::Plus if icon.is_empty() => "plus", Control::Delete if icon.is_empty() => "x", Control::AskAi if icon.is_empty() => "sparkles", _ => icon };
-            if m.lines.is_some_and(|n| n > 1) {
+            if let Some(size) = tile_size(p) {
+                let color = hue.or_else(|| Some(t.hue(with.get("hue")?.as_f64()? as f32))).unwrap_or(t.c.accent_2);
+                let r = button::tile(ui, &text, color, with.get("running") == Some(&Value::Bool(true)), vec2(w, size.y), |ui, r, c| {
+                    if icon == "umodo" {
+                        show::logo(ui, r.center(), r.height() * 1.25);
+                    } else if icon.contains(['/', '\\', '.']) {
+                        match b.picture(ui.ctx(), icon, r.height()) {
+                            Some(tx) => { let s = tx.size_vec2(); ui.painter().image(tx.id(), Rect::from_center_size(r.center(), s * (r.height() / s.x.max(s.y))), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE); }
+                            None => icons::paint(ui.painter(), r.center(), "file", r.height(), c),
+                        }
+                    } else {
+                        icons::paint(ui.painter(), r.center(), icon, r.height(), c);
+                    }
+                });
+                if let Some(s) = &m.badge {
+                    tip::badge(ui, r.rect.right_top() + vec2(-8.0, 4.0), s, t.c.accent, t.c.on_accent);
+                }
+                if tip.is_empty() { r } else { r.tip(tip) }
+            } else if m.lines.is_some_and(|n| n > 1) {
                 let r = card(ui, &t, p, &text, icon, b, with);
                 if tip.is_empty() { r } else { r.tip(tip) }
             } else {
@@ -531,11 +562,15 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
             let c = hue.unwrap_or(t.c.accent_2_light);
             ui.painter().rect_filled(r, t.round_small(), theme::mix(t.c.panel, c, 0.13));
             let mut x = r.min.x + 7.0;
+            let pic = if icon.is_empty() { 0.0 } else { 20.0 };
+            let g = line(ui, &text, t.strong(), c, r.max.x - x - pic - 4.0);
+            if m.r#as.as_deref() == Some("middle") {
+                x = (r.center().x - (g.size().x + pic) / 2.0).max(x);
+            }
             if !icon.is_empty() {
                 icons::paint(ui.painter(), pos2(x + 7.0, r.center().y), icon, t.size.text * 1.15, c);
-                x += 20.0;
             }
-            put(ui.painter(), r.with_min_x(x), line(ui, &text, t.strong(), c, r.max.x - x - 4.0), c);
+            put(ui.painter(), r.with_min_x(x + pic), g, c);
             resp
         }
         Control::Picture | Control::Video => {
@@ -637,17 +672,44 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
                     }
                 };
                 if across {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        for (i, x) in l.iter().enumerate().filter(|x| !is_empty(x.1)) {
-                            let (q, with) = part_of(form.as_ref(), does.as_ref(), x);
-                            let w = natural(ui, &t, &q).min(ui.max_rect().width());
-                            ui.scope(|ui| {
-                                ui.set_max_width(w);
-                                slot(ui, &q, &format!("{path}/auto/{i}"), b, &with);
+                    let size = form.as_ref().and_then(tile_size);
+                    let one = |ui: &mut Ui, b: &mut dyn Behind, i: usize| {
+                        let (q, with) = part_of(form.as_ref(), does.as_ref(), &l[i]);
+                        let w = if size.is_some() { ui.available_width() } else { natural(ui, &t, &q).min(ui.max_rect().width()) };
+                        ui.add_enabled_ui(!l[i].off, |ui| {
+                            ui.set_max_width(w);
+                            slot(ui, &q, &format!("{path}/auto/{i}"), b, &with);
+                        });
+                    };
+                    // Categories that say what they are have rows of their own.
+                    let mut from_ = 0;
+                    while from_ < l.len() {
+                        let name = l[from_].category.clone().filter(|_| m.category_first);
+                        let to = if m.category_first { from_ + l[from_..].iter().take_while(|x| x.category == l[from_].category).count() } else { l.len() };
+                        if let Some(n) = &name {
+                            let mut q = b.category(&from, n);
+                            if size.is_some() {
+                                q.more.r#as.get_or_insert("middle".into());
+                                ui.add_space(if from_ > 0 { 8.0 } else { 0.0 });
+                            }
+                            slot(ui, &q, &format!("{path}/category/{from_}"), b, &Map::new());
+                        }
+                        let of: Vec<usize> = (from_..to).filter(|i| !is_empty(&l[*i])).collect();
+                        if of.is_empty() {
+                            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), t.row() * 1.6), Sense::hover());
+                            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, m.faint.as_deref().unwrap_or("Nothing here"), t.small(), t.c.muted);
+                            let with = name.iter().map(|n| ("category".to_string(), json!(n))).collect();
+                            mark(ui, b, &format!("{path}/auto/{from_}"), &Part::default(), &with, resp);
+                        } else if let Some(size) = size {
+                            flow::grid(ui, of.len(), size, TILES, |ui, n| one(ui, b, of[n]));
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                of.iter().for_each(|i| one(ui, b, *i));
                             });
                         }
-                    });
+                        from_ = to;
+                    }
                 } else {
                     let mut draw = draw;
                     draw(ui, b);

@@ -795,7 +795,7 @@ impl Shell {
             return self.close_window(win);
         }
         let Some(t) = i.tabs.get(n).cloned() else { return };
-        let list = t.kind.is_empty();
+        let list = t.is_list();
         let group = k.group_of(slot);
         let several = group.is_some_and(|g| k.surface.group[&g].panes.leaves().len() > 1);
         if i.tabs.len() > 1 {
@@ -992,7 +992,7 @@ impl Shell {
         if let Some(i) = self.work(win).and_then(|k| k.inner.get_mut(&slot)) {
             let n = i.active.min(i.tabs.len() - 1);
             let old = std::mem::replace(&mut i.tabs[n], new);
-            if !old.kind.is_empty() {
+            if !old.is_list() {
                 self.closed_inner.push((slot, old));
             }
         }

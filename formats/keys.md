@@ -116,7 +116,7 @@ A call. One of the first eight keys says what is called.
 | `types` | text | Types a text. |
 | `open` | text | Opens a file, a folder, a program or a page. |
 | `seek` | text | Shows what a search finds: a .seek file, or the text of a search. |
-| `workspace` | text | Restores a workspace, by its .uwork file. |
+| `workspace` | text | Restores a workspace, by its .uwork file. One of an app or of an area with its folder: "app-explorer/Reading.uwork". |
 | `with` | object | Values for its inputs. "{selection}" stands for what is selected, "=…" for a formula. |
 
 ### Context

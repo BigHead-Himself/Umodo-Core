@@ -1487,6 +1487,8 @@ fn target(s: &Shell, geo: &Geo, c: &Carry, at: Pos2) -> Option<Drop> {
     }
     let k = s.window(geo.win)?.now();
     match c {
+        // Over the Launcher that it is from, it gets another place there.
+        Carry::Load(l) if l.with["launcher"].as_u64().is_some_and(|a| geo.inner.iter().any(|i| i.area == a && i.rect.contains(at))) => None,
         // An area of an app, or an app, from a list of them.
         Carry::Load(l) if l.kind == "area" => {
             let app = l.items.first()?.split(':').next()?;
@@ -1525,7 +1527,7 @@ fn target(s: &Shell, geo: &Geo, c: &Carry, at: Pos2) -> Option<Drop> {
             Some(Drop::Group { group: g.id, side: nearest(g.rect, at) })
         }
         Carry::Inner { slot: from, n, .. } => {
-            let app = k.inner.get(from)?.tabs.get(*n)?.app.clone();
+            let app = k.inner.get(from)?.tabs.get(*n)?.of().to_string();
             let i = geo.inner.iter().find(|i| i.rect.contains(at))?;
             let host = &k.apps[&i.group].now().app;
             if !s.accepts(host, &app) {

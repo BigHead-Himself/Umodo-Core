@@ -48,7 +48,7 @@ pub fn saved(s: &Shell, ui: &mut Ui, win: Win, level: Level) {
                     let Some(k) = s.work(win) else { return };
                     let slot = slot.or(group.and_then(|g| k.apps[&g].now().last)).or(k.focus).unwrap_or_default();
                     let Some(group) = group.or(k.group_of(slot)).or(k.apps.keys().next().copied()) else { return };
-                    s.load(win, group, slot, &what, &name);
+                    s.load(Some((win, group, slot)), &what, &name, umodo_sdk::How::Here);
                 });
                 metalcore::widgets::pop::close(ui);
             }

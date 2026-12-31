@@ -149,7 +149,10 @@
           "type": "string",
           "description": "Shows what a search finds: a .seek file, or the text of a search."
         },
-        "workspace": {"type": "string", "description": "Restores a workspace, by its .uwork file."},
+        "workspace": {
+          "type": "string",
+          "description": "Restores a workspace, by its .uwork file. One of an app or of an area with its folder: \"app-explorer/Reading.uwork\"."
+        },
         "with": {
           "type": "object",
           "additionalProperties": true,
