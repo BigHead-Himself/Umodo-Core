@@ -40,8 +40,9 @@ fn parts_of_apps_in_boxes() {
     q.wheel(-400.0);
     rest(&mut q);
     assert!(!q.says("f03.txt"), "the folder scrolls once somebody is in the box");
-    let same = q.stage.texts.iter().find(|t| t.0.starts_with('f') && t.0.ends_with(".txt")).unwrap().1;
-    assert!((same.height() - f.height()).abs() < 0.6, "the canvas stays as it is: {f:?} {same:?}");
+    // The first and the last one may be cut by the edges of the box.
+    let same: Vec<f32> = q.stage.texts.iter().filter(|t| t.0.starts_with('f') && t.0.ends_with(".txt")).map(|t| t.1.height()).collect();
+    assert!(same.len() > 4 && (same.iter().copied().fold(0.0, f32::max) - f.height()).abs() < 0.6, "the canvas stays as it is: {f:?} {same:?}");
     q.wheel(900.0);
     // Where it goes is written down on the canvas, and what it shows is still there after a while.
     until(&mut q, "the start of the folder", |q| q.says("inner"));
