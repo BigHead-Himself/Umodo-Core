@@ -216,6 +216,11 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
         }
     }
     let quiet = s.live.get(&win).is_some_and(|l| l.palette.is_some());
+    let sheets = crate::sheet::places(s, geo);
+    for p in &sheets {
+        covers.push(p.clip);
+        crate::sheet::show(s, ui, win, p);
+    }
     for g in &geo.groups {
         for x in &g.sides {
             covers.extend(over_panel(s, ui, &t, geo, x, g.id, None));
@@ -264,7 +269,10 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
     crate::palette::show(s, ui, win, *geo.all);
     toasts(s, ui, &t, geo);
     pass_on(s, ui, geo);
-    s.live.get_mut(&win).unwrap().covers = covers;
+    let l = s.live.get_mut(&win).unwrap();
+    l.covers = covers;
+    l.sheets.retain(|at, _| sheets.iter().any(|p| p.at == *at));
+    l.types_in = crate::sheet::typed_in(ui.ctx(), win, &l.sheets);
 }
 
 /// The mouse pointer and the place for typing that the apps want.
@@ -353,7 +361,10 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
     }
     if w.popup {
         let i = w.now().inner.values().next().map(|i| i.now());
-        let (icon, title) = i.map_or(("app-window".into(), "Umodo".into()), |i| (i.icon.clone(), i.title.clone()));
+        // One that shows nothing but a section is called as that.
+        let one = crate::sheet::flown(w).and_then(|(t, x)| s.apps.known.get(&t.app)?.manifest.section(&x.name).map(|a| (a.icon.clone(), a.title_of(&x.name))));
+        let docks = if one.is_some() { "Put it into the panel" } else { "Put it into the main window, as a tab" };
+        let (icon, title) = one.or(i.map(|i| (i.icon.clone(), i.title.clone()))).unwrap_or(("app-window".into(), "Umodo".into()));
         if s.touch {
             // Back to the page that it was opened from.
             if ico(ui, Rect::from_min_max(r.min, pos2(r.min.x + 40.0, r.max.y)), id(("back", win)), "arrow-left", t.c.text_2, false, "Back").clicked() {
@@ -372,7 +383,7 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
             draw::put(&p, at, draw::line(ui, &title, t.strong(), t.c.text_strong, at.width()), t.c.text_strong);
         }
         let b = cell(right - 26.0, 26.0);
-        if ico(ui, b, id(("dock", win)), "panel-top-close", t.c.accent, false, "Put it into the main window, as a tab").clicked() {
+        if ico(ui, b, id(("dock", win)), "panel-top-close", t.c.accent, false, docks).clicked() {
             s.later(move |s| dock(s, win));
         }
         if s.touch {
@@ -500,8 +511,11 @@ fn version(s: &Shell, ui: &mut Ui, r: Rect, of: (&str, Win, Id), c: Color32, app
     }
 }
 
-/// A pop-up goes into the main window: its area becomes a tab there.
+/// A pop-up goes into the main window: a section into the panel that it belongs to, and an area becomes a tab.
 fn dock(s: &mut Shell, win: Win) {
+    if s.dock_section(win) {
+        return;
+    }
     let Some(tab) = s.window(win).and_then(|w| w.now().inner.values().next().map(|i| i.now().clone())) else { return };
     let Some(to) = s.windows.iter().find(|w| !w.popup).map(|w| w.id) else {
         if let Some(w) = s.window_mut(win) {
@@ -1284,7 +1298,7 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     p.rect_filled(b, 3.0, if resp.hovered() { t.c.hover } else { t.c.raised_2 });
     p.text(b.center(), Align2::CENTER_CENTER, "HOTKEYS  Esc+Alt", t.small(), t.c.text);
     if resp.clicked() {
-        s.later(move |s| s.open_palette(win, true));
+        s.later(move |s| s.run("", "cheat-sheet", Args::default(), None));
     }
     resp.tip("All that the keys do here");
     // The hotkeys that hold where the mouse is, as many as fit, and then what the app says.

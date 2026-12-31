@@ -42,6 +42,16 @@ pub trait Desk: Send + Sync {
     fn setting(&self, _name: &str) -> Value {
         Value::Null
     }
+    /// What the cheat sheet of an app shows, with those of whose areas it shows some: the hotkeys as they were changed. None:
+    /// those that the apps come with.
+    fn sheet(&self, _apps: &[String]) -> Option<Vec<crate::sheet::Line>> {
+        None
+    }
+    /// Keeps something of the windows for the next time, on this computer.
+    fn remember(&self, _what: &str, _value: &Value) {}
+    fn remembered(&self, _what: &str) -> Value {
+        Value::Null
+    }
     /// Where the mouse is on the screens, what of its screen isn't covered by bars (left, top, right, bottom), and how many
     /// pixels a point has there. None if this system doesn't say.
     fn mouse(&self) -> Option<((i32, i32), [i32; 4], f32)> {
@@ -171,6 +181,9 @@ pub struct Live {
     /// A section that is lit for a moment.
     pub lit: Option<(String, f64)>,
     pub palette: Option<crate::palette::Palette>,
+    /// The cheat sheets in it, and the one whose search has the keyboard.
+    pub(crate) sheets: BTreeMap<crate::sheet::At, crate::sheet::Sheet>,
+    pub(crate) types_in: Option<crate::sheet::At>,
     pub size: Vec2,
 }
 
@@ -253,6 +266,8 @@ pub struct Shell {
     pub fly: Option<crate::fly::Fly>,
     /// What the core knows of where somebody is: the window, the area, the contexts.
     here: Option<(Win, String, BTreeSet<String>)>,
+    /// Which folders of the cheat sheets somebody has folded away, or opened.
+    pub(crate) folded: BTreeMap<String, bool>,
 }
 
 /// How long a key may be held and still do its own job when it is let go.
@@ -268,6 +283,7 @@ impl Shell {
             touch: hello.touch,
             apps: Apps::new(hello, bell),
             windows: vec![],
+            folded: crate::sheet::folded(&*desk),
             desk,
             live: Default::default(),
             toasts: vec![],
@@ -311,7 +327,7 @@ impl Shell {
 
     /// Adds an app that can be opened.
     pub fn install(&mut self, manifest: Manifest, start: crate::apps::Starter) {
-        self.apps.known.insert(manifest.name.clone(), crate::apps::Known { manifest, start });
+        self.apps.known.insert(manifest.name.clone(), crate::apps::Known { manifest: crate::sheet::with(manifest), start });
         self.hot.clear();
     }
 
@@ -1143,7 +1159,7 @@ impl Shell {
             }
             Say::Focus(a) => self.focus(a),
             Say::Section { area, name, show } => self.section(area, &name, show),
-            Say::Fly { area, name, size } => self.fly_section(area, &name, size),
+            Say::Fly { area, name, size } => drop(self.fly_section(area, &name, size, None)),
             Say::Arrange { area, to } => {
                 let Some(k) = self.apps.known.get(app).cloned() else { return };
                 let Some(t) = self.tab_mut(area) else { return };
@@ -1189,11 +1205,11 @@ impl Shell {
         let Some((w, k, s, n)) = self.find(area) else { return };
         let Some(x) = self.window_mut(w) else { return };
         let work = &mut x.works[k];
+        let its = work.surface.group_of(s).and_then(|g| work.apps.get_mut(&g)).map(|a| &mut a.now_mut().panels).filter(|p| p.find(name).is_some());
         let t = &mut work.inner.get_mut(&s).unwrap().tabs[n];
-        if t.panels.find(name).is_some() {
-            t.panels.show(name, show);
-        } else if let Some(a) = work.surface.group_of(s).and_then(|g| work.apps.get_mut(&g)) {
-            a.now_mut().panels.show(name, show);
+        match its.filter(|_| t.panels.find(name).is_none()) {
+            Some(p) => p.show(name, show),
+            None => t.panels.show(name, show),
         }
         self.changed();
     }
@@ -1265,9 +1281,10 @@ impl Shell {
         let plan = Plan { ui, t: &t, apps: &self.apps, desk: &*self.desk, bare, popup, touch: self.touch };
         let (groups, inner, placed) = plan.work(self.windows[at].now_mut(), area);
         let geo = Geo { win, all: Rect2(all), head: Rect2(head), work: Rect2(area), groups, inner, placed };
-        // Of what the shell shows itself, only its bars of tabs move with the right button.
+        // Of what the shell shows itself, only its bars of tabs and the cheat sheets move with the right button.
         let bars = geo.inner.iter().filter_map(|i| i.bar.as_ref()).chain(geo.groups.iter().filter_map(|g| g.bar.as_ref()));
-        metalcore::pan::only(&ctx, bars.filter(|b| b.rows.0 > b.rows.1).map(|b| b.rect).collect());
+        let sheets = crate::sheet::places(self, &geo).into_iter().map(|p| p.clip);
+        metalcore::pan::only(&ctx, bars.filter(|b| b.rows.0 > b.rows.1).map(|b| b.rect).chain(sheets).collect());
         let asks = self.route(ui, &geo, first);
         let live = self.live.get_mut(&win).unwrap();
         live.geo = geo.clone();
@@ -1547,7 +1564,7 @@ impl Shell {
         let mut out: BTreeMap<String, (Vec<Place>, Vec<Event>)> = BTreeMap::new();
         let front = ctx.input(|i| i.focused) || self.apps.patient;
         for i in &geo.inner {
-            if i.kind.is_empty() || !self.apps.known.contains_key(&i.app) || i.main.width() < 1.0 || i.main.height() < 1.0 {
+            if i.kind.is_empty() || i.part == crate::sheet::SHEET || !self.apps.known.contains_key(&i.app) || i.main.width() < 1.0 || i.main.height() < 1.0 {
                 continue;
             }
             let bare = self.apps.known.get(&i.app).and_then(|k| k.manifest.area(&i.kind)).is_some_and(|a| a.bare);
@@ -1571,7 +1588,8 @@ impl Shell {
                     out.entry(app.clone()).or_default().0.push(Place { area, kind: kind.clone(), part: Part::Head(x.name.clone()), rect: r, clip: r.intersect(d.body), focus, room: [0.0; 2], alone: false, flat: false });
                 }
             }
-            if x.folded || !x.clip.is_positive() {
+            // The windows draw the cheat sheet themselves.
+            if x.folded || !x.clip.is_positive() || x.name == crate::sheet::SHEET {
                 continue;
             }
             out.entry(app).or_default().0.push(Place { area, kind, part: Part::Section(x.name.clone()), rect: x.body, clip: x.clip, focus, room, alone: false, flat: !side.edge.upright() });
@@ -1893,8 +1911,11 @@ impl Shell {
                 Event::Key { key, physical_key, pressed, repeat, modifiers } => {
                     self.repeats = (pressed && repeat).then_some(key);
                     let lead = physical_key == Some(Key::Backtick) || key == Key::Backtick || key == Key::Escape;
+                    // In the search of a cheat sheet, Esc leaves it, and what is pressed together with these keys is looked for.
+                    let listens = live.types_in.and_then(|at| live.sheets.get(&at)).is_some_and(|p| p.listens());
+                    let leads = !shell_types || live.palette.is_none() && live.types_in.is_some() && (key == Key::Escape || listens);
                     // Alt before it asks for a new page or canvas.
-                    if lead && !shell_types && !modifiers.ctrl && !modifiers.command && !modifiers.shift {
+                    if lead && leads && !modifiers.ctrl && !modifiers.command && !modifiers.shift {
                         if pressed {
                             if !live.leads.iter().any(|l| l.key == key) {
                                 live.leads.push(Lead { key, physical: physical_key, since: time, used: false });
@@ -1905,7 +1926,15 @@ impl Shell {
                         if let Some(n) = live.leads.iter().position(|l| l.key == key) {
                             let l = live.leads.remove(n);
                             if key == Key::Escape { live.held.esc = false } else { live.held.vkc0 = false }
-                            if !l.used && time - l.since < LEAD {
+                            let itself = !l.used && time - l.since < LEAD;
+                            if let Some(at) = live.types_in.filter(|_| itself) {
+                                if key != Key::Escape {
+                                    live.sheets.entry(at).or_default().typed(key.symbol_or_name());
+                                } else if !modifiers.alt {
+                                    crate::sheet::leave(&ctx, win, at);
+                                    self.later(move |s| s.escape(win));
+                                }
+                            } else if itself {
                                 // Nothing else was done with it, so it is itself.
                                 let mut e = |pressed| give(&focus_app, Event::Key { key: l.key, physical_key: l.physical, pressed, repeat: false, modifiers });
                                 e(true);
@@ -1913,11 +1942,9 @@ impl Shell {
                                 if key != Key::Escape && typing(self, &focus_app) {
                                     give(&focus_app, Event::Text(key.symbol_or_name().into()));
                                 }
-                                self.live.insert(win, live);
                                 if key == Key::Escape && !modifiers.alt {
-                                    self.escape(win);
+                                    self.later(move |s| s.escape(win));
                                 }
-                                live = self.live.remove(&win).unwrap();
                             }
                             continue;
                         }
@@ -1930,7 +1957,7 @@ impl Shell {
                             live.leads.iter_mut().for_each(|l| l.used = true);
                             let held = live.held;
                             self.live.insert(win, live);
-                            let did = self.key(win, key, physical_key, modifiers, held);
+                            let did = self.sheet_hears(win, keys::Pressed { key, physical: physical_key, with: modifiers, leads: held }) || self.key(win, key, physical_key, modifiers, held);
                             live = self.live.remove(&win).unwrap();
                             live.right_used |= held.right && did;
                         }

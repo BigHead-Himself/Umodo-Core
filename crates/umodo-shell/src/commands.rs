@@ -7,6 +7,17 @@ use umodo_sdk::*;
 
 /// The commands of the shell, as an app has them.
 pub fn manifest() -> Manifest {
+    COMMANDS.clone()
+}
+
+/// One of them.
+pub fn command(name: &str) -> Option<&'static Command> {
+    COMMANDS.commands.iter().find(|c| c.name == name)
+}
+
+static COMMANDS: std::sync::LazyLock<Manifest> = std::sync::LazyLock::new(all);
+
+fn all() -> Manifest {
     let mut m = Manifest::new("umodo", "Umodo", "app-window", 163.0, "Windows, areas, tabs and panels");
     let mut add = |group: &str, all: &[(&str, &str, &str, &[&str], &str)]| {
         for (name, title, icon, keys, about) in all {
@@ -94,7 +105,7 @@ impl Shell {
             "new-window" => drop(self.open_window(LAUNCHER)),
             "palette" => {
                 let win = self.open_window(LAUNCHER);
-                self.open_palette(win, false);
+                self.open_palette(win);
             }
             _ => return false,
         }
@@ -106,13 +117,13 @@ impl Shell {
         let Some((win, group, slot)) = self.here(area) else { return self.does_alone(command) };
         let round = |n: usize, len: usize, by: i32| ((n as i32 + by).rem_euclid(len.max(1) as i32)) as usize;
         match command {
-            "palette" => self.open_palette(win, false),
+            "palette" => self.open_palette(win),
             // From the page or canvas that shows it: into what is in one of its boxes.
             "dive-into" => {
                 let (Some(a), Some(key)) = (args.0.get("area").and_then(serde_json::Value::as_u64), args.0.get("key").and_then(serde_json::Value::as_str)) else { return true };
                 self.dive_into(a, key);
             }
-            "cheat-sheet" => self.open_palette(win, true),
+            "cheat-sheet" => self.cheat_sheet(win, group, slot),
             "settings" => {
                 let app = self.work(win).map(|k| k.apps[&group].now().app.clone()).unwrap_or_default();
                 self.open("settings", "", How::PopUp, None, serde_json::json!({ "app": app }));

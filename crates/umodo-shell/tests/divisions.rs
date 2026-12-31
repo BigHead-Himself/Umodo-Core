@@ -152,6 +152,6 @@ fn it_is_kept() {
     let (a, b) = (of(&work), of(&again));
     assert_eq!(a[..2], b[..2], "{text}");
     let shut = |l: &[(f32, Vec<(String, State)>)]| { let mut l: Vec<String> = l.iter().flat_map(|d| &d.1).filter(|s| s.1 == State::Hidden).map(|s| s.0.clone()).collect(); l.sort(); l };
-    assert_eq!(shut(&a), ["dog", "eel"]);
-    assert_eq!(shut(&b), ["dog", "eel"], "{text}");
+    assert_eq!(shut(&a), ["cheat-sheet", "dog", "eel"]);
+    assert_eq!(shut(&b), ["cheat-sheet", "dog", "eel"], "{text}");
 }

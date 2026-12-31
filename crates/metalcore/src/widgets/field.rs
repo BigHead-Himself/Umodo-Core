@@ -234,7 +234,8 @@ impl<'a> Field<'a> {
         }
         if cross > 0.0 {
             let r = Rect::from_center_size(pos2(all.max.x - cross / 2.0 - 2.0, all.min.y + row / 2.0), vec2(cross, cross));
-            let x = ui.put(r, Btn::new("").icon("x").flat().small().high(cross).tip("Clear"));
+            // In a place of its own, so that what comes after the field stays where it is.
+            let x = ui.new_child(UiBuilder::new().id_salt(id.with("clear")).max_rect(r)).put(r, Btn::new("").icon("x").flat().small().high(cross).tip("Clear"));
             if x.clicked() {
                 self.text.clear();
                 resp.mark_changed();

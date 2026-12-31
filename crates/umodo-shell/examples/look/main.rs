@@ -34,9 +34,14 @@ fn main() {
         q.write("tab");
         save(&q, "palette, searched");
         q.hot("Escape");
+        // It is a window of its own.
+        let main = q.win;
         q.hot("Esc+Alt");
+        q.newest(940.0, 700.0);
         save(&q, "cheat sheet");
         q.hot("Escape");
+        q.win = main;
+        q.size(1100.0, 700.0);
         q.hot("Ctrl+N");
         save(&q, "another app tab");
         q.click("Trees");

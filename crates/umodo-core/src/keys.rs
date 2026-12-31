@@ -125,7 +125,8 @@ fn everywhere(m: &Manifest) -> Option<Set> {
 impl HotKeys {
     pub fn load(&self, h: &Home, apps: &[Arc<Manifest>], layout: &dyn Fn(char) -> Option<Code>) {
         *self.mine.write().unwrap() = h.assets("hotkeys").join(format!("{MINE}.ukeys"));
-        *self.apps.write().unwrap() = apps.iter().map(|m| of_app(m)).collect();
+        // The windows have commands too, as an app has.
+        *self.apps.write().unwrap() = apps.iter().map(|m| of_app(m)).chain([of_app(&umodo_shell::commands::manifest())]).collect();
         let mut sets: Vec<Set> = vec![];
         let mut own: Vec<Set> = vec![];
         for (root, from) in h.all("hotkeys") {
@@ -163,9 +164,10 @@ impl HotKeys {
         self.mark.load(Ordering::Relaxed)
     }
 
-    /// Whether a hotkey is a command of one of Umodo's own areas.
+    /// Whether a hotkey is a command of one of Umodo's own areas, or of its windows. Those that work in every program are called
+    /// "umodo/…" too.
     pub fn is_of_app(&self, id: &str) -> bool {
-        id.split_once('/').is_some_and(|(s, _)| self.apps.read().unwrap().iter().any(|a| a.name == s))
+        id.split_once('/').is_some_and(|(s, n)| self.apps.read().unwrap().iter().any(|a| a.name == s && (s != "umodo" || a.keys.keys.good().any(|k| k.id.as_deref() == Some(n)))))
     }
 
     /// The file with somebody's own hotkeys.

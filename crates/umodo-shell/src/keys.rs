@@ -153,10 +153,19 @@ pub fn is(k: &Named, key: Key, physical: Option<Key>) -> bool {
     }
 }
 
-impl Hot {
-    /// Whether this is what was pressed, with what was held.
-    pub fn is(&self, key: Key, physical: Option<Key>, m: Modifiers, leads: Leads) -> bool {
-        if !is(&self.keys.key, key, physical) {
+/// Keys that were pressed, with what was held.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pressed {
+    pub key: Key,
+    pub physical: Option<Key>,
+    pub with: Modifiers,
+    pub leads: Leads,
+}
+
+impl Pressed {
+    /// Whether they are what a hotkey asks for.
+    pub fn is(&self, k: &Keys) -> bool {
+        if !is(&k.key, self.key, self.physical) {
             return false;
         }
         // A window doesn't hear that CapsLock or a letter is held: such a hotkey is only for the ones that work everywhere.
@@ -165,19 +174,35 @@ impl Hot {
             Named::Place(p) => p == "Backquote",
             Named::Char(_) => false,
         };
-        if !self.keys.held.iter().all(heard) {
+        if !k.held.iter().all(heard) {
             return false;
         }
-        let has = |names: &[&str]| self.keys.held.iter().any(|h| matches!(h, Named::Named(n) if names.contains(n)));
-        let place = |p: &str| self.keys.held.iter().any(|h| matches!(h, Named::Place(x) if x == p));
+        let has = |names: &[&str]| k.held.iter().any(|h| matches!(h, Named::Named(n) if names.contains(n)));
+        let place = |p: &str| k.held.iter().any(|h| matches!(h, Named::Place(x) if x == p));
         // Signs that need Shift on some keyboards are the same with it.
-        let shifted = matches!(self.keys.key, Named::Named("Plus")) || matches!(self.keys.key, Named::Char(c) if !c.is_alphanumeric());
+        let shifted = matches!(k.key, Named::Named("Plus")) || matches!(k.key, Named::Char(c) if !c.is_alphanumeric());
         let shift = has(&["Shift", "LShift", "RShift"]);
+        let m = self.with;
         has(&["Ctrl", "LCtrl", "RCtrl"]) == (m.ctrl || m.command)
             && (shift == m.shift || (shifted && !shift))
             && has(&["Alt", "LAlt", "RAlt"]) == m.alt
             && has(&["Win", "LWin", "RWin"]) == (m.mac_cmd && !m.command)
-            && (Leads { esc: has(&["Esc"]), vkc0: place("Backquote"), right: has(&["RMouse"]) }) == leads
+            && (Leads { esc: has(&["Esc"]), vkc0: place("Backquote"), right: has(&["RMouse"]) }) == self.leads
+    }
+
+    /// How they are written, as the keys of a hotkey are: "Ctrl+Shift+G".
+    pub fn shown(&self) -> Option<String> {
+        let key = letter(self.key).map(|c| c.to_uppercase().to_string()).or(named(self.key).map(str::to_string))?;
+        let m = self.with;
+        let held = [(self.leads.esc, "Esc"), (self.leads.vkc0, "`"), (self.leads.right, "Right-click"), (m.ctrl || m.command, "Ctrl"), (m.mac_cmd && !m.command, "Win"), (m.alt, "Alt"), (m.shift, "Shift")];
+        Some(held.into_iter().filter(|h| h.0).map(|h| h.1).chain([key.as_str()]).collect::<Vec<_>>().join("+"))
+    }
+}
+
+impl Hot {
+    /// Whether this is what was pressed, with what was held.
+    pub fn is(&self, key: Key, physical: Option<Key>, m: Modifiers, leads: Leads) -> bool {
+        Pressed { key, physical, with: m, leads }.is(&self.keys)
     }
 }
 
@@ -218,5 +243,8 @@ mod tests {
         assert!(!hot("CapsLock+Space").is(Key::Space, None, Modifiers::NONE, none));
         assert!(!hot("A+Space").is(Key::Space, None, Modifiers::NONE, none));
         assert_eq!(shown(&hot("vkc0+W").keys), "`+W");
+        let p = |key, with, leads| Pressed { key, physical: None, with, leads };
+        assert_eq!(p(Key::G, ctrl | Modifiers::SHIFT, none).shown().unwrap(), "Ctrl+Shift+G");
+        assert_eq!(p(Key::F2, Modifiers::NONE, Leads { vkc0: true, ..none }).shown().unwrap(), "`+F2");
     }
 }

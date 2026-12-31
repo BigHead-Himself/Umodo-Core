@@ -695,21 +695,23 @@ impl Shell {
         id
     }
 
-    /// Shows a section of an area in a small window over the middle of it. It stays above the window that the area is in, and is
-    /// closed when the same is asked once more.
-    pub(crate) fn fly_section(&mut self, area: Area, name: &str, size: [f32; 2]) {
+    /// Shows a section of an area in a small window over the middle of it, or over another place. It stays above the window that
+    /// the area is in, and is closed when the same is asked once more. Returns the window if there is a new one.
+    pub(crate) fn fly_section(&mut self, area: Area, name: &str, size: [f32; 2], over: Option<egui::Pos2>) -> Option<Win> {
         let is = |t: &InnerTab| t.area == area && t.panels.side(Edge::Right).divisions.first().is_some_and(|d| d.sections.len() == 1 && d.sections[0].name == name);
         let there = self.windows.iter().filter(|w| w.popup && w.works.iter().all(|k| matches!(k.full, Some(Full::Division { .. })))).find(|w| w.works.iter().flat_map(|k| k.tabs()).any(is)).map(|w| w.id);
         if let Some(w) = there {
-            return self.close_window(w);
+            self.close_window(w);
+            return None;
         }
-        let Some((win, k, slot, _)) = self.find(area) else { return };
-        let Some(tab) = self.window(win).and_then(|w| w.works.get(k)).and_then(|k| k.inner.get(&slot)).map(|i| i.now().clone()) else { return };
+        let (win, k, slot, _) = self.find(area)?;
+        let tab = self.window(win).and_then(|w| w.works.get(k)).and_then(|k| k.inner.get(&slot)).map(|i| i.now().clone())?;
         // Where it is a panel's already, it is shown there.
         if tab.panels.shows(name) {
-            return self.section(area, name, Some(true));
+            self.section(area, name, Some(true));
+            return None;
         }
-        let middle = self.live.get(&win).and_then(|l| l.geo.slot(slot)).map(|i| i.main.center());
+        let middle = over.or(self.live.get(&win).and_then(|l| l.geo.slot(slot)).map(|i| i.main.center()));
         let d = Div { sections: vec![Sec { name: name.into(), state: State::Active, ..Default::default() }], ..Default::default() };
         let id = self.window_of(tab, d, Some(size.into()));
         self.comes_from(id, win);
@@ -723,6 +725,7 @@ impl Shell {
             let by = egui::vec2((on.min.x - r.min.x).max(0.0) - (r.max.x - on.max.x).max(0.0), (on.min.y - r.min.y).max(0.0) - (r.max.y - on.max.y).max(0.0));
             self.places.insert(id, r.translate(by));
         }
+        Some(id)
     }
 
     /// Jumps to a page or a canvas, with an area in a box there.

@@ -744,20 +744,23 @@ pub(crate) fn read_panels(saved: &BTreeMap<String, Vec<work::Division>>, usual: 
     for (side, all) in saved {
         let Some(i) = SIDES.iter().position(|s| s == side) else { continue };
         let was = std::mem::take(&mut out.0[i]);
-        let known: Vec<&Sec> = was.divisions.iter().flat_map(|d| &d.sections).collect();
         let mut seen = vec![];
+        // As which of the usual ones each was made.
+        let mut made: Vec<Option<&Div>> = vec![];
         let mut divisions: Vec<Div> = all.iter().enumerate().map(|(n, d)| {
-            let base = made_for(&was, n, d.sections.iter().filter_map(|s| s.section.as_deref()).chain(d.inactive.iter().map(String::as_str))).cloned().unwrap_or_default();
+            made.push(made_for(&was, n, d.sections.iter().filter_map(|s| s.section.as_deref()).chain(d.inactive.iter().map(String::as_str))));
+            let base = made[n].cloned().unwrap_or_default();
             let mut sections: Vec<Sec> = d.sections.iter().filter_map(|s| Some(Sec { name: s.section.clone()?, state: State::Active, folded: s.closed, high: s.size.map(|x| x as f32), away: false })).collect();
             sections.extend(d.inactive.iter().map(|n| Sec { name: n.clone(), state: State::Inactive, ..Default::default() }));
             seen.extend(sections.iter().map(|s| s.name.clone()));
             Div { size: d.size.map_or(base.size, |s| s as f32), sections, hover: d.hover, fixed: d.fixed.unwrap_or(base.fixed), stays: d.stays.unwrap_or(base.stays), scroll: 0.0, ..base }
         }).collect();
-        // What isn't said is hidden, in a division that has a button to bring it back.
-        for s in known.into_iter().filter(|s| !seen.contains(&s.name)) {
-            let at = divisions.iter().rposition(|d| !d.stays).or(divisions.len().checked_sub(1));
-            if let Some(d) = at.map(|n| &mut divisions[n]) {
-                d.sections.push(Sec { name: s.name.clone(), state: State::Hidden, ..Default::default() });
+        // What isn't said is hidden, in the division that it is in usually, or in the last one with a button to bring it back.
+        for d in &was.divisions {
+            let its = made.iter().position(|m| m.is_some_and(|m| std::ptr::eq(m, d))).filter(|n| !divisions[*n].stays);
+            let Some(at) = its.or(divisions.iter().rposition(|d| !d.stays)).or(divisions.len().checked_sub(1)) else { continue };
+            for s in d.sections.iter().filter(|s| !seen.contains(&s.name)) {
+                divisions[at].sections.push(Sec { name: s.name.clone(), state: State::Hidden, ..Default::default() });
             }
         }
         // A bar that always stays says nothing about whether the panel is open.

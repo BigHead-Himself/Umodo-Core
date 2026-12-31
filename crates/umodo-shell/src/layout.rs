@@ -668,7 +668,10 @@ impl Plan<'_> {
                 let m = self.apps.known.get(&app).map(|k| &k.manifest);
                 let p = Panelled { apps: self.apps, app: &app, manifest: m, area, blank: false, bare: false, narrow: false, free: [0.0; 2], row: self.t.row() + self.t.gap() };
                 if let Some(d) = panels.side(edge).divisions.get(n) {
-                    let g = p.division(d, n, edge, at, [0.0; 2], panels.hidden().next().is_some());
+                    // In a small window with a single section, the bar with the title says what it is.
+                    let alone = self.popup && d.sections.len() == 1;
+                    let one = Div { stays: true, ..d.clone() };
+                    let g = p.division(if alone { &one } else { d }, n, edge, at, [0.0; 2], panels.hidden().next().is_some());
                     let side = SideGeo { edge, open: true, rect: at, divisions: vec![g], handle: None, line: None, from: side_of(at, edge) };
                     let kind = slot.map_or(String::new(), |s| w.inner[&s].now().kind.clone());
                     let nothing = Rect::from_min_size(at.min, Vec2::ZERO);

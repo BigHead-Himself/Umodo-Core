@@ -579,7 +579,7 @@ impl Hotkeys {
                 }
             }
             flow::gap(ui, 8.0);
-            let mut places: Vec<(String, String, String)> = vec![(String::new(), "Everywhere".into(), "globe".into())];
+            let mut places: Vec<(String, String, String)> = vec![(String::new(), "Everywhere".into(), "globe".into()), ("umodo".into(), "Umodo's windows".into(), "app-window".into())];
             places.extend(c.apps.read().unwrap().iter().map(|m| (m.name.clone(), m.title.clone(), m.icon.clone())));
             places.extend(c.bridges.all.read().unwrap().iter().map(|b| (b.programs.first().cloned().unwrap_or(b.name.clone()), b.title.clone(), b.icon.clone())));
             let mut n = places.iter().position(|p| p.0 == self.board.of);

@@ -761,7 +761,8 @@ impl Core {
                 shell("quit");
             }
             "quit" => shell("quit"),
-            o => return Err(format!("Umodo has no doo \"{o}\"")),
+            // What the windows can do by themselves.
+            o => shell(&umodo_shell::commands::command(o).ok_or_else(|| format!("Umodo has no doo \"{o}\""))?.name),
         }
         Ok(Map::new())
     }
@@ -807,6 +808,9 @@ impl Core {
         if let Some((who, what)) = n.split_once(':') {
             if who == "umodo" && let Some(b) = BUILT.iter().find(|b| b.name == what) {
                 return (b.title.into(), b.icon.into());
+            }
+            if who == "umodo" && let Some(c) = umodo_shell::commands::command(what) {
+                return (c.title.clone(), c.icon.clone());
             }
             if let Some(m) = self.app(who) && let Some(c) = m.commands.iter().find(|c| c.name == what) {
                 return (c.title.clone(), if c.icon.is_empty() { m.icon.clone() } else { c.icon.clone() });

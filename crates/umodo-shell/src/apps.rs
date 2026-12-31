@@ -224,7 +224,7 @@ impl Apps {
             }
             FromApp::Ready(m) => {
                 if let Some(k) = self.known.get_mut(app) {
-                    k.manifest = (*m).clone();
+                    k.manifest = crate::sheet::with((*m).clone());
                 }
                 out.push((app.into(), FromApp::Ready(m)));
             }

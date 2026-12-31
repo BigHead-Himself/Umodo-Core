@@ -1,23 +1,18 @@
-//! The command palette, and the sheet of hotkeys: both list what can be done where the mouse is.
+//! The command palette: it lists what can be done where the mouse is.
 
 use crate::keys;
 use crate::shell::Shell;
 use egui::{Align2, Area, Color32, Id, Key, Modifiers, Order, Pos2, Rect, Sense, TextFormat, Ui, pos2, text::LayoutJob, vec2};
 use metalcore::widgets::pop;
-use metalcore::{Btn, Field, Theme, icons, th};
-use std::collections::BTreeMap;
+use metalcore::{Field, Theme, icons, th};
 use umodo_sdk::*;
 
 #[derive(Clone, Debug, Default)]
 pub struct Palette {
-    /// The sheet of hotkeys rather than the palette.
-    pub sheet: bool,
     pub text: String,
     pub at: usize,
     /// It was opened just now.
     pub fresh: bool,
-    /// Only what works where the mouse was when it was opened.
-    pub here: bool,
     /// The area that commands are about.
     pub area: Option<Area_>,
     /// It scrolls to the line that was chosen with the keys.
@@ -78,13 +73,12 @@ pub fn marked(t: &Theme, text: &str, typed: &str, font: egui::FontId, c: Color32
 }
 
 impl Shell {
-    pub fn open_palette(&mut self, win: Win, sheet: bool) {
+    pub fn open_palette(&mut self, win: Win) {
         let area = self.window(win).and_then(|w| w.now().focus.and_then(|s| w.now().inner.get(&s))).map(|i| i.now().area);
         // It may not have been drawn yet.
         if self.window(win).is_some() {
             let l = self.live.entry(win).or_default();
-            let same = l.palette.as_ref().is_some_and(|p| p.sheet == sheet);
-            l.palette = (!same).then(|| Palette { sheet, fresh: true, here: true, area, ..Default::default() });
+            l.palette = l.palette.is_none().then(|| Palette { fresh: true, area, ..Default::default() });
         }
     }
 
@@ -131,86 +125,63 @@ pub fn show(s: &Shell, ui: &mut Ui, win: Win, all: Rect) {
     let t = th(ui);
     let mut new = p.clone();
     new.follow = false;
-    let wide = if p.sheet { (all.width() - 60.0).min(980.0) } else { (all.width() - 40.0).min(560.0) };
-    let high = if p.sheet { (all.height() - 90.0).min(720.0) } else { (all.height() - 90.0).min(430.0) };
+    let (wide, high) = ((all.width() - 40.0).min(560.0), (all.height() - 90.0).min(430.0));
     let mut run: Option<Entry> = None;
-    let mut done = false;
     let (up, down, enter, esc) = ctx.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowUp), i.consume_key(Modifiers::NONE, Key::ArrowDown), i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
     let mut list = s.entries(win, p.area);
-    if p.sheet {
-        list.retain(|e| !e.keys.is_empty());
-    } else {
-        list.retain(|e| e.here);
-    }
+    list.retain(|e| e.here);
     if !p.text.is_empty() {
         let mut ranked: Vec<(usize, Entry)> = list.into_iter().filter_map(|e| fits(&format!("{} {} {}", e.title, e.group, e.keys.join(" ")), &p.text).map(|n| (n, e))).collect();
-        if !p.sheet {
-            ranked.sort_by_key(|x| x.0);
-        }
+        ranked.sort_by_key(|x| x.0);
         list = ranked.into_iter().map(|x| x.1).collect();
-    } else if !p.sheet {
+    } else {
         // What was used last comes first.
         list.sort_by_key(|e| s.recent.iter().rev().position(|r| *r == (e.app.clone(), e.command.clone())).unwrap_or(usize::MAX));
     }
     let r = Area::new(Id::unique(("palette", win))).order(Order::Foreground).fixed_pos(pos2(all.center().x - wide / 2.0, all.min.y + 44.0)).show(&ctx, |ui| {
         pop::frame(&t).show(ui, |ui| {
             ui.set_width(wide);
-            ui.horizontal(|ui| {
-                let more = if p.sheet { 128.0 } else { 0.0 };
-                let f = Field::new(&mut new.text).faint(if p.sheet { "Find a hotkey" } else { "What do you want to do?" }).icon("search").id(Id::unique("palette")).wide(wide - more).focus(p.fresh).show(ui);
-                // The first time that something is shown, it is only measured: the keyboard comes with the next frame.
-                new.fresh = p.fresh && !f.response.has_focus();
-                if f.response.changed() {
-                    new.at = 0;
-                }
-                if p.sheet {
-                    if ui.add(Btn::new("Works here").on(p.here).tip("Only what works right now, where the mouse was")).clicked() {
-                        new.here = !p.here;
+            let f = Field::new(&mut new.text).faint("What do you want to do?").icon("search").id(Id::unique("palette")).wide(wide).focus(p.fresh).show(ui);
+            // The first time that something is shown, it is only measured: the keyboard comes with the next frame.
+            new.fresh = p.fresh && !f.response.has_focus();
+            if f.response.changed() {
+                new.at = 0;
+            }
+            ui.add_space(6.0);
+            if list.is_empty() {
+                metalcore::show::nothing(ui, "search", "Nothing is called that", "Try another word.");
+            }
+            new.at = new.at.min(list.len().saturating_sub(1));
+            if down {
+                new.at = (new.at + 1) % list.len().max(1);
+                new.follow = true;
+            }
+            if up {
+                new.at = (new.at + list.len().max(1) - 1) % list.len().max(1);
+                new.follow = true;
+            }
+            if enter {
+                run = list.get(new.at).cloned();
+            }
+            egui::ScrollArea::vertical().max_height(high).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                for (n, e) in list.iter().enumerate() {
+                    let resp = line(ui, &t, e, &p.text, n == new.at);
+                    if resp.hovered() && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+                        new.at = n;
                     }
-                    if ui.add(Btn::new("").icon("x").flat().tip("Close (Esc)")).clicked() {
-                        done = true;
+                    if resp.clicked() {
+                        run = Some(e.clone());
+                    }
+                    if n == new.at && new.follow {
+                        resp.scroll_to_me(None);
                     }
                 }
             });
-            ui.add_space(6.0);
-            if p.sheet {
-                sheet(ui, &t, &list, &p, wide, high);
-            } else {
-                if list.is_empty() {
-                    metalcore::show::nothing(ui, "search", "Nothing is called that", "Try another word.");
-                }
-                new.at = new.at.min(list.len().saturating_sub(1));
-                if down {
-                    new.at = (new.at + 1) % list.len().max(1);
-                    new.follow = true;
-                }
-                if up {
-                    new.at = (new.at + list.len().max(1) - 1) % list.len().max(1);
-                    new.follow = true;
-                }
-                if enter {
-                    run = list.get(new.at).cloned();
-                }
-                egui::ScrollArea::vertical().max_height(high).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    for (n, e) in list.iter().enumerate() {
-                        let resp = line(ui, &t, e, &p.text, n == new.at);
-                        if resp.hovered() && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
-                            new.at = n;
-                        }
-                        if resp.clicked() {
-                            run = Some(e.clone());
-                        }
-                        if n == new.at && new.follow {
-                            resp.scroll_to_me(None);
-                        }
-                    }
-                });
-            }
         });
     });
     let outside = ctx.input(|i| i.pointer.any_pressed()) && !p.fresh && !r.response.rect.contains(ctx.input(|i| i.pointer.latest_pos()).unwrap_or(Pos2::ZERO));
-    done |= outside || esc || run.is_some();
+    let done = outside || esc || run.is_some();
     s.later(move |s| {
         if let Some(l) = s.live.get_mut(&win) {
             l.palette = (!done).then_some(new);
@@ -254,64 +225,6 @@ fn line(ui: &mut Ui, t: &Theme, e: &Entry, typed: &str, on: bool) -> egui::Respo
         metalcore::draw::put(ui.painter(), r.with_min_x(after + 2.0), g, t.c.muted);
     }
     if cut { metalcore::Tips::tip(resp, &e.about) } else { resp }
-}
-
-/// The hotkeys by the folders that they are in, in columns.
-fn sheet(ui: &mut Ui, t: &Theme, list: &[Entry], p: &Palette, wide: f32, high: f32) {
-    let mut groups: Vec<(String, Vec<&Entry>)> = vec![];
-    let mut at: BTreeMap<String, usize> = BTreeMap::new();
-    for e in list.iter().filter(|e| e.here || !p.here) {
-        let n = *at.entry(e.group.clone()).or_insert_with(|| {
-            groups.push((e.group.clone(), vec![]));
-            groups.len() - 1
-        });
-        groups[n].1.push(e);
-    }
-    if groups.is_empty() {
-        metalcore::show::nothing(ui, "keyboard", "No hotkeys", "Nothing here has one that fits.");
-        return;
-    }
-    let columns = (wide / 300.0).floor().max(1.0) as usize;
-    let gap = 12.0;
-    // What scrolls it has room at the right.
-    let w = (wide - 12.0 - gap * (columns as f32 - 1.0)) / columns as f32;
-    egui::ScrollArea::vertical().max_height(high).auto_shrink([false, true]).show(ui, |ui| {
-        // Each group goes into the column that is shortest so far.
-        let from = ui.cursor().min;
-        let mut ends = vec![from.y; columns];
-        for (name, all) in &groups {
-            let c = (0..columns).min_by(|a, b| ends[*a].total_cmp(&ends[*b])).unwrap();
-            let x = from.x + c as f32 * (w + gap);
-            let mut one = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(x, ends[c]), vec2(w, 4000.0))));
-            one.spacing_mut().item_spacing.y = 2.0;
-            one.add(egui::Label::new(egui::RichText::new(name).font(t.strong()).color(t.c.accent_light)).selectable(false));
-            for e in all {
-                let (r, resp) = one.allocate_exact_size(vec2(w, 21.0), Sense::hover());
-                let pt = one.painter();
-                if resp.hovered() {
-                    pt.rect_filled(r, t.round_small(), t.c.row_hover);
-                }
-                let mut right = r.max.x - 2.0;
-                for k in e.keys.iter().rev() {
-                    for cap in k.split('+').rev() {
-                        let g = pt.layout_no_wrap(cap.to_string(), t.small(), t.c.text);
-                        let b = Rect::from_min_max(pos2(right - g.size().x.max(8.0) - 8.0, r.min.y + 2.0), pos2(right, r.max.y - 2.0));
-                        pt.rect(b, t.round_small(), t.c.raised_2, egui::Stroke::new(1.0, t.c.border_strong), egui::StrokeKind::Inside);
-                        pt.galley(b.center() - g.size() / 2.0, g, t.c.text);
-                        right = b.min.x - 3.0;
-                    }
-                    right -= 5.0;
-                }
-                let g = pt.layout_job(marked(t, &e.title, &p.text, t.font(), if e.here { t.c.text } else { t.c.faint }));
-                pt.with_clip_rect(Rect::from_min_max(r.min, pos2(right, r.max.y)).intersect(pt.clip_rect())).galley(pos2(r.min.x + 4.0, r.center().y - g.size().y / 2.0), g, t.c.text);
-                if !e.about.is_empty() {
-                    metalcore::Tips::tip(resp, &e.about);
-                }
-            }
-            ends[c] = one.min_rect().max.y + 14.0;
-        }
-        ui.allocate_space(vec2(wide, ends.iter().fold(from.y, |a, b| a.max(*b)) - from.y));
-    });
 }
 
 #[cfg(test)]
