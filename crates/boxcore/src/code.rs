@@ -115,7 +115,7 @@ pub fn edit(ui: &mut Ui, id: impl Hash + std::fmt::Debug, text: &mut String, end
         set(ui, id, at, at);
         ui.memory_mut(|m| m.request_focus(id));
     }
-    egui::ScrollArea::both().id_salt(id).auto_shrink([false, false]).max_height(r.height()).show(ui, |ui| {
+    metalcore::pan::inside(ui, egui::ScrollArea::both().id_salt(id).auto_shrink([false, false]).max_height(r.height())).show(ui, |ui| {
         let top = ui.cursor().min;
         let room = Rect::from_min_size(top + vec2(side, 0.0), vec2((r.width() - side - 10.0).max(200.0), f32::INFINITY));
         let before = text.clone();

@@ -10,6 +10,7 @@ pub mod files;
 pub mod fingers;
 pub mod fonts;
 pub mod icons;
+pub mod pan;
 pub mod render;
 pub mod theme;
 pub mod tiles;

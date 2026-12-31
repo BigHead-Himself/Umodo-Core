@@ -52,7 +52,7 @@ pub fn framed(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
 }
 
 fn show(r: &Response, f: impl FnOnce(&mut Ui)) {
-    if says(&r.ctx) == Say::Off {
+    if says(&r.ctx) == Say::Off || crate::pan::is_on(&r.ctx) {
         return;
     }
     for mut tip in [Tooltip::for_enabled(r), Tooltip::for_disabled(r)] {

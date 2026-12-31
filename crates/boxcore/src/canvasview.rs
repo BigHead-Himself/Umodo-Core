@@ -844,32 +844,50 @@ impl CanvasView {
         ui.ctx().request_repaint();
     }
 
+    /// The box that lies under the mouse.
+    fn under(&self, m: Pos2) -> Option<String> {
+        self.items.iter().filter(|i| !matches!(i.what, What::Frame)).filter(|i| self.on_screen(i.r).contains(m)).max_by_key(|i| i.order).map(|i| i.name.clone())
+    }
+
+    /// What was entered scrolls inside, if there is more of it than is seen.
+    fn scroll_inside(&mut self, m: Pos2, by: f32) -> bool {
+        let Some(i) = self.under(m).filter(|o| self.inside.as_ref() == Some(o)).and_then(|o| self.item(&o)) else { return false };
+        let more = self.sheets.get(i.sheet).and_then(|s| s.high.get(&i.key)).map_or(0.0, |h| h.2 - i.r.height());
+        if more <= 1.0 {
+            return false;
+        }
+        let name = i.name.clone();
+        let at = self.scroll.entry(name).or_default();
+        *at = (*at - by / self.zoom).clamp(0.0, more);
+        true
+    }
+
     fn wheel(&mut self, ui: &Ui, did: &mut Vec<Did>) {
         let Some(m) = ui.input(|i| i.pointer.latest_pos()).filter(|m| self.room.contains(*m)) else { return };
         if !ui.rect_contains_pointer(self.room) {
+            return;
+        }
+        // A drag with the right button moves all of it, or what is in the box that was entered.
+        let pull = metalcore::pan::take(ui, self.room);
+        if pull != Vec2::ZERO {
+            if ui.input(|i| i.modifiers.ctrl) || !self.scroll_inside(m, pull.y) {
+                self.goal = None;
+                self.middle -= pull / self.zoom;
+            }
             return;
         }
         let (by, pinch, alt, shift) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers.alt, i.modifiers.shift));
         if by == Vec2::ZERO && pinch == 1.0 {
             return;
         }
-        let over = self.items.iter().filter(|i| !matches!(i.what, What::Frame)).filter(|i| self.on_screen(i.r).contains(m)).max_by_key(|i| i.order).map(|i| i.name.clone());
+        let over = self.under(m);
         ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
         if alt && by.y > 0.0 {
             did.push(Did::Slide(over));
             return;
         }
-        // What was entered scrolls inside, if there is more of it than is seen.
-        if pinch == 1.0 && over.is_some() && over == self.inside {
-            if let Some(i) = self.item(over.as_deref().unwrap_or_default()) {
-                let more = self.sheets.get(i.sheet).and_then(|s| s.high.get(&i.key)).map_or(0.0, |h| h.2 - i.r.height());
-                if more > 1.0 {
-                    let name = i.name.clone();
-                    let at = self.scroll.entry(name).or_default();
-                    *at = (*at - by.y / self.zoom).clamp(0.0, more);
-                    return;
-                }
-            }
+        if pinch == 1.0 && self.scroll_inside(m, by.y) {
+            return;
         }
         self.goal = None;
         if shift && pinch == 1.0 {

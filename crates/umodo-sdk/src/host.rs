@@ -293,6 +293,7 @@ struct Mark(Embed);
 
 /// Shows a part of an app here. The shell paints it over what was painted before, and under what comes after.
 pub fn embed(ui: &egui::Ui, e: Embed) {
+    metalcore::pan::guest(ui, e.rect);
     ui.painter().add(Shape::Callback(epaint::PaintCallback { rect: e.rect, callback: Arc::new(Mark(e)) }));
 }
 

@@ -489,6 +489,7 @@ impl Theme {
             fonts::install(ctx, &self.fonts);
         }
         ctx.data_mut(|d| d.insert_temp(Id::NULL, self.clone()));
+        ctx.add_plugin(crate::pan::Pan::default());
         ctx.options_mut(|o| {
             o.theme_preference = if self.dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light };
             o.zoom_with_keyboard = false;

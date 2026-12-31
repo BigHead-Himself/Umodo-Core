@@ -478,6 +478,10 @@ impl Tiler {
         // The border of a page is the window's, and that of a box on a canvas is the canvas's.
         let grip = h.over(&plan.s, &placed, &mo).map(|g| g.grip);
         let border = matches!(grip, Some(Grip::Border { .. }));
+        // The right button is for what it lies on then.
+        if grip.is_some() || h.bullets || h.held.is_some() || h.menu.is_some() {
+            metalcore::pan::mine(ui, q.room);
+        }
         // Boxes are as high as what is in them, so there is nothing to drag between what is stacked.
         let flat = matches!(&grip, Some(Grip::Line(l)) if l.axis == Axis::Horizontal);
         if h.held.is_none() && (border || flat) {

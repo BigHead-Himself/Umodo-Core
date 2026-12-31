@@ -157,6 +157,10 @@ pub struct Live {
     right_used: bool,
     /// A button went down while vkc0 or Esc was held.
     pub(crate) pull: Option<crate::fly::Pull>,
+    /// The right button went down where the shell has a say in what moves.
+    slide: Option<Slide>,
+    /// What an app is told before anything else in the next picture.
+    first: Vec<(String, Event)>,
     /// Alt went down while Esc was held, and nothing else since: the sheet of hotkeys opens when it is let go.
     sheet: bool,
     /// The system's own key is held: Shift then belongs to it.
@@ -168,6 +172,15 @@ pub struct Live {
     pub lit: Option<(String, f64)>,
     pub palette: Option<crate::palette::Palette>,
     pub size: Vec2,
+}
+
+/// A drag with the right button moves what is under the mouse. What is around that moves instead with Ctrl, or if there is
+/// nothing to move in it.
+enum Slide {
+    /// Over a panel that is longer than its place, with Ctrl.
+    Panel { from: Pos2, last: Pos2, on: bool },
+    /// In a part of an app in a box: how much of the way it had no use for.
+    Box { name: String, host: String, from: Pos2, left: Vec2 },
 }
 
 type Later = Box<dyn FnOnce(&mut Shell)>;
@@ -1252,6 +1265,9 @@ impl Shell {
         let plan = Plan { ui, t: &t, apps: &self.apps, desk: &*self.desk, bare, popup, touch: self.touch };
         let (groups, inner, placed) = plan.work(self.windows[at].now_mut(), area);
         let geo = Geo { win, all: Rect2(all), head: Rect2(head), work: Rect2(area), groups, inner, placed };
+        // Of what the shell shows itself, only its bars of tabs move with the right button.
+        let bars = geo.inner.iter().filter_map(|i| i.bar.as_ref()).chain(geo.groups.iter().filter_map(|g| g.bar.as_ref()));
+        metalcore::pan::only(&ctx, bars.filter(|b| b.rows.0 > b.rows.1).map(|b| b.rect).collect());
         let asks = self.route(ui, &geo, first);
         let live = self.live.get_mut(&win).unwrap();
         live.geo = geo.clone();
@@ -1355,8 +1371,11 @@ impl Shell {
         for (_, app, w, saves) in guests {
             let Some(p) = self.apps.running.get_mut(&app).and_then(|r| r.pictures.get_mut(&w)) else { continue };
             let (keys, commands) = (std::mem::take(&mut p.keys), std::mem::take(&mut p.commands));
-            p.wheel = Vec2::ZERO;
+            let left = std::mem::take(&mut p.wheel);
             let next = p.again.min(saves.unwrap_or(f64::MAX));
+            if left != Vec2::ZERO {
+                self.unmoved(win, w, left);
+            }
             commands.into_iter().for_each(|c| ctx.output_mut(|o| o.commands.push(c)));
             for (k, m) in keys {
                 again |= self.key(win, k, None, m, Leads::default());
@@ -1397,10 +1416,45 @@ impl Shell {
         }
     }
 
+    /// A part of an app in a box had no use for so much of a drag with the right button. If that is all of it, its host moves.
+    fn unmoved(&mut self, win: Win, guest: Win, by: Vec2) {
+        let Some(scale) = self.guests.iter().find(|(k, g)| k.0 == win && g.win == guest).map(|(_, g)| (g.name(), g.scale)) else { return };
+        let Some(l) = self.live.get_mut(&win) else { return };
+        let Some(Slide::Box { name, host, from, left }) = &mut l.slide else { return };
+        if *name != scale.0 {
+            return;
+        }
+        *left += by * scale.1;
+        let Some(at) = l.at else { return };
+        if (at - *from).length() < 14.0 || (at - *from - *left).length() > 1.5 {
+            return;
+        }
+        let button = |pos, pressed, modifiers| Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers };
+        let far = pos2(crate::guests::FAR, crate::guests::FAR);
+        let ctrl = Modifiers { ctrl: true, command: true, ..Default::default() };
+        let mut to = vec![];
+        for a in [&*name, &*host] {
+            to.extend([(a.clone(), Event::PointerMoved(far)), (a.clone(), button(far, false, Modifiers::NONE))]);
+        }
+        to.extend([Event::PointerMoved(*from), button(*from, true, ctrl), Event::PointerMoved(at)].map(|e| (host.clone(), e)));
+        l.first.extend(to);
+        l.guest_grab = None;
+        l.slide = None;
+    }
+
+    /// The division of a panel that lies here, if there is more in it than is seen.
+    fn long_panel(&self, win: Win, at: Pos2) -> bool {
+        self.live.get(&win).is_some_and(|l| l.geo.inner.iter().flat_map(|i| &i.sides).chain(l.geo.groups.iter().flat_map(|g| &g.sides)).flat_map(|s| &s.divisions).any(|d| d.rect.contains(at) && d.long > if d.edge.upright() { d.body.height() } else { d.body.width() } + 0.5))
+    }
+
     /// What is left of the wheel scrolls the panel under the mouse.
     fn wheel(&mut self, win: Win, by: Vec2) -> bool {
+        let Some(at) = self.live.get(&win).and_then(|l| l.at) else { return false };
+        self.wheel_at(win, at, by)
+    }
+
+    fn wheel_at(&mut self, win: Win, at: Pos2, by: Vec2) -> bool {
         let Some(l) = self.live.get(&win) else { return false };
-        let Some(at) = l.at else { return false };
         let geo = &l.geo;
         let find = |sides: &[SideGeo]| sides.iter().flat_map(|s| &s.divisions).find(|d| d.rect.contains(at)).map(|d| (d.edge, d.n, d.long, d.body));
         let hit = geo.inner.iter().find_map(|i| find(&i.sides).map(|d| (d, Some(i.slot), i.group))).or_else(|| geo.groups.iter().find_map(|g| find(&g.sides).map(|d| (d, None, g.id))));
@@ -1593,6 +1647,11 @@ impl Shell {
         let mut live = self.live.remove(&win).unwrap_or_default();
         live.time = time;
         let shell_types = ctx.text_edit_focused() || live.palette.is_some();
+        for (app, e) in std::mem::take(&mut live.first) {
+            if let Some(x) = out.get_mut(&app) {
+                x.1.push(e);
+            }
+        }
         for e in events {
             // Shift, Ctrl and Alt come twice: as a change of what is held, and as keys of their own. Nobody needs the second,
             // which would end a tap on Shift as if another key had been pressed, and would be taken for the key of a hotkey.
@@ -1649,6 +1708,28 @@ impl Shell {
                         live.seen.insert(to);
                     }
                 }
+                Event::PointerMoved(p) if let Some(Slide::Panel { from, last, on }) = &mut live.slide => {
+                    live.at = Some(p);
+                    *on |= (p - *from).length() > 6.0;
+                    if *on {
+                        let (at, by) = (*from, p - *last);
+                        *last = p;
+                        self.live.insert(win, live);
+                        self.wheel_at(win, at, by);
+                        live = self.live.remove(&win).unwrap();
+                        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                    }
+                }
+                Event::PointerButton { button: egui::PointerButton::Secondary, pressed: false, modifiers, .. } if let Some(Slide::Panel { from, on, .. }) = &live.slide => {
+                    let (from, on, to) = (*from, *on, owner.unwrap());
+                    live.slide = None;
+                    live.held.right = false;
+                    if !on && !live.right_used {
+                        for pressed in [true, false] {
+                            give(&to, Event::PointerButton { pos: from, button: egui::PointerButton::Secondary, pressed, modifiers });
+                        }
+                    }
+                }
                 Event::PointerMoved(p) => {
                     live.at = Some(p);
                     let owner = owner.unwrap();
@@ -1697,6 +1778,19 @@ impl Shell {
                         std::mem::take(&mut live.seen).iter().for_each(|a| give(a, Event::PointerGone));
                         continue;
                     }
+                    // With Ctrl, the outermost of what can move here does.
+                    let outer = button == egui::PointerButton::Secondary && (modifiers.ctrl || modifiers.command);
+                    if pressed && outer && live.grab.is_none() && !owner.is_empty() {
+                        self.live.insert(win, live);
+                        let long = self.long_panel(win, pos);
+                        live = self.live.remove(&win).unwrap();
+                        if long {
+                            live.right_used = false;
+                            live.held.right = true;
+                            live.slide = Some(Slide::Panel { from: pos, last: pos, on: false });
+                            continue;
+                        }
+                    }
                     if pressed {
                         if live.grab.is_none() {
                             live.grab = Some(owner.clone());
@@ -1718,9 +1812,12 @@ impl Shell {
                         }
                     }
                     if pressed {
-                        let under = self.guest_at(win, &owner, pos);
+                        let under = self.guest_at(win, &owner, pos).filter(|_| !outer);
                         if live.guest_grab.is_none() {
                             live.guest_grab = under.as_ref().map(|k| self.guests[k].name());
+                        }
+                        if button == egui::PointerButton::Secondary {
+                            live.slide = live.guest_grab.clone().map(|name| Slide::Box { name, host: owner.clone(), from: pos, left: Vec2::ZERO });
                         }
                         // The one that was left closes what it has popped up.
                         if let Some(old) = live.guest.take().filter(|k| under.as_ref() != Some(k)).and_then(|k| self.guests.get(&k)).map(|g| g.name()) {
@@ -1736,7 +1833,7 @@ impl Shell {
                     }
                     let to = live.grab.clone().unwrap_or(owner.clone());
                     let used = button == egui::PointerButton::Secondary && !pressed && live.right_used;
-                    let pos = if used { pos2(-9999.0, -9999.0) } else { pos };
+                    let pos = if used { pos2(crate::guests::FAR, crate::guests::FAR) } else { pos };
                     if !to.is_empty() {
                         if used {
                             // It was the leader of a hotkey, so it is no click.
@@ -1748,6 +1845,7 @@ impl Shell {
                     if !pressed {
                         if button == egui::PointerButton::Secondary {
                             live.held.right = false;
+                            live.slide = None;
                         }
                         if self.carry.is_some() && !owner.is_empty() && owner != to {
                             // What is let go over another app is for that one.

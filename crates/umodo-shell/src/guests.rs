@@ -323,10 +323,15 @@ impl Shell {
     }
 }
 
+/// Where the mouse is sent so that no click comes of a button that is let go.
+pub(crate) const FAR: f32 = -9999.0;
+
 /// An event as the guest has it.
 pub(crate) fn mapped(g: &Guest, e: &Event) -> Event {
     let mut e = e.clone();
     match &mut e {
+        // Far away stays far away: the button has led a hotkey.
+        Event::PointerMoved(p) | Event::PointerButton { pos: p, .. } if p.x <= FAR => (),
         Event::PointerMoved(p) | Event::PointerButton { pos: p, .. } | Event::Touch { pos: p, .. } => *p = g.inside(*p),
         Event::MouseWheel { delta, unit: egui::MouseWheelUnit::Point, .. } => *delta = Vec2::new(delta.x / g.scale, delta.y / g.scale),
         _ => (),

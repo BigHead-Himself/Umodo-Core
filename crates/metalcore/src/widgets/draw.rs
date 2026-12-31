@@ -209,7 +209,7 @@ pub fn put(p: &Painter, r: Rect, g: Arc<Galley>, c: Color32) {
 /// doesn't change what comes under the mouse on its way: only what the mouse has been over for a moment.
 pub fn wheel(ui: &Ui, r: &Response) -> f32 {
     let id = r.id.with("wheel");
-    if !r.contains_pointer() || !r.enabled() {
+    if !r.contains_pointer() || !r.enabled() || crate::pan::is_on(ui.ctx()) {
         ui.data_mut(|d| d.remove::<f64>(id));
         return 0.0;
     }

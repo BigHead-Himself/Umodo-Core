@@ -727,8 +727,8 @@ impl<'a> Graph<'a> {
             tooltip(ui, &response, &head, rows.iter().map(|q| (self.series[q.0].color, self.series[q.0].name.clone(), say(q.0, q.2))).chain((piled && rows.len() > 1).then(|| (Color32::TRANSPARENT, "Together".to_string(), self.write(None, sum, sum.abs() / 1000.0)))).collect());
         }
         // The right mouse button moves along the axis, Alt and the wheel look closer or from farther away.
-        if response.dragged_by(egui::PointerButton::Secondary) {
-            let d = response.drag_delta();
+        let d = crate::pan::take(ui, r);
+        if d != egui::Vec2::ZERO {
             let d = ((if flip { d.y } else { d.x }) / long) as f64 * (x1 - x0);
             ui.data_mut(|m| m.insert_temp(zid, (x0 - d, x1 - d)));
         }
@@ -981,8 +981,8 @@ impl<'a> Bubbles<'a> {
         let r = Rect::from_min_max(area.min + vec2(left, 6.0), area.max - vec2(8.0, t.size.small * 2.0 + 12.0));
         // The right mouse button moves everything, Alt and the wheel look closer.
         let mut z = None;
-        if resp.dragged_by(egui::PointerButton::Secondary) {
-            let d = resp.drag_delta();
+        let d = crate::pan::take(ui, area);
+        if d != egui::Vec2::ZERO {
             let shift = |a: Axis, part: f32| Axis { lo: a.at(part), hi: a.at(1.0 + part), ..a };
             (ax, ay) = (shift(ax, -d.x / r.width()), shift(ay, d.y / r.height()));
             z = Some((ax, ay));
@@ -1672,7 +1672,8 @@ impl<'a> Nodes<'a> {
         if resp.drag_started_by(egui::PointerButton::Primary) {
             s.held = find(&s, origin);
         }
-        if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle) {
+        s.shift += crate::pan::take(ui, r);
+        if resp.dragged_by(egui::PointerButton::Middle) {
             s.shift += resp.drag_delta();
         } else if resp.dragged_by(egui::PointerButton::Primary) && let Some(i) = s.held.filter(|i| *i < n) {
             let z = s.zoom;

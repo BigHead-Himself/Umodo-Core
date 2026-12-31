@@ -90,7 +90,7 @@ impl Explorer {
                 if !several {
                     let inner = Rect::from_min_max(pos2(r.min.x + 2.0, r.min.y + head + 2.0), r.max - vec2(2.0, 3.0));
                     ui.scope_builder(UiBuilder::new().id_salt(("cards", &c.title)).max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
-                        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        metalcore::pan::inside(ui, ScrollArea::vertical().auto_shrink(false)).show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             self.cards_in(ui, cx, t, now, &same, &c.parts[0], inner.width() - 2.0);
                         });
@@ -100,7 +100,7 @@ impl Explorer {
             if several {
                 let inner = Rect::from_min_max(pos2(top.x, top.y + head + 3.0), pos2(top.x + all, top.y + high - 3.0));
                 ui.scope_builder(UiBuilder::new().id_salt("rows").max_rect(inner).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
-                    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    metalcore::pan::inside(ui, ScrollArea::vertical().auto_shrink(false)).show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         for title in &rows {
                             let count: usize = columns.iter().flat_map(|c| &c.parts).filter(|g| g.title == *title).map(|g| g.count).sum();

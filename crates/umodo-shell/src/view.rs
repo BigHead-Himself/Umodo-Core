@@ -574,14 +574,23 @@ fn zone(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, b: &Bar_, group: Id, slot:
     if b.rows.0 > b.rows.1 {
         // There is more than fits: the wheel shows it, row by row.
         let r = ui.interact(b.rect, id(("bar wheel", key)), Sense::hover());
-        let by = draw::wheel(ui, &r);
+        let pull = metalcore::pan::take(ui, b.rect);
+        let so_far = id(("bar pulled", key));
+        let mut by = draw::wheel(ui, &r);
+        if pull != egui::Vec2::ZERO {
+            // As far as the mouse goes, but only by whole rows.
+            let far = ui.data(|d| d.get_temp::<f32>(so_far)).unwrap_or(0.0) + pull.y;
+            let row = b.rect.height() / b.rows.1.max(1) as f32;
+            by = (far / row).trunc();
+            ui.data_mut(|d| d.insert_temp(so_far, far - by * row));
+        }
         if by != 0.0 {
             let most = (b.rows.0 - b.rows.1) as f32;
             s.later(move |s| {
                 let Some(k) = s.work(win) else { return };
                 let bar = match slot { Some(x) => k.inner.get_mut(&x).map(|i| &mut i.bar), None => k.apps.get_mut(&group).map(|a| &mut a.bar) };
                 if let Some(b) = bar {
-                    b.scroll = (b.scroll - by.signum()).clamp(0.0, most);
+                    b.scroll = (b.scroll - if pull == egui::Vec2::ZERO { by.signum() } else { by }).clamp(0.0, most);
                 }
             });
         }
