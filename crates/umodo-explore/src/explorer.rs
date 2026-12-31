@@ -872,6 +872,21 @@ impl Explorer {
         }
     }
 
+    /// From one result to the next or the one before, however they lie.
+    fn along(&mut self, by: i32) {
+        if self.order.is_some() {
+            return self.step(0, by, false);
+        }
+        let to = match self.cursor {
+            None => 0,
+            Some(c) => (c as i64 + by as i64).clamp(0, self.total().saturating_sub(1) as i64) as usize,
+        };
+        if let Some(i) = self.row(to) {
+            self.click(to, &i, false, false);
+            self.reveal = true;
+        }
+    }
+
     pub fn clear_filters(&mut self) {
         self.ask.tags.clear();
         self.ask.wants.clear();
@@ -913,6 +928,8 @@ impl Explorer {
             "item-down" => self.step(0, 1, shift),
             "item-left" => self.step(-1, 0, shift),
             "item-right" => self.step(1, 0, shift),
+            "item-next" => self.along(1),
+            "item-before" => self.along(-1),
             "more-up" => self.step(0, -1, true),
             "more-down" => self.step(0, 1, true),
             "item-open" | "item-open-tab" => {

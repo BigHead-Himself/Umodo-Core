@@ -12,6 +12,7 @@ umodo-demo.workspace = true
 umodo-sdk.workspace = true
 umodo-shell.workspace = true
 metalcore.workspace = true
+mediacore.workspace = true
 bindcore.workspace = true
 egui.workspace = true
 serde_json = { version = "1", features = ["preserve_order"] }

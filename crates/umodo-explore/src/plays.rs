@@ -120,7 +120,7 @@ impl Explorer {
     /// The film, or what stands for the sound, in its place. A click plays or stops it.
     pub(crate) fn stage(&mut self, ui: &mut Ui, r: Rect, i: &Item, p: &Plays) -> Response {
         let t = th(ui);
-        let resp = ui.interact(r, Id::unique(("stage", &i.id)), Sense::click());
+        let resp = ui.interact(r, Id::unique(("stage", ui.scope_id(), &i.id)), Sense::click());
         let c = i.hue.map_or(t.c.text_2, |h| t.hue(h));
         let now = ui.input(|i| i.time);
         let k = ui.ctx().pixels_per_point();

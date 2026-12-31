@@ -5,7 +5,7 @@
 use serde_json::json;
 use std::time::{Duration, Instant};
 use umodo_shell::quiet::Quiet;
-use umodo_try::{World, icon, rest, until};
+use umodo_try::{World, icon, rest, run, until};
 
 /// Pictures for whoever wants to look: where UMODO_LOOK says.
 fn look(q: &Quiet, name: &str) {
@@ -60,10 +60,195 @@ fn clock(q: &Quiet) -> Option<u32> {
     Some(m.parse::<u32>().ok()? * 60 + s.parse::<u32>().ok()?)
 }
 
+/// A text in the panel at the right, and where it is.
+fn side(q: &Quiet, text: &str) -> Option<egui::Pos2> {
+    q.stage.texts.iter().find(|t| t.0 == text && t.1.min.x > 1100.0 && t.1.min.y > 80.0).map(|t| t.1.center())
+}
+
+/// What is known of a thing: it can be found, added and changed there, also for several things at once, and be kept.
+fn infos(q: &mut Quiet, area: u64) {
+    q.shell.section(area, "spy", Some(true));
+    rest(q);
+    until(q, "nothing is selected", |q| q.says("Nothing is selected") || side(q, "Sounds").is_some());
+    pick(q, "Bell.wav");
+    until(q, "its infos", |q| side(q, "Rating").is_some() && side(q, "Bell.wav").is_some());
+    look(q, "spy");
+    // One is added with a name and a value of one's own.
+    q.click_at(1379.0, 157.0);
+    rest(q);
+    click(q, "Name of a new info");
+    q.write("Mood");
+    click(q, "Its value");
+    q.write("calm");
+    look(q, "spy-add");
+    q.hot("Enter");
+    until(q, "the new info", |q| side(q, "Mood").is_some() && side(q, "calm").is_some());
+    assert!(side(q, "Open").is_some(), "the preview below is still unfolded: a click in what pops up over its header isn't for the header");
+    // It is found by its name and by its value.
+    for find in ["calm", "mood"] {
+        q.click_at(1200.0, 157.0);
+        q.hot("Ctrl+A");
+        q.write(find);
+        rest(q);
+        assert!(side(q, "Mood").is_some() && side(q, "Rating").is_none(), "{find}: only what fits");
+    }
+    // Two clicks change it.
+    q.double_click("Mood");
+    rest(q);
+    look(q, "spy-edit");
+    q.hot("Ctrl+A");
+    q.write("loud");
+    q.hot("Enter");
+    until(q, "another value", |q| side(q, "loud").is_some() && side(q, "calm").is_none());
+    // With several things: what is different says so, and a change is one for all of them.
+    pick(q, "Bell.wav");
+    q.hot("Shift+Down");
+    until(q, "both", |q| side(q, "2 things").is_some() && side(q, "Different").is_some());
+    look(q, "spy-two");
+    q.double_click("Mood");
+    rest(q);
+    q.write("soft");
+    q.hot("Enter");
+    until(q, "one value for both", |q| side(q, "soft").is_some() && side(q, "Different").is_none());
+    pick(q, "Drum.wav");
+    until(q, "the second one has it too", |q| side(q, "Drum.wav").is_some() && side(q, "soft").is_some());
+    // Kept, whatever else is clicked.
+    let lock = |q: &mut Quiet| {
+        let c = q.stage.texts.iter().filter(|t| t.1.min.x > 1340.0 && t.1.center().y > 88.0 && t.1.center().y < 105.0).map(|t| t.1.center()).next().expect("the padlock of the infos");
+        q.click_at(c.x, c.y);
+        rest(q);
+    };
+    lock(q);
+    look(q, "spy-kept");
+    pick(q, "Read me.txt");
+    look(q, "spy-kept2");
+    assert!(side(q, "Drum.wav").is_some() && side(q, "soft").is_some(), "it stays");
+    lock(q);
+    until(q, "it follows again", |q| side(q, "Read me.txt").is_some() && side(q, "soft").is_none());
+    q.click_at(1200.0, 157.0);
+    q.hot("Ctrl+A");
+    q.hot("Delete");
+    rest(q);
+    q.shell.section(area, "spy", Some(false));
+    rest(q);
+}
+
+/// What a note is linked with is a tree, and a click on one of those goes there.
+fn linked(w: &World) {
+    let notes = w.home.join("studio/Notes");
+    let u = w.core.index().unwrap();
+    let path = |name: &str| notes.join(name).to_string_lossy().replace('\\', "/");
+    // Somebody has said that these two belong together.
+    let (mut a, mut b) = (u.about(&path("ideas.md")).unwrap(), u.about(&path("to do this week.md")).unwrap());
+    b.set.0.insert("rating".into(), json!(4).into());
+    a.ties.insert("relative".into(), b.item.clone().unwrap().into());
+    a.time = String::new();
+    b.time = String::new();
+    u.say(vec![b, a]).unwrap();
+    let mut q = w.window("explorer", "contents", json!({"path": notes.to_string_lossy().replace('\\', "/")}));
+    until(&mut q, "the notes", |q| q.says("ideas.md"));
+    let area = area(&q);
+    q.shell.section(area, "preview", Some(false));
+    q.shell.section(area, "spy", Some(true));
+    rest(&mut q);
+    pick(&mut q, "ideas.md");
+    until(&mut q, "its infos and what it is linked with", |q| side(q, "Rating").is_some() && side(q, "Parents").is_some() && side(q, "Links").is_some() && side(q, "to do this week.md").is_some());
+    look(&q, "spy-linked");
+    // The arrow shows what is known of it, right there.
+    let c = side(&q, "to do this week.md").unwrap();
+    let x = q.stage.texts.iter().filter(|t| t.1.min.x > 1100.0 && (t.1.center().y - c.y).abs() < 6.0).map(|t| t.1.center().x).fold(f32::MAX, f32::min);
+    q.click_at(x, c.y);
+    rest(&mut q);
+    look(&q, "spy-linked-open");
+    let ratings = |q: &Quiet| q.stage.texts.iter().filter(|t| t.0 == "Rating" && t.1.min.x > 1100.0).count();
+    assert_eq!(ratings(&q), 2, "its own and that of the other note");
+    // One link away is only what it is linked with, nearer nothing but its own infos.
+    let depth = q.stage.texts.iter().find(|t| t.0 == "2" && t.1.min.x > 1300.0 && t.1.center().y < 170.0).expect("the depth").1.center();
+    q.click_at(depth.x, depth.y);
+    q.click_at(depth.x, depth.y);
+    q.hot("Ctrl+A");
+    q.write("1");
+    q.hot("Enter");
+    rest(&mut q);
+    look(&q, "spy-near");
+    assert!(side(&q, "Parents").is_none() && side(&q, "Links").is_none() && ratings(&q) == 1, "only its own");
+    q.click_at(depth.x, depth.y);
+    q.click_at(depth.x, depth.y);
+    q.hot("Ctrl+A");
+    q.write("2");
+    q.hot("Enter");
+    until(&mut q, "its links again", |q| side(q, "Links").is_some());
+    // Where an info comes from, if somebody wants to know.
+    assert!(side(&q, "From").is_none());
+    let c = side(&q, "Value").unwrap();
+    q.right_click_at(c.x, c.y);
+    rest(&mut q);
+    click(&mut q, "From");
+    q.hot("Esc");
+    rest(&mut q);
+    look(&q, "spy-from");
+    assert!(side(&q, "From").is_some());
+    // And there.
+    let c = side(&q, "to do this week.md").unwrap();
+    q.click_at(c.x, c.y);
+    rest(&mut q);
+    until(&mut q, "the other note", |q| side(q, "to do this week.md").is_some_and(|p| p.y < 135.0) && side(q, "ideas.md").is_some());
+    look(&q, "spy-there");
+}
+
+/// An area only for the preview: A and D go from one result to the next, however they lie.
+fn alone(w: &World, path: &str) {
+    let mut q = w.window("explorer", "contents", json!({"path": path, "seek": {"umodo": "seek/1", "view": {"as": "icons"}}}));
+    until(&mut q, "the files", |q| q.says("Drum.wav"));
+    let area = area(&q);
+    q.shell.open("explorer", "preview", umodo_sdk::How::Beside, Some(area), json!({}));
+    rest(&mut q);
+    let c = q.stage.texts.iter().find(|t| t.0.starts_with("Bell") && t.1.min.x > 215.0 && t.1.min.y > 190.0).expect("the first file").1.center();
+    q.click_at(c.x, c.y);
+    until(&mut q, "it is in the preview", |q| q.says("of 1:05"));
+    look(&q, "alone");
+    // The strip is one row where there is room for that.
+    let slider = q.need(" of 1:05");
+    let b = icon(&q, "play");
+    assert!((b.center().y - slider.center().y).abs() < 4.0, "one row: {b:?} {slider:?}");
+    q.at(b.center().x, b.center().y - 150.0);
+    rest(&mut q);
+    let titles = |q: &Quiet, name: &str| q.stage.texts.iter().any(|t| t.0 == name && t.1.min.x > 650.0);
+    q.hot("D");
+    until(&mut q, "the next one", |q| q.says("of 0:08"));
+    q.hot("A");
+    until(&mut q, "the first one", |q| q.says("of 1:05"));
+    // The arrows go a step within what plays, and D goes on from there.
+    q.hot("Right");
+    until(&mut q, "a step on", |q| clock(q) >= Some(5));
+    q.hot("D");
+    q.hot("D");
+    rest(&mut q);
+    q.hot("D");
+    until(&mut q, "the text", |q| q.says("Two sounds."));
+    look(&q, "alone-text");
+    // There is nothing that plays in a text, so the arrows go from one to the next too.
+    q.hot("Left");
+    rest(&mut q);
+    q.hot("Left");
+    q.hot("A");
+    q.hot("A");
+    until(&mut q, "the first one again", |q| q.says("of 1:05"));
+    q.hot("Space");
+    until(&mut q, "it plays", |q| clock(q) >= Some(1));
+    q.hot("Space");
+    rest(&mut q);
+    let _ = titles;
+}
+
+fn area(q: &Quiet) -> u64 {
+    q.shell.window(q.win).and_then(|w| w.now().inner.values().next().map(|i| i.now().area)).unwrap()
+}
+
 #[test]
 fn the_preview() {
-    mediacore::mute();
     let w = World::new("preview");
+    linked(&w);
     let folder = w.home.join("studio/Sounds");
     std::fs::create_dir_all(&folder).unwrap();
     tone(&folder.join("Bell.wav"), 65);
@@ -76,7 +261,8 @@ fn the_preview() {
     let path = folder.to_string_lossy().replace('\\', "/");
     let mut q = w.window("explorer", "contents", json!({"path": path}));
     until(&mut q, "the files", |q| q.says("Drum"));
-    let area = q.shell.window(q.win).and_then(|w| w.now().inner.values().next().map(|i| i.now().area)).unwrap();
+    let area = area(&q);
+    infos(&mut q, area);
     q.shell.section(area, "preview", Some(true));
     rest(&mut q);
     pick(&mut q, "Bell.wav");
@@ -153,6 +339,14 @@ fn the_preview() {
     until(&mut q, "it follows again", |q| q.says("of 1:05"));
     assert!(!plays(&q), "the other one is over with it");
 
+    // In the panel and in what pops up at once: both show the same.
+    let shown = |q: &Quiet, what: &str| q.stage.texts.iter().filter(|t| t.0.contains(what)).count();
+    run(&mut q, "explorer", "item-preview", json!({}));
+    until(&mut q, "it is there twice", |q| shown(q, "0:00 of 1:05") == 2);
+    look(&q, "twice");
+    run(&mut q, "explorer", "item-preview", json!({}));
+    until(&mut q, "one of them is gone", |q| shown(q, "0:00 of 1:05") == 1);
+
     // Text is shown as text, and nothing plays there.
     pick(&mut q, "Read me.txt");
     until(&mut q, "the text", |q| q.says("Two sounds."));
@@ -190,4 +384,6 @@ fn the_preview() {
     q.shell.section(area, "preview", Some(false));
     rest(&mut q);
     assert!(!plays(&q) && !q.shell.contexts(q.win).contains("explorer:plays"));
+    drop(q);
+    alone(&w, &path);
 }

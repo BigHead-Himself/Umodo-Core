@@ -38,6 +38,8 @@ pub fn pictures(more: Vec<Make>) {
     let to = PathBuf::from(a.next().expect("a folder for the pictures"));
     let mut scenes: Vec<String> = a.collect();
     std::fs::create_dir_all(&to).unwrap();
+    // Nobody is startled by a sound that a picture has in it.
+    mediacore::mute();
     let home = std::env::var_os("UMODO_HOME").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join(format!("umodo-apps-{}", std::process::id())));
     if std::env::var_os("UMODO_HOME").is_none() {
         umodo_demo::make(&home).unwrap();

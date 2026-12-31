@@ -41,6 +41,8 @@ impl World {
         let apps: Vec<Make> = umodo_apps::all().into_iter().chain(more).collect();
         let home = std::env::temp_dir().join(format!("umodo-{name}-test-{}", std::process::id()));
         umodo_demo::make(&home).unwrap();
+        // Tests are never heard.
+        mediacore::mute();
         let core = Core::open(Home::open(&home).unwrap(), sys, apps.iter().map(|m| m().manifest()).collect()).share();
         // What the index knows is there from the start on, as it is a moment after Umodo has started.
         for _ in 0..1000 {

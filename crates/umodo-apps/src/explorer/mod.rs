@@ -580,7 +580,7 @@ impl App for ExplorerApp {
         let ok = match r.command.as_str() {
             "play" | "play-back" | "play-on" | "play-again" if r.area.is_none_or(|a| self.ex.get(a).is_none()) => self.ex.run(cx, &Run { area: self.ex.last, ..r.clone() }),
             "next" | "previous" => {
-                let to = Run { command: if r.command == "next" { "item-down" } else { "item-up" }.into(), area: self.ex.last, ..r.clone() };
+                let to = Run { command: if r.command == "next" { "item-next" } else { "item-before" }.into(), area: self.ex.last, ..r.clone() };
                 self.ex.run(cx, &to)
             }
             "undo" | "redo" => {

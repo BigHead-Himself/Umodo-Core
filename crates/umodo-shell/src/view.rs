@@ -263,6 +263,15 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
     for (clip, mesh) in s.guests.iter().filter(|(k, g)| k.0 == win && g.here).flat_map(|(_, g)| &g.over) {
         over.with_clip_rect(*clip).add(Shape::Mesh(mesh.clone()));
     }
+    // Whatever the shell itself has under them doesn't get the mouse, except for what is being carried somewhere.
+    if s.carry.is_none() {
+        let own = s.apps.running.values().filter_map(|r| r.pictures.get(&win)).flat_map(|p| p.over_at.iter().copied());
+        let of = |g: &crate::guests::Guest| -> Vec<Rect> { s.apps.running.get(&g.app).and_then(|r| r.pictures.get(&g.win)).map_or(vec![], |p| p.over_at.iter().map(|r| g.outside(*r)).collect()) };
+        let inside = s.guests.iter().filter(|(k, g)| k.0 == win && g.here).flat_map(|(_, g)| of(g));
+        for (n, r) in own.chain(inside).filter(|r| r.is_finite() && r.is_positive()).enumerate() {
+            Layer::new(id(("popped up", win, n))).order(Order::Middle).fixed_pos(r.min).constrain(false).fade_in(false).sense(Sense::click_and_drag()).show(ui.ctx(), |ui| ui.allocate_space(r.size()));
+        }
+    }
     if quiet {
         ui.ctx().layer_painter(LayerId::new(Order::Middle, id("shade"))).rect_filled(*geo.all, 0.0, t.c.backdrop.gamma_multiply(0.45));
     }
@@ -889,7 +898,9 @@ fn section_head(s: &Shell, ui: &mut Ui, t: &Theme, v: SectionOf) {
     pop::menu(&more, |ui| menus::section(s, ui, v.geo, group, slot, edge, n, name));
     pop::context_menu(&resp, |ui| menus::section(s, ui, v.geo, group, slot, edge, n, name));
     let name = name.clone();
-    if resp.clicked() {
+    // What the app has put into the header, such as a padlock, takes its clicks for itself.
+    let apps = |p: egui::Pos2| !v.x.upright && v.about.head > 0.0 && (v.r.max.x - v.about.head - 24.0..v.r.max.x - 24.0).contains(&p.x);
+    if resp.clicked() && !resp.interact_pointer_pos().is_some_and(apps) {
         let alt = ui.ctx().input(|i| i.modifiers.alt);
         s.later(move |s| {
             if let Some(d) = s.division(win, group, slot, edge, n) {
@@ -1309,7 +1320,14 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     // The most specific ones are the ones worth telling: those of this place, and of what is under the mouse.
     hots.sort_by_key(|(h, _)| std::cmp::Reverse((!h.anywhere, !h.area.is_empty(), h.when.len())));
     let mut had: Vec<&str> = vec![];
-    hots.retain(|(_, c)| { let new = !had.contains(&c.name.as_str()); had.push(&c.name); new });
+    // A key does one thing: the most specific of those that hold.
+    let mut taken: Vec<&umodo_formats::keys::Keys> = vec![];
+    hots.retain(|(h, c)| {
+        let new = !had.contains(&c.name.as_str()) && !taken.contains(&&h.keys);
+        had.push(&c.name);
+        taken.push(&h.keys);
+        new
+    });
     // Where there is little room, the hotkeys go first.
     let tip = if room.width() < 640.0 && !hots.is_empty() { String::new() } else { tip };
     let tip_wide = wide(ui, t.small(), &tip).min(room.width() * 0.45);

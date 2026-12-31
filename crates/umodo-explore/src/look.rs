@@ -32,6 +32,8 @@ pub(crate) struct Know {
     new: (String, String),
     /// Infos without a value that somebody wants to write.
     empty: Vec<String>,
+    /// The one that was added last, until it is there and in sight.
+    fresh: Option<String>,
     /// What things are linked with, and the state of the source that this is from.
     links: RefCell<HashMap<String, (u64, Rc<Linked>)>>,
 }
@@ -40,7 +42,7 @@ type Linked = Vec<(Relation, Item)>;
 
 impl Default for Know {
     fn default() -> Know {
-        Know { seen: None, spied: None, find: String::new(), depth: 2, from: false, wide: [130.0, 130.0, 90.0], sort: None, turned: HashSet::new(), new: Default::default(), empty: vec![], links: Default::default() }
+        Know { seen: None, spied: None, find: String::new(), depth: 2, from: false, wide: [0.0; 3], sort: None, turned: HashSet::new(), new: Default::default(), empty: vec![], fresh: None, links: Default::default() }
     }
 }
 
@@ -205,7 +207,7 @@ impl Explorer {
             return;
         }
         // A picture can be looked at closely: the wheel makes it larger, dragging moves it, two clicks bring all of it back.
-        let key = Id::unique(("closer", &i.id));
+        let key = Id::unique(("closer", ui.scope_id(), &i.id));
         let (mut zoom, mut by): (f32, egui::Vec2) = ui.data(|d| d.get_temp(key)).unwrap_or((1.0, vec2(0.0, 0.0)));
         let resp = inner.interact(r, key, Sense::click_and_drag());
         let steps = wheel(&inner, &resp);
@@ -354,9 +356,13 @@ impl Explorer {
         let words: Vec<String> = w.find.to_lowercase().split_whitespace().map(String::from).collect();
         let mut rows = vec![];
         self.lines(&l, &i.id, 0, w.depth.max(1), &words, &w, &now, &mut rows);
-        let mut cols = vec![Col::new("info", "", "Info", w.wide[0]), Col::new("value", "", "Value", w.wide[1])];
+        // Columns that nobody has sized share the room, so that all of them can be seen.
+        let room = ui.available_width();
+        let parts = if w.from { [0.0, 0.34, 0.22] } else { [0.0, 0.47, 0.0] };
+        let wide = |n: usize| if w.wide[n] > 0.0 { w.wide[n] } else { (room * parts[n]).clamp(56.0, 260.0) };
+        let mut cols = vec![Col::new("info", "", "Info", wide(0)), Col::new("value", "", "Value", wide(1))];
         if w.from {
-            cols.push(Col::new("from", "", "From", w.wide[2]).tip("Which app, plugin or person it comes from"));
+            cols.push(Col::new("from", "", "From", wide(2)).tip("Which app, plugin or person it comes from"));
         }
         if rows.is_empty() {
             ui.vertical_centered(|ui| ui.faint(if words.is_empty() { "Nothing is known about it yet." } else { "Nothing is called so." }));
@@ -368,7 +374,11 @@ impl Explorer {
         let sort = w.sort.clone();
         let ids: Vec<String> = l.iter().map(|i| i.id.clone()).collect();
         let id = ui.scope_id().with("spy");
-        let out = Outline::new(id, &cols).row(t.row()).sort(sort.as_ref().map(|s| (s.0.as_str(), s.1))).show(ui, &twigs, |ui, s| {
+        let fresh = w.fresh.as_ref().and_then(|n| rows.iter().position(|r| r.depth == 0 && matches!(&r.bit, Bit::Info(_, k, _) if k.name == *n)));
+        if fresh.is_some() {
+            w.fresh = None;
+        }
+        let out = Outline::new(id, &cols).row(t.row()).reveal(fresh).sort(sort.as_ref().map(|s| (s.0.as_str(), s.1))).show(ui, &twigs, |ui, s| {
             let row = &rows[s.n];
             let over = ui.rect_contains_pointer(s.all) && ui.ctx().dragged_id().is_none();
             let node = |ui: &mut Ui, icon: &str, c, title: &str, ink| Node { open: row.open, icon, color: c, title, ink, font: t.font() }.paint(ui, s.name);
@@ -503,7 +513,8 @@ impl Explorer {
         let mut rows: Vec<(InfoKind, bool, String)> = infos.into_iter().filter_map(|k| {
             let v = i.get(&k.name);
             let mixed = l.iter().skip(1).any(|x| x.get(&k.name) != v);
-            let there = !v.is_null() || mixed || depth == 0 && (k.edit || w.empty.contains(&k.name));
+            // Of those that it doesn't have, only what is usual for its type: the others are under "Add info".
+            let there = !v.is_null() || mixed || depth == 0 && (k.edit && !matches!(k.icon.as_str(), "" | "dot") || w.empty.contains(&k.name));
             (there && fits(&k, &v)).then(|| { let s = if mixed { String::new() } else { k.say(&v, now) }; (k, mixed, s) })
         }).collect();
         if let Some((by, down)) = &w.sort {
@@ -512,6 +523,8 @@ impl Explorer {
                 let o = match by.as_str() { "value" => natural(&a.2, &b.2), "from" => a.0.from.cmp(&b.0.from), _ => natural(&a.0.title.to_lowercase(), &b.0.title.to_lowercase()) };
                 if *down { o.reverse() } else { o }
             });
+        } else {
+            rows.sort_by_key(|r| !r.1 && r.2.is_empty());
         }
         out.extend(rows.into_iter().map(|(k, mixed, _)| Line { depth, key: format!("{at}/{}", k.name), open: None, bit: Bit::Info(Box::new(i.clone()), k, mixed) }));
         if links < 2 || l.len() > 1 || depth > 8 {
@@ -576,6 +589,7 @@ impl Explorer {
                 for k in &free {
                     if pop::menu_item(ui, if k.icon.is_empty() { "dot" } else { &k.icon }, &k.title, "").clicked() {
                         w.empty.push(k.name.clone());
+                        w.fresh = Some(k.name.clone());
                         w.find.clear();
                         self.edit = Some(Edit { id: i.id.clone(), info: k.name.clone(), text: String::new(), fresh: true, also: ids.clone() });
                         pop::close(ui.ctx());
@@ -593,6 +607,8 @@ impl Explorer {
             let name = w.new.0.trim().to_lowercase().replace(char::is_whitespace, "-");
             let can = !name.is_empty() && !w.new.1.trim().is_empty();
             if (ui.add_enabled(can, Btn::new("Add").icon("plus").main().wide(wide)).clicked() || f.entered && can) && can {
+                w.fresh = Some(name.clone());
+                w.find.clear();
                 self.did.push(Did::Set(ids, name, crate::views::read_any(w.new.1.trim())));
                 w.new = Default::default();
                 pop::close(ui.ctx());
