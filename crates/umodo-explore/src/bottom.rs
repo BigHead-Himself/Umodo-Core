@@ -680,18 +680,23 @@ impl Explorer {
                 }
             }
             Way::Value(none) => {
-                let mut n = o.value(x.name);
-                let mut back = false;
+                // What is being typed stays as it is until something else is clicked: "1 MB", "5 min".
+                let key = ui.scope_id().with(("typed", x.name));
+                let n = o.value(x.name);
+                let mut text: String = ui.data(|d| d.get_temp(key)).unwrap_or_else(|| n.map_or(String::new(), |v| self.value_said(v)));
+                let (mut back, mut typing) = (false, false);
                 let mut undo = || back = true;
-                let changed = s.show(ui, n.is_some().then_some(&mut undo as &mut dyn FnMut()), |ui, room| match &mut n {
-                    Some(v) => ui.add(Num::new(v).step(0.1).endless().wide(room.min(130.0))).changed(),
-                    None => { let c = ui.add(Btn::new(*none).wide(room.min(130.0)).tip("A click sets a number")).clicked(); if c { n = Some(1.0) } c }
+                let changed = s.show(ui, n.is_some().then_some(&mut undo as &mut dyn FnMut()), |ui, room| {
+                    let r = Field::new(&mut text).faint(none).wide(room.min(130.0)).show(ui).response;
+                    typing = r.has_focus();
+                    r.changed()
                 }).changed;
-                if back {
+                if back || changed && text.trim().is_empty() {
                     to = Some(Json::Null);
                 } else if changed {
-                    to = Some(json!(n));
+                    to = self.value_typed(&text).map(|v| json!(v));
                 }
+                ui.data_mut(|d| if typing && !back { d.insert_temp(key, text); } else { d.remove::<String>(key); });
             }
             Way::Text(none) => {
                 let mut v = o.info(x.name).unwrap_or_default();

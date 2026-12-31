@@ -34,10 +34,11 @@ use crate::link::To;
 use crate::live::Live;
 use crate::results::Row;
 use crate::see::{Ref, See};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Map, Value as Json, json};
 use std::ops::Range;
 use std::path::Path;
+use umodo_formats::fold::fold;
 use std::sync::{Arc, Mutex};
 use umodo_formats::query::Relation;
 use umodo_formats::time::Now;
@@ -280,5 +281,72 @@ impl Umodex {
             out
         })
         .unwrap_or_default()
+    }
+
+    /// How some things are linked with each other: from which one to which one, what the second one is for the first, and
+    /// whether that is only so because the text of the first one names the second one. They are given by their paths, as the
+    /// index writes them, or by their IDs. What folders they are in isn't told.
+    pub fn between(&self, l: &[String]) -> Vec<(usize, usize, Relation, bool)> {
+        self.files().with(|disks| {
+            let (state, now) = (self.state(), Now::here());
+            let see = See { state: &state, disks, now: &now, bundles: &[] };
+            let found = |what: &String| match read_id(what) {
+                Some(id) => see.of(state.items.real(*state.items.by_id.get(&id)?)).into(),
+                None => {
+                    let d = crate::bind::disk_of(disks, what)?;
+                    Some(Ref::file(seekore::found::Hit { disk: disks.iter().position(|x| x.stamp == d.stamp)?, entry: d.at_path(what)? }))
+                }
+            };
+            let refs: Vec<Option<Ref>> = l.iter().map(found).collect();
+            let at: FxHashMap<Ref, usize> = refs.iter().enumerate().filter_map(|(n, r)| Some(((*r)?, n))).collect();
+            // Only of those that are items something is known besides their folders.
+            let items: Vec<(usize, Ref, u32)> = refs.iter().enumerate().filter_map(|(n, r)| Some((n, (*r)?, see.item((*r)?)?))).collect();
+            let mut out = vec![];
+            let mut seen: FxHashSet<(usize, usize)> = FxHashSet::default();
+            for relation in [Relation::Parent, Relation::Child, Relation::Sibling, Relation::Relative] {
+                for (a, _, n) in &items {
+                    for b in state.tied(*n, relation).into_iter().filter_map(|o| at.get(&see.of(o)).copied()) {
+                        if *a != b && seen.insert((*a.min(&b), *a.max(&b))) {
+                            out.push((*a, b, relation, false));
+                        }
+                    }
+                }
+            }
+            let Ok(links) = umodo_formats::arrange::What::read("links-to").map(|w| see.get(&w)) else { return out };
+            let texts: Vec<(usize, Vec<String>)> = items.iter().map(|(a, r, _)| (*a, see.values(*r, &links).iter().map(|v| v.say()).collect::<Vec<_>>())).filter(|x| !x.1.is_empty()).collect();
+            if texts.is_empty() {
+                return out;
+            }
+            // Texts name others by their paths or only by their names, notes also without their extension.
+            let paths: Vec<String> = refs.iter().map(|r| r.and_then(|r| r.hit()).map_or(String::new(), |h| fold(&disks[h.disk].path(h.entry)))).collect();
+            let mut names: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+            for (n, r) in refs.iter().enumerate() {
+                let Some(r) = r else { continue };
+                let name = if paths[n].is_empty() { fold(&see.title(*r)) } else { paths[n].rsplit('/').next().unwrap_or("").to_string() };
+                if let Some(short) = [".md", ".markdown"].iter().find_map(|e| name.strip_suffix(e)) {
+                    names.entry(short.to_string()).or_default().push(n);
+                }
+                names.entry(name).or_default().push(n);
+            }
+            for (a, l) in texts {
+                let folder = paths[a].rsplit_once('/').map_or("", |x| x.0);
+                for to in l {
+                    let to = fold(&to);
+                    let tail = to.trim_start_matches(['.', '/']);
+                    let Some(of) = names.get(tail.rsplit('/').next().unwrap_or(tail)) else { continue };
+                    // Of several with this name: the one whose path is meant, then one in the same folder.
+                    let near = |n: &&usize| {
+                        let p = paths[**n].trim_end_matches(".md").trim_end_matches(".markdown");
+                        let t = tail.trim_end_matches(".md").trim_end_matches(".markdown");
+                        (p.ends_with(&format!("/{t}")), paths[**n].rsplit_once('/').is_some_and(|x| x.0 == folder), std::cmp::Reverse(**n))
+                    };
+                    let Some(b) = of.iter().filter(|b| **b != a).max_by_key(near).copied() else { continue };
+                    if seen.insert((a.min(b), a.max(b))) {
+                        out.push((a, b, Relation::Relative, true));
+                    }
+                }
+            }
+            out
+        })
     }
 }

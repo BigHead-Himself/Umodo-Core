@@ -4,12 +4,12 @@
 use crate::explorer::{Did, Explorer};
 use crate::item::{InfoKind, Item, Shown, local_now, local_us};
 use crate::options::Opts;
-use crate::source::plain;
+use crate::source::{Bond, Tree, plain};
 use crate::table::sum_up;
 use crate::views::{ALL, is_number};
 use crate::want::Want;
 use egui::{Color32, Rect, Response, ScrollArea, Sense, Ui, pos2, vec2};
-use metalcore::graph::{self, Bubble, Bubbles, Form, Graph, Heat, Names, Node, Nodes, Ranges, Rings, Series, Share, Tie, Treemap, Weeks};
+use metalcore::graph::{self, Bubble, Bubbles, Counts, Form, Graph, Heat, Names, Node, Nodes, Ranges, Rings, Series, Share, Tie, Treemap, Weeks};
 use metalcore::theme::mix;
 use metalcore::{Btn, Theme, Tips, flow};
 use serde_json::{Value as Json, json};
@@ -63,11 +63,36 @@ impl Num {
         matches!(self.how.as_str(), "sum" | "count")
     }
 
+    /// What its numbers are made of, for the marks of an axis.
+    fn counts(&self) -> Counts {
+        match &self.kind {
+            Some(k) if self.how != "count" => match k.shown { Shown::Size => Counts::Bytes, Shown::Duration => Counts::Seconds, Shown::Time => Counts::Moments, _ => Counts::Things },
+            _ => Counts::Whole,
+        }
+    }
+
+    /// Whether a number alone doesn't say enough.
+    fn has_unit(&self) -> bool {
+        self.how != "count" && self.kind.as_ref().is_some_and(|k| match &k.shown { Shown::Number(u) => !u.is_empty(), s => matches!(s, Shown::Size | Shown::Duration | Shown::Progress | Shown::Time) })
+    }
+
     fn title(&self) -> String {
         match &self.kind {
             None => "How many".into(),
             Some(k) => match crate::options::SUMS.iter().find(|s| s.0 == self.how && s.0 != "sum") { Some(s) => format!("{} ({})", k.title, s.2.to_lowercase()), None => k.title.clone() },
         }
+    }
+
+    /// What somebody typed for it: "1 MB", "5 min", "80 %".
+    fn typed(&self, s: &str) -> Option<f64> {
+        use umodo_formats::{time::read_duration, value::read_size};
+        match self.kind.as_ref().filter(|_| self.how != "count").map(|k| &k.shown) {
+            Some(Shown::Size) => read_size(&s.replace(',', ".")).map(|x| x.0),
+            Some(Shown::Duration) => read_duration(s).map(|x| x.0 as f64 / 1e6),
+            Some(Shown::Progress) => metalcore::number::read(s).map(|v| v / 100.0),
+            _ => None,
+        }
+        .or_else(|| metalcore::number::read(s))
     }
 
     fn say(&self, v: f64) -> String {
@@ -93,9 +118,9 @@ impl Per {
         Some(match s { "hour" => Per::Hour, "day" => Per::Day, "week" => Per::Week, "month" => Per::Month, "quarter" => Per::Quarter, "year" => Per::Year, _ => return None })
     }
 
-    /// One that makes neither too many nor too few points out of so many days.
-    fn fit(days: f64) -> Per {
-        if days <= 2.0 { Per::Hour } else if days <= 92.0 { Per::Day } else if days <= 800.0 { Per::Week } else if days <= 4000.0 { Per::Month } else { Per::Year }
+    /// One that makes neither too many nor too few points out of so many days. `most`: for so many there is room.
+    fn fit(days: f64, most: f64) -> Per {
+        [(Per::Hour, 2.0, 24.0), (Per::Day, 92.0, 1.0), (Per::Week, 800.0, 1.0 / 7.0), (Per::Month, 4000.0, 1.0 / 30.4)].into_iter().find(|p| days <= p.1 && days * p.2 <= most).map_or(Per::Year, |p| p.0)
     }
 
     /// When the stretch begins that a moment is in.
@@ -242,6 +267,20 @@ fn named(k: &InfoKind, j: &Json, now: &Now) -> String {
     if j.is_null() || s.is_empty() { "None".into() } else { s }
 }
 
+/// How bars or lines are drawn. `parts`: there is one for each value of another info. `adds`: together they make up a whole.
+fn form_of(o: &Opts, bars: bool, parts: bool, adds: bool) -> Form {
+    match (bars, o.word("together").as_str()) {
+        (true, "pile" | "shares") => Form::Pile,
+        (true, "side") => Form::Bars,
+        // Parts of a whole are on top of each other, unless their sum says nothing.
+        (true, _) => if parts && adds { Form::Pile } else { Form::Bars },
+        (_, "pile" | "shares") => Form::Stack,
+        _ if o.is("form", "steps") => Form::Steps,
+        _ if o.on("area") => Form::Area,
+        _ => Form::Line,
+    }
+}
+
 /// A place on the axis of a line or bar chart.
 struct Spot {
     at: f64,
@@ -295,9 +334,19 @@ struct Fields {
     middle: f64,
 }
 
+/// A dot that is none of the things, but holds some of them together.
+#[derive(Clone, Debug, PartialEq)]
+enum Hub {
+    /// Its path.
+    Folder(String),
+    Tag(String),
+}
+
 struct Net {
     nodes: Vec<Node>,
-    of: Vec<usize>,
+    /// The things that each dot stands for.
+    of: Vec<Vec<usize>>,
+    hubs: Vec<Option<Hub>>,
     class: Vec<usize>,
     links: Vec<(usize, usize, Tie)>,
     paint: Paint,
@@ -388,6 +437,18 @@ impl Explorer {
             ViewKind::Treemap | ViewKind::Pie => (v.color.clone().or_else(first).or_else(|| choice().filter(|_| *kind == ViewKind::Pie)).or_else(kinds).unwrap_or_else(any), y.unwrap_or("count".into())),
             _ => (v.x.clone().or_else(|| self.time_info()).or_else(first).or_else(choice).or_else(kinds).unwrap_or_else(any), y.unwrap_or("count".into())),
         }
+    }
+
+    /// The number that the marks of the chart show, for lines across at one of its values.
+    fn measure(&self) -> Num {
+        let y = self.view().y.first().cloned().unwrap_or("count".into());
+        Num::new(self, &y, &self.opts(), &Now::here())
+    }
+    pub(crate) fn value_typed(&self, s: &str) -> Option<f64> {
+        self.measure().typed(s)
+    }
+    pub(crate) fn value_said(&self, v: f64) -> String {
+        self.measure().say(v)
     }
 
     /// What is along one axis goes to the other one.
@@ -486,6 +547,10 @@ impl Explorer {
         let k = self.kind_named(&x);
         let ys: Vec<String> = if v.y.is_empty() { vec!["count".into()] } else { v.y.clone() };
         let nums: Vec<Num> = ys.iter().map(|y| Num::new(self, y, o, now)).collect();
+        let split = v.color.as_ref().map(|c| self.kind_named(c));
+        let by_color = split.as_ref().map(|c| self.places_of(l, c, 14, now));
+        // So many marks stand beside each other in one place.
+        let beside = if !bars || form_of(o, true, split.is_some(), nums[0].adds()) == Form::Pile { 1 } else { by_color.as_ref().map_or(nums.len(), |p| p.0.len()).max(1) };
         let mut time = k.shown == Shown::Time;
         // Where each thing is.
         let mut names: Vec<String> = vec![];
@@ -497,7 +562,7 @@ impl Explorer {
             if ends.0 > ends.1 {
                 return What::Wrong("None of them has a time", "Another info along X may say more.");
             }
-            let per = Per::read(&o.word("per")).unwrap_or(Per::fit((ends.1 - ends.0) / DAY));
+            let per = Per::read(&o.word("per")).unwrap_or(Per::fit((ends.1 - ends.0) / DAY, (wide - 60.0).max(60.0) as f64 / if bars { 5.0 * beside as f64 + 2.0 } else { 3.0 }));
             let mut s = per.start(ends.0);
             while s <= ends.1 && spots.len() < 4000 {
                 spots.push(Spot { at: s, want: per.want(s) });
@@ -511,20 +576,18 @@ impl Explorer {
                 time = false;
             }
         } else {
-            let fit = if bars && !v.sideways { (wide / 22.0) as usize } else { 40 };
+            let fit = if bars && !v.sideways { (wide / (9.0 * beside as f32).max(22.0)) as usize } else { 40 };
             let most = match o.num("most") as usize { 0 => fit.clamp(5, 60), n => n };
             let (p, f) = self.places_of(l, &k, most, now);
             of = f;
             (names, spots) = p.into_iter().enumerate().map(|(n, (s, want))| (s, Spot { at: n as f64, want })).unzip();
         }
         // A series for each value of another info, or for each number.
-        let split = v.color.as_ref().map(|c| self.kind_named(c));
         let mut series: Vec<(String, Color32, usize)> = vec![];
         let mut cells: Vec<BTreeMap<usize, Vec<usize>>> = vec![];
         let mut wants = None;
-        match &split {
-            Some(c) => {
-                let (p, f) = self.places_of(l, c, 14, now);
+        match split.as_ref().zip(by_color) {
+            Some((c, (p, f))) => {
                 let mut hues: Vec<f32> = p.iter().map(|s| match &c.shown { Shown::Choice(all) => all.iter().find(|x| x.1 == s.0).and_then(|x| x.3), _ => None }.unwrap_or(crate::views::hue_of(&s.0))).collect();
                 distinct(&mut hues);
                 cells = vec![Default::default(); p.len()];
@@ -617,20 +680,38 @@ impl Explorer {
             rest(c, most, t)
         };
         let groups = self.found.as_ref().unwrap().groups();
+        let slices = match o.num("most") as usize { 0 => 40, n => n };
         let mut cuts: Vec<Cut> = vec![];
         if !groups.is_empty() {
-            fn go(e: &Explorer, l: &[crate::source::Group], level: usize, t: &Theme, value: &dyn Fn(&[usize]) -> f64, things: &dyn Fn(&[usize], Option<Color32>, usize) -> Vec<Cut>, pie: bool, n: usize) -> Vec<Cut> {
+            fn go(e: &Explorer, l: &[crate::source::Group], level: usize, t: &Theme, value: &dyn Fn(&[usize]) -> f64, things: &dyn Fn(&[usize], Option<Color32>, usize) -> Vec<Cut>, pie: Option<usize>, n: usize) -> Vec<Cut> {
                 let k = e.group_info(level);
                 let mut hues: Vec<f32> = l.iter().map(|g| k.as_ref().and_then(|k| e.hue_by(k, &g.value)).unwrap_or(crate::views::hue_of(&g.title))).collect();
                 distinct(&mut hues);
-                l.iter().zip(hues).map(|(g, h)| {
+                let mut l: Vec<Cut> = l.iter().zip(hues).map(|(g, h)| {
                     let items: Vec<usize> = (g.start.min(n)..(g.start + g.count).min(n)).collect();
                     let color = if g.title.is_empty() { mix(t.c.main, t.c.muted, 0.6) } else { t.hue(h) };
-                    let parts = if !g.groups.is_empty() { go(e, &g.groups, level + 1, t, value, things, pie, n) } else if pie { vec![] } else { things(&items, Some(color), 90) };
+                    let parts = if !g.groups.is_empty() { go(e, &g.groups, level + 1, t, value, things, pie, n) } else if pie.is_some() { vec![] } else { things(&items, Some(color), 90) };
                     Cut { name: if g.title.is_empty() { "None".into() } else { g.title.clone() }, value: value(&items), color, class: None, items, parts }
-                }).filter(|c| c.value > 0.0).collect()
+                }).filter(|c| c.value > 0.0).collect();
+                if let Some(most) = pie {
+                    l.sort_by(|a, b| b.value.total_cmp(&a.value));
+                    l = rest(l, most, t);
+                    // In the rings around it, each slice has shades of the color that it began with.
+                    fn shade(l: &mut [Cut], from: Color32, t: &Theme) {
+                        let last = l.len().saturating_sub(1).max(1) as f32;
+                        for (n, c) in l.iter_mut().enumerate() {
+                            c.color = mix(from, t.c.main, 0.12 + 0.42 * n as f32 / last);
+                            let own = c.color;
+                            shade(&mut c.parts, own, t);
+                        }
+                    }
+                    if level == 0 {
+                        l.iter_mut().for_each(|c| { let own = c.color; shade(&mut c.parts, own, t); });
+                    }
+                }
+                l
             }
-            cuts = go(self, &groups, 0, t, &value, &things, pie, l.len());
+            cuts = go(self, &groups, 0, t, &value, &things, pie.then_some(slices), l.len());
         } else if pie {
             let k = self.kind_named(&by);
             let (names, of) = self.places_of(l, &k, 40, now);
@@ -661,7 +742,7 @@ impl Explorer {
             cuts = small(cuts, least, t);
         }
         if pie {
-            cuts = rest(cuts, match o.num("most") as usize { 0 => 40, n => n }, t);
+            cuts = rest(cuts, slices, t);
         }
         What::Parts(cuts, y, paint)
     }
@@ -706,63 +787,52 @@ impl Explorer {
     fn make_nodes(&self, l: &[Item], t: &Theme, now: &Now, o: &Opts, wide: f32) -> What {
         let v = self.view();
         let paint = Paint::new(self, v.color.as_deref(), l, t, now);
-        let mut at: HashMap<&str, usize> = HashMap::new();
-        for (n, i) in l.iter().enumerate() {
-            at.entry(&i.title).or_insert(n);
-        }
-        l.iter().enumerate().for_each(|(n, i)| { at.insert(&i.id, n); });
-        // Links as each thing says them: the infos that hold them are known by the kind of thing.
-        use umodo_formats::query::Relation::{Child, Parent, Relative, Sibling};
-        let mut ties = self.source.ties(&self.ask.kind);
-        if ties.is_empty() {
-            ties = vec![(Child, "children".into()), (Parent, "parents".into()), (Sibling, "siblings".into()), (Relative, "links".into())];
-        }
         let mut links: Vec<(usize, usize, Tie)> = vec![];
         let mut had: HashSet<(usize, usize)> = HashSet::new();
-        let mut add = |links: &mut Vec<_>, a: usize, b: usize, k: Tie| if a != b && had.insert((a.min(b), a.max(b))) { links.push((a, b, k)) };
-        let mut brothers: HashMap<String, usize> = HashMap::new();
-        for (n, i) in l.iter().enumerate() {
-            for (r, info) in &ties {
-                for to in i.list(info) {
-                    match (at.get(to.as_str()), r) {
-                        (Some(m), Parent) if o.on("parents") => add(&mut links, *m, n, Tie::Child),
-                        (Some(m), Child) if o.on("parents") => add(&mut links, n, *m, Tie::Child),
-                        (Some(m), Sibling) if o.on("siblings") => add(&mut links, n, *m, Tie::Sibling),
-                        // What holds both isn't shown: they are linked with each other.
-                        (None, Parent) if o.on("siblings") => if let Some(m) = brothers.insert(to, n) { add(&mut links, m, n, Tie::Sibling) },
-                        (Some(m), Relative) if o.on("others") => add(&mut links, n, *m, Tie::Other),
-                        _ => {}
-                    }
-                }
+        let mut add = |a: usize, b: usize, k: Tie| if a != b && had.insert((a.min(b), a.max(b))) { links.push((a, b, k)) };
+        for k in self.source.links(l) {
+            match k.how {
+                Bond::Child if o.on("parents") => add(k.from, k.to, Tie::Child),
+                Bond::Sibling if o.on("siblings") => add(k.from, k.to, Tie::Sibling),
+                Bond::Text if o.on("texts") => add(k.from, k.to, Tie::Other),
+                Bond::Other if o.on("others") => add(k.from, k.to, Tie::Other),
+                _ => {}
             }
         }
-        if links.is_empty() && o.on("others") {
-            // Things with the same first tag, or in the same folder, belong together.
-            let mut last: HashMap<String, usize> = HashMap::new();
-            for (n, i) in l.iter().enumerate().take(600) {
-                let k = i.list("tags").into_iter().next().unwrap_or(i.at.clone());
-                if !k.is_empty() && let Some(m) = last.insert(k, n) {
-                    add(&mut links, m, n, Tie::Other);
-                }
-            }
+        // Folders that aren't among them and tags have dots of their own.
+        let mut hubs: Vec<(Hub, Vec<usize>)> = vec![];
+        if o.on("parents") {
+            let ids: HashSet<&str> = l.iter().map(|i| i.id.as_str()).collect();
+            let mut by: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+            l.iter().enumerate().filter(|(_, i)| !i.at.is_empty() && !ids.contains(i.at.as_str())).for_each(|(n, i)| by.entry(&i.at).or_default().push(n));
+            hubs.extend(by.into_iter().filter(|x| x.1.len() > 1).map(|(at, of)| (Hub::Folder(at.into()), of)));
         }
-        let mut keep: Vec<bool> = vec![true; l.len()];
+        if o.on("tags") {
+            let mut by: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+            l.iter().enumerate().for_each(|(n, i)| i.list("tags").into_iter().for_each(|s| by.entry(s).or_default().push(n)));
+            hubs.extend(by.into_iter().map(|(s, of)| (Hub::Tag(s), of)));
+        }
+        for (n, (h, of)) in hubs.iter().enumerate() {
+            of.iter().for_each(|i| add(l.len() + n, *i, if matches!(h, Hub::Tag(_)) { Tie::Other } else { Tie::Child }));
+        }
+        let all = l.len() + hubs.len();
+        let mut keep: Vec<bool> = vec![true; all];
         let around = match o.num("around") as usize { 0 if wide < 320.0 => 1, n => n };
-        if around > 0 && let Some(a) = self.active.as_ref().and_then(|a| at.get(a.id.as_str())) {
-            keep = vec![false; l.len()];
-            keep[*a] = true;
+        if around > 0 && let Some(a) = self.active.as_ref().and_then(|a| l.iter().position(|i| i.id == a.id)) {
+            keep = vec![false; all];
+            keep[a] = true;
             for _ in 0..around {
                 let was = keep.clone();
                 links.iter().filter(|k| was[k.0] || was[k.1]).for_each(|k| { keep[k.0] = true; keep[k.1] = true; });
             }
         }
-        let mut count = vec![0usize; l.len()];
+        let mut count = vec![0usize; all];
         links.iter().for_each(|k| { count[k.0] += 1; count[k.1] += 1; });
         if !o.on("alone") {
-            (0..l.len()).for_each(|n| keep[n] &= count[n] > 0);
+            (0..all).for_each(|n| keep[n] &= count[n] > 0);
         }
         // Many of them can't be told apart: those with the most links stay.
-        let mut of: Vec<usize> = (0..l.len()).filter(|n| keep[*n]).collect();
+        let mut of: Vec<usize> = (0..all).filter(|n| keep[*n]).collect();
         if of.len() > 400 {
             of.sort_by_key(|n| std::cmp::Reverse(count[*n]));
             of.truncate(400);
@@ -770,20 +840,30 @@ impl Explorer {
         }
         let new: HashMap<usize, usize> = of.iter().enumerate().map(|(n, o)| (*o, n)).collect();
         let size = v.dot.as_ref().map(|d| Num::new(self, d, o, now));
-        let big = |n: usize| size.as_ref().map_or(Some(count[n] as f64), |s| s.read(&l[n])).unwrap_or(0.0).max(0.0);
+        let big = |n: usize| match (&size, l.get(n)) { (None, _) => count[n] as f64, (Some(s), Some(i)) => s.read(i).unwrap_or(0.0).max(0.0), _ => 0.0 };
         let most = of.iter().map(|n| big(*n)).fold(1e-9, f64::max);
         let groups = self.found.as_ref().unwrap().groups();
         let mut class = vec![];
         let nodes = of.iter().map(|n| {
-            let i = &l[*n];
+            let size = (big(*n) / most).sqrt() as f32;
+            let Some(i) = l.get(*n) else {
+                class.push(usize::MAX);
+                return match &hubs[*n - l.len()].0 {
+                    Hub::Folder(at) => Node { name: at.rsplit('/').next().unwrap_or(at).into(), icon: "folder".into(), color: mix(t.c.main, t.hue(45.0), 0.55), size, group: None },
+                    Hub::Tag(s) => Node { name: format!("#{s}"), icon: "tag".into(), color: mix(t.c.main, t.hue(crate::views::hue_of(s)), 0.55), size, group: None },
+                };
+            };
             let c = paint.of(self, i, t, now);
             class.push(c.1);
-            Node { name: i.title.clone(), icon: i.icon.clone(), color: c.0, size: (big(*n) / most).sqrt() as f32, group: groups.iter().position(|g| (g.start..g.start + g.count).contains(n)) }
+            Node { name: i.title.clone(), icon: i.icon.clone(), color: c.0, size, group: groups.iter().position(|g| (g.start..g.start + g.count).contains(n)) }
         }).collect();
         if of.is_empty() {
             return What::Wrong("None of them is linked with another one", "Things without links can be shown too.");
         }
-        What::Nodes(Net { nodes, links: links.into_iter().filter_map(|(a, b, k)| Some((*new.get(&a)?, *new.get(&b)?, k))).collect(), of, class, paint })
+        let links = links.into_iter().filter_map(|(a, b, k)| Some((*new.get(&a)?, *new.get(&b)?, k))).collect();
+        let at = of.iter().map(|n| if *n < l.len() { (vec![*n], None) } else { let (h, of) = &hubs[*n - l.len()]; (of.clone(), Some(h.clone())) });
+        let (of, hubs) = at.unzip();
+        What::Nodes(Net { nodes, links, of, hubs, class, paint })
     }
 
     // ---- How it is drawn.
@@ -802,6 +882,7 @@ impl Explorer {
         let mut on_mark = false;
         let mut open: Option<usize> = None;
         let mut pin: Option<usize> = None;
+        let mut hub: Option<Hub> = None;
         match &made.what {
             What::Nothing => {}
             What::Wrong(a, b) => {
@@ -812,22 +893,18 @@ impl Explorer {
                 let says: Vec<Box<dyn Fn(f64) -> String>> = m.nums.iter().map(|n| { let n = n.clone(); Box::new(move |v| n.say(v)) as Box<dyn Fn(f64) -> String> }).collect();
                 let says: Vec<&dyn Fn(f64) -> String> = (0..m.series.len()).map(|n| &*says[if m.split.is_none() { n } else { 0 }] as &dyn Fn(f64) -> String).collect();
                 let several = m.series.len() > 1;
-                let form = match (kind == &ViewKind::Bars, o.word("together").as_str()) {
-                    (true, "pile" | "shares") => Form::Pile,
-                    (true, "side") => Form::Bars,
-                    // Parts of a whole are on top of each other, unless their sum says nothing.
-                    (true, _) => if m.split.is_some() && m.nums[0].adds() { Form::Pile } else { Form::Bars },
-                    (_, "pile" | "shares") => if several { Form::Stack } else { Form::Area },
-                    _ if o.is("form", "steps") => Form::Steps,
-                    _ if o.on("area") => Form::Area,
-                    _ => Form::Line,
-                };
+                let form = match form_of(&o, *kind == ViewKind::Bars, m.split.is_some(), m.nums[0].adds()) { Form::Stack if !several => Form::Area, f => f };
                 let spots: Vec<f64> = if lit.is_empty() { vec![] } else { m.spots.iter().enumerate().filter(|(n, _)| m.cells.iter().any(|c| c.get(n).is_some_and(|l| l.iter().any(|i| lit.contains(i))))).map(|s| s.1.at).collect() };
                 let y_title = if m.nums.len() == 1 { m.nums[0].title() } else { String::new() };
                 let name = o.info("called").unwrap_or("Goal".into());
                 let mut g = Graph::new("explorer", &m.series).form(form).names(&m.names).titles(&m.x_title, &y_title).says(says).flip(v.sideways).log(o.on("log")).values(o.on("values")).smooth(o.is("form", "smooth")).shares(o.is("together", "shares")).picks().chosen(&spots)
                     .ranges(match o.word("ranges").as_str() { "normal" => Ranges::Normal, "own" => Ranges::Own, _ => Ranges::Shared })
                     .points(match o.word("points").as_str() { "on" => Some(true), "off" => Some(false), _ => None });
+                g = g.counts(if m.nums.len() == 1 { vec![m.nums[0].counts()] } else { m.nums.iter().map(Num::counts).collect() });
+                let say = |v: f64| m.nums[0].say(v);
+                if m.nums.len() == 1 && m.nums[0].has_unit() {
+                    g = g.say(&say);
+                }
                 if m.time {
                     g = g.time();
                 }
@@ -871,7 +948,7 @@ impl Explorer {
                 let on: HashSet<usize> = keep.iter().enumerate().filter(|(_, k)| lit.contains(&m.of[**k])).map(|k| k.0).collect();
                 let (x, y, s) = (|v| m.x.say(v), |v| m.y.say(v), |v| m.size.as_ref().map_or(String::new(), |s| s.say(v)));
                 let title = m.size.as_ref().map_or(String::new(), |s| s.title());
-                let hit = Bubbles::new("explorer", &all).time(m.x.kind.as_ref().is_some_and(|k| k.shown == Shown::Time)).titles(&m.x.title(), &m.y.title(), &title).says(&x, &y, &s).chosen(&on).trend(o.on("trend")).log(o.on("log"))
+                let hit = Bubbles::new("explorer", &all).time(m.x.kind.as_ref().is_some_and(|k| k.shown == Shown::Time)).titles(&m.x.title(), &m.y.title(), &title).says(&x, &y, &s).counts(m.x.counts(), m.y.counts()).chosen(&on).trend(o.on("trend")).log(o.on("log") && m.y.counts() != Counts::Moments)
                     .names(match o.word("names").as_str() { "chosen" => Names::Chosen, "off" => Names::Off, _ => Names::Fit })
                     .sizes(if m.size.is_some() { o.num("small") as f32 } else { 5.0 }, if m.size.is_some() { o.num("large") as f32 } else { 10.0 }).show(ui);
                 let of = |n: usize| m.of[keep[n]];
@@ -941,7 +1018,7 @@ impl Explorer {
                 let room = ui.available_size() - vec2(4.0, 4.0);
                 let around = h.around(ui);
                 let one = (room - around) / vec2(m.columns.len().max(1) as f32, m.rows.len().max(1) as f32);
-                let cell = if m.weeks.is_some() { let c = one.x.min(one.y).clamp(11.0, 34.0).floor(); vec2(c, c) } else { vec2(one.x.clamp(18.0, 170.0).floor(), one.y.clamp(18.0, 64.0).floor()) };
+                let cell = if m.weeks.is_some() { let c = one.x.min(one.y).clamp(11.0, 64.0).floor(); vec2(c, c) } else { vec2(one.x.clamp(18.0, 260.0).floor(), one.y.clamp(18.0, 110.0).floor()) };
                 let all = around + cell * vec2(m.columns.len() as f32, m.rows.len() as f32);
                 let hit = ScrollArea::both().id_salt("heat").auto_shrink(false).stick_to_right(m.weeks.is_some()).show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -971,16 +1048,20 @@ impl Explorer {
                 let new: HashMap<usize, usize> = keep.iter().enumerate().map(|(n, k)| (*k, n)).collect();
                 let all: Vec<Node> = keep.iter().map(|n| m.nodes[*n].clone()).collect();
                 let links: Vec<_> = m.links.iter().filter_map(|(a, b, k)| Some((*new.get(a)?, *new.get(b)?, *k))).collect();
-                let on: HashSet<usize> = keep.iter().enumerate().filter(|(_, k)| lit.contains(&m.of[**k])).map(|k| k.0).collect();
+                let on: HashSet<usize> = keep.iter().enumerate().filter(|(_, k)| m.of[**k].iter().all(|n| lit.contains(n))).map(|k| k.0).collect();
                 if let Some(n) = self.unpin.take() {
                     Nodes::let_go(ui, "explorer", n);
                 }
                 let hit = Nodes::new("explorer", &all, &links).push(o.num("push") as f32).chosen(&on).show(ui);
-                let of = |n: usize| m.of[keep[n]];
                 on_mark = hit.over.is_some();
                 pin = hit.menu.filter(|n| Nodes::is_pinned(ui, "explorer", *n));
-                chosen = hit.clicked.or(hit.menu).map(|n| vec![of(n)]).or(hit.range.map(|l| l.into_iter().map(of).collect())).or(hit.response.clicked().then(Vec::new));
-                open = hit.double.map(of);
+                // A folder or a tag stands for all that it is linked with. A frame around some of them chooses only what is in it.
+                chosen = hit.clicked.or(hit.menu).map(|n| m.of[keep[n]].clone()).or(hit.range.map(|l| l.into_iter().filter(|n| m.hubs[keep[*n]].is_none()).flat_map(|n| m.of[keep[n]].clone()).collect())).or(hit.response.clicked().then(Vec::new));
+                match hit.double.map(|n| (&m.hubs[keep[n]], &m.of[keep[n]])) {
+                    Some((Some(h), _)) => hub = Some(h.clone()),
+                    Some((None, of)) => open = of.first().copied(),
+                    None => {}
+                }
                 resp = Some(hit.response);
             }
         }
@@ -1012,6 +1093,14 @@ impl Explorer {
             self.drop_on(cx, &r);
         }
         self.made = made;
+        if let Some(h) = hub {
+            self.note();
+            self.selected.clear();
+            match h {
+                Hub::Folder(at) => self.go_in(Tree::Folders, &at),
+                Hub::Tag(s) => { self.ask.tags = vec![(s, true)]; self.did.push(Did::Changed); }
+            }
+        }
         // Only what is in there is shown from now on. "Back" leaves it again.
         if !into.is_empty() {
             self.note();

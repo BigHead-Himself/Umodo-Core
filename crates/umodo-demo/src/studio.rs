@@ -554,8 +554,8 @@ pub fn make(to: &Path, now: i64) -> Result<(), String> {
     ] {
         l.push((format!("Downloads/{name}"), day(d, h, m), make));
     }
-    l.push(("Notes/ideas.md".into(), day(0, 14, 2), text("# Ideas\n\n- A poster for the film from a plate of the book?\n- Sound of the kiln door for the horn. Try it slowed down.\n- Shop: show how many are left only below 5.\n\n#ideas\n")));
-    l.push(("Notes/to do this week.md".into(), day(0, 8, 40), text("# To do this week\n\n- [x] Send invoice 1184\n- [ ] Draw the sweet flag again\n- [ ] Rough cut: 30 seconds shorter\n- [ ] Glaze test: moss at cone 8\n")));
+    l.push(("Notes/ideas.md".into(), day(0, 14, 2), text("# Ideas\n\n- A poster for the film from a plate of the book? [[iris.png]], with the light of [[still-03.png]]\n- Sound of the kiln door for [the horn](../Harbor%20Lights/Sound/horn.wav). Try it slowed down.\n- Shop: show how many are left only below 5.\n\n#ideas\n")));
+    l.push(("Notes/to do this week.md".into(), day(0, 8, 40), text("# To do this week\n\n- [x] Send invoice 1184\n- [ ] Draw the sweet flag again, for [[3 Meadow]]\n- [ ] Rough cut: 30 seconds shorter, as in [[harbor-lights draft 4]]\n- [ ] Glaze test: moss at cone 8\n")));
     // The space of the film has pictures of its own.
     let space = "../your-stuff/Base/Spaces/Harbor Lights";
     for (name, seed, sky, sea, night, d) in [

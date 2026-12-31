@@ -421,7 +421,7 @@ impl Source for Everything {
             let s = u.state();
             let mut n = 0;
             for (k, name) in s.items.written.iter().enumerate() {
-                let known = l.iter().any(|x| inner(&x.name) == name.as_str()) || ["title", "titles", "name", "tag", "about", "comment"].contains(&name.as_str());
+                let known = l.iter().any(|x| inner(&x.name) == name.as_str()) || ["title", "titles", "links-to", "name", "tag", "about", "comment"].contains(&name.as_str());
                 if !known && !s.items.having.get(k).is_none_or(Vec::is_empty) && n < 60 {
                     l.push(InfoKind { edit: true, ..InfoKind::text(name, &explorer::pretty(name), "dot").unseen() });
                     n += 1;
@@ -580,6 +580,21 @@ impl Source for Everything {
         u.linked(&if umodex::id(id).is_some() { id.to_string() } else { whole(id) }, 200).into_iter().map(|(r, x)| (r, item(x))).collect()
     }
 
+    fn links(&self, l: &[Item]) -> Vec<Link> {
+        let mut out = said_links(l);
+        if let Some(u) = core().index() {
+            // Nobody could tell more of them apart.
+            let ids: Vec<String> = l.iter().take(20_000).map(|i| if umodex::id(&i.id).is_some() { i.id.clone() } else { whole(&i.id) }).collect();
+            out.extend(u.between(&ids).into_iter().map(|(a, b, r, text)| match r {
+                Relation::Parent => Link { from: b, to: a, how: Bond::Child },
+                Relation::Child => Link { from: a, to: b, how: Bond::Child },
+                Relation::Sibling => Link { from: a, to: b, how: Bond::Sibling },
+                _ => Link { from: a, to: b, how: if text { Bond::Text } else { Bond::Other } },
+            }));
+        }
+        out
+    }
+
     fn takes_infos(&self, kind: &str) -> bool {
         things::app_of(kind).is_none() && !DATA.iter().any(|d| d.0 == kind)
     }
@@ -628,6 +643,9 @@ impl Source for All {
     }
     fn linked(&self, id: &str) -> Vec<(Relation, Item)> {
         self.0.borrow().linked(id)
+    }
+    fn links(&self, l: &[Item]) -> Vec<Link> {
+        self.0.borrow().links(l)
     }
     fn takes_infos(&self, kind: &str) -> bool {
         self.0.borrow().takes_infos(kind)

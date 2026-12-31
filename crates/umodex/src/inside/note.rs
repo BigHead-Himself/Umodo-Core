@@ -1,4 +1,5 @@
-//! Notes in Markdown, as Obsidian writes them: their headings, which Umodo calls titles, tags and properties.
+//! Notes in Markdown, as Obsidian writes them: their headings, which Umodo calls titles, what they link to, tags and
+//! properties.
 
 use super::{open, put, text};
 use rustc_hash::FxHashSet;
@@ -6,10 +7,11 @@ use serde_json::{Value as Json, json};
 use std::io::Read;
 use umodo_formats::types::info::Act;
 
-/// So much of a note is looked at, and so many headings are kept: some files with this extension are no notes, but whole
-/// books or lists that a program has written.
+/// So much of a note is looked at, and so many headings and links are kept: some files with this extension are no notes, but
+/// whole books or lists that a program has written.
 const MOST: u64 = 4 << 20;
 const HEADINGS: usize = 1000;
+const LINKS: usize = 1000;
 
 pub fn file(path: &str, _: &str, a: &mut Act) -> Result<(), String> {
     let mut b = vec![];
@@ -18,11 +20,14 @@ pub fn file(path: &str, _: &str, a: &mut Act) -> Result<(), String> {
     Ok(())
 }
 
-/// The headings of a Markdown file, each with those above it, its tags and its properties, as Obsidian writes them.
+/// The headings of a Markdown file, each with those above it, what it links to, its tags and its properties, as Obsidian
+/// writes them.
 pub fn read(text: &str, a: &mut Act) {
     let text = text.trim_start_matches('\u{feff}');
     let (front, body) = split_front(text);
     let mut tags: Vec<String> = vec![];
+    let mut links: Vec<String> = vec![];
+    front.lines().for_each(|l| links_in(l, &mut links));
     for (k, v) in properties(front) {
         let k = k.trim().to_string();
         match k.to_lowercase().as_str() {
@@ -67,6 +72,9 @@ pub fn read(text: &str, a: &mut Act) {
             // Code too.
             continue;
         }
+        if t.contains('[') && links.len() < LINKS {
+            links_in(l, &mut links);
+        }
         if sign == '#' && l.len() - t.len() < 4 && t[many..].starts_with([' ', '\t']) {
             in_list &= t.len() < l.len();
             let title = plain(t[many..].trim().trim_end_matches('#').trim_end());
@@ -82,6 +90,9 @@ pub fn read(text: &str, a: &mut Act) {
         }
     }
     put(a, "titles", headings);
+    let mut seen = FxHashSet::default();
+    links.retain(|t| seen.insert(t.to_lowercase()));
+    put(a, "links-to", links.into_iter().take(LINKS).map(Json::String).collect());
     let mut seen = FxHashSet::default();
     tags.retain(|t| seen.insert(t.to_lowercase()));
     if !tags.is_empty() {
@@ -107,6 +118,55 @@ fn in_line(l: &str, out: &mut Vec<String>) {
         }
         before = c;
     }
+}
+
+/// What a line links to: `[[Note]]`, `[[Folder/Note#Heading|other words]]`, `[words](../Folder/A%20note.md)`, and pictures that
+/// are shown there. Addresses in the web are none of it, nor what stands in `code`.
+fn links_in(l: &str, out: &mut Vec<String>) {
+    // Without the part of it that is meant.
+    let whole = |s: &str| s.split(['#', '^']).next().unwrap_or("").trim().to_string();
+    let mut code = false;
+    let mut rest = l;
+    while let Some(c) = rest.chars().next() {
+        if c == '`' {
+            code = !code;
+        } else if !code {
+            if let Some((to, after)) = rest.strip_prefix("[[").and_then(|r| r.split_once("]]")) {
+                // In a table, the line between the two has a sign before it.
+                let to = whole(to.split('|').next().unwrap_or("").trim_end_matches('\\'));
+                if !to.is_empty() {
+                    out.push(to);
+                }
+                rest = after;
+                continue;
+            }
+            if let Some((to, after)) = rest.strip_prefix("](").and_then(|r| until(r, '(', ')')) {
+                // `<a b.md>`, or `a.md "what it is"`.
+                let to = to.trim();
+                let to = to.strip_prefix('<').map_or_else(|| to.split_whitespace().next(), |r| r.split('>').next()).unwrap_or("");
+                // "https:", "mailto:", but not "C:".
+                let web = to.split_once(':').is_some_and(|x| x.0.len() > 1 && x.0.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')));
+                let to = if web || to.starts_with("//") { String::new() } else { whole(&spelled_out(to)) };
+                if !to.is_empty() {
+                    out.push(to.replace('\\', "/"));
+                }
+                rest = after;
+                continue;
+            }
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+}
+
+/// `A%20note.md` is "A note.md".
+fn spelled_out(s: &str) -> String {
+    let (b, mut out, mut i) = (s.as_bytes(), Vec::with_capacity(s.len()), 0);
+    while i < b.len() {
+        let hex = (b[i] == b'%').then(|| s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())).flatten();
+        out.push(hex.unwrap_or(b[i]));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
 }
 
 /// A heading as it is read: without signs for bold, links and pictures.

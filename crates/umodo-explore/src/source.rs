@@ -172,6 +172,10 @@ pub trait Source {
     fn linked(&self, _id: &str) -> Vec<(Relation, Item)> {
         vec![]
     }
+    /// How things that are shown together are linked with each other.
+    fn links(&self, l: &[Item]) -> Vec<Link> {
+        said_links(l)
+    }
     /// Things of a kind can be given infos with any name.
     fn takes_infos(&self, _kind: &str) -> bool {
         false
@@ -185,6 +189,47 @@ pub trait Source {
     fn ties(&self, _kind: &str) -> Vec<(Relation, String)> {
         vec![]
     }
+}
+
+/// How one thing belongs to another one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bond {
+    /// The first one holds the second one: a folder a file, an album a song.
+    Child,
+    Sibling,
+    /// The text of the first one names the second one.
+    Text,
+    Other,
+}
+
+/// A link between two things of a list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub from: usize,
+    pub to: usize,
+    pub how: Bond,
+}
+
+/// The links that things tell themselves: by the folder that each is in, and by lists of titles or IDs that are called
+/// children, parents, siblings and links.
+pub fn said_links(l: &[Item]) -> Vec<Link> {
+    let ids: HashMap<&str, usize> = l.iter().enumerate().map(|(n, i)| (i.id.as_str(), n)).collect();
+    let mut titles: HashMap<&str, usize> = HashMap::new();
+    l.iter().enumerate().for_each(|(n, i)| _ = titles.entry(&i.title).or_insert(n));
+    let mut out = vec![];
+    for (n, i) in l.iter().enumerate() {
+        if let Some(f) = ids.get(i.at.as_str()).filter(|_| !i.at.is_empty()) {
+            out.push(Link { from: *f, to: n, how: Bond::Child });
+        }
+        for (info, how) in [("parents", Bond::Child), ("children", Bond::Child), ("siblings", Bond::Sibling), ("links", Bond::Other)] {
+            for s in i.list(info) {
+                let Some(o) = ids.get(s.as_str()).or(titles.get(s.as_str())) else { continue };
+                out.push(if info == "parents" { Link { from: *o, to: n, how } } else { Link { from: n, to: *o, how } });
+            }
+        }
+    }
+    out.retain(|k| k.from != k.to);
+    out
 }
 
 /// A row of a tree that a source makes itself.

@@ -17,7 +17,7 @@ use umodo_formats::types::info::Act;
 use umodo_formats::value::Value;
 
 /// Another number whenever something is read in another way: what was kept from before is read again then.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Files in which something stands that is read here.
 pub struct Sort {
@@ -65,7 +65,7 @@ pub const SORTS: &[Sort] = &[
         infos: &["width", "height", "length", "title", "taken"],
         read: film::read,
     },
-    Sort { name: "notes", ext: &["markdown", "md"], infos: &["titles", "tag", "its properties"], read: note::file },
+    Sort { name: "notes", ext: &["markdown", "md"], infos: &["titles", "links-to", "tag", "its properties"], read: note::file },
 ];
 
 /// What a file of this name is, if something can stand in it that is read here, and its extension in small letters.

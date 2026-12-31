@@ -175,7 +175,7 @@ Umodex knows files, folders, web pages, parts of files, and things that are none
 | sound (`mp3`, `flac`, `m4a`, `ogg`, `opus`, `wav`, …) | `title`, `artist`, `album`, `album-artist`, `composer`, `genre`, `year`, `track`, `disc`, `comment`, `length`, `bitrate`, `sample-rate`, `channels` |
 | pictures (`jpg`, `png`, `webp`, `gif`, `heic`, `tif`, `psd`, `exr`, …) | `width`, `height`, `taken`, `camera` |
 | films (`mp4`, `mkv`, `webm`, `mov`, `avi`, …) | `width`, `height`, `length`, `title`, `taken` |
-| notes (`md`) | `tag`, `titles` (the headings; `Umodo Apps; Core Apps` is "Core Apps" below "Umodo Apps"), and their properties |
+| notes (`md`) | `tag`, `titles` (the headings; `Umodo Apps; Core Apps` is "Core Apps" below "Umodo Apps"), `links-to` (the notes and files that they link to), and their properties |
 
 - **Of two that say something different, the later one holds.** What stands in a file counts as said when that file was last written. Values that were added, like tags, come together from everywhere. What a file no longer says is gone, and what the logs say shows again.
 - **What stands in a song, a picture or a film only holds where nobody has said anything else.** A title that somebody has given a song counts more than the one in the file, however old it is. Notes are written by hand, so what stands in them counts as said when they were last written.

@@ -98,7 +98,15 @@ fn what_is_read() {
             json!({"set": {
                 "time": "2026-12-26T21:37:19", "project": "UMOD", "abstract": "What it is: an index", "people": ["Nina", "Kurt"], "done": false,
                 "titles": ["Umodo Apps", "Umodo Apps; Core Apps badge", "Umodo Apps; User Apps", "Umodo Apps; User Apps; Menu Editor", "Files"],
+                "links-to": ["Nina Simone", "Editor"],
             }, "add": {"tag": ["research/ai/task", "umodex", "tag/below", "deep"]}}),
+        ),
+        (
+            "links.md",
+            "[[A note]] and [[Folder/Another one#Part|that one]], once more [[a note]], `[[no link]]`, [[#Part of this]]\n\n\
+             [a](../Sound/the%20waves.wav \"74 s\") [b](<c d.md#e>) [web](https://a.b/c.md) [mail](mailto:a@b.c) ![x](still-01.png)\n\n\
+             | [[In a table\\|table]] | ![[pic (1).png|300]] |\n\n```\n[[code]]\n```\n".into(),
+            json!({"set": {"links-to": ["A note", "Folder/Another one", "../Sound/the waves.wav", "c d.md", "still-01.png", "In a table", "pic (1).png"]}}),
         ),
         ("empty.md", vec![], json!({})),
         ("half.mp4", b"\0\0\0\x10ftypisom\0\0\0\0".to_vec(), json!({})),
@@ -164,7 +172,9 @@ fn found_by_it() {
     assert_eq!((row.kind.as_str(), &row.infos["artist"], &row.infos["track"]), ("song", &json!("Nina Simone"), &json!(3)));
     // Long lists are only told if somebody asks for them.
     assert!(!rows(&u, "@note", "name")[0].infos.contains_key("titles"));
-    assert_eq!(u.row_of(&d.path("Notes/Planning.md")).unwrap().infos["titles"].as_array().unwrap().len(), 5);
+    let infos = u.row_of(&d.path("Notes/Planning.md")).unwrap().infos;
+    assert_eq!((infos["titles"].as_array().unwrap().len(), &infos["links-to"]), (5, &json!(["Nina Simone", "Editor"])));
+    assert_eq!(found(&u, "links-to:editor"), ["Planning.md"]);
     // Nobody has said anything, so nothing is written down.
     drop(u);
     assert_eq!(logged(&d), "");

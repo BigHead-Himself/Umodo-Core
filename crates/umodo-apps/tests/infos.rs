@@ -102,6 +102,6 @@ fn the_info_selector() {
     q.click_at(c.x, c.y);
     rest(&mut q);
     look(&q, "infos-formula");
-    results(&mut q, &|q| q.says("342"), "twice 171 bytes");
+    results(&mut q, &|q| q.says("257 bytes") && q.says("514"), "twice as many bytes");
     let _ = icon(&q, "list-checks");
 }

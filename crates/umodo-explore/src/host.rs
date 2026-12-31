@@ -48,6 +48,9 @@ impl Source for Shared {
     fn linked(&self, id: &str) -> Vec<(Relation, Item)> {
         self.borrow().linked(id)
     }
+    fn links(&self, l: &[Item]) -> Vec<crate::source::Link> {
+        self.borrow().links(l)
+    }
     fn takes_infos(&self, kind: &str) -> bool {
         self.borrow().takes_infos(kind)
     }

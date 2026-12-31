@@ -146,6 +146,45 @@ pub fn time_ticks(from: f64, to: f64, wide: f32, least: f32) -> Vec<Tick> {
     }
 }
 
+/// What the numbers of an axis count, so that its marks are round: a megabyte has 1024 kilobytes, a minute 60 seconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Counts {
+    #[default]
+    Things,
+    /// There are no halves of them.
+    Whole,
+    Bytes,
+    Seconds,
+    /// Days and hours, as microseconds since 1970.
+    Moments,
+}
+
+impl Counts {
+    /// A round number that is at least so large.
+    pub fn nice(self, least: f64) -> f64 {
+        const SECONDS: [f64; 19] = [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0, 21600.0, 43200.0, 86400.0, 172800.0];
+        let enough = |s: &f64| *s >= least * 0.999;
+        match self {
+            Counts::Whole => nice(least.max(1.0)).ceil(),
+            // So that a few of them make up one of the next unit: 256 KB, 512 KB, 768 KB, 1 MB.
+            Counts::Bytes => 2f64.powf((least.max(1.0) * 0.999).log2().ceil()),
+            Counts::Seconds if least > 1.0 => SECONDS.into_iter().find(enough).unwrap_or_else(|| nice(least / 86400.0) * 86400.0),
+            _ => nice(least),
+        }
+    }
+
+    /// The marks of an axis on which each step is about ten times the one before it, so many decades from here.
+    fn decade(self, k: i32) -> f64 {
+        match self { Counts::Bytes if k > 0 => 10f64.powi(k % 3) * 1024f64.powi(k / 3), _ => 10f64.powi(k) }
+    }
+
+    /// The last of them that isn't larger than this.
+    fn decade_below(self, v: f64) -> i32 {
+        let k = v.max(1e-300).log10().floor() as i32;
+        if self.decade(k) > v { k - 1 } else { k }
+    }
+}
+
 /// A round number that is at least so large: 1, 2, 2.5 or 5, or ten times that, and so on.
 pub fn nice(least: f64) -> f64 {
     let p = 10f64.powf(least.log10().floor());
@@ -154,10 +193,19 @@ pub fn nice(least: f64) -> f64 {
 
 /// Round numbers between two values.
 pub fn ticks(from: f64, to: f64, count: f64) -> Vec<Tick> {
+    ticks_of(Counts::Things, from, to, count)
+}
+
+pub fn ticks_of(what: Counts, from: f64, to: f64, count: f64) -> Vec<Tick> {
     if to <= from || !(to - from).is_finite() {
         return vec![];
     }
-    let step = nice((to - from) / count.max(1.0));
+    let mut step = what.nice((to - from) / count.max(1.0));
+    // Quarters of a megabyte can't be told apart as "1.2 MB" and "1.5 MB".
+    if what == Counts::Bytes && to > 1.0 {
+        let unit = 1024f64.powf(to.log(1024.0).floor());
+        step = if to > unit * 1.01 { step.max(unit / 2.0) } else { step };
+    }
     let first = (from / step).ceil() as i64;
     let last = (to / step + 1e-9).floor() as i64;
     (first..=last.min(first + 200)).map(|i| Tick { at: i as f64 * step, text: short(i as f64 * step, step), strong: i == 0 }).collect()
@@ -207,6 +255,7 @@ struct Axis {
     lo: f64,
     hi: f64,
     log: bool,
+    counts: Counts,
 }
 
 impl Axis {
@@ -222,19 +271,19 @@ impl Axis {
         if self.log { 10f64.powf(self.lo.log10() + part as f64 * (self.hi.log10() - self.lo.log10())) } else { self.lo + part as f64 * (self.hi - self.lo) }
     }
     fn ticks(&self, count: f64) -> Vec<Tick> {
-        if self.log { log_ticks(self.lo, self.hi, count) } else { ticks(self.lo, self.hi, count) }
+        if self.log { log_ticks(self.counts, self.lo, self.hi, count) } else if self.counts == Counts::Moments { time_ticks(self.lo, self.hi, count as f32, 1.0) } else { ticks_of(self.counts, self.lo, self.hi, count) }
     }
 }
 
 /// Each step is ten times the one before it. If there are few of them, 2 and 5 stand between.
-fn log_ticks(from: f64, to: f64, count: f64) -> Vec<Tick> {
-    let (a, b) = (from.max(1e-300).log10().floor() as i32, to.max(1e-300).log10().ceil() as i32);
+fn log_ticks(what: Counts, from: f64, to: f64, count: f64) -> Vec<Tick> {
+    let (a, b) = (what.decade_below(from), what.decade_below(to) + 1);
     let every = (((b - a) as f64 / count).ceil() as i32).max(1);
     let few = ((b - a) as f64) * 3.0 <= count + 1.0;
     let mut out = vec![];
     for k in (a..=b).filter(|k| (k - a) % every == 0) {
         for (m, strong) in [(1.0, true), (2.0, false), (5.0, false)] {
-            let at = m * 10f64.powi(k);
+            let at = m * what.decade(k);
             if at >= from * 0.999 && at <= to * 1.001 && (m == 1.0 || few) {
                 out.push(Tick { at, text: short(at, at), strong });
             }
@@ -271,13 +320,14 @@ pub struct Graph<'a> {
     shares: bool,
     picks: bool,
     chosen: &'a [f64],
+    counts: Vec<Counts>,
 }
 
 impl<'a> Graph<'a> {
     pub fn new(id: &'a str, series: &'a [Series]) -> Graph<'a> {
         Graph {
             id, series, form: Form::Line, names: &[], time: false, unit: "", x_title: "", y_title: "", goals: vec![], legend: true, high: 0.0, from_zero: true, say: None, says: vec![],
-            flip: false, log: false, ranges: Ranges::Shared, points: None, smooth: false, values: false, shares: false, picks: false, chosen: &[],
+            flip: false, log: false, ranges: Ranges::Shared, points: None, smooth: false, values: false, shares: false, picks: false, chosen: &[], counts: vec![],
         }
     }
     pub fn form(mut self, f: Form) -> Self {
@@ -328,6 +378,11 @@ impl<'a> Graph<'a> {
     /// How those of each series are written, if they are not all of the same kind.
     pub fn says(mut self, l: Vec<&'a dyn Fn(f64) -> String>) -> Self {
         self.says = l;
+        self
+    }
+    /// What the numbers of each series count. One alone is for all of them.
+    pub fn counts(mut self, l: Vec<Counts>) -> Self {
+        self.counts = l;
         self
     }
     /// It lies on its side: the places are below each other, and the values go to the right.
@@ -412,13 +467,14 @@ impl<'a> Graph<'a> {
         for [x, y] in on.iter().flat_map(|s| &s.1.points).filter(|p| p[1].is_finite()) {
             *whole.entry(x.to_bits()).or_default() += y.abs();
         }
-        let share = |x: f64, y: f64| if self.shares { y / whole.get(&x.to_bits()).copied().unwrap_or(1.0).max(1e-12) * 100.0 } else { y };
+        // Where nothing is, there are no shares either.
+        let share = |x: f64, y: f64| if !self.shares { y } else { match whole.get(&x.to_bits()) { Some(w) if *w > 1e-12 => y / w * 100.0, _ => f64::NAN } };
         let mut tops: Vec<Vec<(f64, f64, f64)>> = vec![];
         let mut sums: std::collections::BTreeMap<u64, f64> = Default::default();
         for (_, s) in &on {
             tops.push(s.points.iter().map(|[x, y]| {
                 let y = if y.is_finite() || !piled { share(*x, *y) } else { 0.0 };
-                let base = if piled { let b = sums.entry(x.to_bits()).or_default(); let was = *b; *b += y; was } else { 0.0 };
+                let base = if piled && y.is_finite() { let b = sums.entry(x.to_bits()).or_default(); let was = *b; *b += y; was } else { 0.0 };
                 (*x, base, base + y)
             }).collect());
         }
@@ -452,16 +508,17 @@ impl<'a> Graph<'a> {
         }
         let several = self.ranges != Ranges::Shared && !piled && on.len() > 1;
         let count = (if self.flip { all.width() / 80.0 } else { all.height() / 44.0 }).clamp(2.0, 9.0) as f64;
-        let axis = |l: &[(f64, f64, f64)], goals: bool| {
+        let counts = |k: usize| self.counts.get(k).or(self.counts.first().filter(|_| self.counts.len() == 1)).copied().unwrap_or_default();
+        let axis = |l: &[(f64, f64, f64)], goals: bool, counts: Counts| {
             let l = || l.iter().filter(|p| p.2.is_finite());
             let mut hi = l().map(|p| p.1.max(p.2)).fold(f64::MIN, f64::max);
             if self.log {
                 let least = l().map(|p| p.2).filter(|v| *v > 0.0).fold(f64::MAX, f64::min);
-                let lo = 10f64.powf(if least == f64::MAX { 0.0 } else { least.log10().floor() });
-                let hi = hi.max(lo * 5.0);
+                let lo = counts.decade(if least == f64::MAX { 0 } else { counts.decade_below(least) });
+                let hi = self.goals.iter().filter(|_| goals).map(|g| g.0).fold(hi, f64::max).max(lo * 5.0);
                 // Numbers on the marks need room above the highest one.
                 let hi = if self.values { hi * (hi / lo).powf(0.12) } else { hi * 1.15 };
-                return Axis { lo, hi, log: true };
+                return Axis { lo, hi, log: true, counts };
             }
             let mut lo = l().map(|p| p.1.min(p.2)).fold(f64::MAX, f64::min).min(0.0);
             if !self.from_zero && !bars {
@@ -476,14 +533,14 @@ impl<'a> Graph<'a> {
                 hi = lo + 1.0;
             }
             if self.shares {
-                return Axis { lo: 0.0, hi: 100.0, log: false };
+                return Axis { lo: 0.0, hi: 100.0, log: false, counts: Counts::Things };
             }
             if self.from_zero && hi > 0.0 {
-                hi = hi.max(ticks(lo, hi, count).last().map_or(hi, |m| m.at)) + (hi - lo) * if self.values { 0.1 } else { 0.04 };
+                hi = hi.max(ticks_of(counts, lo, hi, count).last().map_or(hi, |m| m.at)) + (hi - lo) * if self.values { 0.1 } else { 0.04 };
             }
-            Axis { lo, hi, log: false }
+            Axis { lo, hi, log: false, counts }
         };
-        let axes: Vec<Axis> = if several { tops.iter().map(|l| axis(l, false)).collect() } else { vec![axis(&tops.concat(), true)] };
+        let axes: Vec<Axis> = if several { tops.iter().zip(&on).map(|(l, s)| axis(l, false, counts(s.0))).collect() } else { vec![axis(&tops.concat(), true, if self.counts.len() == 1 { self.counts[0] } else { Counts::Things })] };
         let axis = |k: usize| axes[if several { k } else { 0 }];
         // What is written along the axes, and how much room that takes.
         let labels: Vec<Vec<(f64, bool, std::sync::Arc<egui::Galley>)>> = axes.iter().enumerate().map(|(k, a)| {
@@ -638,8 +695,9 @@ impl<'a> Graph<'a> {
                 }
                 continue;
             }
-            // Where nothing is known, the line has a gap.
-            for run in l.split(|p| !p.2.is_finite()).filter(|l| !l.is_empty()) {
+            // Where nothing is known, the line has a gap. Shares go on to the next place that has some.
+            let runs: Vec<Vec<(f64, f64, f64)>> = if self.shares { vec![l.iter().filter(|p| p.2.is_finite()).copied().collect()] } else { l.split(|p| !p.2.is_finite()).map(<[_]>::to_vec).collect() };
+            for run in runs.iter().filter(|l| !l.is_empty()) {
                 let mut top: Vec<Pos2> = vec![];
                 let mut low: Vec<Pos2> = vec![];
                 for (x, a, b) in run {
@@ -678,24 +736,33 @@ impl<'a> Graph<'a> {
             }
             if self.values {
                 let mut last = f32::MIN;
+                let mut same = None;
                 for (n, (x, _, b)) in l.iter().enumerate().filter(|p| p.1.2.is_finite()) {
                     let q = at(k, *x, *b);
                     let text = said(n);
+                    // As long as nothing changes, it is said once. Of many, those on the axis say it by lying there.
+                    if same.as_ref() == Some(&text) || *b == 0.0 && l.len() > 20 {
+                        continue;
+                    }
                     let need = if flip { small + 2.0 } else { line(ui, &text, t.small(), t.c.text, 200.0).size().x + 6.0 };
                     let u = along(*x);
                     if u - last >= need {
                         last = u;
+                        same = Some(text.clone());
                         numbers.push(if flip { (q + vec2(6.0, 0.0), Align2::LEFT_CENTER, text, t.c.text_2) } else { (q - vec2(0.0, 4.0), Align2::CENTER_BOTTOM, text, t.c.text_2) });
                     }
                 }
             }
         }
+        let mut taken: Vec<Rect> = vec![];
         for (q, a, s, ink) in numbers {
             let g = line(ui, &s, t.small(), ink, 200.0);
             let place = a.anchor_size(q, g.size());
-            // One at an edge moves inwards rather than being cut.
-            if r.expand(4.0).contains(q) {
-                p.galley(pos2(place.min.x.clamp(all.min.x, (all.max.x - g.size().x).max(all.min.x)), place.min.y.max(all.min.y)), g, ink);
+            // One at an edge moves inwards rather than being cut. None is on top of another one.
+            let place = Rect::from_min_size(pos2(place.min.x.clamp(all.min.x, (all.max.x - g.size().x).max(all.min.x)), place.min.y.max(all.min.y)), g.size());
+            if r.expand(4.0).contains(q) && !taken.iter().any(|k| k.intersects(place)) {
+                taken.push(place.shrink2(vec2(-2.0, 1.0)));
+                p.galley(place.min, g, ink);
             }
         }
         for g in self.goals.iter().filter(|_| !several) {
@@ -894,6 +961,7 @@ pub struct Bubbles<'a> {
     log: bool,
     chosen: Option<&'a HashSet<usize>>,
     says: [Option<&'a dyn Fn(f64) -> String>; 3],
+    counts: [Counts; 2],
 }
 
 /// The straight line that lies in the middle of points: how steep it is, and where it begins.
@@ -906,7 +974,7 @@ pub fn trend(l: impl Iterator<Item = (f64, f64)> + Clone) -> Option<(f64, f64)> 
 
 impl<'a> Bubbles<'a> {
     pub fn new(id: &'a str, all: &'a [Bubble]) -> Bubbles<'a> {
-        Bubbles { id, all, time: false, titles: ("", "", ""), high: 0.0, names: Names::Fit, small: 3.0, large: 0.0, trend: false, log: false, chosen: None, says: [None; 3] }
+        Bubbles { id, all, time: false, titles: ("", "", ""), high: 0.0, names: Names::Fit, small: 3.0, large: 0.0, trend: false, log: false, chosen: None, says: [None; 3], counts: Default::default() }
     }
     /// x is a moment.
     pub fn time(mut self, t: bool) -> Self {
@@ -944,6 +1012,11 @@ impl<'a> Bubbles<'a> {
         self.chosen = Some(c);
         self
     }
+    /// What x and y count.
+    pub fn counts(mut self, x: Counts, y: Counts) -> Self {
+        self.counts = [x, y];
+        self
+    }
     /// How x, y and the size are written, if not as numbers.
     pub fn says(mut self, x: &'a dyn Fn(f64) -> String, y: &'a dyn Fn(f64) -> String, size: &'a dyn Fn(f64) -> String) -> Self {
         self.says = [Some(x), Some(y), Some(size)];
@@ -961,22 +1034,22 @@ impl<'a> Bubbles<'a> {
         }
         let write = |n: usize, v: f64, step: f64| self.says[n].map_or_else(|| short(v, step), |f| f(v));
         let key = Id::unique(("bubbles", self.id));
-        let ends = |f: &dyn Fn(&Bubble) -> f64, log: bool| {
+        let ends = |f: &dyn Fn(&Bubble) -> f64, log: bool, counts: Counts| {
             let (a, b) = self.all.iter().map(f).filter(|v| !log || *v > 0.0).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
             if a > b {
-                return Axis { lo: 0.1, hi: 1.0, log };
+                return Axis { lo: 0.1, hi: 1.0, log, counts };
             }
             if log {
-                return Axis { lo: a / 1.6, hi: b * 1.6, log };
+                return Axis { lo: a / 1.6, hi: b * 1.6, log, counts };
             }
             let room = ((b - a) * 0.08).max(if b == a { b.abs().max(1.0) * 0.5 } else { 0.0 });
-            Axis { lo: a - room, hi: b + room, log }
+            Axis { lo: a - room, hi: b + room, log, counts }
         };
-        let whole = (ends(&|b| b.x, false), ends(&|b| b.y, self.log));
-        let (mut ax, mut ay) = ui.data(|d| d.get_temp::<[f64; 4]>(key)).map_or(whole, |z| (Axis { lo: z[0], hi: z[1], log: false }, Axis { lo: z[2], hi: z[3], log: self.log && z[2] > 0.0 }));
+        let whole = (ends(&|b| b.x, false, self.counts[0]), ends(&|b| b.y, self.log, self.counts[1]));
+        let (mut ax, mut ay) = ui.data(|d| d.get_temp::<[f64; 4]>(key)).map_or(whole, |z| (Axis { lo: z[0], hi: z[1], ..whole.0 }, Axis { lo: z[2], hi: z[3], log: self.log && z[2] > 0.0, ..whole.1 }));
         let marks = ay.ticks(((area.height() / 44.0) as f64).max(2.0));
         let gap = if marks.len() > 1 { marks[1].at - marks[0].at } else { 1.0 };
-        let texts: Vec<_> = marks.iter().map(|m| line(ui, &write(1, m.at, if ay.log { m.at } else { gap }), t.small(), t.c.muted, 90.0)).collect();
+        let texts: Vec<_> = marks.iter().map(|m| line(ui, &if ay.counts == Counts::Moments { m.text.clone() } else { write(1, m.at, if ay.log { m.at } else { gap }) }, t.small(), t.c.muted, 90.0)).collect();
         let left = texts.iter().map(|g| g.size().x).fold(0.0, f32::max) + 12.0 + t.size.small;
         let r = Rect::from_min_max(area.min + vec2(left, 6.0), area.max - vec2(8.0, t.size.small * 2.0 + 12.0));
         // The right mouse button moves everything, Alt and the wheel look closer.
@@ -1009,7 +1082,7 @@ impl<'a> Bubbles<'a> {
                 p.text(pos2(at(m.at, ay.lo).x, r.max.y + 5.0), Align2::CENTER_TOP, m.text, t.small(), t.c.muted);
             }
         } else {
-            let l = ticks(ax.lo, ax.hi, (r.width() / 70.0) as f64);
+            let l = ax.ticks((r.width() / 70.0) as f64);
             let gap = if l.len() > 1 { l[1].at - l[0].at } else { 1.0 };
             for m in l {
                 p.text(pos2(at(m.at, ay.lo).x, r.max.y + 5.0), Align2::CENTER_TOP, write(0, m.at, gap), t.small(), t.c.muted);
@@ -1034,8 +1107,15 @@ impl<'a> Bubbles<'a> {
         ui.data_mut(|d| d.insert_temp(turn, nth));
         let over = (!under.is_empty()).then(|| under[nth % under.len()]);
         let clip = p.with_clip_rect(r.expand(3.0).intersect(p.clip_rect()));
-        if self.trend && let Some((a, b)) = trend(self.all.iter().map(|b| (b.x, b.y))) {
-            let l: Vec<Pos2> = (0..=40).map(|k| ax.lo + (ax.hi - ax.lo) * k as f64 / 40.0).map(|x| (x, a * x + b)).filter(|q| !ay.log || q.1 > 0.0).map(|(x, y)| at(x, y)).collect();
+        // It is as straight as the axes are: on a logarithmic one, in the middle of the logarithms.
+        let flat = |y: f64| if ay.log { y.log10() } else { y };
+        if self.trend && let Some((a, b)) = trend(self.all.iter().filter(|b| !ay.log || b.y > 0.0).map(|b| (b.x, flat(b.y)))) {
+            let high = |x: f64| r.max.y - ((a * x + b - flat(ay.lo)) / (flat(ay.hi) - flat(ay.lo)).max(1e-12)) as f32 * r.height();
+            let (from, to) = (high(ax.lo), high(ax.hi));
+            // Only what is in sight, however steep it is.
+            let part = |y: f32| if (to - from).abs() < 1.0 { None } else { Some((y - from) / (to - from)) };
+            let (u, v) = part(r.max.y + 4.0).zip(part(r.min.y - 4.0)).map_or((0.0, 1.0), |(u, v)| (u.min(v).max(0.0), u.max(v).min(1.0)));
+            let l: Vec<Pos2> = if v > u { [u, v].into_iter().map(|k| pos2(r.min.x + r.width() * k, from + (to - from) * k)).collect() } else { vec![] };
             clip.extend(Shape::dashed_line(&l, Stroke::new(1.5, t.c.star), 7.0, 4.0));
         }
         let mut taken: Vec<Rect> = vec![];
@@ -1266,7 +1346,7 @@ impl<'a> Rings<'a> {
         let inner = if !self.hole { 0.0 } else if n == 1 { out * 0.58 } else { out * 0.36 };
         let edge = |k: usize| inner + (out - inner) * k as f32 / n as f32;
         let mouse = resp.hover_pos().map(|m| ((m - c).length(), ((m - c).angle() / std::f32::consts::TAU + 0.25).rem_euclid(1.0)));
-        struct Go<'a> { t: &'a Theme, c: Pos2, mouse: Option<(f32, f32)>, edges: Vec<f32>, sum: f64, over: Option<(Vec<usize>, String, f64)>, texts: Vec<(Pos2, String, Color32, f32)>, write: &'a dyn Fn(f64) -> String }
+        struct Go<'a> { t: &'a Theme, c: Pos2, mouse: Option<(f32, f32)>, edges: Vec<f32>, sum: f64, over: Option<(Vec<usize>, String, f64)>, texts: Vec<(Pos2, [String; 2], Color32, f32)>, between: Vec<(f32, f32)>, write: &'a dyn Fn(f64) -> String }
         fn go(g: &mut Go, ui: &Ui, l: &[Share], from: f32, level: usize, path: &mut Vec<usize>, names: &str) {
             let mut a = from;
             if level + 1 >= g.edges.len() {
@@ -1284,28 +1364,40 @@ impl<'a> Rings<'a> {
                 slice(ui, g.c, low, high - 1.0, a - 0.25, b - 0.25, if here { mix(s.color, g.t.c.text_strong, 0.2) } else { s.color });
                 let turn = ((a + b) / 2.0 - 0.25) * std::f32::consts::TAU;
                 let far = (low.max(high * 0.3) + high) / 2.0;
-                g.texts.push((g.c + vec2(turn.cos(), turn.sin()) * far, (g.write)(s.value), s.color, (b - a) * std::f32::consts::TAU * far));
+                // Those of the first ring have their names beside the pie.
+                let name_on_it = if level == 0 { String::new() } else { s.name.clone() };
+                g.texts.push((g.c + vec2(turn.cos(), turn.sin()) * far, [name_on_it, (g.write)(s.value)], s.color, (b - a) * std::f32::consts::TAU * far));
                 if s.on {
                     let l: Vec<Pos2> = (0..=24).map(|k| (a + (b - a) * k as f32 / 24.0 - 0.25) * std::f32::consts::TAU).map(|x| g.c + vec2(x.cos(), x.sin()) * (high - 1.6)).collect();
                     ui.painter().add(Shape::line(l, Stroke::new(2.4, g.t.c.accent)));
                 }
                 go(g, ui, &s.parts, a, level + 1, path, &name);
                 if l.len() > 1 {
-                    let d = |f: f32| { let a = (f - 0.25) * std::f32::consts::TAU; vec2(a.cos(), a.sin()) };
-                    ui.painter().line_segment([g.c + d(a) * low, g.c + d(a) * high], Stroke::new(1.2, g.t.c.main));
+                    g.between.push((a, low));
                 }
                 path.pop();
                 a = b;
             }
         }
         let write = |v: f64| if self.values { (self.say)(v) } else { format!("{:.0} %", v / sum * 100.0) };
-        let mut g = Go { t: &t, c, mouse, edges: (0..=n).map(edge).collect(), sum, over: None, texts: vec![], write: &write };
+        let mut g = Go { t: &t, c, mouse, edges: (0..=n).map(edge).collect(), sum, over: None, texts: vec![], between: vec![], write: &write };
         go(&mut g, ui, self.all, 0.0, 0, &mut vec![], "");
+        // What divides two slices goes on through all rings around them.
+        for (a, low) in &g.between {
+            let d = { let a = (a - 0.25) * std::f32::consts::TAU; vec2(a.cos(), a.sin()) };
+            ui.painter().line_segment([c + d * *low, c + d * out], Stroke::new(1.2, t.c.main));
+        }
         let thick = (out - inner) / n as f32;
-        for (at, s, color, long) in g.texts {
-            let text = line(ui, &s, t.small(), super::lanes::on(color), 90.0);
-            if text.size().x + 4.0 < long.min(thick * 1.6) && text.size().y < thick {
-                ui.painter().galley(at - text.size() / 2.0, text, t.c.text);
+        for (at, l, color, long) in &g.texts {
+            let l: Vec<_> = l.iter().filter(|s| !s.is_empty()).map(|s| line(ui, s, t.small(), super::lanes::on(*color), 110.0)).collect();
+            let fits = |l: &[std::sync::Arc<egui::Galley>]| l.iter().all(|g| !g.elided && g.size().x + 4.0 < long.min(thick * 1.6)) && l.iter().map(|g| g.size().y).sum::<f32>() < thick.min(*long * 2.0);
+            // Both, or at least one of them.
+            if let Some(l) = [&l[..], &l[..1], &l[l.len() - 1..]].into_iter().find(|l| fits(l)) {
+                let mut y = at.y - l.iter().map(|g| g.size().y).sum::<f32>() / 2.0;
+                for g in l {
+                    ui.painter().galley(pos2(at.x - g.size().x / 2.0, y), g.clone(), t.c.text);
+                    y += g.size().y;
+                }
             }
         }
         if self.hole {
@@ -1543,10 +1635,13 @@ pub enum Tie {
 #[derive(Clone, Debug, Default)]
 struct Places {
     at: Vec<egui::Vec2>,
-    names: u64,
+    /// Whose places these are.
+    names: Vec<u64>,
     warm: f32,
     shift: egui::Vec2,
     zoom: f32,
+    /// Somebody has moved it or looked closer. Until then, all of it is in sight, as large as there is room.
+    free: bool,
     held: Option<usize>,
     /// Those that were put somewhere stay there.
     pins: HashSet<usize>,
@@ -1570,7 +1665,7 @@ impl<'a> Nodes<'a> {
         self.high = h;
         self
     }
-    /// How strongly they push each other away. 1 is as usual.
+    /// How strongly they push each other away, and so how far they are apart. 1 is as usual.
     pub fn push(mut self, p: f32) -> Self {
         self.push = p;
         self
@@ -1607,13 +1702,18 @@ impl<'a> Nodes<'a> {
         let (all, links) = (self.all, self.links);
         let mut s: Places = ui.data(|d| d.get_temp(key)).unwrap_or_default();
         let n = all.len();
-        let names = egui::util::hash((n, all.first().map(|a| &a.name), all.last().map(|a| &a.name)));
-        if s.at.len() != n || s.names != names {
-            // A spiral, so that nothing starts on top of something else.
-            s = Places { at: (0..n).map(|i| { let a = i as f32 * 2.4; vec2(a.cos(), a.sin()) * 26.0 * (i as f32 + 0.5).sqrt() }).collect(), names, warm: 1.0, zoom: 1.0, shift: s.shift, ..Default::default() };
-        }
-        if s.zoom <= 0.0 {
-            s.zoom = 1.0;
+        let names: Vec<u64> = all.iter().map(|a| egui::util::hash((&a.name, &a.icon))).collect();
+        let new = s.names != names;
+        if new {
+            // Those that were there already stay where they are. The others begin on a spiral, so that nothing is on top of
+            // something else.
+            let mut was: std::collections::HashMap<u64, Vec<usize>> = Default::default();
+            s.names.iter().enumerate().rev().for_each(|(i, h)| was.entry(*h).or_default().push(i));
+            let old: Vec<Option<usize>> = names.iter().map(|h| was.get_mut(h).and_then(Vec::pop)).collect();
+            let known = old.iter().flatten().count();
+            let at = old.iter().enumerate().map(|(i, o)| o.map_or_else(|| { let a = i as f32 * 2.4; vec2(a.cos(), a.sin()) * 26.0 * (i as f32 + 0.5).sqrt() }, |o| s.at[o])).collect();
+            let pins = old.iter().enumerate().filter(|(_, o)| o.is_some_and(|o| s.pins.contains(&o))).map(|o| o.0).collect();
+            s = Places { at, names, warm: if known * 2 > n { 0.8 } else { 1.0 }, zoom: s.zoom, shift: s.shift, free: s.free && known > 0, held: None, pins };
         }
         let push = key.with("push");
         if ui.data(|d| d.get_temp::<(f32, usize)>(push)) != Some((self.push, links.len())) {
@@ -1622,6 +1722,9 @@ impl<'a> Nodes<'a> {
         }
         let groups = all.iter().filter_map(|a| a.group).max().map_or(0, |m| m + 1);
         let rounds = if s.warm > 0.02 { if s.warm > 0.9 { 60 } else { 3 } } else { 0 };
+        // They are pulled to the middle, less so along the longer side, so that they fill the room.
+        let long = (r.width() / r.height()).clamp(0.4, 3.0).sqrt();
+        let down = vec2(0.012 / long, 0.012 * long);
         for _ in 0..rounds {
             let mut f = vec![egui::Vec2::ZERO; n];
             for i in 0..n {
@@ -1632,7 +1735,7 @@ impl<'a> Nodes<'a> {
                     f[i] += away;
                     f[k] -= away;
                 }
-                f[i] -= s.at[i] * 0.012;
+                f[i] -= s.at[i] * down;
             }
             for (a, b, tie) in links.iter().filter(|l| l.0 < n && l.1 < n && l.0 != l.1) {
                 let d = s.at[*b] - s.at[*a];
@@ -1660,11 +1763,29 @@ impl<'a> Nodes<'a> {
             }
             s.warm *= 0.985;
         }
+        if !s.free && s.held.is_none() && n > 0 {
+            // Names need some room around the dots.
+            let all = Rect::from_points(&s.at.iter().map(|v| v.to_pos2()).collect::<Vec<_>>());
+            let room = (r.size() - vec2(120.0, 56.0)).max(vec2(20.0, 20.0));
+            let zoom = (room.x / all.width().max(1.0)).min(room.y / all.height().max(1.0)).min(1.8) * self.push.max(0.05).sqrt();
+            let shift = -all.center().to_vec2() * zoom - vec2(0.0, 5.0);
+            // It follows them, without a jump.
+            let k = if s.zoom <= 0.0 || new && s.warm >= 0.4 { 1.0 } else { 0.25 };
+            if (zoom / s.zoom.max(1e-3) - 1.0).abs() > 0.002 || (shift - s.shift).length() > 0.5 {
+                ui.ctx().request_repaint();
+            }
+            s.zoom += (zoom - s.zoom) * k;
+            s.shift += (shift - s.shift) * k;
+        }
+        if s.zoom <= 0.0 {
+            s.zoom = 1.0;
+        }
         if s.warm > 0.02 {
             ui.ctx().request_repaint();
         }
         let place = |s: &Places, i: usize| r.center() + s.shift + s.at[i] * s.zoom;
-        let rad = |i: usize| 5.0 + all[i].size * 9.0;
+        let grown = s.zoom.clamp(0.4, 1.8).sqrt();
+        let rad = |i: usize| (5.0 + all[i].size * 9.0) * grown;
         let find = |s: &Places, p: Option<Pos2>| p.and_then(|m| (0..n).rev().find(|i| place(s, *i).distance(m) < rad(*i) + 3.0));
         let over = find(&s, resp.hover_pos());
         let mut range = None;
@@ -1672,13 +1793,16 @@ impl<'a> Nodes<'a> {
         if resp.drag_started_by(egui::PointerButton::Primary) {
             s.held = find(&s, origin);
         }
-        s.shift += crate::pan::take(ui, r);
-        if resp.dragged_by(egui::PointerButton::Middle) {
-            s.shift += resp.drag_delta();
-        } else if resp.dragged_by(egui::PointerButton::Primary) && let Some(i) = s.held.filter(|i| *i < n) {
+        let moved = crate::pan::take(ui, r) + if resp.dragged_by(egui::PointerButton::Middle) { resp.drag_delta() } else { egui::Vec2::ZERO };
+        if moved != egui::Vec2::ZERO {
+            s.shift += moved;
+            s.free = true;
+        }
+        if resp.dragged_by(egui::PointerButton::Primary) && let Some(i) = s.held.filter(|i| *i < n) {
             let z = s.zoom;
             s.at[i] += resp.drag_delta() / z;
             s.warm = s.warm.max(0.3);
+            s.free = true;
         }
         let w = if ui.input(|i| i.modifiers.alt) { super::draw::wheel(ui, &resp) } else { 0.0 };
         if w != 0.0 && let Some(m) = resp.hover_pos() {
@@ -1686,6 +1810,7 @@ impl<'a> Nodes<'a> {
             // What is under the mouse stays there.
             s.shift = (m - r.center()) - ((m - r.center()) - s.shift) * (new / s.zoom);
             s.zoom = new;
+            s.free = true;
         }
         let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
         let near = |i: usize| over.is_some_and(|o| o == i || links.iter().any(|l| (l.0 == o && l.1 == i) || (l.1 == o && l.0 == i)));
@@ -1720,10 +1845,22 @@ impl<'a> Nodes<'a> {
             if s.pins.contains(&i) {
                 crate::icons::paint(&p, c + vec2(q * 0.75, -q * 0.75), "pin", 9.0, t.c.text_2);
             }
-            if s.zoom > 0.6 || near(i) || on {
-                let g = line(ui, &all[i].name, t.small(), if dim { t.c.faint } else { t.c.text }, 130.0);
-                p.galley(c + vec2(-g.size().x / 2.0, q + 2.0), g, t.c.text);
-            }
+        }
+        // As many names as there is room for, those of the largest ones first: below, above or beside their dots.
+        let mut order: Vec<usize> = (0..n).filter(|i| r.expand(20.0).contains(place(&s, *i))).collect();
+        let first = |i: usize| if over == Some(i) { 3 } else if near(i) { 2 } else { u8::from(self.chosen.is_some_and(|l| l.contains(&i))) };
+        order.sort_by(|a, b| first(*b).cmp(&first(*a)).then(all[*b].size.total_cmp(&all[*a].size)));
+        let dots: Vec<Rect> = order.iter().map(|i| Rect::from_center_size(place(&s, *i), egui::Vec2::splat(rad(*i) * 1.6))).collect();
+        let mut taken: Vec<Rect> = vec![];
+        for (k, i) in order.iter().enumerate() {
+            let (c, q) = (place(&s, *i), rad(*i));
+            let g = line(ui, &all[*i].name, t.small(), if over.is_some() && !near(*i) { t.c.faint } else { t.c.text }, 130.0);
+            let w = g.size();
+            let at = [c + vec2(-w.x / 2.0, q + 2.0), c - vec2(w.x / 2.0, q + 2.0 + w.y), c + vec2(q + 4.0, -w.y / 2.0), c - vec2(q + 4.0 + w.x, w.y / 2.0)].map(|m| Rect::from_min_size(m, w));
+            let free = |m: &&Rect| r.expand(2.0).contains_rect(**m) && !taken.iter().any(|x| x.intersects(**m)) && !dots.iter().enumerate().any(|(o, x)| o != k && x.intersects(**m));
+            let Some(m) = at.iter().find(free).or(Some(&at[0]).filter(|_| over == Some(*i))) else { continue };
+            taken.push(*m);
+            p.galley(m.min, g, t.c.text);
         }
         // Dragging from an empty place chooses what the frame touches.
         if s.held.is_none() && let Some(a) = origin {
@@ -1739,7 +1876,8 @@ impl<'a> Nodes<'a> {
             s.pins.insert(i);
         }
         if resp.double_clicked() && over.is_none() {
-            (s.shift, s.zoom) = (egui::Vec2::ZERO, 1.0);
+            s.free = false;
+            ui.ctx().request_repaint();
         }
         ui.data_mut(|d| d.insert_temp(key, s));
         Hit { range, ..Hit::new(resp, over) }
@@ -1774,12 +1912,27 @@ mod tests {
     }
 
     #[test]
+    fn round_marks_of_what_is_counted() {
+        let l = |c: Counts, to: f64, n: f64| ticks_of(c, 0.0, to, n).into_iter().map(|t| t.at).collect::<Vec<_>>();
+        const KB: f64 = 1024.0;
+        assert_eq!(l(Counts::Bytes, 1100.0 * KB, 8.0), [0.0, 512.0 * KB, 1024.0 * KB]);
+        assert_eq!(l(Counts::Bytes, 1000.0 * KB, 4.0), [0.0, 256.0 * KB, 512.0 * KB, 768.0 * KB]);
+        assert_eq!(l(Counts::Bytes, 5.0 * KB, 5.0), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0].map(|k| k * KB));
+        assert_eq!(l(Counts::Seconds, 200.0, 4.0), [0.0, 60.0, 120.0, 180.0]);
+        assert_eq!(l(Counts::Seconds, 5.0 * 3600.0, 5.0), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0].map(|h| h * 3600.0));
+        assert_eq!(l(Counts::Whole, 3.0, 9.0), [0.0, 1.0, 2.0, 3.0]);
+        assert_eq!(l(Counts::Things, 1.0, 2.0), [0.0, 0.5, 1.0]);
+        let l: Vec<f64> = log_ticks(Counts::Bytes, 50.0, 3.0 * KB * KB, 9.0).into_iter().map(|t| t.at).collect();
+        assert_eq!(l, [100.0, KB, 10.0 * KB, 100.0 * KB, KB * KB]);
+    }
+
+    #[test]
     fn steps_of_ten() {
-        let l: Vec<String> = log_ticks(1.0, 1000.0, 6.0).into_iter().map(|t| t.text).collect();
+        let l: Vec<String> = log_ticks(Counts::Things, 1.0, 1000.0, 6.0).into_iter().map(|t| t.text).collect();
         assert_eq!(l, ["1", "10", "100", "1000"]);
-        let l: Vec<String> = log_ticks(1.0, 12.0, 8.0).into_iter().map(|t| t.text).collect();
+        let l: Vec<String> = log_ticks(Counts::Things, 1.0, 12.0, 8.0).into_iter().map(|t| t.text).collect();
         assert_eq!(l, ["1", "2", "5", "10"]);
-        let a = Axis { lo: 1.0, hi: 100.0, log: true };
+        let a = Axis { lo: 1.0, hi: 100.0, log: true, counts: Counts::Things };
         assert!((a.part(10.0) - 0.5).abs() < 1e-6 && (a.at(0.5) - 10.0).abs() < 1e-6 && a.part(0.0) == 0.0);
     }
 

@@ -91,7 +91,7 @@ pub fn as_usual(q: &mut Quiet) {
 
 /// The control of an option in there: right of its name.
 pub fn control(q: &Quiet, title: &str) -> egui::Pos2 {
-    let r = q.stage.texts.iter().rev().find(|t| t.0 == title).unwrap_or_else(|| panic!("there is no option {title:?}: {:?}", q.stage.texts.iter().map(|t| &t.0).collect::<Vec<_>>())).1;
+    let r = q.stage.texts.iter().rev().find(|t| t.0 == title && t.1.max.y < LOW.0).unwrap_or_else(|| panic!("there is no option {title:?}: {:?}", q.stage.texts.iter().map(|t| &t.0).collect::<Vec<_>>())).1;
     pos2((r.min.x + 126.0).max(r.max.x + 20.0), r.center().y)
 }
 
@@ -100,6 +100,13 @@ pub fn set(q: &mut Quiet, title: &str, to: Option<&str>) {
     more(q);
     let c = control(q, title);
     match to {
+        // What is typed as it is: "1 MB", or anything behind "=".
+        Some(s) if s.starts_with('=') || s.ends_with(" MB") => {
+            q.click_at(c.x + 20.0, c.y);
+            q.hot("Ctrl+A");
+            q.write(s.trim_start_matches('='));
+            q.hot("Enter");
+        }
         Some(n) if n.parse::<f64>().is_ok() => {
             // A word stands for no limit. A click on it makes it a number.
             let word = |q: &Quiet| q.stage.texts.iter().rev().find(|t| (t.1.center().y - c.y).abs() < 3.0 && t.1.min.x > c.x && t.0.contains(char::is_alphanumeric)).cloned().unwrap();
@@ -129,6 +136,55 @@ pub fn set(q: &mut Quiet, title: &str, to: Option<&str>) {
 
 pub fn option(q: &Quiet, name: &str) -> Value {
     saved(q)["options"][name].clone()
+}
+
+/// The picture of the results alone, to see whether something about it has changed.
+pub fn picture(q: &Quiet) -> Vec<egui::Color32> {
+    let i = &q.stage.image;
+    let k = i.size[0] as f32 / q.stage.size.x;
+    let (x, y) = (((212.0 * k) as usize, ((WIDE - 305.0) * k) as usize), ((158.0 * k) as usize, ((LOW.0 - 4.0) * k) as usize));
+    (y.0..y.1).flat_map(|r| i.pixels[r * i.size[0] + x.0..r * i.size[0] + x.1].iter().copied()).collect()
+}
+
+/// Sets an option. The results look different at once, and it is saved.
+pub fn changes(q: &mut Quiet, title: &str, to: Option<&str>, name: &str, kept: Value) {
+    let was = picture(q);
+    // With enough room, some of them stand in the bottom row.
+    match (row(q).into_iter().find(|t| t.0.starts_with(&format!("{title}: "))), to) {
+        (Some(b), Some(s)) => choose(q, &b.0, s),
+        _ => set(q, title, to),
+    }
+    assert!(picture(q) != was, "{title}: {to:?} changes nothing");
+    assert_eq!(option(q, name), kept, "{title}: {to:?}");
+}
+
+/// All options that a chart can have.
+const ALL: &[&str] = &[
+    "Sum up by", "One for each", "Lines", "Points", "Gaps stay open", "Average of the last", "Several values", "Area below", "Ranges", "Values", "Table below", "Start at zero", "Logarithmic", "Line at", "Its name",
+    "Line at the average", "Most bars", "Names", "Line through the middle", "Smallest", "Largest", "Levels in sight", "Smallest with a name", "Small ones together", "Hole", "Written on it", "Most slices", "Colors",
+    "Middle value", "In 5 steps", "Folders and parents", "Siblings", "Tags", "Links in texts", "Other links", "Without links too", "Distance",
+];
+
+/// Which of them are offered now, besides those that are always in sight.
+pub fn offered(q: &mut Quiet) -> Vec<&'static str> {
+    let count = |q: &Quiet, s: &str| q.stage.texts.iter().filter(|t| t.0 == s).count();
+    let was: Vec<usize> = ALL.iter().map(|s| count(q, s)).collect();
+    more(q);
+    let row = row(q);
+    let l = ALL.iter().zip(was).filter(|(s, n)| count(q, s) > *n || row.iter().any(|t| t.0.starts_with(&format!("{s}: ")))).map(|x| *x.0).collect();
+    q.hot("Escape");
+    rest(q);
+    l
+}
+
+/// Does a chart say this?
+pub fn says(q: &Quiet, text: &str) -> bool {
+    !at(q, text).is_empty()
+}
+
+/// What stands at the marks of the axis that goes up, and at those of a second one.
+pub fn marks(q: &Quiet) -> Vec<String> {
+    q.stage.texts.iter().filter(|t| t.1.min.y > 158.0 && t.1.max.y < LOW.0 - 30.0 && (t.1.min.x > 212.0 && t.1.max.x < 300.0 || t.1.min.x > WIDE - 380.0 && t.1.max.x < WIDE - 305.0)).map(|t| t.0.clone()).filter(|t| t.starts_with(|c: char| c.is_ascii_digit())).collect()
 }
 
 /// In the same row or column: letters begin a little further left or right.
