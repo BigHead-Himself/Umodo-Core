@@ -58,9 +58,13 @@ fn done(p: &mut Page, f: impl FnOnce(&Plan, &mut Surface)) -> String {
     text(p)
 }
 
-fn slot(l: &Plan, p: &Page, text: &str) -> u64 {
-    let key = p.blocks.iter().find(|b| b.text.text() == text).unwrap().key.to_string();
-    *l.s.slot.iter().find(|(_, s)| s.holds == Holds::Content(key.clone())).unwrap().0
+/// The name of the line with this text.
+fn key(p: &Page, text: &str) -> u64 {
+    p.blocks.iter().find(|b| b.text.text() == text).unwrap().key
+}
+
+fn slot(l: &Plan, key: u64) -> u64 {
+    *l.s.slot.iter().find(|(_, s)| s.holds == Holds::Content(key.to_string())).unwrap().0
 }
 
 #[test]
@@ -75,21 +79,21 @@ fn as_it_was() {
 fn slots_panes_and_boxes_are_added() {
     // A slot beside a text that is a pane by itself makes a row of two.
     let mut p = read(TRIP);
-    let q = read(TRIP);
-    let t = done(&mut p, |l, s| s.apply(&Op::Add { by: Target::Slot(slot(l, &q, "From the gate")), side: Edge::Right }).unwrap());
+    let (gate, drinks) = (key(&p, "From the gate"), key(&p, "Drinks"));
+    let t = done(&mut p, |l, s| s.apply(&Op::Add { by: Target::Slot(slot(l, gate)), side: Edge::Right }).unwrap());
     let i = p.blocks.iter().position(|b| b.text.text() == "From the gate").unwrap();
     assert_eq!((p.blocks[i - 1].kind, p.blocks[i + 2].kind), (Kind::Panes, Kind::Empty), "{t}");
     assert!(p.blocks[i].line.slot.is_some() && p.blocks[i + 1].line.slot == p.blocks[i].line.slot, "{t}");
     // Another box below a whole row, which stays beside each other.
     let t = done(&mut p, |l, s| {
-        let g = l.boxes.iter().find(|b| p_name(&q, b.1) == "Drinks").unwrap().0;
+        let g = l.boxes.iter().find(|b| b.1 == drinks).unwrap().0;
         s.apply(&Op::Add { by: Target::Group(g), side: Edge::Bottom }).unwrap();
     });
     assert!(t.contains(r#"{"beside":["t5m8","h3n6"],"widths":[0.55,0.45]}"#), "{t}");
     assert_eq!(p.boxes().len(), 6);
     // And one beside, which shares the room with both.
     let t = done(&mut p, |l, s| {
-        let g = l.boxes.iter().find(|b| p_name(&q, b.1) == "Drinks").unwrap().0;
+        let g = l.boxes.iter().find(|b| b.1 == drinks).unwrap().0;
         s.apply(&Op::Add { by: Target::Group(g), side: Edge::Right }).unwrap();
     });
     assert_eq!(p.head.boxes.as_ref().map(|b| serde_json::to_string(b).unwrap().matches("beside").count()), Some(1), "{t}");
@@ -99,10 +103,6 @@ fn slots_panes_and_boxes_are_added() {
         p.go_back(false, Default::default());
     }
     assert_eq!(text(&p), text(&read(TRIP)));
-}
-
-fn p_name(p: &Page, key: u64) -> String {
-    p.get(key).map(|b| b.text.text().to_string()).unwrap_or_default()
 }
 
 #[test]

@@ -4,6 +4,7 @@
 use crate::flat::Flat;
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 use umodo_formats::doc::Row;
 use umodo_formats::types::text::{Boxes, BoxesStacked, Line, PageHead, Rich, Slot};
@@ -275,10 +276,13 @@ pub struct Page {
     next: u64,
 }
 
+/// How many pages there were so far. No two of them have the same keys, since a canvas shows the lines of many side by side.
+static PAGES: AtomicU64 = AtomicU64::new(0);
+
 impl Page {
     /// A page with these blocks. The first one has to be the page itself.
     pub fn new(head: PageHead, blocks: Vec<Block>) -> Page {
-        let mut p = Page { head, version: 1, next: 1, ..Default::default() };
+        let mut p = Page { head, version: 1, next: (PAGES.fetch_add(1, Ordering::Relaxed) << 32) + 1, ..Default::default() };
         let mut blocks: Vec<Arc<Block>> = blocks.into_iter().map(|b| Arc::new(p.named(b))).collect();
         if blocks.first().is_none_or(|b| b.kind != Kind::Box) {
             let title = p.head.head.title.clone().unwrap_or_default();
