@@ -20,12 +20,12 @@ pub fn write(path: &Path, text: &str) -> Result<(), String> {
         if let Ok(m) = fs::metadata(path) {
             let _ = fs::set_permissions(&temp, m.permissions());
         }
-        // Another program can have the file open for a moment: an indexer, a virus scanner, an editor.
+        // Another program can have one of the two open for a moment: an indexer, a virus scanner, an editor.
         let mut tries = 0;
         loop {
             match fs::rename(&temp, path) {
                 Ok(()) => return Ok(()),
-                Err(_) if tries < 5 && path.exists() => {
+                Err(e) if tries < 5 && (path.exists() || e.kind() == std::io::ErrorKind::PermissionDenied) => {
                     tries += 1;
                     std::thread::sleep(std::time::Duration::from_millis(10 << tries));
                 }

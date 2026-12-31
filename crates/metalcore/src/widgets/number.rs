@@ -395,7 +395,9 @@ impl Widget for Slide<'_> {
         let id = resp.id.with("which");
         // 0: the low one, 1: the high one, 2: what is between them.
         if resp.drag_started() || resp.clicked() {
-            let which = match (resp.interact_pointer_pos(), ph) {
+            // Where it was pressed: a drag only starts a little later, when the mouse isn't on the knob any more.
+            let at = if resp.drag_started() { ui.input(|i| i.pointer.press_origin()) } else { None }.or(resp.interact_pointer_pos());
+            let which = match (at, ph) {
                 (Some(p), Some(ph)) => {
                     let p = to_part(p);
                     let near = knob / (b - a).abs();

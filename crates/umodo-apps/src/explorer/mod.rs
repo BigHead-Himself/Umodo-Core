@@ -196,7 +196,7 @@ thread_local! {
 fn seeks() -> Vec<Saved> {
     vec![
         Saved::new("Recent", "history", ViewKind::Table, "@file dm:last30days", "modified;folder;size;rating;tags").about("What was changed last, on all disks").sort("-modified").group("modified by day desc"),
-        Saved::new("All files", "hard-drive", ViewKind::Table, "", "folder;size;modified").about("Every file and folder of this computer, by name"),
+        Saved::new("All files", "hard-drive", ViewKind::Table, "@file", "folder;size;modified").about("Every file of this computer, by name"),
         Saved::new("Pictures", "image", ViewKind::Bricks, "@image", "size;modified").about("All pictures, the newest first").sort("-modified").size(120.0),
         Saved::new("Sound", "music", ViewKind::Table, "@audio", "artist;album;length;rating;folder").about("Music and other sound").sort("artist; album; track"),
         Saved::new("Videos", "film", ViewKind::Table, "@video", "length;width;height;size;modified;folder").sort("-modified"),
@@ -543,10 +543,7 @@ impl App for ExplorerApp {
 
     fn tick(&mut self, cx: &mut Cx) {
         self.did(cx);
-        let title = |e: &Explorer| {
-            if let Some(s) = e.shown() { s } else if !e.ask.at.is_empty() { index::split(&e.ask.at).1.to_string() } else if !e.ask.find.is_empty() { e.ask.find.clone() } else { String::new() }
-        };
-        let l: Vec<(Area, String)> = self.ex.areas.iter().map(|(a, e)| (*a, title(e))).collect();
+        let l: Vec<(Area, String)> = self.ex.areas.iter().map(|(a, e)| (*a, e.title())).collect();
         for (a, t) in l {
             cx.title(a, t, "");
         }

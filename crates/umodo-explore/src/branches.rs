@@ -84,7 +84,7 @@ impl Explorer {
         let mut w = std::mem::take(&mut self.twigs);
         ui.spacing_mut().item_spacing.y = 5.0;
         let folders = self.folders && tree == Tree::Folders;
-        let clashes = tree == Tree::Contexts && self.source.infos("").iter().any(|i| i.name == "state");
+        let clashes = tree == Tree::Contexts && self.hotkeys().is_some();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let icon = Btn::new("").icon("x").needs(ui) + 4.0;
@@ -132,7 +132,7 @@ impl Explorer {
             } else {
                 ["No folders yet.", "No tags yet. T gives a thing its tags.", "No contexts yet."][k]
             };
-            ui.faint(none);
+            ui.vertical_centered(|ui| ui.faint(none));
         }
         let twigs: Vec<Twig> = rows.iter().map(|r| Twig { depth: r.depth, arrow: r.arrow }).collect();
         let to = (went && !at.is_empty()).then(|| rows.iter().position(|r| matches!(&r.leaf, Leaf::Fold(f) if f.path == at))).flatten();
@@ -204,9 +204,20 @@ impl Explorer {
                 self.grow(tree, &path, depth + 1, items, open, now, out);
             }
         }
-        if items && (tree == Tree::Folders || !at.is_empty()) {
+        // Things that are in no folder stand at the top level, but not beside disks: there, everything else that there is isn't a file.
+        if items && (!at.is_empty() || tree == Tree::Folders && !self.on_disk()) {
             out.extend(self.right_in(tree, at, now).into_iter().map(|i| Row { depth, open: false, arrow: false, leaf: Leaf::Item(Box::new(i)) }));
         }
+    }
+
+    /// The type of things that hotkeys are here, if there are any: their info "state" says which have the same keys as another.
+    fn hotkeys(&self) -> Option<&'static str> {
+        if self.source.infos("").iter().any(|i| i.name == "state") { Some("") } else { self.source.kinds().iter().any(|k| k.name == "hotkey").then_some("hotkey") }
+    }
+
+    /// Whether the folders are those of the disks: files have an index, and don't have to be looked through folder by folder.
+    fn on_disk(&self) -> bool {
+        self.source.kinds().iter().any(|k| k.name == "folder")
     }
 
     /// The things that are right in a place, not deeper.
@@ -221,8 +232,7 @@ impl Explorer {
         let word = find.to_lowercase();
         let mut folds: BTreeMap<String, Fold> = Default::default();
         let mut inside: BTreeMap<String, Vec<Item>> = Default::default();
-        // Files have an index: the disk isn't looked through folder by folder.
-        if tree == Tree::Folders && self.source.kinds().iter().any(|k| k.name == "folder") {
+        if tree == Tree::Folders && self.on_disk() {
             let f = self.source.find(&Ask { find: find.into(), kind: "folder".into(), ..Default::default() }, now);
             for i in f.rows(0..300) {
                 let path = if i.at.is_empty() { i.title.clone() } else { format!("{}/{}", i.at, i.title) };
@@ -242,26 +252,34 @@ impl Explorer {
             }
         }
         if items || clash {
-            let text = if clash { format!("state:clash {find}") } else { find.to_string() };
-            let f = self.source.find(&Ask { find: text, ..Default::default() }, now);
+            let (text, kind) = if clash { (format!("state:clash {find}"), self.hotkeys().unwrap_or("")) } else { (find.to_string(), "") };
+            let f = self.source.find(&Ask { find: text, kind: kind.into(), ..Default::default() }, now);
             for i in f.rows(0..500).into_iter().filter(|i| !i.folder) {
                 for p in places(&i, tree) {
                     inside.entry(p).or_default().push(i.clone());
                 }
             }
         }
-        // Everything above what was found is there too.
+        // Everything above what was found is there too, from the nearest of the places that the tree begins with.
+        let tops = self.source.below(tree, "");
+        let is_in = |p: &str, at: &str| p.strip_prefix(at).is_some_and(|r| r.is_empty() || r.starts_with('/'));
         let mut all: HashSet<String> = folds.keys().cloned().chain(inside.keys().filter(|p| !p.is_empty()).cloned()).collect();
         for p in all.clone() {
-            all.extend(up(&p).map(String::from));
+            let top = tops.iter().filter(|t| is_in(&p, &t.path)).map(|t| t.path.len()).max().unwrap_or(0);
+            all.extend(up(&p).filter(|u| u.len() >= top).map(String::from));
         }
         let mut below: BTreeMap<String, Vec<Fold>> = Default::default();
         for p in &all {
+            if let Some(t) = tops.iter().find(|t| t.path == *p) {
+                below.entry(String::new()).or_default().push(t.clone());
+                continue;
+            }
             let (parent, name) = p.rsplit_once('/').unwrap_or(("", p));
             let f = folds.get(p).cloned().unwrap_or_else(|| Fold { path: p.clone(), title: name.into(), icon: tree.icon().into(), ..Default::default() });
             below.entry(parent.into()).or_default().push(f);
         }
-        below.values_mut().for_each(|l| l.sort_by(|a, b| natural(&a.title.to_lowercase(), &b.title.to_lowercase())));
+        let place = |f: &Fold| tops.iter().position(|t| t.path == f.path).unwrap_or(usize::MAX);
+        below.values_mut().for_each(|l| l.sort_by(|a, b| place(a).cmp(&place(b)).then_with(|| natural(&a.title.to_lowercase(), &b.title.to_lowercase()))));
         fn go(at: &str, depth: usize, below: &BTreeMap<String, Vec<Fold>>, inside: &BTreeMap<String, Vec<Item>>, out: &mut Vec<Row>) {
             for f in below.get(at).into_iter().flatten() {
                 let arrow = below.contains_key(&f.path) || inside.contains_key(&f.path);

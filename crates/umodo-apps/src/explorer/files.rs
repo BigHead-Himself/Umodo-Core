@@ -255,8 +255,21 @@ impl Found for Rows {
 /// What other threads work out for all areas.
 #[derive(Default)]
 struct Later {
-    values: Mutex<HashMap<String, (u64, Instant, bool, Arc<Values>)>>,
+    values: Mutex<HashMap<String, Known>>,
     done: AtomicU64,
+}
+
+/// The values of an info, as they were the last time.
+#[derive(Clone)]
+struct Known {
+    /// The state of the index that they are from.
+    mark: u64,
+    at: Instant,
+    /// Another thread is looking at them again.
+    busy: bool,
+    /// How often they changed again right after they were looked at.
+    again: u32,
+    values: Arc<Values>,
 }
 
 #[derive(Default)]
@@ -313,12 +326,20 @@ impl Everything {
             m.clear();
         }
         let old = m.get(&key).cloned();
-        let fresh = old.as_ref().is_some_and(|o| o.2 || o.0 == mark || o.1.elapsed() < Duration::from_secs(4));
-        let known = old.map(|o| o.3).unwrap_or_default();
-        if !fresh {
-            m.insert(key.clone(), (mark, Instant::now(), true, known.clone()));
-            let (later, waker, info, base) = (self.later.clone(), self.waker.clone(), info.to_string(), base.to_string());
+        let known = old.as_ref().map(|o| o.values.clone()).unwrap_or_default();
+        if !old.as_ref().is_some_and(|o| o.busy || o.mark == mark) {
+            // A change after a quiet time shows at once. If changes go on, as while a program writes to the disk, they are looked at
+            // less and less often.
+            let (again, wait) = old.map_or((0, Duration::ZERO), |o| {
+                let since = o.at.elapsed();
+                let again = if since < Duration::from_secs(6) { (o.again + 1).min(5) } else { 0 };
+                (again, Duration::from_millis(125 << again).saturating_sub(since))
+            });
+            m.insert(key.clone(), Known { mark, at: Instant::now(), busy: true, again, values: known.clone() });
+            let (later, waker, told, info, base) = (self.later.clone(), self.waker.clone(), self.told.clone(), info.to_string(), base.to_string());
             std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                let mark = told.load(Relaxed) + core().index.mark();
                 let mut l: Values = vec![];
                 if info == "kind" {
                     for (k, ..) in &FILES[1..] {
@@ -332,7 +353,7 @@ impl Everything {
                     l.extend(p.rows.into_iter().map(|r| (r.infos.get("value").cloned().unwrap_or(json!(r.title)), r.infos.get("count").and_then(Value::as_u64).unwrap_or(0) as usize)));
                 }
                 l.sort_by_key(|x| std::cmp::Reverse(x.1));
-                later.values.lock().unwrap().insert(key, (mark, Instant::now(), false, Arc::new(l)));
+                later.values.lock().unwrap().insert(key, Known { mark, at: Instant::now(), busy: false, again, values: Arc::new(l) });
                 later.done.fetch_add(1, Relaxed);
                 if let Some(w) = waker {
                     w.wake();
@@ -409,7 +430,8 @@ impl Source for Everything {
     }
 
     fn find(&mut self, ask: &Ask, now: &Now) -> Arc<dyn Found> {
-        if things::app_of(&ask.kind).is_some() {
+        // Only Umodo's own things are in contexts.
+        if things::app_of(&ask.kind).is_some() || ask.kind.is_empty() && ask.tree == Tree::Contexts && !ask.at.is_empty() {
             return self.things.find(ask, now);
         }
         let mut parts: Vec<Arc<dyn Found>> = vec![];

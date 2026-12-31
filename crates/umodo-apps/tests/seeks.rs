@@ -65,7 +65,7 @@ fn seek(q: &mut Quiet, name: &str) -> egui::Pos2 {
 fn everything(q: &mut Quiet) {
     let c = seek(q, "All files");
     q.click_at(c.x, c.y);
-    until(q, "all files", |q| found(q, "Banana"));
+    until(q, "all files", |q| found(q, "02 Moth"));
 }
 
 #[test]
@@ -125,12 +125,12 @@ fn saved_and_brought_back() {
     assert_eq!(view(&q), "list");
     let c = seek(&mut q, "Harbor drafts");
     q.click_at(c.x, c.y);
-    until(&mut q, "the search again", |q| found(q, "harbor-lights draft") && !found(q, "shot list") && !found(q, "Banana"));
+    until(&mut q, "the search again", |q| found(q, "harbor-lights draft") && !found(q, "shot list") && !found(q, "02 Moth"));
     assert_eq!(view(&q), "list");
     // One step back is what was there before.
     over_results(&mut q);
     q.hot("Alt+Left");
-    until(&mut q, "everything", |q| found(q, "Banana"));
+    until(&mut q, "everything", |q| found(q, "02 Moth"));
 
     // Its word does the same, and the rest of the text stays.
     let c = icon(&q, "search").center();
@@ -145,9 +145,9 @@ fn saved_and_brought_back() {
     q.hot("Ctrl+9");
     q.wait(1.0);
     rest(&mut q);
-    assert!(found(&q, "Banana"));
+    assert!(found(&q, "02 Moth"));
     q.hot("Ctrl+9").hot("Ctrl+9");
-    until(&mut q, "the search again", |q| found(q, "harbor-lights draft 4.md") && found(q, "harbor-lights draft 3.md") && !found(q, "Banana"));
+    until(&mut q, "the search again", |q| found(q, "harbor-lights draft 4.md") && found(q, "harbor-lights draft 3.md") && !found(q, "02 Moth"));
 
     // Only the view: a preset, which leaves the search alone.
     over_results(&mut q);
@@ -164,7 +164,7 @@ fn saved_and_brought_back() {
     q.click("Presets");
     q.click("Large tiles");
     until(&mut q, "the view", |q| view(q) == "tiles");
-    assert!(found(&q, "harbor-lights draft 4.md") && !found(&q, "Banana"));
+    assert!(found(&q, "harbor-lights draft 4.md") && !found(&q, "02 Moth"));
 
     // A folder is one on disk, and a search that is let go over it is in it then.
     // The button for it stays in sight, however far the row is scrolled. There is another one in the tree at the left.
@@ -236,5 +236,5 @@ fn saved_and_brought_back() {
     q.click_at(c.x + 60.0, c.y);
     q.hot("End");
     q.write(" pp ");
-    until(&mut q, "the panel", |q| q.says("Search seeks") && q.says("harbor-lights draft 4.md") && !q.says("Banana"));
+    until(&mut q, "the panel", |q| q.says("Search seeks") && q.says("harbor-lights draft 4.md") && !q.says("02 Moth"));
 }

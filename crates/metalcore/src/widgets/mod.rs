@@ -26,7 +26,7 @@ pub use graph::{Form, Graph, Series};
 pub use lanes::{Lane, LaneDid, LaneOver, Lanes, LanesShown, Span};
 pub use nest::{Nest, Seg, Tabs, divider, nest, seg};
 pub use number::{Num, Slide};
-pub use pick::{Choice, Drop, color_button, hotkey_button, key_cap, key_caps};
+pub use pick::{Choice, Drop, choose, color_button, hotkey_button, key_cap, key_caps};
 pub use pop::{Pop, context_menu, menu, menu_item, menu_line};
 pub use setv::Setv;
 pub use time::{Day, TimeBox};

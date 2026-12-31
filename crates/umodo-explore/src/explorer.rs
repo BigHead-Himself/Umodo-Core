@@ -425,6 +425,19 @@ impl Explorer {
     pub fn shown(&self) -> Option<String> {
         self.shown_saved().map(|s| s.name)
     }
+    /// What is shown, in a word or two: a saved search, a place, words that are looked for, or a type of things.
+    pub fn title(&self) -> String {
+        let find = self.ask.find.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some(s) = self.shown() {
+            s
+        } else if !self.ask.at.is_empty() {
+            self.ask.at.rsplit('/').next().unwrap_or("").to_string()
+        } else if !find.is_empty() {
+            find
+        } else {
+            self.source.kinds().into_iter().find(|k| k.name == self.ask.kind && !k.name.is_empty()).map_or("Everywhere".into(), |k| k.title)
+        }
+    }
     fn shown_saved(&self) -> Option<Saved> {
         let s = self.shelf.borrow();
         s.seeks.iter().find(|s| (s.path.is_none() || s.parts()[0]) && self.is(s)).cloned()

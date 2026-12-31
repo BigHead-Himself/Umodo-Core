@@ -164,6 +164,27 @@ impl Explorer {
             self.area = v.area;
         }
         self.refresh(&cx.now());
+        // The results have a few rows at least: in a panel that is too low for that, all of it scrolls.
+        let key = ui.scope_id().with("above");
+        let was: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(200.0);
+        let room = ui.available_height();
+        let high = if room > 3000.0 { 320.0 } else { (room - was).max(th(ui).row() * 5.0) };
+        let now = flow::scroll_y(ui, "all", |ui| {
+            let from = ui.cursor().min.y;
+            self.mini_strips(ui, cx, v);
+            let r = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), high));
+            flow::within(ui, r, "results", |ui| self.main(ui, cx));
+            ui.allocate_rect(r, Sense::hover());
+            r.min.y - from
+        });
+        if (now - was).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(key, now));
+            ui.ctx().request_discard("the height of what is above the results");
+        }
+    }
+
+    /// What stands above the results.
+    fn mini_strips(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {
         let mut m = self.mini.take().unwrap_or_default();
         self.mini = Some(m.clone());
         self.select(ui, cx, v);
@@ -185,7 +206,6 @@ impl Explorer {
         if let Some(x) = &mut self.mini {
             (x.high, x.was) = (m.high, m.was);
         }
-        self.main(ui, cx);
     }
 
     /// The same for an app that shows one in a section of its own, without results beside it. True: somebody wants to choose

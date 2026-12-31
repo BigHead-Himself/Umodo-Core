@@ -19,6 +19,8 @@ pub struct Choice<'a> {
     pub tip: Cow<'a, str>,
     /// It only stands between other rows, with or without a title.
     pub line: bool,
+    /// It stands below the others, whatever is typed and however far they are scrolled.
+    pub stays: bool,
 }
 
 impl<'a> Choice<'a> {
@@ -27,6 +29,10 @@ impl<'a> Choice<'a> {
     }
     pub fn tip(mut self, s: impl Into<Cow<'a, str>>) -> Self {
         self.tip = s.into();
+        self
+    }
+    pub fn stays(mut self) -> Self {
+        self.stays = true;
         self
     }
     pub fn line(text: impl Into<Cow<'a, str>>) -> Choice<'a> {
@@ -131,67 +137,10 @@ impl<'a> Drop<'a> {
             icons::paint(ui.painter(), pos2(r.max.x - 11.0, r.center().y), "chevron-down", 13.0, t.c.muted);
         }
         resp.widget_info(|| WidgetInfo::labeled(Role::ComboBox, resp.enabled(), &text));
-        let mut pick = None;
-        let find = self.all.iter().filter(|c| !c.line).count() > 7;
-        pop::panel(&resp, |ui| {
-            ui.set_min_width(wide - 10.0);
-            let key = id.with("find");
-            let mut s: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
-            let mut at: usize = ui.data(|d| d.get_temp(key.with("at"))).unwrap_or(0);
-            let mut entered = false;
-            if find {
-                let f = Field::new(&mut s).icon("search").faint("Search").id(key.with("field")).wide(ui.available_width().max(wide - 10.0)).show(ui);
-                if !open {
-                    f.response.request_focus();
-                    s.clear();
-                }
-                if f.response.changed() {
-                    at = 0;
-                }
-                entered = f.entered || f.response.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            }
-            let want: Vec<String> = s.to_lowercase().split_whitespace().map(String::from).collect();
-            let seen: Vec<usize> = (0..self.all.len()).filter(|i| { let c = &self.all[*i]; if want.is_empty() { true } else { !c.line && want.iter().all(|w| c.text.to_lowercase().contains(w)) } }).collect();
-            let rows: Vec<usize> = seen.iter().copied().filter(|i| !self.all[*i].line).collect();
-            let (down, up) = ui.input_mut(|i| (i.count_and_consume_key(egui::Modifiers::NONE, Key::ArrowDown), i.count_and_consume_key(egui::Modifiers::NONE, Key::ArrowUp)));
-            at = (at + down).saturating_sub(up).min(rows.len().saturating_sub(1));
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                for i in &seen {
-                    let c = &self.all[*i];
-                    if c.line {
-                        if c.text.is_empty() { pop::menu_line(ui) } else { pop::menu_title(ui, &c.text) }
-                        continue;
-                    }
-                    let on = *n == Some(*i);
-                    let r = pop::menu_item(ui, if on { "check" } else { &c.icon }, &c.text, "");
-                    if find && !want.is_empty() && rows.get(at) == Some(i) {
-                        ui.painter().rect_stroke(r.rect, t.round_small(), Stroke::new(1.0, t.c.accent), StrokeKind::Inside);
-                    }
-                    if on && !open {
-                        r.scroll_to_me(Some(egui::Align::Center));
-                    }
-                    if r.tip(&c.tip).clicked() {
-                        pick = Some(*i);
-                    }
-                }
-                if rows.is_empty() {
-                    ui.faint("Nothing found");
-                }
-            });
-            if entered {
-                pick = rows.get(at).copied();
-            }
-            ui.data_mut(|d| {
-                d.insert_temp(key, s);
-                d.insert_temp(key.with("at"), at);
-            });
-        });
-        if let Some(i) = pick {
-            pop::close(ui.ctx());
-            if *n != Some(i) {
-                *n = Some(i);
-                resp.mark_changed();
-            }
+        let pick = choose(&resp, &self.all, *n, wide - 10.0);
+        if let Some(i) = pick.filter(|i| *n != Some(*i)) {
+            *n = Some(i);
+            resp.mark_changed();
         }
         if self.tip.is_empty() { resp } else { resp.tip(self.tip) }
     }
@@ -210,6 +159,81 @@ impl<'a> Drop<'a> {
         }
         false
     }
+}
+
+/// The rows of a dropdown below any button. If there are many, typing filters them. It gives the one that was chosen.
+pub fn choose(button: &Response, all: &[Choice], now: Option<usize>, wide: f32) -> Option<usize> {
+    let open = pop::is_open(button);
+    let mut pick = None;
+    let find = all.iter().filter(|c| !c.line).count() > 7;
+    pop::panel(button, |ui| {
+        let t = th(ui);
+        // As wide as its longest row, and at least as wide as the button.
+        let wide = all.iter().map(|c| line(ui, &c.text, t.font(), t.c.text, 420.0).size().x + if find { 46.0 } else { 36.0 }).fold(wide, f32::max);
+        ui.set_width(wide);
+        let key = button.id.with("find");
+        let mut s: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        let mut at: usize = ui.data(|d| d.get_temp(key.with("at"))).unwrap_or(0);
+        let mut entered = false;
+        if find {
+            let f = Field::new(&mut s).icon("search").faint("Search").id(key.with("field")).wide(wide).show(ui);
+            if !open {
+                f.response.request_focus();
+                s.clear();
+            }
+            if f.response.changed() {
+                at = 0;
+            }
+            entered = f.entered || f.response.has_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        }
+        let want: Vec<String> = s.to_lowercase().split_whitespace().map(String::from).collect();
+        let seen: Vec<usize> = (0..all.len()).filter(|i| { let c = &all[*i]; if c.stays { false } else if want.is_empty() { true } else { !c.line && want.iter().all(|w| c.text.to_lowercase().contains(w)) } }).collect();
+        let rows: Vec<usize> = seen.iter().copied().filter(|i| !all[*i].line).collect();
+        let (down, up) = ui.input_mut(|i| (i.count_and_consume_key(egui::Modifiers::NONE, Key::ArrowDown), i.count_and_consume_key(egui::Modifiers::NONE, Key::ArrowUp)));
+        at = (at + down).saturating_sub(up).min(rows.len().saturating_sub(1));
+        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            for i in &seen {
+                let c = &all[*i];
+                if c.line {
+                    if c.text.is_empty() { pop::menu_line(ui) } else { pop::menu_title(ui, &c.text) }
+                    continue;
+                }
+                let on = now == Some(*i);
+                let r = pop::menu_item(ui, if on { "check" } else { &c.icon }, &c.text, "");
+                if find && !want.is_empty() && rows.get(at) == Some(i) {
+                    ui.painter().rect_stroke(r.rect, t.round_small(), Stroke::new(1.0, t.c.accent), StrokeKind::Inside);
+                }
+                if on && !open {
+                    r.scroll_to_me(Some(egui::Align::Center));
+                }
+                if r.tip(&c.tip).clicked() {
+                    pick = Some(*i);
+                }
+            }
+            if rows.is_empty() {
+                ui.faint("Nothing found");
+            }
+        });
+        if all.iter().any(|c| c.stays) {
+            pop::menu_line(ui);
+        }
+        for (i, c) in all.iter().enumerate().filter(|c| c.1.stays) {
+            if pop::menu_item(ui, &c.icon, &c.text, "").tip(&c.tip).clicked() {
+                pick = Some(i);
+            }
+        }
+        if entered {
+            pick = rows.get(at).copied();
+        }
+        ui.data_mut(|d| {
+            d.insert_temp(key, s);
+            d.insert_temp(key.with("at"), at);
+        });
+    });
+    if pick.is_some() {
+        pop::close(&button.ctx);
+    }
+    pick
 }
 
 /// A field with a color. A click opens the picker, small or full.

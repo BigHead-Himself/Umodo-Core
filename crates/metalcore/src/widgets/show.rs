@@ -234,7 +234,10 @@ pub fn nothing(ui: &mut Ui, icon: &str, title: &str, text: &str) {
     icons::paint(ui.painter(), c - vec2(0.0, 30.0), icon, 38.0, t.c.faint);
     let g = line(ui, title, t.title(), t.c.text_2, r.width() - 20.0);
     ui.painter().galley(c - vec2(g.size().x / 2.0, 2.0), g, t.c.text_2);
-    let g = ui.painter().layout(text.into(), t.font(), t.c.muted, (r.width() - 40.0).clamp(60.0, 420.0));
-    ui.painter().galley(c + vec2(-g.size().x / 2.0, 26.0), g, t.c.muted);
-    ui.allocate_space(vec2(r.width(), (c.y - r.min.y + 70.0).max(0.0)));
+    let mut job = egui::text::LayoutJob::simple(text.into(), t.font(), t.c.muted, (r.width() - 40.0).clamp(60.0, 420.0));
+    job.halign = egui::Align::Center;
+    let g = ui.painter().layout_job(job);
+    let high = g.size().y;
+    ui.painter().galley(c + vec2(0.0, 26.0), g, t.c.muted);
+    ui.allocate_space(vec2(r.width(), (c.y - r.min.y + (high + 38.0).max(70.0)).max(0.0)));
 }

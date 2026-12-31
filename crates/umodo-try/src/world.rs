@@ -121,7 +121,7 @@ pub fn run(q: &mut Quiet, app: &str, c: &str, with: serde_json::Value) {
 pub fn until(q: &mut Quiet, what: &str, f: impl Fn(&Quiet) -> bool) {
     let start = std::time::Instant::now();
     while !f(q) {
-        assert!(start.elapsed() < Duration::from_secs(8), "never came true: {what}. There is {:?}", q.stage.texts.iter().map(|t| &t.0).collect::<Vec<_>>());
+        assert!(start.elapsed() < Duration::from_secs(8), "there is {:?}\nnever came true: {what}", q.stage.texts.iter().map(|t| &t.0).collect::<Vec<_>>());
         rest(q);
     }
 }

@@ -10,12 +10,12 @@ use crate::want::{PERIODS, Want, period};
 use egui::{ScrollArea, Ui, vec2};
 use jiff::civil::Date;
 use metalcore::time::{self as days, Day, TimeBox};
-use metalcore::{Btn, Field, Metal, Num, Slide, flow, nest, pop, show, th, theme, toggle};
+use metalcore::{Btn, Choice, Field, Metal, Num, Slide, flow, nest, pop, show, th, theme, toggle};
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use umodo_formats::query::{Fit, Op, Test};
 use umodo_formats::time::{Now, read_when};
-use umodo_formats::value::{Value, size_text};
+use umodo_formats::value::Value;
 use umodo_sdk::{Cx, View};
 
 /// What things can be filtered by wherever they have it.
@@ -174,22 +174,19 @@ impl Explorer {
             b = b.wide(w);
         }
         let b = ui.add(b);
-        let mut other = false;
-        pop::menu(&b, |ui| {
-            pop::menu_title(ui, "Add filter");
-            ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
-                for k in self.source.infos(&self.ask.kind).iter().filter(|k| !have.iter().any(|h| h.name == k.name)) {
-                    if pop::menu_item(ui, if k.icon.is_empty() { "dot" } else { &k.icon }, &k.title, "").clicked() {
-                        self.added.push(k.name.clone());
-                        self.did.push(Did::Changed);
-                    }
-                }
-            });
-            pop::menu_line(ui);
-            other = pop::menu_item(ui, "info", "Another info…", "").clicked();
-        });
-        if other {
-            self.choose_info(ui, cx, For::Filter);
+        if !pop::is_open(&b) && !b.clicked() {
+            return;
+        }
+        let l: Vec<InfoKind> = self.source.infos(&self.ask.kind).into_iter().filter(|k| !have.iter().any(|h| h.name == k.name)).collect();
+        let mut rows: Vec<Choice> = l.iter().map(|k| Choice::new(if k.icon.is_empty() { "dot" } else { k.icon.as_str() }, k.title.as_str())).collect();
+        rows.push(Choice::new("info", "Another info…").stays());
+        match metalcore::choose(&b, &rows, None, b.rect.width().max(180.0) - 10.0) {
+            Some(n) if n < l.len() => {
+                self.added.push(l[n].name.clone());
+                self.did.push(Did::Changed);
+            }
+            Some(_) => self.choose_info(ui, cx, For::Filter),
+            None => {}
         }
     }
 
@@ -383,7 +380,8 @@ impl Explorer {
             bins[((part(v / by) * BINS as f64) as usize).min(BINS - 1)] += *n as f64;
         }
         let (a, b) = self.ask.want(&k.name).ends();
-        let read = |s: Option<String>| s.and_then(|s| number(&Json::String(s.clone())).or_else(|| umodo_formats::value::read_size(&s).map(|x| x.0))).map(|v| v / by);
+        let size = k.shown == Shown::Size;
+        let read = |s: Option<String>| s.and_then(|s| if size { umodo_formats::value::read_size(&s).map(|x| x.0) } else { number(&Json::String(s)) }).map(|v| v / by);
         let (a, b) = (read(a), read(b));
         let (mut x, mut y) = (a.unwrap_or(from).clamp(from, hi), b.unwrap_or(hi).clamp(from, hi));
         let was = (x, y);
@@ -423,7 +421,7 @@ impl Explorer {
         if changed && (x, y) != was {
             let (x, y) = (x.min(y), y.max(x));
             // An end that isn't moved stays open, also for what comes later.
-            let text = |v: f64| { let v = v * by; if by > 1.0 { size_text(v).replace([' ', '\u{202f}'], "").to_lowercase() } else { umodo_formats::value::number((v * 1e6).round() / 1e6).to_string() } };
+            let text = |v: f64| if size { format!("{}{}", (v * 1000.0).round() / 1000.0, unit.to_lowercase()) } else { umodo_formats::value::number((v * by * 1e6).round() / 1e6).to_string() };
             self.set_filter(&k.name, Want::between((x > from + step * 0.01).then(|| text(x)), (y < hi - step * 0.01).then(|| text(y))));
         }
     }
