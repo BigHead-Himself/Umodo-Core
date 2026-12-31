@@ -13,7 +13,7 @@ use serde_json::json;
 use std::rc::Rc;
 use umodo_formats::infos::{InfoPath, Step};
 use umodo_formats::query::Relation;
-use umodo_formats::types::info::Show;
+use umodo_formats::types::info::{Show, ViewKind};
 use umodo_sdk::{Cx, View};
 
 /// How large the window is that it opens in.
@@ -113,6 +113,7 @@ impl Explorer {
 
     pub(crate) fn infos_section(&mut self, ui: &mut Ui, cx: &mut Cx, _v: &View) {
         let row = (th(ui).row() * 0.94).round();
+        let before = self.seek.show.clone();
         // The tables get the height that everything else leaves free. If that is only a few rows, all of it scrolls instead.
         let key = ui.scope_id().with(("others", self.chooser.open, self.chooser.one.is_some()));
         let others = ui.data(|d| d.get_temp::<f32>(key));
@@ -127,6 +128,14 @@ impl Explorer {
         if others.is_none_or(|o| (o - now).abs() > 0.5) {
             ui.data_mut(|d| d.insert_temp(key, now));
             ui.ctx().request_discard("the height of the tables of infos");
+        }
+        // A tree has columns from now on, if there is anything to put in them. A small one has nothing else to turn them off
+        // with than taking the infos away again.
+        if self.kind_of_view() == ViewKind::Tree && self.seek.show != before {
+            let any = !self.seek.show.is_empty() && self.columns().iter().any(|c| c.0.place.is_none());
+            if any || self.mini.is_some() {
+                self.view_mut().table = any;
+            }
         }
     }
 

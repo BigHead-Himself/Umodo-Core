@@ -75,10 +75,14 @@ fn least(k: &InfoKind) -> f32 {
 /// So much of the room the names get at most when there is little of it.
 pub(crate) const NAMES: f32 = 0.42;
 
+/// As wide as the names always may be, if there is room for a column beside them.
+const LEGIBLE: f32 = 190.0;
+
 /// There is too little room: the columns get narrower, as far as they can, so that the names can be read. They are what is
 /// looked for. How wide the names are then.
 pub(crate) fn give_way(cols: &mut [(InfoKind, f32)], need: f32, room: f32) -> f32 {
-    let name = need.min(room * NAMES).max(130.0);
+    let most = (room * NAMES).max(LEGIBLE.min(room - cols.first().map_or(0.0, |c| least(&c.0))));
+    let name = need.min(most).max(130.0);
     let over = cols.iter().map(|c| c.1).sum::<f32>() + name - room;
     let give: f32 = cols.iter().map(|c| (c.1 - least(&c.0)).max(0.0)).sum();
     let part = (over / give.max(1.0)).clamp(0.0, 1.0);
@@ -104,7 +108,7 @@ impl Explorer {
         let sum = |cols: &[(InfoKind, f32)]| cols.iter().map(|c| c.1).sum::<f32>();
         let mut name = 170.0;
         if free && sum(&cols) + name > room {
-            let need = self.longest_name(ui, t, room * NAMES) + 36.0;
+            let need = self.longest_name(ui, t, (room * NAMES).max(LEGIBLE)) + 36.0;
             name = give_way(&mut cols, need, room);
         }
         let title = self.title_width().unwrap_or((room - sum(&cols)).clamp(name, 640.0));

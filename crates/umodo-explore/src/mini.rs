@@ -168,7 +168,8 @@ impl Explorer {
         let key = ui.scope_id().with("above");
         let was: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(200.0);
         let room = ui.available_height();
-        let high = if room > 3000.0 { 320.0 } else { (room - was).max(th(ui).row() * 5.0) };
+        // One point less than there is, so that no bar to scroll with comes for the fraction of one.
+        let high = if room > 3000.0 { 320.0 } else { (room - was - 1.0).max(th(ui).row() * 5.0) };
         let now = flow::scroll_y(ui, "all", |ui| {
             let from = ui.cursor().min.y;
             self.mini_strips(ui, cx, v);
