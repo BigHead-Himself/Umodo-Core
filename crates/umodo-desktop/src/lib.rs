@@ -47,7 +47,7 @@ impl Teller {
 #[derive(Default)]
 pub struct Options {
     /// Goes on when the last window is closed: hotkeys and triggers still work.
-    pub stays: bool,
+    pub stays: Option<Box<dyn Fn() -> bool>>,
     /// The icon of the windows, as RGBA with its width.
     pub icon: Option<(Vec<u8>, u32)>,
     /// Windows are beside the screens, and don't take the keyboard: for tries on a desktop that is in use.
@@ -378,13 +378,13 @@ impl Desktop {
                         front(&o);
                     }
                 }
-                Ask::Quit if !self.options.stays => events.exit(),
+                Ask::Quit if !self.options.stays.as_ref().is_some_and(|f| f()) => events.exit(),
                 Ask::Quit => (),
                 Ask::End => events.exit(),
             }
         }
         self.sync(events);
-        if self.windows.is_empty() && !self.options.stays {
+        if self.windows.is_empty() && !self.options.stays.as_ref().is_some_and(|f| f()) {
             events.exit();
         }
     }

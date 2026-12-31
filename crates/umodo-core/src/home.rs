@@ -101,8 +101,15 @@ impl Home {
     }
 
     /// The name of this computer in the main folder.
+    pub fn device_name(&self) -> String {
+        Home::name_in(&self.root)
+    }
+    pub(crate) fn name_in(root: &Path) -> String {
+        File::<Main>::load(&root.join("umodo.json")).map(|f| f.data.device).unwrap_or_else(|_| device())
+    }
+    /// The same for files that only one program may write: each app has files of its own.
     pub fn device(&self) -> String {
-        let d = File::<Main>::load(&self.root.join("umodo.json")).map(|f| f.data.device).unwrap_or_else(|_| device());
+        let d = self.device_name();
         if self.who.is_empty() { d } else { format!("{d}-{}", self.who) }
     }
     pub fn stuff(&self) -> PathBuf {

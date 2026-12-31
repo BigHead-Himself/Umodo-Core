@@ -45,7 +45,7 @@
     "when": {
       "type": "array",
       "items": {"$ref": "#/$defs/SetWhen"},
-      "description": "Settings that hold only under some conditions."
+      "description": "Settings that hold only under some conditions: on one device, or on one system. They go before those in `set`, and\nthose of a device before those of a system."
     }
   },
   "required": ["umodo", "of"],
@@ -122,6 +122,10 @@
         "days": {"type": "array", "items": {"$ref": "#/$defs/Day"}, "description": "On these days."},
         "system": {
           "description": "\"windows\", \"linux\", \"macos\", \"android\" or \"ios\", or several of them.",
+          "$ref": "#/$defs/OneOrMany"
+        },
+        "device": {
+          "description": "The name of the device, as `umodo.json` says it, or several of which it is one.",
           "$ref": "#/$defs/OneOrMany"
         },
         "if": {

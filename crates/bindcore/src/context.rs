@@ -25,6 +25,8 @@ pub struct World {
     pub tracks: BTreeMap<String, Json>,
     /// Infos of what is selected.
     pub selected: BTreeMap<String, Json>,
+    /// The name of this device.
+    pub device: String,
 }
 
 pub const SYSTEM: &str = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else if cfg!(target_os = "android") { "android" } else if cfg!(target_os = "ios") { "ios" } else { "linux" };
@@ -104,6 +106,7 @@ impl World {
             })
             && (h.days.is_empty() || h.days.iter().any(|d| day(d) == clock.weekday().to_monday_zero_offset()))
             && h.system.as_ref().is_none_or(|s| s.all().iter().any(|s| s.eq_ignore_ascii_case(SYSTEM)))
+            && h.device.as_ref().is_none_or(|d| d.all().iter().any(|d| d.eq_ignore_ascii_case(&self.device)))
             && h.r#if.as_ref().is_none_or(|f| self.formula(f, now))
             && h.not.as_ref().is_none_or(|c| !self.holds(c, now))
     }

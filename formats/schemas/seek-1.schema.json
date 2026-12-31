@@ -711,6 +711,10 @@
           "description": "\"windows\", \"linux\", \"macos\", \"android\" or \"ios\", or several of them.",
           "$ref": "#/$defs/OneOrMany"
         },
+        "device": {
+          "description": "The name of the device, as `umodo.json` says it, or several of which it is one.",
+          "$ref": "#/$defs/OneOrMany"
+        },
         "if": {
           "type": "string",
           "description": "A formula over the infos of what is selected, like \"rating > 3\"."

@@ -77,6 +77,8 @@ form! {
         days: Vec<Day>,
         /// "windows", "linux", "macos", "android" or "ios", or several of them.
         system: Option<OneOrMany>,
+        /// The name of the device, as `umodo.json` says it, or several of which it is one.
+        device: Option<OneOrMany>,
         /// A formula over the infos of what is selected, like "rating > 3".
         r#if: Option<String>,
         /// What must not hold.

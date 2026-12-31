@@ -169,7 +169,8 @@ form! {
         ;
         /// The settings, by their names: {"canvas/grid": true}.
         set: Map<String, Value>,
-        /// Settings that hold only under some conditions.
+        /// Settings that hold only under some conditions: on one device, or on one system. They go before those in `set`, and
+        /// those of a device before those of a system.
         when: Vec<SetWhen>,
     }
 

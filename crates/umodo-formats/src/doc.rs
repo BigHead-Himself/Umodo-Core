@@ -208,8 +208,8 @@ pub struct File<T> {
     old: Option<u32>,
     /// The whole file as `put` was given it, and what `data` was then.
     put: Option<(Value, Value)>,
-    /// Something in it had to be guessed.
-    guessed: bool,
+    /// What had to be guessed in it, or was left out.
+    guessed: Vec<Problem>,
 }
 
 /// The JSON of a file or a line of this type. A bracket that is missing goes where the rest fits the type best.
@@ -294,18 +294,19 @@ impl<T: Format> File<T> {
             seen: String::new(),
             old: None,
             put: None,
-            guessed: false,
+            guessed: vec![],
         }
     }
 
     pub fn read(text: &str) -> Result<File<T>, NotRead> {
         let (mut raw, repairs) = read_json::<T>(text).map_err(NotRead::Broken)?;
-        let guessed = repairs.iter().any(|r| r.unsure);
         if !raw.is_object() {
             return Err(NotRead::Other(format!("a {} file is one object {{ }}", T::TYPE)));
         }
         let o = open::<T>(&raw)?;
-        let mut notes: Vec<Problem> = repairs.into_iter().map(|r| Problem { grade: Grade::Odd, at: format!("line {}", r.line), say: r.what }).collect();
+        let note = |r: &json::Repair| Problem { grade: Grade::Odd, at: format!("line {}", r.line), say: r.what.clone() };
+        let mut notes: Vec<Problem> = repairs.iter().map(note).collect();
+        let guessed = repairs.iter().filter(|r| r.unsure).map(note).collect();
         notes.extend(o.notes);
         for v in o.old.unwrap_or(T::VERSION)..T::VERSION {
             T::migrate(v, &mut raw);
@@ -360,6 +361,19 @@ impl<T: Format> File<T> {
         let mut out = self.notes.clone();
         self.data.problems(&mut out);
         out
+    }
+
+    /// A mistake because of which something in it had to be guessed or left out: somebody is still writing it, or meant
+    /// something else. Those who would rather go on with what they had ask for this.
+    pub fn mistake(&self) -> Option<Problem> {
+        // (A comment gets lost when the file is saved, but what is meant is clear.)
+        self.guessed.iter().find(|g| !g.say.starts_with("dropped a /")).cloned().or_else(|| {
+            let mut p = self.notes.iter().find(|n| n.grade == Grade::Wrong)?.clone();
+            if let Some(n) = schema::line_of(&self.seen, &p.at) {
+                p.at = format!("line {n}");
+            }
+            Some(p)
+        })
     }
 
     pub fn load(path: &Path) -> Result<File<T>, NotRead> {
@@ -428,10 +442,10 @@ impl<T: Format> File<T> {
             done.same = true;
             return Ok(done);
         }
-        done.copy = keep_old(path, T::TYPE, self.old, self.guessed, &self.seen)?;
+        done.copy = keep_old(path, T::TYPE, self.old, !self.guessed.is_empty(), &self.seen)?;
         crate::disk::write(path, &text)?;
         self.before = value(&self.data);
-        (self.raw, self.seen, self.old, self.put, self.guessed) = (v, text, None, None, false);
+        (self.raw, self.seen, self.old, self.put, self.guessed) = (v, text, None, None, vec![]);
         Ok(done)
     }
 }

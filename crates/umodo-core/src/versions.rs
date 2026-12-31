@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use umodo_formats::doc::File;
-use umodo_formats::types::own::{Main, Settings};
+use umodo_formats::types::own::Main;
 use umodo_formats::types::run::Does;
 use umodo_formats::versions::{tidy, within};
 pub use umodo_shell::shell::Versions;
@@ -41,7 +41,7 @@ impl Home {
 
     /// Whether the newest versions are always opened. This is asked before the settings are there.
     pub fn always_newest(root: &Path) -> bool {
-        File::<Settings>::load(&root.join("your-stuff/setup/settings/umodo.json")).is_ok_and(|f| f.data.set.get("newest") == Some(&Value::Bool(true)))
+        crate::settings::at_once(root, "newest") == Some(Value::Bool(true))
     }
 
     /// The program that is started: the newest one, or that of the version that `umodo.json` names.

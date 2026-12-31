@@ -35,6 +35,15 @@ pub fn write(path: &Path, text: &str) -> Result<(), String> {
     })();
     if done.is_err() {
         let _ = fs::remove_file(&temp);
+        // Where there is no file yet, none can be lost: it is written at its place, whoever holds the other one.
+        if let Ok(mut f) = OpenOptions::new().write(true).create_new(true).open(path) {
+            let wrote = f.write_all(text.as_bytes()).and_then(|()| f.sync_all());
+            drop(f);
+            if wrote.is_err() {
+                let _ = fs::remove_file(path);
+            }
+            return wrote.map_err(say);
+        }
         // Somebody keeps it open in a way that it can't be replaced, but perhaps it can be written into.
         if path.exists() && fs::metadata(path).is_ok_and(|m| !m.permissions().readonly()) {
             let old = fs::read(path).map_err(say)?;

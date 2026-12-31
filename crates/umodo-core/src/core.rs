@@ -208,6 +208,7 @@ impl Core {
         }
         *c.apps.write().unwrap() = apps.into_iter().map(Arc::new).collect();
         c.stand_still(&c.settings.text("umodo", "stands-at"));
+        c.world.write().unwrap().device = c.home.device_name();
         if let Ok(s) = std::fs::read_to_string(c.home.local("settings").join("variables.json")) && let Ok(Value::Object(m)) = serde_json::from_str(&s) {
             c.world.write().unwrap().variables = m.into_iter().collect();
         }
@@ -216,7 +217,32 @@ impl Core {
         c.bridges.load(&c);
         c.first_shortcuts();
         c.reload();
-        Arc::new(c)
+        let c = Arc::new(c);
+        let weak = Arc::downgrade(&c);
+        c.settings.on_change(move |app, name| {
+            if let Some(c) = weak.upgrade() {
+                c.follow(app, name);
+            }
+        });
+        c
+    }
+
+    /// A setting was changed, wherever that was: what depends on it changes at once.
+    fn follow(self: &Arc<Core>, app: &str, name: &str) {
+        match (app, name) {
+            ("umodo", "theme" | "themes-for" | "mode" | "light-hours" | "tips" | "keys-in-buttons") => self.look_again(),
+            ("umodo", "zoom") => {
+                let z = self.settings.get(app, name).as_f64().unwrap_or(100.0) as f32 / 100.0;
+                self.window(move |s| s.zoom = z);
+            }
+            ("umodo", "doos-without") => self.reload(),
+            ("umodo", "clipboard-most") => self.clips.most.store(self.settings.get(app, name).as_f64().unwrap_or(200.0) as usize, Ordering::Relaxed),
+            ("umodo", "in-programs" | "start-with-system") => crate::os::entries::follow(self, name),
+            ("umodo", "stands-at") => self.stand_still(&self.settings.text(app, name)),
+            ("explorer", "folders" | "without" | "loose-disks" | "far-disks" | "look-inside") => self.index_again(),
+            _ => {}
+        }
+        self.wake_apps();
     }
 
     /// The folder that App Runner shows has the system's own programs in it at first, and Umodo.
@@ -244,6 +270,7 @@ impl Core {
         self.track_no_more();
         self.bridges.end();
         self.counts.keep();
+        self.settings.calm(true);
         self.index.close();
     }
 
@@ -734,13 +761,11 @@ impl Core {
             }
             "setting" => {
                 let v = with.get("value").cloned().filter(|v| !v.is_null());
-                self.settings.set(&text("app"), &text("name"), v)?;
-                self.look_again();
+                self.settings.set_by(&text("app"), &text("name"), v, "doo")?;
             }
             "light-dark" => {
                 let l = self.settings.text("umodo", "mode") != "light";
-                self.settings.set("umodo", "mode", Some(json!(if l { "light" } else { "dark" })))?;
-                self.look_again();
+                self.settings.set_by("umodo", "mode", Some(json!(if l { "light" } else { "dark" })), "doo")?;
             }
             "silence" => {
                 let q = !self.quiet.load(Ordering::Relaxed);
@@ -765,6 +790,17 @@ impl Core {
             o => shell(&umodo_shell::commands::command(o).ok_or_else(|| format!("Umodo has no doo \"{o}\""))?.name),
         }
         Ok(Map::new())
+    }
+
+    /// Ends an app, and starts it again with what is set now. "umodo" is Umodo as a whole, which opens as it was.
+    pub fn start_again(self: &Arc<Core>, app: &str) {
+        if app == "umodo" {
+            self.run(&Does::Doo("umodo:restart".into()), Map::new());
+            return;
+        }
+        self.settings.started(app);
+        let a = app.to_string();
+        self.window(move |s| s.start_again(&a));
     }
 
     /// The look may have changed: theme, light or dark, size.

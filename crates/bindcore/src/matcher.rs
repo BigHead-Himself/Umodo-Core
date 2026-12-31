@@ -62,6 +62,8 @@ pub const OWN: f64 = 400.0;
 /// How long a button of the mouse is held back at most, and how far it may be moved meanwhile: after that it drags.
 const DRAG: (f64, f64) = (500.0, 16.0);
 const TWICE: f64 = 300.0;
+/// How long a key is held at most when it is tapped.
+const TAP: f64 = 350.0;
 const LOOP: f64 = 60.0;
 
 #[derive(Clone, Debug)]
@@ -124,6 +126,8 @@ pub struct Matcher {
     typed: String,
     /// Another program with hotkeys runs. It gets every key that leads nothing here, also CapsLock and the like.
     pub beside: bool,
+    /// A key that is held longer than so many milliseconds wasn't tapped. For a button of the mouse, it is a little less.
+    pub tap: Option<f64>,
 }
 
 impl Matcher {
@@ -144,7 +148,7 @@ impl Matcher {
 
     /// Forgets which keys are down: after the screen was locked, or another desktop was shown.
     pub fn reset(&mut self) {
-        *self = Matcher { beside: self.beside, ..Matcher::new(self.table.clone()) };
+        *self = Matcher { beside: self.beside, tap: self.tap, ..Matcher::new(self.table.clone()) };
     }
 
     /// Whether nothing is held.
@@ -366,7 +370,7 @@ impl Matcher {
                 }
                 HotkeyType::Quick => {
                     let mouse = code.is_mouse();
-                    self.quick = Some(Quick { n, code, until: i.time + within(if mouse { 250.0 } else { 350.0 }), at: i.mouse, still: b.hotkey.still.unwrap_or(12.0) });
+                    self.quick = Some(Quick { n, code, until: i.time + within(self.tap.unwrap_or(TAP) * if mouse { 5.0 / 7.0 } else { 1.0 }), at: i.mouse, still: b.hotkey.still.unwrap_or(12.0) });
                     h.back = true;
                 }
             }

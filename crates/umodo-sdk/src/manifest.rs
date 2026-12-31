@@ -394,10 +394,18 @@ pub struct Setting {
     pub by: SetBy,
     #[serde(with = "crate::json_text")]
     pub usual: Value,
+    /// It only counts from the next start of its app on.
+    pub restart: bool,
 }
 
 impl Setting {
     pub fn new(group: &str, name: &str, title: &str, about: &str, by: SetBy, usual: impl Into<Value>) -> Setting {
-        Setting { group: group.into(), name: name.into(), title: title.into(), about: about.into(), by, usual: usual.into() }
+        Setting { group: group.into(), name: name.into(), title: title.into(), about: about.into(), by, usual: usual.into(), restart: false }
+    }
+
+    /// It only counts from the next start of its app on. Better: mind the change at once.
+    pub fn restart(mut self) -> Setting {
+        self.restart = true;
+        self
     }
 }

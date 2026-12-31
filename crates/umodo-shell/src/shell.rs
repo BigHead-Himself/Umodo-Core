@@ -341,6 +341,14 @@ impl Shell {
         self.hot.clear();
     }
 
+    /// Ends an app and starts it anew, with everything that was open in it.
+    pub fn start_again(&mut self, app: &str) {
+        self.apps.stop(app);
+        self.apps.again(app);
+        self.told.retain(|_, a| a != app);
+        self.desk.gone(app);
+    }
+
     /// An app that is part of this program: it runs on a thread of its own.
     pub fn add(&mut self, services: Arc<dyn umodo_sdk::Services>, make: fn() -> Box<dyn umodo_sdk::App>) {
         let manifest = make().manifest();

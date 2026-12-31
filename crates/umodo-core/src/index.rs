@@ -79,6 +79,17 @@ impl Core {
         Setup { logs: self.home.stuff().join("umodex"), device: self.home.device(), files, umodo: Some(self.home.root.clone()), inside }
     }
 
+    /// Its settings have changed: if it was open, it is opened anew with them.
+    pub(crate) fn index_again(self: &Arc<Core>) {
+        if self.index.begun.load(Relaxed) {
+            let c = self.clone();
+            std::thread::spawn(move || {
+                c.index.close();
+                c.index();
+            });
+        }
+    }
+
     /// The index. None until it is open, which begins when this is asked for the first time.
     pub fn index(self: &Arc<Core>) -> Option<Arc<Umodex>> {
         if !self.index.begun.swap(true, Relaxed) {

@@ -138,6 +138,8 @@ impl Hooked {
         self.to_menu = false;
         if self.set != core.settings.mark() {
             self.set = core.settings.mark();
+            let tap = core.settings.get("umodo", "hold-time").as_f64();
+            (self.m.tap, self.menu.tap) = (tap, tap);
             let on = core.settings.is_on("umodo", "hotkeys-on");
             if self.on && !on {
                 self.m.reset();

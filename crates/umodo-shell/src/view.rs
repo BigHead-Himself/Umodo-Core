@@ -1286,16 +1286,15 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     p.rect_filled(r, 0.0, mix(t.c.panel, t.c.app_bar, 0.45));
     p.hline(r.x_range(), r.min.y + 0.5, Stroke::new(1.0, t.c.border));
     let mut right = r.max.x - 4.0;
-    for (icon, tip) in [("x", "Hide this bar"), ("heart", "Support the creator of this app"), ("bug", "Report a bug")] {
+    for (icon, tip) in [("x", "Hide this bar in all apps"), ("heart", "Support the creator of this app"), ("bug", "Report a bug")] {
         let b = Rect::from_min_size(pos2(right - 20.0, r.min.y + 1.0), vec2(20.0, r.height() - 2.0));
         if ico(ui, b, id(("tips", win, g.id, icon)), icon, if icon == "heart" { t.c.support } else { t.c.text_2 }, false, tip).clicked() {
             let app = app.clone();
             s.later(move |s| match icon {
                 "x" => {
-                    if let Some(k) = s.apps.known.get_mut(&app) {
-                        k.manifest.tips.clear();
-                    }
-                    s.run("", "hide-tips", Args(serde_json::json!({ "app": app })), None);
+                    let set = |v: serde_json::Value| Args(serde_json::json!({ "app": "umodo", "name": "tips-bar", "value": v }));
+                    s.run("umodo", "setting", set(false.into()), None);
+                    s.toast("eye-off", "The bar with the hotkeys is hidden in all apps. A setting brings it back: \"Tips bar\".", Some(("umodo".into(), "setting".into(), set(serde_json::Value::Null))));
                 }
                 "bug" => s.run("", "report-bug", Args(serde_json::json!({ "app": app })), None),
                 _ => s.run("", "support", Args(serde_json::json!({ "app": app })), None),

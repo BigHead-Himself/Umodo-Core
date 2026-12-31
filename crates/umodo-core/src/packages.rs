@@ -399,7 +399,8 @@ impl Core {
         if !self.settings.is_on("umodo", "updates") {
             return;
         }
-        for o in self.updates().into_iter().filter(|o| self.new_asks(o).is_empty()) {
+        let asks = self.settings.is_on("umodo", "ask-permissions");
+        for o in self.updates().into_iter().filter(|o| !asks || self.new_asks(o).is_empty()) {
             self.get_soon(&o.kind, &o.name);
         }
     }

@@ -100,16 +100,27 @@ pub fn row(ui: &mut Ui, title: &str, about: &str, changed: bool, control: impl F
 
 /// The control for a setting or an input. True: it was changed.
 pub fn control(ui: &mut Ui, by: &SetBy, v: &mut Value, wide: f32) -> bool {
+    sized(ui, by, v, wide, false)
+}
+
+/// The same, as large as there is room: `wide` is all of it.
+pub fn large_control(ui: &mut Ui, by: &SetBy, v: &mut Value, wide: f32) -> bool {
+    sized(ui, by, v, wide, true)
+}
+
+fn sized(ui: &mut Ui, by: &SetBy, v: &mut Value, wide: f32, large: bool) -> bool {
     let was = v.clone();
+    let most = |w: f32| if large { wide.min(420.0) } else { wide.min(w) };
     match by {
         SetBy::Switch => {
             let mut on = v.as_bool().unwrap_or(false);
-            toggle::switch(ui, &mut on, "");
+            let word = if !large { "" } else if on { "On" } else { "Off" };
+            toggle::switch(ui, &mut on, word);
             *v = json!(on);
         }
         SetBy::Number { min, max, step, unit } => {
             let mut n = v.as_f64().unwrap_or(*min);
-            ui.add(Num::new(&mut n).range(*min, *max).step(*step).unit(unit).wide(wide.min(130.0)));
+            ui.add(Num::new(&mut n).range(*min, *max).step(*step).unit(unit).wide(most(130.0)));
             if Some(n) != v.as_f64() {
                 *v = json!(n);
             }
@@ -120,15 +131,18 @@ pub fn control(ui: &mut Ui, by: &SetBy, v: &mut Value, wide: f32) -> bool {
             if total < wide {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
+                    let more = if large { ((most(0.0) - total) / l.len() as f32 - 2.0).max(0.0) } else { 0.0 };
                     for (k, w) in l.iter().zip(&words) {
-                        if ui.hbtn(v.as_str() == Some(k), "", w, "").clicked() {
+                        let b = Btn::new(w.as_str()).on(v.as_str() == Some(k));
+                        let b = if large { let need = b.needs(ui); b.wide(need + more) } else { b };
+                        if ui.add(b).clicked() {
                             *v = json!(k);
                         }
                     }
                 });
             } else {
                 let mut n = l.iter().position(|k| v.as_str() == Some(k));
-                Drop::new(words.iter().map(|w| Choice::new("", w.as_str()))).wide(wide.min(200.0)).show(ui, &mut n);
+                Drop::new(words.iter().map(|w| Choice::new("", w.as_str()))).wide(most(200.0)).show(ui, &mut n);
                 if let Some(n) = n {
                     *v = json!(l[n]);
                 }

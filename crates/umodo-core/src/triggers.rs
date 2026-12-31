@@ -302,6 +302,12 @@ impl Core {
                 if n % 4 == 0 {
                     c.triggers.tick(&c);
                 }
+                if n % 4 == 1 {
+                    c.settings.calm(false);
+                }
+                if n % 8 == 2 {
+                    c.settings.look();
+                }
                 if n % 8 == 4 {
                     c.bridges.look(&c);
                 }

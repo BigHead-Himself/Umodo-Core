@@ -158,7 +158,7 @@ fn run(a: &Asked, root: PathBuf) -> Result<Option<Option<PathBuf>>, String> {
     let c = core.clone();
     let mut last = String::new();
     let options = umodo_desktop::Options {
-        stays: core.settings.is_on("umodo", "stay"),
+        stays: { let c = core.clone(); Some(Box::new(move || c.settings.is_on("umodo", "stay"))) },
         icon: Some((metalcore::logo(64).pixels.iter().flat_map(|p| p.to_srgba_unmultiplied()).collect(), 64)),
         shy: a.shy,
         saved: Some(Box::new(move |s: &Shell| {

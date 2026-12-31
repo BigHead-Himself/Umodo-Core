@@ -373,6 +373,7 @@ Conditions; all that are named must hold.
 | `hours` | 2 × text | Between two times of the day: ["22:00", "06:00"]. |
 | `days` | list of [Day](#day) | On these days. |
 | `system` | [OneOrMany](#oneormany) | "windows", "linux", "macos", "android" or "ios", or several of them. |
+| `device` | [OneOrMany](#oneormany) | The name of the device, as `umodo.json` says it, or several of which it is one. |
 | `if` | text | A formula over the infos of what is selected, like "rating > 3". |
 | `not` | [Context](#context) | What must not hold. |
 
