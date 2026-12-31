@@ -1,5 +1,6 @@
 //! The menu of a box, what fills an empty one, and all commands.
 
+use super::wiring::Act;
 use super::{Idex, STYLES, Surface};
 use boxcore::canvasview::{Tool, What};
 use boxcore::file::{Doc, Form, name_of};
@@ -104,6 +105,9 @@ impl Idex {
     /// The rows of the menu. What was clicked, as a command.
     fn menu_of(&mut self, ui: &mut Ui, area: Area, name: Option<&str>) -> Option<String> {
         let mut out = None;
+        let nodes: Vec<u64> = self.nodes_at(area).into_iter().filter(|k| self.nodes.all.get(k).is_some_and(|n| n.doo.is_some())).collect();
+        let busy = nodes.iter().any(|k| { let n = &self.nodes.all[k]; n.is_running() || n.waits });
+        let keep = nodes.iter().all(|k| self.nodes.all[k].keeps);
         let mut row = |ui: &mut Ui, icon: &str, text: &str, hot: &str, what: &str| if pop::menu_item(ui, icon, text, hot).clicked() { out = Some(what.to_string()) };
         let Some(name) = name else {
             // On empty canvas.
@@ -122,6 +126,9 @@ impl Idex {
         };
         if many > 1 {
             pop::menu_title(ui, &format!("{many} boxes"));
+            if nodes.len() > 1 {
+                row(ui, "workflow", "Make doo group", "", "make-group");
+            }
             row(ui, "merge", "Merge the selected boxes", "", "merge-all");
             row(ui, "frame", "Frame around them", "G", "frame");
             row(ui, "network", "Tidy up", "", "tidy");
@@ -137,6 +144,15 @@ impl Idex {
             }
             row(ui, "clipboard-paste", "Paste", "Ctrl+V", "paste-text");
             row(ui, "link", "Link…", "Ctrl+K", "link");
+            pop::menu_line(ui);
+        }
+        if !nodes.is_empty() {
+            row(ui, if busy { "square" } else { "play" }, if busy { "Stop" } else { "Run" }, "Ctrl+Enter", "run-node");
+            row(ui, "list-start", "Run all up to here", "Ctrl+Shift+Enter", "run-to-here");
+            row(ui, "snowflake", if keep { "Let the result go" } else { "Keep the result" }, "", "keep-result");
+            if nodes.len() > 1 {
+                row(ui, "workflow", "Make doo group", "", "make-group");
+            }
             pop::menu_line(ui);
         }
         if what == What::Frame {
@@ -485,6 +501,20 @@ impl Idex {
             "slide" => return self.slide(cx, area, false),
             "dive" => return self.dive(cx, area),
             "merge-all" => return self.merge(cx, area),
+            "run-node" | "run-to-here" | "keep-result" => {
+                let l: Vec<u64> = self.nodes_at(area).into_iter().filter(|k| self.nodes.all.get(k).is_some_and(|n| n.doo.is_some())).collect();
+                let busy = l.iter().any(|k| { let n = &self.nodes.all[k]; n.is_running() || n.waits });
+                let keep = !l.iter().all(|k| self.nodes.all[k].keeps);
+                for k in l {
+                    self.node_does(cx, area, match w { "run-node" if busy => Act::Stop(k), "run-node" => Act::Run(k), "run-to-here" => Act::UpTo(k), _ => Act::Keep(k, keep) });
+                }
+                return ui.ctx().request_repaint();
+            }
+            "make-group" => return self.node_group(ui, cx, area),
+            "delete" if self.nodes.hand.picked.is_some() => {
+                let w = self.nodes.hand.picked.take().into_iter().collect();
+                return self.node_does(cx, area, Act::Cut(w));
+            }
             "box-panel" => return cx.say(Say::Section { area, name: "box".into(), show: Some(true) }),
             "add" => {
                 self.side.go_add = true;

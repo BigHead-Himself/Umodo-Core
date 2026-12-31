@@ -4,6 +4,7 @@ use super::lend::Lent;
 use super::{Idex, Surface};
 use boxcore::edit::Out;
 use boxcore::file::Form;
+use boxcore::flat::Thing;
 use boxcore::page::{Block, Do, Kind, Spot};
 use boxcore::pageview::{BoxDid, LEVEL_IN, LEVEL_OUT};
 use boxcore::space::Shared;
@@ -48,6 +49,8 @@ impl Idex {
             let l = &mut *l;
             let mut lend = Lent::new(&mut self.files, l.doc.folder(), &mut self.editors);
             (lend.area, lend.came) = (Some(v.area), a.came.clone());
+            self.nodes.hand.begin();
+            lend.nodes = Some(&mut self.nodes);
             let before = l.doc.page.version;
             let r = a.view.show(ui, Id::unique(("page", v.area)), &mut l.doc.page, &mut lend);
             if let Some(s) = a.view.tiler.said.take().or(a.view.first.said.take()) {
@@ -101,6 +104,7 @@ impl Idex {
         if let Some(l) = cx.dropped(&r, DROPS) {
             self.take(ui, cx, v.area, l, None);
         }
+        self.nodes_after(ui, cx, v.area, room);
     }
 
     /// What clicks in texts lead to.
@@ -146,7 +150,13 @@ impl Idex {
                     self.menu.open(area, name, mouse);
                     self.menu.text = true;
                 }
-                Out::Press(..) => {}
+                Out::Press(k, cell, n) => {
+                    let l = page.borrow();
+                    let part = l.doc.page.get(k).and_then(|b| b.words(cell)).and_then(|w| w.things().get(n));
+                    if let Some(Thing::Part(p)) = part && let Some(d) = &p.more.does {
+                        core().run(d, Default::default());
+                    }
+                }
             }
         }
     }
@@ -157,13 +167,9 @@ impl Idex {
             // Results that are files, or boxes of one.
             "items" => {
                 let l: Vec<_> = l.items.iter().map(|i| umodo_core::index::path(i.split(['#', '~']).next().unwrap_or(i).trim_end_matches('/'))).filter(|p| p.exists()).collect();
-                for (n, p) in l.iter().enumerate() {
-                    self.add_file(ui, cx, area, p, at.map(|a| a + vec2(40.0, 40.0) * n as f32));
-                }
+                self.take_files(ui, cx, area, &l, at);
             }
-            "files" => for (n, p) in l.items.iter().enumerate() {
-                self.add_file(ui, cx, area, &umodo_core::index::path(p), at.map(|a| a + vec2(40.0, 40.0) * n as f32));
-            },
+            "files" => self.take_files(ui, cx, area, &l.items.iter().map(|p| umodo_core::index::path(p)).collect::<Vec<_>>(), at),
             "text" => {
                 let mut b = Block::new(Kind::Text, "");
                 b.text = l.text.as_str().into();
@@ -180,26 +186,42 @@ impl Idex {
         }
     }
 
+    /// Files that are let go over a node go into it, and all others get a box.
+    fn take_files(&mut self, ui: &Ui, cx: &mut Cx, area: Area, l: &[std::path::PathBuf], at: Option<egui::Pos2>) {
+        let mouse = ui.input(|i| i.pointer.latest_pos());
+        for (n, p) in l.iter().enumerate() {
+            if !mouse.is_some_and(|m| self.node_drop(cx, area, m, p)) {
+                self.add_file(ui, cx, area, p, at.map(|a| a + vec2(40.0, 40.0) * n as f32));
+            }
+        }
+    }
+
     /// The contexts that hold while this area has the keyboard.
     pub(super) fn contexts(&mut self, cx: &mut Cx, v: &View) {
         if !v.focus {
             return;
         }
         let Some(s) = self.all.get(&v.area) else { return };
+        let node = self.nodes_at(v.area).iter().any(|k| self.nodes.all.get(k).is_some_and(|n| n.doo.is_some()));
         let (caret, several, wire, active) = match s {
+            // A node that is selected as a whole isn't text, although the caret stands there.
+            Surface::Page(p) if node && self.nodes.all.contains_key(&p.view.edit.sel.to.block) => (false, false, self.nodes.hand.picked.is_some(), None),
             Surface::Page(p) => (p.view.edit.focus, false, false, None),
             Surface::Canvas(b) => {
                 let a = b.view.active.as_deref().and_then(|n| b.view.item(n)).map(|i| {
                     use boxcore::canvasview::What::*;
                     match i.what { Box => "text", File | Other | Space => "file", Ui => "area", Frame => "nothing" }
                 });
-                (b.view.text_has_focus(), b.view.selected.len() > 1, b.view.wire.is_some(), a)
+                (b.view.text_has_focus(), b.view.selected.len() > 1, b.view.wire.is_some() || self.nodes.hand.picked.is_some(), a)
             }
         };
         if caret {
             cx.context("boxcore:caret-in-stak");
         } else if let Some(a) = active {
             cx.context(&format!("boxcore:active/{a}"));
+        }
+        if node && !caret {
+            cx.context("boxcore:active/node");
         }
         let (inside, tiles) = match s {
             Surface::Page(p) => (p.view.only.is_some(), p.view.tiler.hand.bullets || p.view.first.hand.bullets),

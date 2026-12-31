@@ -15,6 +15,11 @@ use umodo_formats::types::run::{Input, Output};
 /// The endings of files that can be run.
 pub const RUNS: &[&str] = &["py", "pyw", "ps1", "cmd", "bat", "js", "mjs", "ts", "ahk", "sh", "rb", "lua", "exe", "udoos"];
 
+/// Whether a file can be run, by its ending.
+pub fn is_one(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| RUNS.iter().any(|r| r.eq_ignore_ascii_case(e)))
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Doo {
     /// Its file's name: "resize.py". What came with a package has the package's name before it.
@@ -77,6 +82,7 @@ fn read(p: &Path, root: &Path, from: &str) -> Doo {
                 d.icon = f.data.head.icon.clone().unwrap_or("workflow".into());
                 d.tags = f.data.head.tags.clone();
                 (d.inputs, d.outputs, d.good_for) = (f.data.inputs.clone(), f.data.outputs.clone(), f.data.good_for.clone());
+                (d.doc.good_for, d.doc.metal) = (f.data.good_for, f.data.metal);
             }
             Err(e) => d.trouble = Some(format!("{e:?}")),
         }
@@ -126,11 +132,13 @@ impl Doos {
         self.mark.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// By its name, with or without its ending, or by its path.
+    /// By its name, with or without its ending, or by its path. A path leads to doos that are in none of the folders for them
+    /// too, such as those that lie in a space.
     pub fn get(&self, name: &str) -> Option<Doo> {
         let l = self.all.read().unwrap();
         let n = name.trim_start_matches("umodo/");
-        l.iter().find(|d| d.name.eq_ignore_ascii_case(n) && !d.twice).or_else(|| l.iter().find(|d| d.name.rsplit_once('.').is_some_and(|x| x.0.eq_ignore_ascii_case(n)))).or_else(|| l.iter().find(|d| d.path == Path::new(name))).cloned()
+        let p = Path::new(name);
+        l.iter().find(|d| d.name.eq_ignore_ascii_case(n) && !d.twice).or_else(|| l.iter().find(|d| d.name.rsplit_once('.').is_some_and(|x| x.0.eq_ignore_ascii_case(n)))).or_else(|| l.iter().find(|d| d.path == p)).cloned().or_else(|| (p.is_absolute() && is_one(p) && p.is_file()).then(|| read(p, p.parent().unwrap_or(p), "")))
     }
 
     pub fn mark(&self) -> u64 {

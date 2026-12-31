@@ -23,8 +23,7 @@ impl Idex {
         let mut held = space.borrow_mut();
         let s = &mut *held;
         if let Some((p, id)) = &b.to {
-            let name = boxcore::space::rel(&s.root, p);
-            let name = name.strip_suffix(".boxy").filter(|n| s.root.join(n).is_file()).map(str::to_string).unwrap_or(name);
+            let name = s.called(p);
             let n = id.as_ref().map_or(name.clone(), |i| format!("{name}#{i}"));
             if b.view.item(&n).is_some_and(|i| i.what != What::Other) {
                 b.view.show_item(&n);
@@ -36,6 +35,8 @@ impl Idex {
         let room = ui.available_rect_before_wrap();
         let mut lend = Lent::new(&mut self.files, &s.root.clone(), &mut self.editors);
         (lend.area, lend.came) = (Some(v.area), b.came.clone());
+        self.nodes.hand.begin();
+        (lend.nodes, lend.canvas) = (Some(&mut self.nodes), true);
         let did = b.view.show(ui, Id::unique(("canvas", v.area)), s, &mut self.docs, &mut lend);
         if let Some(s) = b.view.tiler.said.take() {
             cx.toast("circle-alert", s);
@@ -100,6 +101,7 @@ impl Idex {
             let at = ui.input(|i| i.pointer.latest_pos()).and_then(|m| self.board(v.area).map(|b| b.view.to_canvas(m)));
             self.take(ui, cx, v.area, l, at);
         }
+        self.nodes_after(ui, cx, v.area, room);
     }
 
     /// Only this box, as large as the area.
@@ -136,6 +138,9 @@ impl Idex {
         let now = ui.input(|i| i.time);
         let mut merge = false;
         let mut text = false;
+        let nodes: Vec<u64> = self.nodes_at(area).into_iter().filter(|k| self.nodes.all.get(k).is_some_and(|n| n.doo.is_some())).collect();
+        let mut group = false;
+        let mut acts = vec![];
         let Some(Surface::Canvas(b)) = self.all.get_mut(&area) else { return };
         let v = &mut b.view;
         let mut s = b.space.borrow_mut();
@@ -146,9 +151,12 @@ impl Idex {
                 }
             }
             let l = v.chosen();
+            // Where there isn't room for all names, what lays boxes out does without.
+            let tight = flow::tight(ui, if l.len() > 1 { if nodes.is_empty() { 560.0 } else { 1080.0 } } else { 0.0 });
+            let btn = |ui: &mut Ui, icon: &str, name: &str, tip: &str| if tight { ui.btn(icon, "", &format!("{name}: {tip}")) } else { ui.btn(icon, name, tip) };
             if l.len() > 1 {
                 ui.separator();
-                let m = ui.add(Btn::new("Align").icon("align-start-vertical").arrow().tip("Brings the selected boxes in line"));
+                let m = ui.add(Btn::new(if tight { "" } else { "Align" }).icon("align-start-vertical").arrow().tip("Brings the selected boxes in line"));
                 pop::menu(&m, |ui| {
                     let mut go = |ui: &mut Ui, icon: &str, name: &str, f: fn(Rect, Rect) -> egui::Vec2| {
                         if pop::menu_item(ui, icon, name, "").clicked() {
@@ -166,16 +174,21 @@ impl Idex {
                     go(ui, "align-center-horizontal", "Middle", |r, a| vec2(0.0, a.center().y - r.center().y));
                     go(ui, "align-end-horizontal", "Bottom", |r, a| vec2(0.0, a.max.y - r.max.y));
                 });
-                if ui.btn("align-horizontal-space-between", "Same gaps", "The boxes in the middle move, so that all gaps are the same").clicked() {
+                if btn(ui, "align-horizontal-space-between", "Same gaps", "The boxes in the middle move, so that all gaps are the same").clicked() {
                     v.arrange(&mut s, "Same gaps", gaps);
                 }
-                if ui.btn("square-equal", "Same size", "As the box that was clicked last").clicked() {
+                if btn(ui, "square-equal", "Same size", "As the box that was clicked last").clicked() {
                     v.arrange(&mut s, "Same size", |n, r| Rect::from_min_size(r[n].min, r[r.len() - 1].size()));
                 }
-                merge = ui.btn("merge", "Merge", "All of it into the first one").clicked();
+                merge = btn(ui, "merge", "Merge", "All of it into the first one").clicked();
             }
-            if !l.is_empty() && ui.btn("network", "Tidy up", "Lays what is under it out anew").clicked() {
+            if !l.is_empty() && btn(ui, "network", "Tidy up", "Lays what is under it out anew").clicked() {
                 v.tidy(&mut s);
+            }
+            if !nodes.is_empty() {
+                ui.separator();
+                acts = super::wiring::run_buttons(ui, &nodes, &self.nodes);
+                group = nodes.len() > 1 && ui.btn("workflow", "Make doo group", "One doo out of these, with the wires between them").clicked();
             }
             if v.text_has_focus()
                 && let Some((e, p)) = v.editor()
@@ -203,6 +216,12 @@ impl Idex {
         }
         if merge {
             self.merge(cx, area);
+        }
+        for a in acts {
+            self.node_does(cx, area, a);
+        }
+        if group {
+            self.node_group(ui, cx, area);
         }
     }
 

@@ -227,6 +227,12 @@ impl Space {
         p.ancestors().find(|a| a.join("_space").is_dir()).map(Path::to_path_buf)
     }
 
+    /// What the canvas calls something that lies in the space. What was written around a file is that file's box.
+    pub fn called(&self, p: &Path) -> String {
+        let n = rel(&self.root, p);
+        n.strip_suffix(".boxy").filter(|n| self.root.join(n).is_file()).map(str::to_string).unwrap_or(n)
+    }
+
     /// Makes a folder a space.
     pub fn make(root: &Path) -> Result<(), String> {
         let at = root.join("_space");
@@ -631,7 +637,8 @@ impl Space {
         branch.iter_mut().for_each(|b| rebase(b, &from, &home));
         // Nothing but a file needs no page.
         let bare = match &branch[..] {
-            [t, b] if b.kind == Kind::Embed => own_file(b, &home).filter(|f| t.text.is_empty() || t.text.text() == name_of(Path::new(f))),
+            // What was set for a doo, and what its wires are called by, has its place only in a page.
+            [t, b] if b.kind == Kind::Embed && b.line.id.is_none() && b.line.with.is_empty() && !b.line.keeps => own_file(b, &home).filter(|f| t.text.is_empty() || t.text.text() == name_of(Path::new(f))),
             _ => None,
         };
         let (name, new_ids) = match bare {
@@ -827,12 +834,16 @@ fn rename(c: &mut Canvas, was: &str, now: &str) {
     }
     c.things.good_mut().filter(|t| t.r#box.as_deref() == Some(was)).for_each(|t| t.r#box = Some(now.into()));
     c.things.good_mut().filter(|t| t.r#in.as_deref() == Some(was)).for_each(|t| t.r#in = Some(now.into()));
-    for w in c.wires.good_mut() {
-        for e in [&mut w.from, &mut w.to] {
-            if e == was {
-                *e = now.into();
-            }
-        }
+    c.wires.good_mut().for_each(|w| [&mut w.from, &mut w.to].into_iter().for_each(|e| end_at(e, was, now)));
+}
+
+/// The end of a wire goes along with what it is at, also where it is an input or an output of that: "Upper.py.text".
+fn end_at(e: &mut String, was: &str, now: &str) {
+    if e == was {
+        *e = now.into();
+    } else if let Some((n, of)) = e.rsplit_once('.').filter(|x| x.0 == was) {
+        let _ = n;
+        *e = format!("{now}.{of}");
     }
 }
 
@@ -844,13 +855,7 @@ fn repoint(c: &mut Canvas, name: &str, id: Option<&str>, now: &str, new: Option<
         t.r#box = Some(now.into());
         t.id = new.map(Into::into);
     }
-    for w in c.wires.good_mut() {
-        for e in [&mut w.from, &mut w.to] {
-            if *e == was {
-                *e = is_now.clone();
-            }
-        }
-    }
+    c.wires.good_mut().for_each(|w| [&mut w.from, &mut w.to].into_iter().for_each(|e| end_at(e, &was, &is_now)));
     c.things.good_mut().filter(|t| t.r#in.as_deref() == Some(was.as_str())).for_each(|t| t.r#in = Some(is_now.clone()));
 }
 

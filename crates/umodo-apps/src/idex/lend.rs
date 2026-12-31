@@ -104,6 +104,10 @@ pub struct Lent<'a> {
     pub opens: Vec<super::parts::Shown>,
     /// The box that an area has jumped into, and the area.
     pub came: Option<(String, u64)>,
+    /// Doos and controls. Without them, in a box within a box, they only say what they are.
+    pub nodes: Option<&'a mut super::nodes::Nodes>,
+    /// On a canvas, a file that is alone in its box fills it.
+    pub canvas: bool,
 }
 
 /// One number for a file and a box.
@@ -116,7 +120,7 @@ fn key_of(p: &Path, key: u64) -> u64 {
 
 impl<'a> Lent<'a> {
     pub fn new(files: &'a mut Files, at: &Path, editors: &'a mut HashMap<u64, boxcore::edit::Editor>) -> Lent<'a> {
-        Lent { files, at: at.into(), editors, area: None, opens: vec![], came: None }
+        Lent { files, at: at.into(), editors, area: None, opens: vec![], came: None, nodes: None, canvas: false }
     }
 }
 
@@ -161,7 +165,30 @@ impl Lend for Lent<'_> {
         }
     }
 
+    fn mark(&mut self, b: &Block) -> u64 {
+        let at = &self.at;
+        self.nodes.as_mut().map_or(0, |n| n.mark(b, at))
+    }
+
+    fn ends(&mut self, b: &Block) -> bool {
+        let at = &self.at;
+        self.nodes.as_mut().is_some_and(|n| n.of(b, at).is_some())
+    }
+
+    fn under(&mut self, ui: &mut Ui) {
+        if let Some(n) = &mut self.nodes {
+            n.hand.under = Some(ui.painter().add(egui::Shape::Noop));
+        }
+    }
+
+    fn mine(&self, l: &umodo_formats::types::canvas::Line) -> bool {
+        self.nodes.as_ref().is_some_and(|n| n.is_drawn(l))
+    }
+
     fn wide(&mut self, b: &Block) -> f32 {
+        if self.ends(b) {
+            return if b.kind == Kind::Metal { 260.0 } else { 290.0 };
+        }
         let Some(p) = self.path(b) else { return 240.0 };
         match self.files.get(&p) {
             Seen::Picture([w, h]) => (*w).min(300.0).max(if h > w { 170.0 } else { 220.0 }),
@@ -174,7 +201,11 @@ impl Lend for Lent<'_> {
         self.shell(ui, id, parts, r, z, still)
     }
 
-    fn height(&mut self, ui: &Ui, b: &Block, wide: f32) -> f32 {
+    fn height(&mut self, ui: &mut Ui, b: &Block, wide: f32) -> f32 {
+        let (at, canvas) = (&self.at, self.canvas);
+        if let Some(h) = self.nodes.as_mut().and_then(|n| n.height(ui, b, at, wide, canvas)) {
+            return h;
+        }
         if b.kind == Kind::Metal {
             return 40.0;
         }
@@ -207,6 +238,11 @@ impl Lend for Lent<'_> {
 
     fn draw(&mut self, ui: &mut Ui, b: &Block, r: Rect, z: f32, active: bool) -> bool {
         let t = th(ui);
+        if let Some(n) = &mut self.nodes {
+            if let Some(over) = n.draw(ui, b, &self.at, r, z, self.canvas) {
+                return over;
+            }
+        }
         if b.kind == Kind::Metal {
             missing(ui, r, "sliders-horizontal", "Controls", "");
             return false;

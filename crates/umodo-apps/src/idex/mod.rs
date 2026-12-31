@@ -3,13 +3,16 @@
 
 pub mod lend;
 mod board;
+mod group;
 mod menu;
+mod nodes;
 mod overview;
 mod paper;
 mod parts;
 mod side;
 mod space_tree;
 mod visit;
+mod wiring;
 
 use boxcore::canvasview::CanvasView;
 use boxcore::edit::Editor;
@@ -82,6 +85,8 @@ pub struct Idex {
     came: HashMap<Area, visit::Came>,
     /// How many boxes there were that were only there for now.
     count: usize,
+    /// Doos and controls in boxes, and what flows between them.
+    pub(crate) nodes: nodes::Nodes,
 }
 
 pub(crate) const STYLES: [(&str, &str, &str, &str, Style); 6] = [
@@ -233,7 +238,7 @@ impl Idex {
                         for s in self.spaces.iter().filter_map(Weak::upgrade) {
                             let Ok(mut s) = s.try_borrow_mut() else { continue };
                             if a.starts_with(&s.root) {
-                                let (x, y) = (boxcore::space::rel(&s.root, &a), boxcore::space::rel(&s.root, &b));
+                                let (x, y) = (s.called(&a), s.called(&b));
                                 s.renamed(&x, &y);
                             }
                         }
@@ -396,6 +401,9 @@ impl Idex {
     /// canvas.
     pub(crate) fn add(&mut self, ui: &Ui, cx: &mut Cx, area: Area, b: Option<Block>, at: Option<egui::Pos2>) {
         let now = ui.input(|i| i.time);
+        // A node is all that its box holds.
+        let node = b.as_ref().is_some_and(|b| b.kind == Kind::Metal || b.line.file.as_ref().and_then(|f| f.address()).is_some_and(|a| b.kind == Kind::Embed && umodo_core::doos::is_one(Path::new(&umodo_formats::address::Address::read(a).name()))));
+        let does = |b: Block| if node { Do::Alone(Box::new(b)) } else { Do::Insert(vec![b]) };
         match self.all.get_mut(&area) {
             Some(Surface::Page(p)) => {
                 let mut l = p.page.borrow_mut();
@@ -411,15 +419,19 @@ impl Idex {
                     e.go(boxcore::page::Spot::new(page.blocks[x.own.start + 1].key, 0), now);
                 }
                 if let Some(b) = b {
-                    e.does(page, Do::Insert(vec![b]), now);
+                    e.does(page, does(b), now);
                 }
             }
             Some(Surface::Canvas(c)) => {
-                let wide = if matches!(b.as_ref().map(|b| b.kind), Some(Kind::Table | Kind::Embed)) { 380.0 } else { 280.0 };
+                let wide = match b.as_ref().map(|b| b.kind) { Some(Kind::Embed) if node => 320.0, Some(Kind::Table | Kind::Embed) => 380.0, _ => 280.0 };
                 let mid = at.unwrap_or_else(|| c.view.free(egui::Rect::from_min_size(c.view.middle - egui::vec2(wide / 2.0, 40.0), egui::vec2(wide, 0.0))).min);
                 c.view.new_box(ui, &c.space.borrow(), &mut self.docs, egui::Rect::from_min_size(mid, egui::vec2(wide, 0.0)));
                 if let (Some(b), Some((e, p))) = (b, c.view.editor()) {
-                    e.does(&mut p.borrow_mut().doc.page, Do::Insert(vec![b]), now);
+                    e.does(&mut p.borrow_mut().doc.page, does(b), now);
+                    if node {
+                        e.focus = false;
+                        ui.memory_mut(|m| if let Some(f) = m.focused() { m.surrender_focus(f) });
+                    }
                 }
             }
             None => {}
@@ -557,6 +569,10 @@ impl App for Idex {
             c("lock", "Lock in Place", "pin", &["L"]).group("View").area("canvas"),
             c("select-all", "Select all", "box-select", &["Ctrl+A"]).group("Edit").area("canvas"),
             c("tidy", "Tidy up", "network", &[]).group("Boxes").area("canvas"),
+            c("run-node", "Run or stop the node", "play", &["Ctrl+Enter"]).group("Nodes").when("boxcore:active/node"),
+            c("run-to-here", "Run all up to here", "list-start", &["Ctrl+Shift+Enter"]).group("Nodes").when("boxcore:active/node").about("All that something flows from into this node, and then the node"),
+            c("keep-result", "Keep the result", "snowflake", &[]).group("Nodes").when("boxcore:active/node").about("Runs it no more by itself, even if its inputs change"),
+            c("make-group", "Make doo group", "workflow", &[]).group("Nodes").when("boxcore:active/node").about("One doo out of all that are selected"),
             c("new-page", "New page", "file-plus-2", &["Ctrl+N"]).group("New"),
             c("new-canvas", "New canvas", "square-plus", &["Ctrl+Shift+N"]).group("New").about("A new space with nothing in it"),
         ];
@@ -656,6 +672,7 @@ impl App for Idex {
 
     fn tick(&mut self, cx: &mut Cx) {
         self.keep(cx, false);
+        self.nodes_tick(cx);
     }
 
     fn view(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {

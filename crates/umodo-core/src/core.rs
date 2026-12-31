@@ -14,7 +14,7 @@ use crate::sys::{Clip, Sys, strokes};
 use crate::triggers::Triggers;
 use bindcore::World;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -23,6 +23,7 @@ use umodo_formats::doc::File;
 use umodo_formats::time::Now;
 use umodo_formats::types::doo::Doos as Group;
 use umodo_formats::types::run::{Call, Does, Input};
+use umodo_formats::value::Kind;
 use umodo_sdk::{Args, How, Manifest};
 use umodo_shell::Shell;
 
@@ -634,12 +635,26 @@ impl Core {
             for (k, v) in &n.with {
                 all.insert(k.clone(), self.filled(v, &got["in"]));
             }
+            let mut wired = HashSet::new();
             for w in g.wires.good().filter(|w| end(&w.to).0 == n.node) {
                 let (from, out) = end(&w.from);
-                if let Some(m) = got.get(&from) {
-                    let v = if out.is_empty() { m.values().next().cloned() } else { m.get(&out).cloned() };
-                    if let Some(v) = v {
-                        all.insert(end(&w.to).1, v);
+                let v = got.get(&from).and_then(|m| if out.is_empty() { m.values().next().cloned() } else { m.get(&out).cloned() });
+                if let Some(v) = v {
+                    let to = end(&w.to).1;
+                    // Several wires into one input bring a list.
+                    match all.get_mut(&to).filter(|_| wired.contains(&to)) {
+                        Some(Value::Array(l)) => l.push(v),
+                        Some(x) => *x = json!([x.take(), v]),
+                        None => { all.insert(to.clone(), v); }
+                    }
+                    wired.insert(to);
+                }
+            }
+            // What is wired to an input for text comes in as one, also a number.
+            if let Some(Does::Doo(d)) = &n.does && let Some(d) = self.doos.get(d) {
+                for i in d.inputs.iter().filter(|i| wired.contains(&i.input) && i.value.r#type.unwrap_or(Kind::Text) == Kind::Text && i.value.choices.is_empty()) {
+                    if let Some(v) = all.get_mut(&i.input).filter(|v| v.is_number() || v.is_boolean()) {
+                        *v = json!(metalcore::files::say_value(v));
                     }
                 }
             }

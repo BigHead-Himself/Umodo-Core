@@ -17,7 +17,12 @@ use umodo_formats::types::text::{Slot, Style};
 /// Whoever shows boxes lends what isn't text: pictures, tables, parts of apps.
 pub trait Lend {
     /// How high this is at that width, at its real size.
-    fn height(&mut self, ui: &Ui, b: &Block, wide: f32) -> f32;
+    fn height(&mut self, ui: &mut Ui, b: &Block, wide: f32) -> f32;
+    /// Another number whenever this may have another height although its line is the same, such as when something else came out
+    /// of a doo.
+    fn mark(&mut self, _b: &Block) -> u64 {
+        0
+    }
     /// Draws it. True: it was used, so a click there isn't one on the page.
     fn draw(&mut self, ui: &mut Ui, b: &Block, r: Rect, z: f32, active: bool) -> bool;
     /// From now on, addresses begin at this folder: another page is drawn.
@@ -25,6 +30,16 @@ pub trait Lend {
     /// How wide it likes to be, alone in its box.
     fn wide(&mut self, _b: &Block) -> f32 {
         300.0
+    }
+    /// It has inputs at the left edge of its box and outputs at the right one, where wires of their own begin.
+    fn ends(&mut self, _b: &Block) -> bool {
+        false
+    }
+    /// What lies above the ground of a canvas and its lines, but under all boxes: wires between what is lent.
+    fn under(&mut self, _ui: &mut Ui) {}
+    /// Whether a line of a canvas is drawn by whoever lends.
+    fn mine(&self, _l: &umodo_formats::types::canvas::Line) -> bool {
+        false
     }
     /// Parts of apps in a box of a canvas that has no file. Still: the mouse is for the canvas now. True: the mouse is over one.
     fn parts(&mut self, ui: &mut Ui, id: &str, _parts: &Tiles<umodo_formats::types::work::Ui>, r: Rect, _z: f32, _still: bool) -> bool {
@@ -39,8 +54,8 @@ pub enum Out {
     /// A link was clicked, and whether Ctrl was held.
     Follow(Goes, bool),
     Tag(String),
-    /// A button in a text: its block, and the number of the thing in it.
-    Press(u64, usize),
+    /// A button in a text: its block, the cell of a table, and the number of the thing in it.
+    Press(u64, usize, usize),
     /// An empty slot asks for something: "picture", "file", "area", "app", "draw".
     Fill(u64, &'static str),
     /// Something that isn't text was opened with two clicks.
@@ -449,7 +464,7 @@ impl Editor {
                         }
                     });
                 } else if !tick {
-                    out.push(Out::Press(b, n));
+                    out.push(Out::Press(b, c, n));
                 }
             } else if let Some(g) = goes.filter(|_| !shift) {
                 out.push(Out::Follow(g, ctrl));
@@ -519,8 +534,9 @@ impl Editor {
     #[allow(clippy::too_many_arguments)]
     fn block(&mut self, ui: &mut Ui, t: &Theme, ty: &Type, p: &Page, i: usize, number: usize, at: Pos2, wide: f32, z: f32, lend: &mut dyn Lend, taken: &mut bool, out: &mut Vec<Out>) -> f32 {
         let b = p.blocks[i].clone();
-        // Far from what is in sight, it only needs its height.
-        let k = (Arc::as_ptr(&p.blocks[i]) as usize, wide.to_bits());
+        // Far from what is in sight, it only needs its height. What others draw can change while its line stays the same.
+        let mark = if matches!(b.kind, Kind::Embed | Kind::Metal) { lend.mark(&b) as usize } else { 0 };
+        let k = (Arc::as_ptr(&p.blocks[i]) as usize ^ mark, wide.to_bits());
         if let Some((a, w, h)) = self.high.get(&(b.key, 0))
             && (*a, *w) == k
         {
@@ -591,7 +607,12 @@ impl Editor {
                         }
                     }
                 }
-                self.solid(ui, t, &b, r, z);
+                // A node has a frame of its own.
+                if self.focus || !lend.ends(&b) {
+                    self.solid(ui, t, &b, r, z);
+                } else {
+                    self.placed.push(Placed { block: b.key, cell: 0, rect: r, at: r.min, z, galley: None });
+                }
                 h
             }
             Kind::Empty => {

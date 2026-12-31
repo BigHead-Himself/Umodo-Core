@@ -284,7 +284,7 @@ impl Btn<'_> {
         let size = if self.small { t.size.small } else { t.size.text };
         let high = if self.high > 0.0 { self.high } else if self.small { (t.row() * 0.82).round() } else { t.row() };
         let icon = (size * 1.22).round();
-        let pad = if self.text.is_empty() { (high - icon) / 2.0 } else { 7.0 };
+        let pad = if self.text.is_empty() { (high - icon) / 2.0 } else { 7.0 * t.size.zoom };
         let room = if self.fill { ui.available_width() } else { self.most.min(ui.available_width().max(high)) };
         let mut hot = (!self.hot.is_empty() && !self.text.is_empty() && shows_keys(ui.ctx())).then(|| line(ui, &self.hot, t.small(), if self.kind == Kind::Main { mix(t.c.on_accent, t.c.accent, 0.25) } else { t.c.muted }, room * 0.5));
         let mut used = pad * 2.0;

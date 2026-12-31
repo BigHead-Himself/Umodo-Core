@@ -94,9 +94,9 @@ Boxes on top of each other.
 | `metal` | [TilesOfPart](#tilesofpart) | Controls and other default metal: panes of them, or a single one in a slot. |
 | `panes` | [TilesOfSlot](#tilesofslot) | Panes of the box with several slots, by their names: {"row": ["a", "b"]}, or {"beside": ["a", {"column": ["b", "c"]}]}. The lines after it say which slot they are in. What isn't in one has a pane to itself, as wide as the box, so most boxes need no such line. |
 | `embed` | text | A file, a picture, a table or a part of an app that is shown here. Its value is its title. |
-| `wire` | text | What flows between two parts on this page: the output, like "c7k2.selection". |
+| `wire` | text | What flows between two parts on this page: the output, like "c7k2.selection". Before the dot is the ID of an embed or of a line of controls, after it the name of an output of the doo or of a control. |
 | `empty` | yes or no | An empty slot, to keep its place. |
-| `id` | text | Boxes: its name in this file, four or more small letters and digits. Only boxes have one. If it is missing, Umodo fills it in. |
+| `id` | text | Boxes: its name in this file, four or more small letters and digits. If it is missing, Umodo fills it in. Embeds and controls have one once a wire goes to them or comes from them. |
 | `level` | whole number | Boxes: how deep it lies in the tree, from 1. Titles: how large it is, from 1, the largest. Bullets and numbered points: how far they are indented, from 1. |
 | `slot` | text | The slot that this line is in. A slot holds either text, which can have several lines, or a single embed, or a single control. |
 | `infos` | [Infos](#infos) | Boxes: infos of the box. |
@@ -114,6 +114,8 @@ Boxes on top of each other.
 | `height` | number | How high it is, in points. Without it, as high as what is in it. How wide it is follows from its pane. |
 | `fit` | [Fit](#fit) | Embeds: how a picture fills its place. |
 | `peek` | yes or no | Embeds: only to look at. |
+| `with` | object | Embeds of doos: what was set for the inputs, by their names. An input that a wire goes to gets its value from there. |
+| `keeps` | yes or no | Embeds of doos: what came out stays as it is, even if an input changes. |
 | `language` | text | Code: the language, like "rust". |
 | `header` | yes or no | Tables: the first row holds the titles of the columns. |
 | `widths` | list of number | Tables: the share of the width that each column gets. |

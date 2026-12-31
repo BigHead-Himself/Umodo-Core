@@ -99,7 +99,10 @@ impl Idex {
             "outline" => self.outline(ui, v.area),
             "add" => self.adds(ui, cx, v.area),
             "wires" => self.wires(ui, v.area),
-            "box" => self.boxes(ui, cx, v.area),
+            "box" => {
+                self.boxes(ui, cx, v.area);
+                self.node_box(ui, cx, v.area);
+            }
             "links" => self.links(ui, cx, v.area),
             "history" => self.history(ui, cx, v.area),
             "tools" => self.tools(ui, cx, v.area),
@@ -336,6 +339,9 @@ impl Idex {
         for d in core().doos.all.read().unwrap().iter().filter(|d| d.good_for.contains(&umodo_formats::types::doo::GoodFor::Node)) {
             add(&format!("Nodes/{}", d.at), format!("doo/{}", d.name), &d.title, &d.icon, &d.about);
         }
+        for (c, title, icon, tip) in super::wiring::CONTROLS {
+            add("Controls", format!("control/{}", c.word()), title, icon, tip);
+        }
         for (p, _) in core().home.all("templates/box") {
             add("Templates", format!("template/{}", p.display()), &name_of(&p), "layout-template", "");
         }
@@ -395,6 +401,9 @@ impl Idex {
             }
             ("doo", n) => if let Some(d) = core().doos.get(n) {
                 self.add_file(ui, cx, area, &d.path, at);
+            },
+            ("control", c) => if let Some(c) = umodo_formats::types::metal::Control::read(c) {
+                self.add(ui, cx, area, Some(super::wiring::new_control(c)), at);
             },
             ("template", p) => self.template(ui, cx, area, Path::new(p), at),
             _ => {}
@@ -701,7 +710,7 @@ impl Idex {
                 }
             }
         }
-        let name = boxcore::space::rel(&s.root, &mine);
+        let name = s.called(&mine);
         let me = id.clone().filter(|_| !whole).unwrap_or(name);
         for w in s.canvas().wires.good() {
             let other = if w.from == me { &w.to } else if w.to == me { &w.from } else { continue };

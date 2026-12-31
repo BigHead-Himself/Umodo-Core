@@ -9,15 +9,17 @@ use egui::{CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetIn
 /// A small graphic with a text at its right. `draw` gets the place of the graphic.
 fn labeled(ui: &mut Ui, wide: f32, text: &str, on: bool, kind: Role, draw: impl FnOnce(&Ui, Rect, &Response)) -> Response {
     let t = th(ui);
-    let g = (!text.is_empty()).then(|| line(ui, text, t.font(), t.c.text, ui.available_width() - wide - 7.0));
+    let gap = 7.0 * t.size.zoom;
+    let wide = wide * t.size.zoom;
+    let g = (!text.is_empty()).then(|| line(ui, text, t.font(), t.c.text, ui.available_width() - wide - gap));
     // What comes next is not to be taken for its box.
-    let w = wide + g.as_ref().map_or(0.0, |g| g.size().x + 7.0 + if ui.layout().is_horizontal() { 9.0 } else { 0.0 });
+    let w = wide + g.as_ref().map_or(0.0, |g| g.size().x + gap + if ui.layout().is_horizontal() { 9.0 } else { 0.0 });
     let (r, resp) = ui.allocate_exact_size(vec2(w, t.row()), Sense::click());
     if ui.is_rect_visible(r) {
         draw(ui, Rect::from_min_size(r.min, vec2(wide, r.height())), &resp);
         if let Some(g) = g {
             let c = look(&t, "check", &resp, false).text;
-            put(ui.painter(), Rect::from_min_max(pos2(r.min.x + wide + 7.0, r.min.y), r.max), super::draw::line(ui, text, t.font(), c, g.size().x + 1.0), c);
+            put(ui.painter(), Rect::from_min_max(pos2(r.min.x + wide + gap, r.min.y), r.max), super::draw::line(ui, text, t.font(), c, g.size().x + 1.0), c);
         }
     }
     resp.widget_info(|| WidgetInfo::selected(kind, resp.enabled(), on, text));
@@ -29,7 +31,8 @@ pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
     let is = *on;
     let mut r = labeled(ui, 16.0, text, is, Role::CheckBox, |ui, r, resp| {
         let t = th(ui);
-        let b = Rect::from_center_size(r.center(), vec2(16.0, 16.0));
+        let k = t.size.zoom;
+        let b = Rect::from_center_size(r.center(), vec2(16.0, 16.0) * k);
         let mut l = look(&t, "check", resp, is);
         if is && resp.enabled() {
             l.fill = t.said_color("check", "fill-on").unwrap_or(t.c.accent);
@@ -39,7 +42,7 @@ pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
         }
         ui.painter().rect(b, t.round_small(), l.fill, Stroke::new(1.0, l.line), StrokeKind::Inside);
         if is {
-            icons::paint(ui.painter(), b.center(), "check", 13.0, if resp.enabled() { t.c.on_accent } else { t.c.muted });
+            icons::paint(ui.painter(), b.center(), "check", 13.0 * k, if resp.enabled() { t.c.on_accent } else { t.c.muted });
         }
     });
     if r.clicked() {
@@ -55,16 +58,17 @@ pub fn switch(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
     let mut r = labeled(ui, 30.0, text, is, Role::CheckBox, |ui, r, resp| {
         let t = th(ui);
         let at = ui.ctx().animate_bool(resp.id, is);
-        let b = Rect::from_center_size(r.center(), vec2(30.0, 16.0));
+        let k = t.size.zoom;
+        let b = Rect::from_center_size(r.center(), vec2(30.0, 16.0) * k);
         let off = if resp.hovered() { mix(t.c.switch_track, t.c.text, 0.15) } else { t.c.switch_track };
         let fill = mix(off, t.c.accent, at);
         let fill = if resp.enabled() { fill } else { mix(fill, t.c.panel, 0.6) };
         if is && t.shape.glow > 0.0 && resp.enabled() {
             glow(ui.painter(), b, CornerRadius::same(8), t.c.glow_color.gamma_multiply(t.shape.glow * 0.45), 7);
         }
-        ui.painter().rect_filled(b, 8.0, fill);
+        ui.painter().rect_filled(b, 8.0 * k, fill);
         let knob = mix(t.c.switch_knob, if t.dark { t.c.bg } else { egui::Color32::WHITE }, at);
-        ui.painter().circle_filled(pos2(egui::lerp(b.min.x + 8.0..=b.max.x - 8.0, at), b.center().y), 5.8, knob);
+        ui.painter().circle_filled(pos2(egui::lerp(b.min.x + 8.0 * k..=b.max.x - 8.0 * k, at), b.center().y), 5.8 * k, knob);
     });
     if r.clicked() {
         *on = !*on;
@@ -77,10 +81,11 @@ pub fn switch(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
 pub fn radio(ui: &mut Ui, on: bool, text: &str) -> Response {
     labeled(ui, 16.0, text, on, Role::RadioButton, |ui, r, resp| {
         let t = th(ui);
+        let k = t.size.zoom;
         let l = look(&t, "check", resp, on);
-        ui.painter().circle(r.center(), 7.5, if on || resp.hovered() { l.fill } else { t.c.inset }, Stroke::new(1.0, if on { t.c.accent } else { t.c.border_strong }));
+        ui.painter().circle(r.center(), 7.5 * k, if on || resp.hovered() { l.fill } else { t.c.inset }, Stroke::new(1.0, if on { t.c.accent } else { t.c.border_strong }));
         if on {
-            ui.painter().circle_filled(r.center(), 4.0, t.c.accent);
+            ui.painter().circle_filled(r.center(), 4.0 * k, t.c.accent);
         }
     })
 }

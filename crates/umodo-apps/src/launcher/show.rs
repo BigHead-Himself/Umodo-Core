@@ -145,14 +145,6 @@ const EDGE: f32 = 10.0;
 const LEAST: f32 = 0.625;
 const MOST: f32 = 1.5;
 
-/// A theme whose texts and rows are so much larger or smaller.
-fn sized(t: &Theme, k: f32) -> Arc<Theme> {
-    let mut n = t.clone();
-    let s = &mut n.size;
-    (s.text, s.title, s.mono, s.small) = (s.text * k, s.title * k, s.mono * k, s.small * k);
-    Arc::new(n)
-}
-
 /// The room that it takes if its circle is in the middle.
 fn needs(l: &draw::Radial) -> Vec2 {
     vec2(l.reach[0].max(l.reach[2]), l.reach[1].max(l.reach[3])) * 2.0
@@ -192,7 +184,7 @@ impl Launcher {
             let k = ((free / need).min_elem() * 16.0).floor() / 16.0;
             let k = k.clamp(LEAST, MOST);
             let mut l = l.times(k);
-            let t = sized(&t, k);
+            let t = t.sized(k);
             // What they say about themselves isn't larger than elsewhere.
             let tips: Vec<Option<String>> = l.slots.iter_mut().map(|s| s.part.more.tip.take()).collect();
             let need = need * k + Vec2::splat(2.0 * EDGE);

@@ -218,13 +218,14 @@ form! {
         panes: Option<Tiles<Slot>>,
         /// A file, a picture, a table or a part of an app that is shown here. Its value is its title.
         embed: Option<String>,
-        /// What flows between two parts on this page: the output, like "c7k2.selection".
+        /// What flows between two parts on this page: the output, like "c7k2.selection". Before the dot is the ID of an embed
+        /// or of a line of controls, after it the name of an output of the doo or of a control.
         wire: Option<String>,
         /// An empty slot, to keep its place.
         empty: Option<bool>,
 
-        /// Boxes: its name in this file, four or more small letters and digits. Only boxes have one. If it is missing,
-        /// Umodo fills it in.
+        /// Boxes: its name in this file, four or more small letters and digits. If it is missing, Umodo fills it in. Embeds
+        /// and controls have one once a wire goes to them or comes from them.
         id: Option<String>,
         /// Boxes: how deep it lies in the tree, from 1. Titles: how large it is, from 1, the largest. Bullets and numbered
         /// points: how far they are indented, from 1.
@@ -261,6 +262,11 @@ form! {
         fit: Option<Fit>,
         /// Embeds: only to look at.
         peek: bool,
+        /// Embeds of doos: what was set for the inputs, by their names. An input that a wire goes to gets its value from
+        /// there.
+        with: Map<String, Value>,
+        /// Embeds of doos: what came out stays as it is, even if an input changes.
+        keeps: bool,
         /// Code: the language, like "rust".
         language: Option<String>,
         /// Tables: the first row holds the titles of the columns.

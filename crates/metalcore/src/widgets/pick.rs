@@ -125,15 +125,16 @@ impl<'a> Drop<'a> {
             if !self.bare || resp.hovered() || open {
                 encase(ui.painter(), &t, r, t.round_of("dropdown"), &l);
             }
-            let mut x = r.min.x + 8.0;
+            let k = t.size.zoom;
+            let mut x = r.min.x + 8.0 * k;
             if !icon.is_empty() {
-                icons::paint(ui.painter(), pos2(x + 7.0, r.center().y), &icon, t.size.text * 1.15, l.icon);
-                x += 20.0;
+                icons::paint(ui.painter(), pos2(x + 7.0 * k, r.center().y), &icon, t.size.text * 1.15, l.icon);
+                x += 20.0 * k;
             }
             let c = if chosen.is_some() { l.text } else { t.c.faint };
-            let g = line(ui, &text, t.font(), c, r.max.x - 20.0 - x);
+            let g = line(ui, &text, t.font(), c, r.max.x - 20.0 * k - x);
             put(ui.painter(), Rect::from_min_max(pos2(x, r.min.y), r.max), g, c);
-            icons::paint(ui.painter(), pos2(r.max.x - 11.0, r.center().y), "chevron-down", 13.0, t.c.muted);
+            icons::paint(ui.painter(), pos2(r.max.x - 11.0 * k, r.center().y), "chevron-down", 13.0 * k, t.c.muted);
         }
         resp.widget_info(|| WidgetInfo::labeled(Role::ComboBox, resp.enabled(), &text));
         let pick = choose(&resp, &self.all, *n, wide - 10.0);
@@ -238,7 +239,7 @@ pub fn choose(button: &Response, all: &[Choice], now: Option<usize>, wide: f32) 
 /// A field with a color. A click opens the picker, small or full.
 pub fn color_button(ui: &mut Ui, c: &mut Color32, full: bool, tip: &str) -> Response {
     let t = th(ui);
-    let (r, mut resp) = ui.allocate_exact_size(vec2(34.0, t.row()), Sense::click());
+    let (r, mut resp) = ui.allocate_exact_size(vec2(34.0 * t.size.zoom, t.row()), Sense::click());
     swatch(ui, r, *c, resp.hovered());
     resp.widget_info(|| WidgetInfo::labeled(Role::ColorWell, resp.enabled(), theme::write(*c)));
     let first = !pop::is_open(&resp);

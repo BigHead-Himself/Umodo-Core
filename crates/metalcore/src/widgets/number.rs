@@ -173,7 +173,7 @@ impl Widget for Num<'_> {
         let now = (self.value)(None);
         let mut new = None;
         let typing: Option<String> = ui.data(|d| d.get_temp(id));
-        let arrows = if self.arrows { 14.0 } else { 0.0 };
+        let arrows = if self.arrows { 14.0 * t.size.zoom } else { 0.0 };
         let mut resp;
         if let Some(mut s) = typing {
             let first = ui.data(|d| d.get_temp::<bool>(id.with("first"))).unwrap_or(false);
@@ -262,7 +262,7 @@ impl Widget for Num<'_> {
                         new = Some(if self.endless && now < self.min && d > 0.0 { self.min } else { now + d * self.step });
                     }
                     let c = if e.hovered() { t.c.accent_light } else { t.c.muted };
-                    icons::paint(ui.painter(), b.center(), icon, 11.0, c);
+                    icons::paint(ui.painter(), b.center(), icon, 11.0 * t.size.zoom, c);
                 }
             }
             if resp.has_focus() {
@@ -385,7 +385,8 @@ impl Widget for Slide<'_> {
         let long = self.long.unwrap_or(if self.upright { 110.0 } else { ui.available_width() }).max(30.0);
         let size = if self.upright { vec2(t.row(), long) } else { vec2(long, t.row()) };
         let (r, mut resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        let knob = 6.5;
+        let k = t.size.zoom;
+        let knob = 6.5 * k;
         let (a, b) = if self.upright { (r.max.y - knob, r.min.y + knob) } else { (r.min.x + knob, r.max.x - knob) };
         let along = |p: egui::Pos2| if self.upright { p.y } else { p.x };
         let to_part = |p: egui::Pos2| (along(p) - a) / (b - a);
@@ -470,10 +471,10 @@ impl Widget for Slide<'_> {
             if let Some(c) = &self.colors {
                 gradient(p, bar(ends.0, ends.1, 9.0), c, self.upright);
             } else {
-                p.rect(bar(ends.0, ends.1, 6.0), 3.0, t.c.inset, Stroke::new(1.0, t.c.border), egui::StrokeKind::Inside);
+                p.rect(bar(ends.0, ends.1, 6.0 * k), 3.0 * k, t.c.inset, Stroke::new(1.0, t.c.border), egui::StrokeKind::Inside);
                 let from = if ph.is_some() { place(pl) } else { ends.0 };
                 let fill = if resp.hovered() || resp.dragged() { on } else { mix(on, t.c.raised_2, 0.22) };
-                p.rect_filled(bar(from, place(ph.unwrap_or(pl)), 6.0), 3.0, fill);
+                p.rect_filled(bar(from, place(ph.unwrap_or(pl)), 6.0 * k), 3.0 * k, fill);
             }
             for m in &self.marks {
                 let m = place(self.part(*m));

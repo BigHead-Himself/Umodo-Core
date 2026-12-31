@@ -192,6 +192,8 @@ pub struct CanvasView {
     pub guests: Vec<crate::guest::Guest>,
     /// The frame that gets another name: which one, how it is called now, and whether that has only begun.
     naming: Option<(String, String, bool)>,
+    /// The line on the screen that wires were cut along just now, for those that aren't the canvas's own.
+    pub cut: Vec<Pos2>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,7 +206,7 @@ impl Default for CanvasView {
     fn default() -> Self {
         CanvasView {
             middle: Pos2::ZERO, zoom: 1.0, selected: vec![], active: None, wire: None, tool: Tool::Select, kind: Wires::Tree, trees: true, links: true, flows: true, plain: true, numbers: true, snap: false, only_read: false, far: 0.3,
-            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(), guests: vec![], naming: None,
+            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(), guests: vec![], naming: None, cut: vec![],
         }
     }
 }
@@ -226,7 +228,7 @@ impl CanvasView {
     pub fn to_canvas(&self, p: Pos2) -> Pos2 {
         self.middle + (p - self.room.center()) / self.zoom
     }
-    fn on_screen(&self, r: Rect) -> Rect {
+    pub fn on_screen(&self, r: Rect) -> Rect {
         Rect::from_min_max(self.to_screen(r.min), self.to_screen(r.max))
     }
 
@@ -249,6 +251,20 @@ impl CanvasView {
     pub fn item_of(&self, page: &Shared, key: u64) -> Option<&Item> {
         let n = self.sheets.iter().position(|s| s.page.as_ref().is_some_and(|p| Rc::ptr_eq(p, page)))?;
         self.items.iter().find(|i| i.sheet == n && i.key == key)
+    }
+
+    /// Where a box of a page lies, by the key of its line, or else the one that it is folded away into.
+    pub fn shown(&self, key: u64) -> Option<&Item> {
+        let mut n = self.items.iter().position(|i| i.key == key && matches!(i.what, What::Box | What::File))?;
+        while self.is_hidden(n) {
+            n = self.items[n].parent?;
+        }
+        self.items.get(n)
+    }
+
+    /// Whether the mouse draws, moves or wires something on the canvas right now.
+    pub fn is_busy(&self) -> bool {
+        !matches!(self.act, Act::None)
     }
 
     pub fn text_has_focus(&self) -> bool {
@@ -330,8 +346,7 @@ impl CanvasView {
             if *at == s.path {
                 continue;
             }
-            let now = crate::space::rel(&space.root, at);
-            let now = now.strip_suffix(".boxy").filter(|n| space.root.join(n).is_file()).map(str::to_string).unwrap_or(now);
+            let now = space.called(at);
             if let Some(r) = s.new.take() {
                 space.quietly(|c| Space::place(c, &now, None, |t| {
                     t.at = Some([r.min.x.round() as f64, r.min.y.round() as f64]);
@@ -444,6 +459,8 @@ impl CanvasView {
             let l = page.borrow();
             let doc = &l.doc;
             let base = order.get(&(s.name.as_str(), None)).map_or(usize::MAX, |o| o.0 + 1);
+            // What can be run looks the same once something was set for it.
+            let form = if doc.around().is_some() && { lend.from(doc.folder()); lend.ends(&doc.page.blocks[1]) } { Form::Shown } else { doc.form };
             for (k, b) in s.boxes.1.iter().enumerate() {
                 let x = &doc.page.blocks[b.own.start];
                 let id = if k == 0 { None } else { x.line.id.clone() };
@@ -454,7 +471,7 @@ impl CanvasView {
                     id,
                     path: s.path.clone(),
                     title: x.text.text().into(),
-                    what: if doc.form == Form::Shown { What::File } else { What::Box },
+                    what: if form == Form::Shown { What::File } else { What::Box },
                     sheet: n,
                     nth: k,
                     key: b.key,
@@ -487,13 +504,17 @@ impl CanvasView {
                 let w = i.r.max.x;
                 // Measured again only if something in it has changed. Not all of them at once.
                 let known = s.high.get(&b.key).copied();
-                let key = (doc.page.version, w.to_bits());
+                let marks = own.iter().filter(|b| matches!(b.kind, Kind::Embed | Kind::Metal)).fold(0u64, |n, b| { lend.from(doc.folder()); n.wrapping_mul(31).wrapping_add(lend.mark(b)) });
+                let key = (doc.page.version ^ marks.rotate_left(32), w.to_bits());
                 let h = match known {
                     Some(k) if (k.0, k.1) == key => k.2,
-                    Some(k) if start.elapsed().as_millis() > 40 => k.2,
+                    Some(k) if start.elapsed().as_millis() > 40 => {
+                        ui.ctx().request_repaint();
+                        k.2
+                    }
                     _ => {
                         lend.from(doc.folder());
-                        let h = measure(ui, &mut s.edit, &doc.page, b, w, doc.form, lend);
+                        let h = measure(ui, &mut s.edit, &doc.page, b, w, form, lend);
                         s.high.insert(b.key, (key.0, key.1, h));
                         h
                     }
@@ -691,7 +712,7 @@ impl CanvasView {
                 self.frame(ui, &t, n, space, &mut did);
             }
         }
-        self.wires(ui, &t, space, &back, mouse);
+        self.wires(ui, &t, space, &back, mouse, lend);
         let mut all: Vec<usize> = (0..self.items.len()).filter(|i| self.items[*i].what != What::Frame && !self.is_hidden(*i)).collect();
         all.sort_by_key(|i| self.items[*i].order);
         let mut taken = false;
@@ -1002,10 +1023,19 @@ impl CanvasView {
         true
     }
 
+    /// Whether V (for wires) and B (for boxes) are held, by somebody who isn't writing.
+    fn held(&self, ui: &Ui) -> (bool, bool) {
+        if ui.ctx().text_edit_focused() || self.sheets.iter().any(|s| s.edit.focus) {
+            return (false, false);
+        }
+        ui.input(|i| (i.key_down(Key::V), i.key_down(Key::B)))
+    }
+
     /// What a click or a drag on something does that isn't one in its text.
     fn grabbed(&mut self, ui: &Ui, r: &Response, n: usize, did: &mut Vec<Did>) {
         let name = self.items[n].name.clone();
-        let (ctrl, shift, v, b) = ui.input(|i| (i.modifiers.ctrl, i.modifiers.shift, i.key_down(Key::V), i.key_down(Key::B)));
+        let (ctrl, shift) = ui.input(|i| (i.modifiers.ctrl, i.modifiers.shift));
+        let (v, b) = self.held(ui);
         if r.hovered() && matches!(self.act, Act::None) {
             self.over = Some(name.clone());
             ui.ctx().set_cursor_icon(if v || self.tool == Tool::Wire { CursorIcon::Crosshair } else { CursorIcon::Grab });
@@ -1104,6 +1134,7 @@ impl CanvasView {
         }
         p.add(RectShape::new(r, round, ground, Stroke::new(if hot { 1.4 } else { 1.0 }, if hot { mix(edge, t.c.text, 0.35) } else { edge }), StrokeKind::Outside));
         let (icon, title) = self.said(&i);
+        let mut ends = false;
         if far || matches!(i.what, What::Other | What::Space) {
             self.sign(ui, t, &p, &i, r, icon, &title, far);
             self.grabbed(ui, &whole, n, did);
@@ -1112,7 +1143,7 @@ impl CanvasView {
             self.grabbed(ui, &whole, n, did);
             // Its edges and the strip above it belong to the canvas, and all of it while something is drawn or wired there.
             let q = Rect::from_min_max(r.min + vec2(5.0, 11.0) * z, r.max - vec2(5.0, 5.0) * z);
-            let still = !matches!(self.act, Act::None) || self.tool != Tool::Select || ui.input(|x| x.key_down(Key::V) || x.key_down(Key::B));
+            let still = !matches!(self.act, Act::None) || self.tool != Tool::Select || self.held(ui) != (false, false);
             lend.from(&space.root);
             if let Some(u) = shown.filter(|_| q.is_positive()) {
                 if !still {
@@ -1128,6 +1159,8 @@ impl CanvasView {
                 });
             }
         } else {
+            // While something is drawn or wired, the mouse isn't for what is in the box.
+            let moving = !matches!(self.act, Act::None) || self.held(ui) != (false, false) || self.tool == Tool::Wire;
             self.grabbed(ui, &whole, n, did);
             let Some(page) = self.sheets[i.sheet].page.clone() else { return };
             let mut l = page.borrow_mut();
@@ -1143,28 +1176,29 @@ impl CanvasView {
             let mut out = vec![];
             let clip = ui.clip_rect();
             let own: Vec<Block> = p.blocks[b.own.start + 1..b.own.end].iter().map(|b| (**b).clone()).collect();
+            ends = own.iter().any(|b| matches!(b.kind, Kind::Embed | Kind::Metal) && lend.ends(b));
+            // A node that is all there is in its box has no text around it: what isn't a control moves the box.
+            let lone = ends && p.blocks[b.own.start].text.is_empty() && own.iter().filter(|b| b.kind != Kind::Wire).count() == 1;
+            let mut used = false;
             if picture && let [e] = &own[..] {
                 // The file fills its box.
                 ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
                     ui.set_clip_rect(clip.intersect(r));
                     if !i.folded {
-                        *taken |= lend.draw(ui, e, r, z, self.inside.as_deref() == Some(&i.name));
+                        used = lend.draw(ui, e, r, z, self.inside.as_deref() == Some(&i.name));
                     }
                 });
                 if i.folded {
                     self.sign(ui, t, &ui.painter().clone(), &i, r, icon, &title, false);
                 }
-                return;
-            }
+            } else {
             let down = self.scroll.get(&i.name).copied().unwrap_or(0.0);
             let full = s.high.get(&b.key).map_or(0.0, |h| h.2);
             let down = down.min((full - i.r.height()).max(0.0));
             s.edit.mark();
-            let mut used = false;
             let inner = r.shrink(3.0 * z);
             let text = Rect::from_min_max(pos2(inner.min.x, inner.min.y + 5.0), inner.max);
-            let moving = !matches!(self.act, Act::None) || ui.input(|x| x.key_down(Key::V) || x.key_down(Key::B)) && !s.edit.focus || self.tool == Tool::Wire;
-            let ground = (!moving).then(|| Editor::ground(ui, id.with("text"), text.intersect(clip)));
+            let ground = (!moving && !lone).then(|| Editor::ground(ui, id.with("text"), text.intersect(clip)));
             ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| {
                 ui.set_clip_rect(clip.intersect(r));
                 contents(ui, t, &mut s.edit, p, &b, r.min - vec2(0.0, down * z), i.r.width(), z, form, i.folded, lend, &mut used, &mut out);
@@ -1176,7 +1210,7 @@ impl CanvasView {
                 ui.painter().rect_filled(bar, 1.5, t.c.border_strong.gamma_multiply(if self.inside.as_deref() == Some(&i.name) { 1.0 } else { 0.5 }));
             }
             let me = Id::unique(("sheet", s.id));
-            if let Some(ground) = ground {
+            if !moving {
                 if on && self.selected.len() == 1 && form == Form::Own && !i.folded && !self.only_read {
                     let frames = HashMap::from([(b.key, [PAD, s.edit.top, PAD, 11.0])]);
                     let q = crate::tile::Where { kind: tmec::Kind::IdexBox, boxes: std::slice::from_ref(&b), origin: r.min - vec2(0.0, down * z), z, wide: i.r.width(), frames: &frames, shut: &|_| false, room: r.expand(26.0).intersect(clip) };
@@ -1194,13 +1228,27 @@ impl CanvasView {
                         did.push(Did::Changed);
                     }
                 }
-                s.edit.mouse(ui, &mut l.doc.page, me, &ground, used, &mut out);
+                if let Some(ground) = ground {
+                    s.edit.mouse(ui, &mut l.doc.page, me, &ground, used, &mut out);
+                }
             }
             if s.edit.over.is_some() {
                 self.over = Some(i.name.clone());
             }
+            }
             *taken |= used;
             did.extend(out.into_iter().map(|o| Did::Text(i.name.clone(), o)));
+            drop(l);
+            if moving && ends {
+                let g = ui.interact(r, id.with("still"), Sense::click_and_drag());
+                self.grabbed(ui, &g, n, did);
+            } else if used {
+                // A control in it was pressed, and it is what is worked with now.
+                self.over = Some(i.name.clone());
+                if !on && ui.input(|x| x.pointer.any_pressed()) {
+                    self.pick(&i.name);
+                }
+            }
         }
         // The strip to take hold of it, above its text.
         let strip = Rect::from_min_size(r.min, vec2(r.width(), 8.0));
@@ -1241,7 +1289,7 @@ impl CanvasView {
         }
         if (hot || on) && !far && !self.only_read && matches!(self.act, Act::None) {
             // Dots at its edges, to drag wires from.
-            for (k, at) in [r.left_center(), r.right_center() + vec2(if i.under > 0 { 30.0 } else { 0.0 }, 0.0), r.center_top(), r.center_bottom()].into_iter().enumerate() {
+            for (k, at) in [r.left_center(), r.right_center() + vec2(if i.under > 0 { 30.0 } else { 0.0 }, 0.0), r.center_top(), r.center_bottom()].into_iter().enumerate().skip(if ends { 2 } else { 0 }) {
                 let q = Rect::from_center_size(at, vec2(13.0, 13.0));
                 let resp = ui.interact(q, id.with(("dot", k)), Sense::drag());
                 if hot || resp.hovered() || resp.dragged() {
@@ -1341,7 +1389,7 @@ impl CanvasView {
         [p, p + d, q - d, q].map(|p| self.to_screen(p))
     }
 
-    fn wires(&mut self, ui: &mut Ui, t: &Theme, space: &Space, back: &Response, mouse: Option<Pos2>) {
+    fn wires(&mut self, ui: &mut Ui, t: &Theme, space: &Space, back: &Response, mouse: Option<Pos2>, lend: &mut dyn Lend) {
         let p = ui.painter().clone();
         let near = |c: &[Pos2; 4]| mouse.filter(|_| back.hovered() || back.contains_pointer()).map_or(f32::MAX, |m| along(c).windows(2).map(|w| distance(m, w[0], w[1])).fold(f32::MAX, f32::min));
         let mut hit: Option<(f32, Picked)> = None;
@@ -1391,7 +1439,7 @@ impl CanvasView {
         }
         for (n, w) in space.canvas().wires.each() {
             let kind = w.r#type.unwrap_or(LineType::Relation);
-            if !match kind { LineType::Relation => self.plain, LineType::Link => self.links, LineType::Flow => self.flows } {
+            if !match kind { LineType::Relation => self.plain, LineType::Link => self.links, LineType::Flow => self.flows } || lend.mine(w) {
                 continue;
             }
             let (Some(a), Some(b)) = (find(&w.from), find(&w.to)) else { continue };
@@ -1423,6 +1471,7 @@ impl CanvasView {
                 p.galley(q.min + vec2(5.0, 2.0), g, t.c.text);
             }
         }
+        lend.under(ui);
         if let Some((_, w)) = hit {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             if ui.input(|i| i.pointer.primary_pressed()) {
@@ -1489,7 +1538,7 @@ impl CanvasView {
     // ---- What the mouse does.
 
     fn back(&mut self, ui: &Ui, r: &Response, space: &mut Space, docs: &mut Docs, did: &mut Vec<Did>) {
-        let (press, b) = ui.input(|i| (i.pointer.press_origin(), i.key_down(Key::B)));
+        let (press, b) = (ui.input(|i| i.pointer.press_origin()), self.held(ui).1);
         if r.contains_pointer() && ui.input(|i| i.pointer.button_pressed(PointerButton::Middle)) || r.drag_started_by(PointerButton::Middle) {
             self.act = Act::Pan;
         }
@@ -1704,6 +1753,7 @@ impl CanvasView {
                     return;
                 }
                 let line: Vec<Pos2> = l.iter().map(|p| self.to_screen(*p)).collect();
+                self.cut = line.clone();
                 let hit = |c: &[Pos2; 4]| along(c).windows(2).any(|w| line.windows(2).any(|v| crosses(w[0], w[1], v[0], v[1])));
                 let mut trees = vec![];
                 for (n, i) in self.items.iter().enumerate() {

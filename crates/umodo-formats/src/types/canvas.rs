@@ -153,6 +153,10 @@ impl Canvas {
         }
         for (i, w) in self.wires.each() {
             for (word, end) in [("from", &w.from), ("to", &w.to)] {
+                // What flows can come from a line within a box, which only the file of the box knows.
+                if w.r#type == Some(LineType::Flow) {
+                    continue;
+                }
                 // A box in a stak that has no place here yet is still there, so this isn't an error.
                 let whole = names.contains(end.as_str());
                 if !whole && !end.rsplit_once('.').is_some_and(|(n, _)| names.contains(n)) {

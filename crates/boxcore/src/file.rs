@@ -68,6 +68,14 @@ pub const TEXTS: &[&str] = &[
     "rb", "php", "lua", "sh", "bash", "ps1", "bat", "cmd", "ahk", "sql", "r", "swift", "vue", "svelte", "tex", "bib", "srt", "vtt", "svg", "udoo", "umenu", "uwhen", "ulook", "ukeys", "seek", "uwork", "jinfo", "kiip", "ican",
 ];
 
+/// The file of the same name with another ending behind it, which says more about it.
+fn beside(p: &Path, end: &str) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(".");
+    s.push(end);
+    s.into()
+}
+
 pub fn ending(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
@@ -173,6 +181,10 @@ impl Doc {
         if !matches!(end.as_str(), "stak" | "boxy") && std::fs::metadata(&p).is_ok_and(|m| m.is_file() && m.len() > 2_000_000) {
             return Ok(Doc::shown(&p));
         }
+        // A script that says what goes into it and what comes out is there to be run.
+        if TEXTS.contains(&end.as_str()) && beside(&p, "udoo").is_file() {
+            return Ok(Doc::shown(&p));
+        }
         let home = p.parent().map(Path::to_path_buf).unwrap_or_default();
         let mut d = Doc { path: Some(p.clone()), home, seen: stamp(&p), ..Default::default() };
         match end.as_str() {
@@ -193,6 +205,14 @@ impl Doc {
         b.line = Line { file: Some(Link::At(p.file_name().unwrap_or_default().to_string_lossy().into())), ..Default::default() };
         let page = Page::new(PageHead::default(), vec![Block::new(Kind::Box, name_of(p).as_str()), b]);
         Doc { path: Some(p.into()), home: p.parent().map(Path::to_path_buf).unwrap_or_default(), form: Form::Shown, seen: stamp(p), saved: page.version, named: page.title(), page, ..Default::default() }
+    }
+
+    /// The file that this page is around, if nothing else is in it.
+    pub fn around(&self) -> Option<PathBuf> {
+        let [t, b] = &self.page.blocks[..] else { return None };
+        let p = self.path.as_ref()?;
+        let f = p.parent()?.join(b.line.file.as_ref().filter(|_| b.kind == Kind::Embed)?.address()?);
+        (self.form == Form::Shown || *p == beside(&f, "boxy") && t.text.text() == name_of(&f)).then_some(f)
     }
 
     /// Another page takes the place of this one, for all who show it.
@@ -366,7 +386,12 @@ impl Doc {
             Some(p) => (p.parent().unwrap_or(Path::new("")).to_path_buf(), Some(name_of(p))),
         };
         let words = || self.page.blocks.iter().filter(|b| b.kind.is_text()).map(|b| if b.kind == Kind::Table { b.cells.iter().flatten().map(|c| c.text()).find(|t| !t.is_empty()).unwrap_or("") } else { b.text.text() }).find_map(file_name);
-        let stem = stem.or_else(|| file_name(&self.page.title())).or_else(words).unwrap_or_else(|| if stak { "stak 1".into() } else { "box 1".into() });
+        // A box without words is called like what is in it.
+        let shown = || self.page.blocks.iter().filter(|b| matches!(b.kind, Kind::Embed | Kind::Metal)).find_map(|b| match b.line.file.as_ref().and_then(Link::address) {
+            Some(a) => match address::Address::read(a) { address::Address::Item(_) | address::Address::Web(_) => None, a => file_name(&metalcore::theme::pretty(&name_of(Path::new(a.name())))) },
+            None => b.line.metal.as_ref().map(|_| "Controls".into()),
+        });
+        let stem = stem.or_else(|| file_name(&self.page.title())).or_else(words).or_else(shown).unwrap_or_else(|| if stak { "stak 1".into() } else { "box 1".into() });
         let folder = self.path.as_deref().is_some_and(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("_.")));
         let keep = |end: &str| {
             let same = dir.join(format!("{stem}{end}"));

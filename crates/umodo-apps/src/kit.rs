@@ -49,7 +49,11 @@ pub fn icon(ui: &Ui, r: Rect, name: &str, c: Color32) {
 }
 
 pub fn texture(ui: &Ui, path: &str, size: f32) -> Option<egui::TextureHandle> {
-    ICONS.with(|i| i.borrow_mut().get(ui.ctx(), &core().sys, path, size))
+    texture_in(ui.ctx(), path, size)
+}
+
+pub fn texture_in(ctx: &egui::Context, path: &str, size: f32) -> Option<egui::TextureHandle> {
+    ICONS.with(|i| i.borrow_mut().get(ctx, &core().sys, path, size))
 }
 
 /// A page of text and controls: scrolled, not wider than people can read, in the middle.

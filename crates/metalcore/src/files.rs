@@ -5,7 +5,7 @@
 use crate::widgets::draw::{line, put};
 use crate::widgets::*;
 use crate::{Theme, icons, th, theme};
-use egui::{Color32, Rect, Response, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{Color32, Id, Rect, Response, Sense, Ui, UiBuilder, Vec2, pos2, vec2};
 use serde_json::{Map, Value, json};
 use umodo_formats::types::menu::{Item, Thing};
 use umodo_formats::types::metal::{Choice as Pick, Control, Fold, Look, Menulet, Narrow, Pane, Part, Sizes, Tiles};
@@ -33,6 +33,15 @@ pub trait Behind {
     /// The slot that says what an automenu finds, where its things have no category.
     fn head(&self, auto: &str) -> Part {
         Part::new(Control::Category, theme::pretty(auto))
+    }
+    /// Whether buttons are rows of a menu, which begin at the left. Elsewhere their words are in the middle.
+    fn has_rows(&self) -> bool {
+        true
+    }
+    /// Where a control gets its value from, if a wire goes to it: the color of what flows there, and the name of the other
+    /// end. It can't be set by hand then.
+    fn joined(&self, _name: &str) -> Option<(Color32, String)> {
+        None
     }
     /// The control for an input or an output that is declared elsewhere.
     fn holds(&mut self, _name: &str) -> Option<Part> {
@@ -319,6 +328,114 @@ fn named<'a>(p: &'a Part, path: &'a str) -> &'a str {
     p.more.name.as_deref().unwrap_or(path)
 }
 
+/// Whether somebody sets a value with it. All others show something, or do something.
+pub fn is_set(c: Control) -> bool {
+    use Control::*;
+    matches!(c, Checkbox | Switch | Toggle | Padlock | Eye | Dropdown | Radio | Buttons | Cycle | Slider | Number | Dial | Field | HotkeyPicker | ColorPicker | ColorBox | Calendar)
+}
+
+/// A value in a few words.
+pub fn say_value(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::Bool(b) => if *b { "Yes" } else { "No" }.into(),
+        Value::Number(n) => n.as_f64().map_or_else(|| n.to_string(), |n| number::write(n, 0.0)),
+        Value::String(s) => { let mut l = s.trim().lines(); let first = l.next().unwrap_or(""); if l.next().is_some() { format!("{first} …") } else { first.into() } }
+        Value::Array(l) if l.len() == 1 => say_value(&l[0]),
+        Value::Array(l) => format!("{} values", l.len()),
+        v => v.to_string(),
+    }
+}
+
+/// The title of a control that stands at its left, in a slot as wide as that.
+fn beside(ui: &Ui, t: &Theme, title: &str, wide: f32) -> f32 {
+    let own = natural(ui, t, &Part::new(Control::Label, title)) + 4.0;
+    own.max(ui.data(|d| d.get_temp(Id::unique("titles beside controls"))).unwrap_or(0.0)).min(wide * 0.38)
+}
+
+/// Draws controls whose titles are all as wide as the widest of them, so that what can be set begins at one line.
+pub fn even<'a>(ui: &mut Ui, l: impl Iterator<Item = &'a Part>, add: impl FnOnce(&mut Ui)) {
+    use Control::*;
+    let t = th(ui);
+    let id = Id::unique("titles beside controls");
+    let has = |p: &Part| p.what.as_ref().is_some_and(|w| is_set(w.0) && !matches!(w.0, Checkbox | Switch | Toggle | Padlock | Eye));
+    let most = l.filter(|p| has(p)).filter_map(|p| p.more.title.as_deref().filter(|s| !s.is_empty())).map(|s| natural(ui, &t, &Part::new(Label, s)) + 4.0).fold(0.0, f32::max);
+    let was: f32 = ui.data_mut(|d| { let was = d.get_temp(id).unwrap_or(0.0); d.insert_temp(id, most); was });
+    add(ui);
+    ui.data_mut(|d| d.insert_temp(id, was));
+}
+
+/// A control that gets its value from elsewhere: in the color of what flows to it, without what it is set with.
+fn fed(ui: &mut Ui, c: Control, p: &Part, now: &Value, color: Color32) -> Response {
+    let t = th(ui);
+    let k = t.size.zoom;
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), t.row()), Sense::click());
+    let title = p.more.title.as_deref().unwrap_or("");
+    let said = say_value(now);
+    let said = if p.more.unit.is_some() && !said.is_empty() { format!("{said} {}", p.more.unit.as_deref().unwrap_or("")) } else { said };
+    let paint = ui.painter();
+    let pill = |r: Rect| paint.rect(r, t.round_small(), theme::mix(t.c.inset, color, 0.16), egui::Stroke::new(1.0, color.gamma_multiply(0.8)), egui::StrokeKind::Inside);
+    // What it is, and what comes in.
+    let both = |r: Rect, text: &str| {
+        let g = line(ui, "↔", t.font(), color, 40.0);
+        let x = r.min.x + 6.0 * k + g.size().x + 5.0 * k;
+        put(paint, Rect::from_min_max(pos2(r.min.x + 6.0 * k, r.min.y), r.max), g, color);
+        let (text, ink) = if text.is_empty() { ("Nothing yet", t.c.faint) } else { (text, t.c.text) };
+        put(paint, Rect::from_min_max(pos2(x, r.min.y), r.max), line(ui, text, t.font(), ink, r.max.x - x - 5.0 * k), ink);
+    };
+    if matches!(c, Control::Checkbox | Control::Switch) {
+        let wide = if c == Control::Switch { 30.0 } else { 16.0 } * k;
+        let q = Rect::from_center_size(pos2(r.min.x + wide / 2.0, r.center().y), vec2(wide, 16.0 * k));
+        if c == Control::Switch {
+            paint.rect_filled(q, 8.0 * k, color.gamma_multiply(0.75));
+            paint.circle_filled(q.center(), 5.8 * k, t.c.switch_knob);
+        } else {
+            paint.rect_filled(q, t.round_small(), color.gamma_multiply(0.75));
+        }
+        let x = q.max.x + 7.0 * k;
+        let g = line(ui, title, t.font(), color, r.max.x - x);
+        let w = g.size().x;
+        put(paint, Rect::from_min_max(pos2(x, r.min.y), r.max), g, color);
+        let g = line(ui, &said, t.font(), t.c.muted, r.max.x - x - w - 8.0 * k);
+        put(paint, Rect::from_min_max(pos2(x + w + 8.0 * k, r.min.y), r.max), g, t.c.muted);
+        return resp;
+    }
+    let mut q = r;
+    if !title.is_empty() {
+        let g = line(ui, title, t.font(), color, r.width() * 0.38);
+        // As wide as the title has it that isn't joined, so that nothing jumps.
+        q.min.x += beside(ui, &t, title, r.width()) + 4.0;
+        put(paint, r, g, color);
+    }
+    match c {
+        Control::Slider => {
+            let g = line(ui, &said, t.font(), t.c.text, 62.0 * k);
+            let bar = Rect::from_min_max(pos2(q.min.x, q.center().y - 3.0 * k), pos2((q.max.x - 66.0 * k).max(q.min.x + 10.0), q.center().y + 3.0 * k));
+            paint.rect_filled(bar, 3.0 * k, color.gamma_multiply(0.85));
+            put(paint, Rect::from_min_max(pos2(bar.max.x + 8.0 * k, q.min.y), q.max), g, t.c.text);
+        }
+        Control::Dial => {
+            let d = t.row() - 4.0 * k;
+            let at = pos2(q.min.x + d / 2.0 + 2.0 * k, q.center().y);
+            paint.circle(at, d / 2.0, theme::mix(t.c.inset, color, 0.3), egui::Stroke::new(2.0 * k, color));
+            put(paint, q.with_min_x(at.x + d / 2.0 + 7.0 * k), line(ui, &said, t.font(), t.c.text, 90.0 * k), t.c.text);
+        }
+        Control::ColorPicker | Control::ColorBox if theme::parse(&said).is_some() => {
+            pill(q);
+            let s = Rect::from_min_size(q.min, vec2(34.0 * k, q.height())).shrink(3.0 * k);
+            paint.rect_filled(s, t.round_small(), theme::parse(&said).unwrap());
+            both(q.with_min_x(s.max.x), &said);
+        }
+        _ => {
+            pill(q);
+            // A choice is called as in its list.
+            let of = p.more.choices.iter().map(pick).find(|c| c.0 == *now).map(|c| c.1);
+            both(q, of.as_deref().unwrap_or(&said));
+        }
+    }
+    resp
+}
+
 /// One slot. `with`: what the thing it was made of says about itself.
 pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<String, Value>) {
     let m = &p.more;
@@ -345,6 +462,12 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
     };
     let name = named(p, path).to_string();
     let now = b.value(&name).unwrap_or_else(|| v.clone());
+    if is_set(*c)
+        && let Some((color, from)) = b.joined(&name)
+    {
+        let r = fed(ui, *c, p, &now, color).tip(if tip.is_empty() { format!("Comes from {from}") } else { format!("{tip}\nComes from {from}") });
+        return mark(ui, b, path, p, with, r);
+    }
     let text = v.as_str().unwrap_or("").to_string();
     // Where the title of a control goes: at its left, in the same slot.
     let title = m.title.clone();
@@ -353,7 +476,7 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
             Some(s) if !s.is_empty() => {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let a = (w * 0.38).min(natural(ui, &t, &Part::new(Control::Label, s.as_str())) + 4.0);
+                    let a = beside(ui, &t, s, w);
                     let (r, l) = ui.allocate_exact_size(vec2(a, t.row()), Sense::hover());
                     put(ui.painter(), r, line(ui, s, t.font(), t.c.text_2, a), t.c.text_2);
                     if !tip.is_empty() {
@@ -397,7 +520,7 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
             let is_path = icon.contains(['/', '\\', '.']);
             let pic = is_path.then(|| b.picture(ui.ctx(), icon, 20.0)).flatten();
             let mut btn = Btn::new(text.as_str()).icon(if pic.is_some() { "square" } else if is_path { "file" } else { icon }).tip(tip).wide(w).most(w).drag();
-            if !text.is_empty() {
+            if !text.is_empty() && b.has_rows() {
                 btn = btn.left();
             }
             if m.big {
@@ -486,18 +609,24 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
         Control::Slider | Control::Number | Control::Dial => {
             let (lo, hi) = (m.min.unwrap_or(if *c == Control::Number { f64::MIN } else { 0.0 }), m.max.unwrap_or(if *c == Control::Number { f64::MAX } else { 1.0 }));
             let mut n = now.as_f64().unwrap_or(lo.max(0.0));
-            let step = m.step.unwrap_or(if *c == Control::Number { 0.0 } else { (hi - lo) / 200.0 });
+            // About a hundred steps, by round numbers.
+            let step = m.step.unwrap_or(if *c == Control::Number || hi <= lo { 0.0 } else { 10f64.powf(((hi - lo) / 100.0).log10().floor()) });
             let r = labelled(ui, &mut |ui, w| match c {
                 Control::Slider => {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
-                        let r = ui.add(Slide::new(&mut n, lo, hi).step(step).long((w - 66.0).max(30.0)).tip(tip));
-                        let q = ui.add(Num::new(&mut n).step(step).range(lo, hi).unit(m.unit.as_deref().unwrap_or("")).wide(62.0).bare());
+                        let k = t.size.zoom;
+                        // Room for the longest number that there can be, with its unit.
+                        let unit = m.unit.as_deref().unwrap_or("");
+                        let most = [lo, hi].map(|n| line(ui, &format!("{} {unit}", say_value(&json!(n))), t.font(), t.c.text, f32::INFINITY).size().x);
+                        let own = (most[0].max(most[1]) + 14.0 * k).max(62.0 * k).min(w * 0.6);
+                        let r = ui.add(Slide::new(&mut n, lo, hi).step(step).long((w - own - 4.0).max(30.0 * k)).tip(tip));
+                        let q = ui.add(Num::new(&mut n).step(step).range(lo, hi).unit(unit).wide(own).bare());
                         r.union(q)
                     })
                     .inner
                 }
-                Control::Dial => number::dial(ui, &mut n, lo, hi, step, 34.0, tip),
+                Control::Dial => number::dial(ui, &mut n, lo, hi, step, 34.0 * t.size.zoom, tip),
                 _ => ui.add(Num::new(&mut n).step(step).range(lo, hi).unit(m.unit.as_deref().unwrap_or("")).tip(tip).wide(w)),
             });
             if now.as_f64() != Some(n) && (r.changed() || r.dragged() || now.as_f64().is_some()) {
@@ -513,9 +642,15 @@ pub fn slot(ui: &mut Ui, p: &Part, path: &str, b: &mut dyn Behind, with: &Map<St
                 if let Some(n) = m.lines {
                     f = f.lines(n as usize);
                 }
+                let at = ui.available_rect_before_wrap().min;
                 let f = f.show(ui);
                 entered = f.entered;
-                f.response
+                // The whole field, not only the letters in it.
+                let mut r = f.response;
+                if m.lines.is_none_or(|n| n < 2) {
+                    r.rect = Rect::from_min_size(at, vec2(w, t.row()));
+                }
+                r
             });
             if now.as_str() != Some(&s) && !(s.is_empty() && now.is_null()) {
                 new = Some(json!(s));

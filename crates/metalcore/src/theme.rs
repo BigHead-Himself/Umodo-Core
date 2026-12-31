@@ -200,11 +200,13 @@ pub struct Sizes {
     pub title: f32,
     pub mono: f32,
     pub small: f32,
+    /// How much larger or smaller all of it is shown than the theme says: 1 but in boxes of a canvas and the like.
+    pub zoom: f32,
 }
 
 impl Default for Sizes {
     fn default() -> Self {
-        Sizes { text: 13.0, title: 17.0, mono: 12.5, small: 11.5 }
+        Sizes { text: 13.0, title: 17.0, mono: 12.5, small: 11.5, zoom: 1.0 }
     }
 }
 
@@ -460,6 +462,16 @@ impl Theme {
     /// The one that this context draws with.
     pub fn of(ctx: &Context) -> Arc<Theme> {
         ctx.data(|d| d.get_temp::<Arc<Theme>>(Id::NULL)).unwrap_or_else(|| Arc::new(Theme::dark()))
+    }
+
+    /// The same theme for what is shown so much larger or smaller, such as a box of a canvas that is seen from far away. What
+    /// pops up out of it has its usual size.
+    pub fn sized(&self, k: f32) -> Arc<Theme> {
+        let mut n = self.clone();
+        let s = &mut n.size;
+        (s.text, s.title, s.mono, s.small, s.zoom) = (s.text * k, s.title * k, s.mono * k, s.small * k, s.zoom * k);
+        n.shape.round *= k;
+        Arc::new(n)
     }
 
     /// Draws something with this theme, whatever the rest is drawn with. Only the fonts stay as they are.

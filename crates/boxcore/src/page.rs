@@ -516,6 +516,31 @@ impl Page {
         self.change(what, sel, |p| f(p.at(i)));
     }
 
+    /// The same for a value that is set again and again, as while a slider is dragged: one step for all of it. `group` stands
+    /// for what is set.
+    pub fn slide(&mut self, key: u64, what: &str, group: u64, sel: Sel, f: impl FnOnce(&mut Block)) {
+        let Some(i) = self.index(key).filter(|_| self.locked.is_none()) else { return };
+        self.keep(what, Some(group ^ key), sel);
+        f(self.at(i));
+        self.mend();
+        self.version += 1;
+    }
+
+    /// The ID of a line, which gets one if it has none. That is no step, since nobody sees it.
+    pub fn id_of(&mut self, key: u64, taken: impl Fn(&str) -> bool) -> Option<String> {
+        let b = self.get(key)?;
+        if let Some(id) = &b.line.id {
+            return Some(id.clone());
+        }
+        if self.locked.is_some() {
+            return None;
+        }
+        let id = umodo_formats::ids::short(4, |s| taken(s) || self.blocks.iter().any(|b| b.line.id.as_deref() == Some(s)));
+        self.everywhere(|b| if b.key == key { b.line.id = Some(id.clone()) });
+        self.version += 1;
+        Some(id)
+    }
+
     /// The text of a box goes below that of another one, and what was under it too. Its title becomes a line.
     pub fn merge_into(&mut self, key: u64, into: u64) {
         let boxes = self.boxes();
@@ -576,6 +601,8 @@ impl Page {
     pub(crate) fn mend(&mut self) {
         let mut ids: Vec<String> = vec![];
         let mut slots: Vec<String> = vec![];
+        // Those of embeds and controls. A copy has none until a wire goes to it.
+        let mut others: Vec<String> = vec![];
         for i in 0..self.blocks.len() {
             let b = &self.blocks[i];
             if b.kind == Kind::Box {
@@ -591,6 +618,14 @@ impl Page {
                 }
                 continue;
             }
+            if let Some(id) = &b.line.id {
+                if others.contains(id) {
+                    self.at(i).line.id = None;
+                } else {
+                    others.push(id.clone());
+                }
+            }
+            let b = &self.blocks[i];
             if let Some(p) = &b.line.panes {
                 slots.extend(p.slots().into_iter().filter_map(|(_, s)| if let Slot::Named(n) = s { Some(n.clone()) } else { None }));
             }
@@ -813,23 +848,26 @@ impl Page {
                 sel
             }
             Do::Table(t) => self.table(s, t).into(),
-            Do::Insert(l) => {
-                // Things that aren't text, below the block of the caret. An empty line makes room.
-                let slot = self.blocks[i].line.slot.clone();
-                let empty = self.blocks[i].kind == Kind::Text && self.blocks[i].text.is_empty();
-                let mut at = if empty { self.blocks.remove(i); i } else { i + 1 };
-                let mut last = 0;
-                for mut b in l {
-                    b.line.slot = b.line.slot.or(slot.clone().filter(|_| b.kind.is_words()));
-                    last = self.put(at, b);
-                    at += 1;
-                }
-                if self.blocks.get(at).is_none_or(|b| b.kind == Kind::Box) && !self.blocks[at - 1].kind.is_text() {
-                    self.put(at, Block::new(Kind::Text, ""));
-                }
-                Spot::new(last, 0).into()
-            }
+            Do::Insert(l) => self.inserts(i, l, false),
+            Do::Alone(b) => self.inserts(i, vec![*b], true),
         }
+    }
+
+    /// Things that aren't text, below the block of the caret. An empty line makes room.
+    fn inserts(&mut self, i: usize, l: Vec<Block>, alone: bool) -> Sel {
+        let slot = self.blocks[i].line.slot.clone();
+        let empty = self.blocks[i].kind == Kind::Text && self.blocks[i].text.is_empty();
+        let mut at = if empty { self.blocks.remove(i); i } else { i + 1 };
+        let mut last = 0;
+        for mut b in l {
+            b.line.slot = b.line.slot.or(slot.clone().filter(|_| b.kind.is_words()));
+            last = self.put(at, b);
+            at += 1;
+        }
+        if !alone && self.blocks.get(at).is_none_or(|b| b.kind == Kind::Box) && !self.blocks[at - 1].kind.is_text() {
+            self.put(at, Block::new(Kind::Text, ""));
+        }
+        Spot::new(last, 0).into()
     }
 
     fn shift(&mut self, r: Range<usize>, by: i32) {
@@ -1393,6 +1431,8 @@ pub enum Do {
     Table(TableDo),
     /// Pictures and other things, below the caret.
     Insert(Vec<Block>),
+    /// The same with one thing, without a line after it to write on.
+    Alone(Box<Block>),
 }
 
 impl Do {
@@ -1414,7 +1454,7 @@ impl Do {
             Do::MoveBox { .. } | Do::Under { .. } => ("Move box", None),
             Do::BoxLevel(_) => ("Level of a box", None),
             Do::Table(_) => ("Table", None),
-            Do::Insert(_) => ("Insert", None),
+            Do::Insert(_) | Do::Alone(_) => ("Insert", None),
         }
     }
 }

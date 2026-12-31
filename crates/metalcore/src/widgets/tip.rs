@@ -58,7 +58,7 @@ fn show(r: &Response, f: impl FnOnce(&mut Ui)) {
     for mut tip in [Tooltip::for_enabled(r), Tooltip::for_disabled(r)] {
         if tip.popup.is_open() {
             tip.popup = tip.popup.frame(Frame::NONE);
-            tip.show(|ui| framed(ui, f));
+            tip.show(|ui| super::pop::full(ui, |ui| framed(ui, f)));
             return;
         }
     }

@@ -8,7 +8,7 @@ use metalcore::*;
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -448,7 +448,10 @@ impl Doos {
         });
         let Some(d) = d else { return };
         let text = std::fs::read(&d.path).ok().filter(|b| b.len() < 4_000_000 && !b.contains(&0)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        self.codes.insert(a, Code { name: d.name.clone(), path: d.path, on_disk: text.clone(), text, changed: None, go: state["line"].as_u64().map(|n| n.saturating_sub(1) as usize), caret: false });
+        // One that lies elsewhere, such as in a space, is known by its path.
+        let known = c.doos.get(&d.name).is_some_and(|x| x.path == d.path);
+        let name = if known { d.name.clone() } else { d.path.to_string_lossy().into_owned() };
+        self.codes.insert(a, Code { name, path: d.path, on_disk: text.clone(), text, changed: None, go: state["line"].as_u64().map(|n| n.saturating_sub(1) as usize), caret: false });
     }
 
     fn code(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {
@@ -456,10 +459,10 @@ impl Doos {
             show::nothing(ui, "code-xml", "There is no code", "The doo isn't there any more, or it is a program.");
             return;
         };
-        cx.title(v.area, theme::pretty(&c.name), "code-xml");
+        let file = c.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        cx.title(v.area, theme::pretty(if Path::new(&c.name).is_absolute() { &file } else { &c.name }), "code-xml");
         let d = core().doos.get(&c.name);
         let e = c.path.extension().map_or(String::new(), |e| e.to_string_lossy().into_owned());
-        let file = c.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut marks = vec![];
         if let Some(Err(s)) = self.tries.get(&c.name).and_then(|t| t.last.as_ref()) && let Some(n) = code::line_of(s, &file) {
             marks.push(Mark { line: n, text: s.lines().next().unwrap_or("").into(), wrong: true });

@@ -77,8 +77,15 @@ fn one_by_one(ctx: &Context, open: bool) {
     }
 }
 
+/// What pops up is as large as the theme says, also out of a box that is shown larger or smaller.
+pub(super) fn full<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
+    let t = th(ui);
+    if t.size.zoom == 1.0 { f(ui) } else { t.sized(1.0 / t.size.zoom).within(ui, f) }
+}
+
 fn popup<R>(r: &Response, stays: bool, f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     let t = Theme::of(&r.ctx);
+    let f = |ui: &mut Ui| full(ui, f);
     let p = Popup::menu(r).frame(frame(&t)).gap(3.0).close_behavior(if stays { PopupCloseBehavior::CloseOnClickOutside } else { PopupCloseBehavior::CloseOnClick });
     let id = p.get_id();
     if let Some(outer) = around(&r.ctx, r.layer_id) {
@@ -126,6 +133,7 @@ pub fn close(ui: &Ui) {
 /// The menu of the right mouse button.
 pub fn context_menu<R>(r: &Response, f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     let t = Theme::of(&r.ctx);
+    let f = |ui: &mut Ui| full(ui, f);
     let p = Popup::context_menu(r).frame(frame(&t)).close_behavior(PopupCloseBehavior::CloseOnClick);
     let id = p.get_id();
     if let Some(outer) = around(&r.ctx, r.layer_id) {

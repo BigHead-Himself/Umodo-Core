@@ -41,12 +41,12 @@
     },
     "wire": {
       "type": "string",
-      "description": "What flows between two parts on this page: the output, like \"c7k2.selection\"."
+      "description": "What flows between two parts on this page: the output, like \"c7k2.selection\". Before the dot is the ID of an embed\nor of a line of controls, after it the name of an output of the doo or of a control."
     },
     "empty": {"type": "boolean", "description": "An empty slot, to keep its place."},
     "id": {
       "type": "string",
-      "description": "Boxes: its name in this file, four or more small letters and digits. Only boxes have one. If it is missing,\nUmodo fills it in."
+      "description": "Boxes: its name in this file, four or more small letters and digits. If it is missing, Umodo fills it in. Embeds\nand controls have one once a wire goes to them or comes from them."
     },
     "level": {
       "type": "integer",
@@ -93,6 +93,15 @@
     },
     "fit": {"description": "Embeds: how a picture fills its place.", "$ref": "#/$defs/Fit"},
     "peek": {"type": "boolean", "description": "Embeds: only to look at."},
+    "with": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Embeds of doos: what was set for the inputs, by their names. An input that a wire goes to gets its value from\nthere."
+    },
+    "keeps": {
+      "type": "boolean",
+      "description": "Embeds of doos: what came out stays as it is, even if an input changes."
+    },
     "language": {"type": "string", "description": "Code: the language, like \"rust\"."},
     "header": {"type": "boolean", "description": "Tables: the first row holds the titles of the columns."},
     "widths": {
