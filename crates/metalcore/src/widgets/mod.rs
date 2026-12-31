@@ -9,6 +9,7 @@ pub mod lanes;
 pub mod md;
 pub mod nest;
 pub mod number;
+pub mod outline;
 pub mod pick;
 pub mod pop;
 pub mod setv;
@@ -16,6 +17,7 @@ pub mod show;
 pub mod time;
 pub mod tip;
 pub mod toggle;
+pub mod tree;
 
 pub use button::Btn;
 pub use field::{Field, Tags};
@@ -29,6 +31,8 @@ pub use pop::{Pop, context_menu, menu, menu_item, menu_line};
 pub use setv::Setv;
 pub use time::{Day, TimeBox};
 pub use tip::Tips;
+pub use outline::{Col, HeadDid, Node, Outline, Spot, Twig};
+pub use tree::Branches;
 
 use crate::th;
 use egui::{Color32, Label, Response, RichText, Ui};

@@ -99,6 +99,9 @@ pub struct Place {
     /// A section that has an area for itself: what doesn't fit into it scrolls.
     #[serde(default)]
     pub alone: bool,
+    /// A section of a panel at the top or at the bottom: it has width to spare, and little height.
+    #[serde(default)]
+    pub flat: bool,
 }
 
 /// One frame of one window.
@@ -250,6 +253,14 @@ pub enum Say {
     Focus(Area),
     /// Shows or hides a section of a panel; `None` turns it around.
     Section { area: Area, name: String, show: Option<bool> },
+    /// Shows a section in a small window of its own, over the middle of the area. Once more, and that window is closed.
+    Fly { area: Area, name: String, size: [f32; 2] },
+    /// The panels of an area, with their sections, as a workspace is saved with them. Without `to`, the app is told how they
+    /// are: an event "arrangement" with `area` and `ui`.
+    Arrange { area: Area, #[serde(with = "crate::json_text")] to: Value },
+    /// Hotkeys that aren't in the manifest, because somebody gave them to things of the app's own, such as searches: the keys, the
+    /// command, and what it is given. They work where the context holds. All of them at once, each time.
+    Hotkeys { when: String, all: Vec<(String, String, crate::app::Args)> },
     /// A line about what happened. With a command, it can be taken back.
     Toast { icon: String, text: String, undo: Option<(String, crate::app::Args)> },
     /// What the tips bar says now.

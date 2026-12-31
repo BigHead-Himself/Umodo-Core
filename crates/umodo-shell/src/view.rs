@@ -759,8 +759,9 @@ fn strip_of(s: &Shell, ui: &mut Ui, t: &Theme, v: StripOf) {
     };
     for (i, sec) in shown.into_iter().enumerate() {
         let Some(about) = v.m.section(&sec.name) else { continue };
+        let title = about.title_of(&sec.name);
         let on = sec.state == State::Active;
-        let r = cell(ui, i, &about.title);
+        let r = cell(ui, i, &title);
         let resp = ui.interact(r, id(("strip", win, group, slot, edge as u8, n, &sec.name)), Sense::click_and_drag());
         let p = ui.painter();
         let lit = mix(t.c.raised_2, v.h.main, if on { 0.3 } else { 0.0 });
@@ -771,9 +772,9 @@ fn strip_of(s: &Shell, ui: &mut Ui, t: &Theme, v: StripOf) {
             if upright {
                 icons::paint(p, pos2(r.center().x, r.max.y - 11.0), &about.icon, 13.0, ink);
                 let long = r.height() - 32.0;
-                nest::upwards(ui, pos2(r.center().x, r.max.y - 21.0 - long / 2.0), &about.title, t.font(), ink, long + 6.0);
+                nest::upwards(ui, pos2(r.center().x, r.max.y - 21.0 - long / 2.0), &title, t.font(), ink, long + 6.0);
             } else {
-                icons::beside(p, r.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, &about.icon, &about.title, t.size.text, ink);
+                icons::beside(p, r.left_center() + vec2(7.0, 0.0), Align2::LEFT_CENTER, &about.icon, &title, t.size.text, ink);
             }
         } else {
             p.rect(r, t.round(), if on { lit } else if resp.hovered() { t.c.hover } else { t.c.raised }, Stroke::new(1.0, if on { v.h.main.gamma_multiply(0.7) } else { t.c.border }), StrokeKind::Inside);
@@ -798,7 +799,7 @@ fn strip_of(s: &Shell, ui: &mut Ui, t: &Theme, v: StripOf) {
         } else if resp.drag_started_by(PointerButton::Primary) {
             s.later(move |s| s.carry = Some(Carry::Section { win, group, slot, name }));
         }
-        resp.tip_head(&about.icon, &about.title, format!("{}{}Alt+click {}", about.about, if about.about.is_empty() { "" } else { "\n\n" }, if on { "puts it away" } else { "hides its button" }));
+        resp.tip_head(&about.icon, &title, format!("{}{}Alt+click {}", about.about, if about.about.is_empty() { "" } else { "\n\n" }, if on { "puts it away" } else { "hides its button" }));
     }
     let more = if v.tabs { v.panels.hidden().next().map(|_| Rect::from_min_size(at, vec2(BAR, BAR))) } else { v.strip.plus };
     if let Some(r) = more {
@@ -826,6 +827,7 @@ fn section_head(s: &Shell, ui: &mut Ui, t: &Theme, v: SectionOf) {
         return;
     }
     let name = &v.x.name;
+    let title = v.about.title_of(name);
     let resp = ui.interact(clip, id(("section", win, group, slot, name)), Sense::click_and_drag());
     metalcore::fingers::held_first(&resp);
     let lit = s.lit(ui, win, name);
@@ -840,15 +842,15 @@ fn section_head(s: &Shell, ui: &mut Ui, t: &Theme, v: SectionOf) {
         icons::paint(&p, pos2(v.r.center().x, v.r.max.y - 11.0), if v.x.folded { "chevron-right" } else { "chevron-down" }, 12.0, t.c.muted);
         icons::paint(&p, pos2(v.r.center().x, v.r.max.y - 27.0), &v.about.icon, 13.0, v.h.main);
         let room = (v.r.height() - 44.0).max(10.0);
-        let long = wide(ui, t.strong(), &v.about.title).min(room);
-        nest::upwards(ui, pos2(v.r.center().x, v.r.max.y - 38.0 - long / 2.0), &v.about.title, t.strong(), ink, room);
+        let long = wide(ui, t.strong(), &title).min(room);
+        nest::upwards(ui, pos2(v.r.center().x, v.r.max.y - 38.0 - long / 2.0), &title, t.strong(), ink, room);
     } else {
         p.hline(v.r.x_range(), v.r.max.y - 0.5, Stroke::new(1.0, t.c.border));
         p.hline(v.r.x_range(), v.r.min.y + 0.5, Stroke::new(1.0, mix(fill, Color32::WHITE, 0.06)));
         let y = v.r.center().y;
         icons::paint(&p, pos2(v.r.min.x + 11.0, y), if v.x.folded { "chevron-right" } else { "chevron-down" }, 13.0, t.c.muted);
         icons::paint(&p, pos2(v.r.min.x + 28.0, y), &v.about.icon, 14.0, v.h.main);
-        let g = draw::line(ui, &v.about.title, t.strong(), ink, (v.r.width() - 66.0 - v.about.head).max(10.0));
+        let g = draw::line(ui, &title, t.strong(), ink, (v.r.width() - 66.0 - v.about.head).max(10.0));
         p.galley(pos2(v.r.min.x + 39.0, y - g.size().y / 2.0), g, ink);
     }
     let gear = if v.x.upright { Rect::from_center_size(pos2(v.r.center().x, v.r.min.y + 12.0), vec2(18.0, 18.0)) } else { Rect::from_center_size(pos2(v.r.max.x - 12.0, v.r.center().y), vec2(18.0, 18.0)) };

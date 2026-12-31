@@ -198,7 +198,7 @@ impl Host {
                 let id = Id::unique(("view", p.area, &p.part));
                 let mut one = ui.new_child(UiBuilder::new().scope_id(id).max_rect(p.rect).layout(egui::Layout::top_down(egui::Align::Min)));
                 one.set_clip_rect(p.clip);
-                let v = crate::app::View { area: p.area, kind: &p.kind, part: &p.part, focus: p.focus, room: p.room };
+                let v = crate::app::View { area: p.area, kind: &p.kind, part: &p.part, focus: p.focus, room: p.room, flat: p.flat };
                 if p.alone {
                     egui::ScrollArea::vertical().id_salt("alone").auto_shrink([false, false]).show(&mut one, |ui| app.view(ui, cx, &v));
                 } else {

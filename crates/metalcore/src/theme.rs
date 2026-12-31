@@ -401,7 +401,7 @@ impl Theme {
 
     /// The height of a row with controls in it.
     pub fn row(&self) -> f32 {
-        ((self.size.text * 1.85) * self.shape.room.clamp(0.7, 1.8)).round()
+        ((self.size.text * 2.03) * self.shape.room.clamp(0.7, 1.8)).round()
     }
 
     pub fn gap(&self) -> f32 {

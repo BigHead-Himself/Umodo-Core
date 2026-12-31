@@ -79,8 +79,10 @@ impl Manifest {
     pub fn area(&self, name: &str) -> Option<&AreaKind> {
         self.areas.iter().find(|a| a.name == name)
     }
+    /// A section by its name, also by that of a further one of its kind: "mini~2".
     pub fn section(&self, name: &str) -> Option<&Section> {
-        self.sections.iter().find(|a| a.name == name)
+        let kind = name.split('~').next().unwrap_or(name);
+        self.sections.iter().find(|a| a.name == kind)
     }
     pub fn starts_with(&self) -> &str {
         if self.start.is_empty() { self.areas.first().map_or("", |a| &a.name) } else { &self.start }
@@ -264,6 +266,8 @@ pub struct Section {
     /// At the top and at the bottom it is as high as a number of rows of controls, and shows more of them when somebody
     /// makes it higher.
     pub rows: bool,
+    /// There can be any number of it, each with what it shows. Those after the first are called "name~2" and so on.
+    pub many: bool,
 }
 
 impl Section {
@@ -285,6 +289,15 @@ impl Section {
     pub fn rows(mut self) -> Self {
         self.rows = true;
         self
+    }
+    pub fn many(mut self) -> Self {
+        self.many = true;
+        self
+    }
+
+    /// What it is called where it is shown: from the second one of its kind on, with its number.
+    pub fn title_of(&self, name: &str) -> String {
+        match name.split_once('~') { Some((_, n)) => format!("{} {n}", self.title), None => self.title.clone() }
     }
 }
 

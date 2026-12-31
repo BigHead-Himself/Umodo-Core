@@ -287,6 +287,28 @@ impl<'a> Seg<'a> {
     }
 }
 
+/// Three boxes, one inside the other, over the whole width: a border, a box that is darker than what it lies on, and in it a
+/// lighter one with a color, which `part` of a theme can change. Gives the place in the innermost one.
+pub fn moat(ui: &mut Ui, part: &str, high: f32) -> Rect {
+    let t = th(ui);
+    let (all, _) = ui.allocate_exact_size(vec2(ui.available_width(), high + 10.0), Sense::hover());
+    let said = |k: &str, c: Color32| t.said_color(part, k).unwrap_or(c);
+    super::draw::note(ui.ctx(), part, all);
+    let k = t.shape.round;
+    let round = |less: f32| CornerRadius::same((k + 2.0 - less).clamp(0.0, 40.0) as u8);
+    let p = ui.painter();
+    p.rect(all, round(0.0), t.c.inset, Stroke::new(1.5, said("border", mix(t.c.border_strong, t.c.text, 0.12))), StrokeKind::Inside);
+    let inner = all.shrink(4.5);
+    p.rect_filled(inner, round(3.5), said("fill", blue(&t)));
+    inner
+}
+
+/// What an address lies on.
+fn blue(t: &Theme) -> Color32 {
+    let c = crate::theme::hsv(214.0, if t.dark { 62.0 } else { 40.0 }, if t.dark { 46.0 } else { 96.0 });
+    mix(t.c.raised_2, c, if t.dark { 0.62 } else { 0.75 })
+}
+
 /// A title above a group of slots. It isn't a header: nothing folds.
 pub fn badge(ui: &mut Ui, t: &Theme, icon: &str, title: &str) {
     let g = line(ui, title, t.small(), t.c.text_2, ui.available_width());

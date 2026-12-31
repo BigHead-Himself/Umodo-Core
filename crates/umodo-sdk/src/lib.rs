@@ -5,6 +5,7 @@
 //! that is meant for them, and gives back triangles. So a slow or broken app can't stop the others, and everything around
 //! the areas looks and works the same in all of them.
 
+pub mod ai;
 pub mod app;
 pub mod host;
 pub mod link;

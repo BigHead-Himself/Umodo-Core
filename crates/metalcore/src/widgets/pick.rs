@@ -440,6 +440,51 @@ pub fn key_caps(ui: &mut Ui, keys: &str) -> Response {
     .response
 }
 
+/// A button with an icon that lets one choose another one: a list of all icons that can be searched, with `first` in front
+/// of them. `now` empty: none is chosen.
+pub fn icon_button(ui: &mut Ui, id: impl egui::AsIdSalt, now: &str, title: &str, first: &[String]) -> Option<String> {
+    let t = th(ui);
+    let key = ui.scope_id().with(("icon-button", ui.make_persistent_id(id)));
+    let b = ui.add(Btn::new(title).icon(if now.is_empty() { "smile-plus" } else { now }).arrow().tip("Another icon"));
+    let mut out = None;
+    super::pop::panel(&b, |ui| {
+        ui.set_width(292.0);
+        let mut find: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+        Field::new(&mut find).icon("search").faint("Search icons").wide(ui.available_width()).focus(true).show(ui);
+        let words: Vec<String> = find.to_lowercase().split_whitespace().map(str::to_string).collect();
+        let mut l: Vec<String> = first.iter().filter(|n| crate::icons::find(n).is_some()).cloned().collect();
+        l.extend(crate::icons::names().into_iter().map(String::from).filter(|n| !first.contains(n)));
+        l.retain(|n| words.iter().all(|w| n.contains(w.as_str())));
+        const N: usize = 9;
+        let side = 31.0;
+        egui::ScrollArea::vertical().max_height(270.0).auto_shrink([false, true]).show_rows(ui, side - ui.spacing().item_spacing.y, l.len().div_ceil(N), |ui, range| {
+            for row in range {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for n in l.iter().skip(row * N).take(N) {
+                        let (r, resp) = ui.allocate_exact_size(egui::Vec2::splat(side), Sense::click());
+                        if resp.hovered() || *n == now {
+                            ui.painter().rect_filled(r.shrink(1.0), t.round_small(), if *n == now { t.c.accent } else { t.c.hover });
+                        }
+                        crate::icons::paint(ui.painter(), r.center(), n, 18.0, t.c.text);
+                        if resp.tip(theme::pretty(n)).clicked() {
+                            out = Some(n.clone());
+                        }
+                    }
+                });
+            }
+        });
+        if l.is_empty() {
+            ui.faint("No icon is called that");
+        }
+        ui.data_mut(|d| if out.is_some() { d.remove::<String>(key); } else { d.insert_temp(key, find); });
+        if out.is_some() {
+            super::pop::close(ui.ctx());
+        }
+    });
+    out
+}
+
 /// A button that takes the next keys that are pressed. While it listens it says so; Esc stops it. True if it changed.
 pub fn hotkey_button(ui: &mut Ui, keys: &mut String, faint: &str) -> bool {
     let t = th(ui);

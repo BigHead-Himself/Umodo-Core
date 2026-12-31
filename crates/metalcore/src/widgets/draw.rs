@@ -25,6 +25,7 @@ pub const PARTS: &[(&str, &str, &str)] = &[
     ("segment", "Choices side by side", "columns-3"),
     ("check", "Checkboxes, radio buttons and switches", "toggle-right"),
     ("field", "Fields for text", "text-cursor-input"),
+    ("address", "Address bars", "folder-search"),
     ("number", "Boxes for numbers and times", "hash"),
     ("slider", "Sliders and dials", "sliders-horizontal"),
     ("dropdown", "Dropdowns", "square-chevron-down"),

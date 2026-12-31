@@ -211,7 +211,7 @@ impl Shell {
             };
             let clip = Rect::from_min_max(g.inside(seen.min), g.inside(seen.max)).intersect(whole);
             let inside = has.as_ref() == Some(&k) && frame.focused;
-            let place = Place { area: g.area, kind: g.kind.clone(), part, rect, clip, focus: inside, room: [0.0; 2], alone };
+            let place = Place { area: g.area, kind: g.kind.clone(), part, rect, clip, focus: inside, room: [0.0; 2], alone, flat: false };
             let one = Frame { window: g.win, size, ppp: frame.ppp * sharp, focused: inside, ..frame.clone() };
             let (app, events) = (g.app.clone(), std::mem::take(&mut g.events));
             said.extend(self.apps.draw(ctx, &one, BTreeMap::from([(app.clone(), (vec![place], events))])));

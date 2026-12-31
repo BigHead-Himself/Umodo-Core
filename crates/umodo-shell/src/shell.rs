@@ -211,6 +211,8 @@ pub struct Shell {
     copied: Option<String>,
     /// The commands that were run from the palette, the last one last.
     pub recent: Vec<(String, String)>,
+    /// Hotkeys that apps have besides those of their commands.
+    more_hot: BTreeMap<String, Vec<Hot>>,
     /// How large windows want to be when they are made.
     pub sizes: HashMap<Win, Vec2>,
     /// Windows that fly: they open beside the mouse and stay in front, whatever program is used.
@@ -269,6 +271,7 @@ impl Shell {
             zoom: 1.0,
             recent: vec![],
             copied: None,
+            more_hot: Default::default(),
             sizes: Default::default(),
             beside_mouse: Default::default(),
             came: Default::default(),
@@ -373,6 +376,12 @@ impl Shell {
     /// Whether a window stays above those of all programs: because it is pinned, or belongs to one that is.
     pub fn on_top(&self, w: Win) -> bool {
         self.window(w).is_some_and(|x| x.top) || self.belongs_to(w).is_some_and(|o| self.on_top(o))
+    }
+
+    /// A pop-up belongs to the window that it was opened from.
+    pub(crate) fn comes_from(&mut self, w: Win, from: Win) {
+        let from = Came { win: from, apps: self.apps_of(from) };
+        self.came.insert(w, from);
     }
 
     /// The apps that a pop-up goes with. A main window belongs to no app.
@@ -1112,6 +1121,25 @@ impl Shell {
             }
             Say::Focus(a) => self.focus(a),
             Say::Section { area, name, show } => self.section(area, &name, show),
+            Say::Fly { area, name, size } => self.fly_section(area, &name, size),
+            Say::Arrange { area, to } => {
+                let Some(k) = self.apps.known.get(app).cloned() else { return };
+                let Some(t) = self.tab_mut(area) else { return };
+                let known = |n: &str| (n == app).then(|| k.manifest.clone());
+                if to.is_null() {
+                    let ui = crate::model::write_tab(t, &known, app);
+                    self.apps.say(app, ToApp::Event { name: "arrangement".into(), with: json!({ "area": area, "ui": ui }) });
+                } else if let Ok(a) = serde_json::from_value::<umodo_formats::types::work::Area>(to) {
+                    let usual = k.manifest.area(&t.kind).map(|a| Panels::new(&a.panels)).unwrap_or_default();
+                    t.panels = crate::model::read_panels(&a.panels, usual);
+                    self.changed();
+                }
+            }
+            Say::Hotkeys { when, all } => {
+                let l: Vec<Hot> = all.into_iter().filter_map(|(k, command, args)| Some(Hot { keys: umodo_formats::keys::Keys::read(&keys::plain(&k)).ok()?, when: vec![when.clone()], app: app.into(), area: String::new(), anywhere: false, command, args })).collect();
+                self.more_hot.insert(app.into(), l);
+                self.hot.clear();
+            }
             Say::Toast { icon, text, undo } => self.toast(&icon, text, undo.map(|(c, a)| (app.to_string(), c, a))),
             Say::Tip(s) => self.tip = s,
             Say::Contexts(_) => (),
@@ -1186,6 +1214,7 @@ impl Shell {
             let mut all = keys::of(&crate::commands::manifest());
             all.iter_mut().for_each(|h| (h.app, h.anywhere) = (String::new(), true));
             all.extend(self.apps.known.values().flat_map(|k| keys::of(&k.manifest)));
+            all.extend(self.more_hot.values().flatten().cloned());
             self.hot = self.desk.hotkeys(all);
         }
         for (app, m) in self.apps.hear(ctx) {
@@ -1455,7 +1484,7 @@ impl Shell {
             let rect = if bare { i.main } else { i.main.shrink2(egui::vec2(8.0, 6.0)) };
             let (area, part) = if i.part.is_empty() { (i.area, Part::Main) } else { (i.leads, Part::Section(i.part.clone())) };
             let alone = !i.part.is_empty() && !self.apps.known[&i.app].manifest.section(&i.part).is_some_and(|s| s.fills);
-            let p = Place { area, kind: i.kind.clone(), part, rect, clip: i.clear, focus: front && focus == Some(i.slot), room: i.room, alone };
+            let p = Place { area, kind: i.kind.clone(), part, rect, clip: i.clear, focus: front && focus == Some(i.slot), room: i.room, alone, flat: false };
             out.entry(i.app.clone()).or_default().0.push(p);
         }
         for (side, d, x, slot, group) in geo.sections() {
@@ -1469,13 +1498,13 @@ impl Shell {
             if let (Some(h), Some(w)) = (x.head, about.map(|a| a.head).filter(|w| *w > 0.0)) {
                 if !x.upright {
                     let r = Rect::from_min_max(pos2(h.max.x - w - 24.0, h.min.y), pos2(h.max.x - 24.0, h.max.y));
-                    out.entry(app.clone()).or_default().0.push(Place { area, kind: kind.clone(), part: Part::Head(x.name.clone()), rect: r, clip: r.intersect(d.body), focus, room: [0.0; 2], alone: false });
+                    out.entry(app.clone()).or_default().0.push(Place { area, kind: kind.clone(), part: Part::Head(x.name.clone()), rect: r, clip: r.intersect(d.body), focus, room: [0.0; 2], alone: false, flat: false });
                 }
             }
             if x.folded || !x.clip.is_positive() {
                 continue;
             }
-            out.entry(app).or_default().0.push(Place { area, kind, part: Part::Section(x.name.clone()), rect: x.body, clip: x.clip, focus, room, alone: false });
+            out.entry(app).or_default().0.push(Place { area, kind, part: Part::Section(x.name.clone()), rect: x.body, clip: x.clip, focus, room, alone: false, flat: !side.edge.upright() });
         }
         if first {
             let guests: Vec<(crate::guests::Key, String)> = self.guests.iter().filter(|(k, g)| k.0 == win && g.here).map(|(k, g)| (k.clone(), g.name())).collect();

@@ -17,6 +17,7 @@ pub struct Field<'a> {
     tip: &'a str,
     id: Option<Id>,
     lines: usize,
+    high: Option<f32>,
     wide: Option<f32>,
     font: Option<FontId>,
     clear: bool,
@@ -61,6 +62,7 @@ impl<'a> Field<'a> {
             tip: "",
             id: None,
             lines: 1,
+            high: None,
             wide: None,
             font: None,
             clear: false,
@@ -95,6 +97,11 @@ impl<'a> Field<'a> {
     /// Several lines, at least this many.
     pub fn lines(mut self, n: usize) -> Self {
         self.lines = n;
+        self
+    }
+    /// Several lines, in a field that is this high. What doesn't fit scrolls.
+    pub fn high(mut self, h: f32) -> Self {
+        self.high = Some(h);
         self
     }
     pub fn wide(mut self, w: f32) -> Self {
@@ -156,7 +163,7 @@ impl<'a> Field<'a> {
 
     pub fn show(self, ui: &mut Ui) -> Typed {
         let t = th(ui);
-        let many = self.lines > 1;
+        let many = self.lines > 1 || self.high.is_some();
         let font = self.font.unwrap_or(t.font());
         let wide = self.wide.unwrap_or(ui.available_width()).max(24.0);
         let id = self.id.unwrap_or_else(|| ui.next_auto_id().with("field"));
@@ -173,14 +180,15 @@ impl<'a> Field<'a> {
         let pad = if self.bare { 4.0 } else { 7.0 };
         let line = ui.fonts_mut(|f| f.row_height(&font));
         let above = if many { 5.0 } else { ((row - line) / 2.0).max(0.0) };
-        let room = Rect::from_min_size(start + vec2(pad + glyph, above), vec2((wide - 2.0 * pad - glyph - cross).max(10.0), if many { f32::INFINITY } else { line }));
+        let room = Rect::from_min_size(start + vec2(pad + glyph, above), vec2((wide - 2.0 * pad - glyph - cross).max(10.0), if let Some(h) = self.high { (h - 2.0 * above).max(line) } else if many { f32::INFINITY } else { line }));
         let mut inner = ui.new_child(UiBuilder::new().id_salt(id).max_rect(room).layout(Layout::top_down(Align::Min)));
         if !many {
             inner.shrink_clip_rect(Rect::from_x_y_ranges(room.x_range(), f32::MIN..=f32::MAX));
         }
         let entered = many && self.enter_ends && ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
         let hint = egui::RichText::new(self.faint).font(font.clone()).color(t.c.faint);
-        let mut edit = if many { TextEdit::multiline(self.text).desired_rows(self.lines) } else { TextEdit::singleline(self.text) };
+        let rows = self.high.map_or(self.lines, |h| ((h - 2.0 * above) / line).floor().max(1.0) as usize);
+        let mut edit = if many { TextEdit::multiline(self.text).desired_rows(rows) } else { TextEdit::singleline(self.text) };
         edit = edit.id(id).frame(Frame::NONE).margin(Margin::ZERO).font(font).desired_width(room.width()).hint_text(hint).password(self.secret).text_color(self.ink.unwrap_or(t.c.text)).lock_focus(self.tab_types);
         if self.right {
             edit = edit.align(egui::Align2::RIGHT_TOP);
@@ -190,10 +198,13 @@ impl<'a> Field<'a> {
             own = move |ui: &Ui, s: &dyn TextBuffer, w: f32| f(ui, s.as_str(), w);
             edit = edit.layouter(&mut own);
         }
-        let out = edit.show(&mut inner);
+        let out = match self.high {
+            Some(_) => egui::ScrollArea::vertical().id_salt(id).max_height(room.height()).min_scrolled_height(room.height()).auto_shrink([false, false]).show(&mut inner, |ui| edit.show(ui)).inner,
+            None => edit.show(&mut inner),
+        };
         let mut resp = out.response.response.clone();
         crate::fingers::held_first(&resp);
-        let high = if many { inner.min_rect().height() + 2.0 * above } else { row };
+        let high = self.high.unwrap_or(if many { inner.min_rect().height() + 2.0 * above } else { row });
         let all = Rect::from_min_size(start, vec2(wide, high));
         ui.allocate_rect(all, Sense::hover());
         // The whole field takes the focus, not only its text.

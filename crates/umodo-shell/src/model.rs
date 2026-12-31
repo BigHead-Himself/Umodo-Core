@@ -124,6 +124,10 @@ impl Div {
     pub fn set(&mut self, name: &str, state: State) {
         if let Some(i) = self.sections.iter().position(|s| s.name == name) {
             let mut s = self.sections.remove(i);
+            // One more of a kind that there can be many of is gone when it is hidden: a new one is made just as quickly.
+            if state == State::Hidden && s.name.contains('~') {
+                return;
+            }
             s.state = state;
             // Active ones come first, then those that are only a button.
             let at = match state {
@@ -232,6 +236,18 @@ impl Panels {
             d.show(name);
         }
         self.side_mut(edge).turn(true);
+    }
+
+    /// One more of a kind of section that there can be many of, in a division.
+    pub fn add(&mut self, kind: &str, edge: Edge, n: usize) {
+        if self.find(kind).is_some_and(|(e, i)| self.side(e).divisions[i].sections.iter().any(|s| s.name == kind && s.state == State::Hidden)) {
+            return self.bring(kind, edge, n);
+        }
+        let name = (2..).map(|k| format!("{kind}~{k}")).find(|k| self.find(k).is_none()).unwrap();
+        if let Some(d) = self.side_mut(edge).divisions.get_mut(n) {
+            d.sections.insert(0, Sec { name, state: State::Active, ..Default::default() });
+            self.side_mut(edge).turn(true);
+        }
     }
 
     /// Where a section is.
@@ -723,7 +739,7 @@ fn write_panels(p: &Panels, usual: &Panels) -> BTreeMap<String, Vec<work::Divisi
     out
 }
 
-fn read_panels(saved: &BTreeMap<String, Vec<work::Division>>, usual: Panels) -> Panels {
+pub(crate) fn read_panels(saved: &BTreeMap<String, Vec<work::Division>>, usual: Panels) -> Panels {
     let mut out = usual;
     for (side, all) in saved {
         let Some(i) = SIDES.iter().position(|s| s == side) else { continue };
@@ -782,7 +798,7 @@ fn unshape<S>(a: &work::Areas<S>, make: &mut dyn FnMut(&S) -> Id) -> Node {
 
 type Known<'a> = &'a dyn Fn(&str) -> Option<Manifest>;
 
-fn write_tab(t: &InnerTab, known: Known, app: &str) -> work::Area {
+pub(crate) fn write_tab(t: &InnerTab, known: Known, app: &str) -> work::Area {
     let usual = known(&t.app).and_then(|m| m.area(&t.kind).map(|a| Panels::new(&a.panels))).unwrap_or_default();
     let mut state = t.state.as_object().cloned().unwrap_or_default();
     let opens = state.remove("opens").and_then(|v| v.as_str().map(str::to_string));

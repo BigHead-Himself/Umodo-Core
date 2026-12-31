@@ -50,10 +50,13 @@ pub struct View<'a> {
     pub focus: bool,
     /// How much of its first row belongs to the icons in the corners, at the left and at the right.
     pub room: [f32; 2],
+    /// A section of a panel at the top or at the bottom: it has width to spare, and little height.
+    pub flat: bool,
 }
 
 impl View<'_> {
-    /// The section that is meant, or "" for the main part.
+    /// The section that is meant, or "" for the main part. One that there can be several of has a number behind its name
+    /// from the second on: "mini~2".
     pub fn section(&self) -> &str {
         if let Part::Section(s) = self.part { s } else { "" }
     }
@@ -240,6 +243,27 @@ impl Cx {
     /// Says that a context holds in this frame.
     pub fn context(&mut self, name: &str) {
         self.contexts.insert(if name.contains(':') { name.into() } else { format!("{}:{name}", self.name) });
+    }
+
+    /// Shows one of the sections in a small window over the middle of the area, or closes that window.
+    pub fn fly(&mut self, area: Area, section: &str, size: [f32; 2]) {
+        self.say(Say::Fly { area, name: section.into(), size });
+    }
+
+    /// Asks how the panels of an area are. The answer is an event "arrangement" with `area` and `ui`.
+    pub fn arrangement(&mut self, area: Area) {
+        self.say(Say::Arrange { area, to: Value::Null });
+    }
+
+    /// The panels of an area are as `arrangement` said once.
+    pub fn arrange(&mut self, area: Area, ui: Value) {
+        self.say(Say::Arrange { area, to: ui });
+    }
+
+    /// Hotkeys that somebody gave to things of the app: the keys, the command and what it is given. They work while the
+    /// context `when` holds. All of them, each time that one changes.
+    pub fn hotkeys(&mut self, when: &str, all: Vec<(String, String, Args)>) {
+        self.say(Say::Hotkeys { when: when.into(), all });
     }
 
     /// Runs a command of another app, or of the shell ("").

@@ -10,7 +10,7 @@ use metalcore::widgets::toggle;
 use metalcore::{Btn, Field, Metal, Num, th};
 use serde_json::{Value, json};
 use tmec::Id;
-use umodo_sdk::{Args, Edge, Manifest, Shown, Win};
+use umodo_sdk::{Area, Args, Edge, Manifest, Shown, Win};
 
 /// The workspaces that are saved of a window, an app or an area, and a way to save this one.
 pub fn saved(s: &Shell, ui: &mut Ui, win: Win, level: Level) {
@@ -331,8 +331,21 @@ fn sides(e: Edge) -> (&'static str, &'static str) {
 /// Sections that are hidden, whichever panel had them last. A click brings one into this division.
 #[allow(clippy::too_many_arguments)]
 pub fn hidden(s: &Shell, ui: &mut Ui, all: &Panels, m: &Manifest, win: Win, group: Id, slot: Option<Id>, edge: Edge, n: usize) {
+    // Those that there can be many of come back as often as somebody wants.
+    let many: Vec<&umodo_sdk::Section> = m.sections.iter().filter(|a| a.many && all.find(&a.name).is_some()).collect();
+    for a in &many {
+        if menu_item(ui, &a.icon, &a.title, "").clicked() {
+            let name = a.name.clone();
+            s.later(move |s| {
+                if let Some(p) = s.panels(win, group, slot) {
+                    p.add(&name, edge, n);
+                }
+                s.changed();
+            });
+        }
+    }
     for x in all.hidden() {
-        let Some(a) = m.section(&x.name) else { continue };
+        let Some(a) = m.section(&x.name).filter(|a| !a.many) else { continue };
         if menu_item(ui, &a.icon, &a.title, "").clicked() {
             let name = x.name.clone();
             s.later(move |s| {
@@ -663,16 +676,52 @@ impl Shell {
             }
         }
         (new.hover, new.stays, new.scroll, new.size) = (false, false, 0.0, 0.0);
+        self.window_of(tab, new, size.map(|s| if whole { s * 2.0 } else { s }));
+    }
+
+    /// A window with nothing but a division of an area's panels.
+    fn window_of(&mut self, tab: InnerTab, d: Div, size: Option<egui::Vec2>) -> Win {
         let app = tab.app.clone();
         let mut w = self.make(|m| m.work(&app, "", Value::Null));
         let x = *w.inner.keys().next().unwrap();
         let mut panels = Panels::default();
-        *panels.side_mut(Edge::Right) = Side { open: true, usual: false, away: false, divisions: vec![new] };
+        *panels.side_mut(Edge::Right) = Side { open: true, usual: false, away: false, divisions: vec![d] };
         w.inner.get_mut(&x).unwrap().tabs = vec![InnerTab { panels, ..tab }];
         w.full = Some(Full::Division { group: *w.apps.keys().next().unwrap(), slot: Some(x), edge: Edge::Right, n: 0 });
         let id = self.add_window(w, true);
         if let Some(s) = size {
-            self.sizes.insert(id, if whole { s * 2.0 } else { s });
+            self.sizes.insert(id, s);
+        }
+        id
+    }
+
+    /// Shows a section of an area in a small window over the middle of it. It stays above the window that the area is in, and is
+    /// closed when the same is asked once more.
+    pub(crate) fn fly_section(&mut self, area: Area, name: &str, size: [f32; 2]) {
+        let is = |t: &InnerTab| t.area == area && t.panels.side(Edge::Right).divisions.first().is_some_and(|d| d.sections.len() == 1 && d.sections[0].name == name);
+        let there = self.windows.iter().filter(|w| w.popup && w.works.iter().all(|k| matches!(k.full, Some(Full::Division { .. })))).find(|w| w.works.iter().flat_map(|k| k.tabs()).any(is)).map(|w| w.id);
+        if let Some(w) = there {
+            return self.close_window(w);
+        }
+        let Some((win, k, slot, _)) = self.find(area) else { return };
+        let Some(tab) = self.window(win).and_then(|w| w.works.get(k)).and_then(|k| k.inner.get(&slot)).map(|i| i.now().clone()) else { return };
+        // Where it is a panel's already, it is shown there.
+        if tab.panels.shows(name) {
+            return self.section(area, name, Some(true));
+        }
+        let middle = self.live.get(&win).and_then(|l| l.geo.slot(slot)).map(|i| i.main.center());
+        let d = Div { sections: vec![Sec { name: name.into(), state: State::Active, ..Default::default() }], ..Default::default() };
+        let id = self.window_of(tab, d, Some(size.into()));
+        self.comes_from(id, win);
+        if let (Some(at), Some(w)) = (middle, self.places.get(&win).copied()) {
+            // How many pixels a point has, by how large the window is in both.
+            let k = self.live.get(&win).map_or(1.0, |l| w.width() / l.geo.all.width().max(1.0));
+            let s = egui::vec2(size[0], size[1]) * k;
+            let r = egui::Rect::from_center_size(w.min + at.to_vec2() * k, s);
+            // All of it is on the monitor.
+            let on = self.monitors.iter().copied().find(|m| m.contains(r.center())).unwrap_or(r);
+            let by = egui::vec2((on.min.x - r.min.x).max(0.0) - (r.max.x - on.max.x).max(0.0), (on.min.y - r.min.y).max(0.0) - (r.max.y - on.max.y).max(0.0));
+            self.places.insert(id, r.translate(by));
         }
     }
 

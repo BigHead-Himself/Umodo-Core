@@ -23,6 +23,7 @@ pub struct Btn<'a> {
     tip: Cow<'a, str>,
     hot: Cow<'a, str>,
     badge: Cow<'a, str>,
+    letters: Cow<'a, str>,
     on: Option<bool>,
     kind: Kind,
     big: bool,
@@ -47,6 +48,7 @@ impl<'a> Btn<'a> {
             tip: "".into(),
             hot: "".into(),
             badge: "".into(),
+            letters: "".into(),
             on: None,
             kind: Kind::Usual,
             big: false,
@@ -80,6 +82,12 @@ impl<'a> Btn<'a> {
     /// A number or a short word at its upper right corner, or at the right if it is a row.
     pub fn badge(mut self, text: impl Into<Cow<'a, str>>) -> Self {
         self.badge = text.into();
+        self
+    }
+    /// A round one with letters instead of an icon. Several stand between two arcs.
+    pub fn letters(mut self, s: impl Into<Cow<'a, str>>) -> Self {
+        self.letters = s.into();
+        self.big = true;
         self
     }
     /// Lit, or not.
@@ -162,9 +170,40 @@ impl<'a> Btn<'a> {
         self
     }
 
+    /// How wide it is if nothing of it is cut.
+    pub fn needs(&self, ui: &Ui) -> f32 {
+        let t = th(ui);
+        let wide = |s: &str, f: egui::FontId| ui.painter().layout_no_wrap(s.to_string(), f, Color32::PLACEHOLDER).size().x;
+        if self.big {
+            return Self::around(&t) - 2.0 + if self.text.is_empty() { 0.0 } else { wide(&self.text, t.font()) + 10.0 };
+        }
+        let size = if self.small { t.size.small } else { t.size.text };
+        let high = if self.high > 0.0 { self.high } else if self.small { (t.row() * 0.82).round() } else { t.row() };
+        let icon = (size * 1.22).round();
+        let mut w = if self.text.is_empty() { high - icon } else { 14.0 };
+        if !self.icon.is_empty() {
+            w += icon + if self.text.is_empty() { 0.0 } else { 5.0 };
+        }
+        if self.arrow {
+            w += size + 2.0;
+        }
+        if !self.text.is_empty() {
+            w += wide(&self.text, egui::FontId::new(size, if self.kind == Kind::Main { crate::fonts::strong() } else { egui::FontFamily::Proportional }));
+            if !self.hot.is_empty() {
+                w += wide(&self.hot, t.small()) + 16.0;
+            }
+        }
+        w.ceil().max(self.wide).max(high)
+    }
+
+    /// How large a round one is: it goes a little beyond its row.
+    pub fn around(t: &crate::Theme) -> f32 {
+        (t.row() * 1.25).round()
+    }
+
     fn round_one(self, ui: &mut Ui) -> Response {
         let t = th(ui);
-        let d = (t.row() * 1.25).round();
+        let d = Self::around(&t);
         let text = (!self.text.is_empty()).then(|| line(ui, &self.text, t.font(), t.c.text, 300.0));
         let wide = d + text.as_ref().map_or(0.0, |g| g.size().x + 10.0);
         // It reaches a little beyond its slot.
@@ -191,7 +230,27 @@ impl<'a> Btn<'a> {
             draw::glow(p, circle, CornerRadius::same((d / 2.0) as u8), t.c.glow_color.gamma_multiply(t.shape.glow * 0.5), 8);
         }
         p.circle(circle.center(), d / 2.0 - 0.5, fill, Stroke::new(1.2, ring));
-        icons::paint(p, circle.center(), &self.icon, d * 0.56, self.ink.unwrap_or(t.c.text_strong));
+        let ink = if r.enabled() { self.ink.unwrap_or(t.c.text_strong) } else { t.c.faint };
+        if self.letters.is_empty() {
+            icons::paint(p, circle.center(), &self.icon, d * 0.56, ink);
+        } else {
+            let several = self.letters.chars().count() > 1;
+            let font = |size: f32| egui::FontId::new(size, crate::fonts::strong());
+            let all = |size: f32| p.layout_no_wrap(self.letters.to_string(), font(size), ink);
+            let first = d * if several { 0.32 } else { 0.5 };
+            let g = all(first);
+            // They reach from one side of the circle to the other, and no further.
+            let g = if g.size().x > d * 0.74 { all(first * d * 0.74 / g.size().x) } else { g };
+            // By the letters themselves, not by the room that a line has for those that go below it.
+            let middle = g.mesh_bounds.center();
+            p.galley(circle.center() - middle.to_vec2(), g, ink);
+            if several {
+                for up in [-1.0, 1.0f32] {
+                    let arc: Vec<egui::Pos2> = (0..=14).map(|i| (i as f32 / 14.0 - 0.5) * 1.9).map(|a| circle.center() + vec2(a.sin(), up * a.cos()) * d * 0.355).collect();
+                    p.line(arc, Stroke::new(1.4, mix(ink, fill, 0.15)));
+                }
+            }
+        }
         if !self.badge.is_empty() {
             badge(ui, circle.right_top() + vec2(-2.0, 4.0), &self.badge, t.c.accent, t.c.on_accent);
         }
