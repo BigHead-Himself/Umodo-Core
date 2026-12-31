@@ -210,7 +210,7 @@ impl<'a> Day<'a> {
             if let Some(d) = calendar(ui, &mut month, *self.day, self.today, self.marked) {
                 *self.day = Some(d);
                 changed = true;
-                pop::close(ui.ctx());
+                pop::close(ui);
             }
             ui.data_mut(|d| d.insert_temp(key, month));
         });

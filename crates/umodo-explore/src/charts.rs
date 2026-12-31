@@ -817,9 +817,9 @@ impl Explorer {
                     (true, "side") => Form::Bars,
                     // Parts of a whole are on top of each other, unless their sum says nothing.
                     (true, _) => if m.split.is_some() && m.nums[0].adds() { Form::Pile } else { Form::Bars },
-                    _ if o.on("together") && several => Form::Stack,
+                    (_, "pile" | "shares") => if several { Form::Stack } else { Form::Area },
                     _ if o.is("form", "steps") => Form::Steps,
-                    _ if o.on("together") => Form::Area,
+                    _ if o.on("area") => Form::Area,
                     _ => Form::Line,
                 };
                 let spots: Vec<f64> = if lit.is_empty() { vec![] } else { m.spots.iter().enumerate().filter(|(n, _)| m.cells.iter().any(|c| c.get(n).is_some_and(|l| l.iter().any(|i| lit.contains(i))))).map(|s| s.1.at).collect() };

@@ -160,7 +160,12 @@
         {"type": "string", "enum": ["text", "progress", "stars", "picture"]},
         {"type": "string", "const": "bars", "description": "As long as the value is large."},
         {"type": "string", "const": "heat", "description": "The larger the value, the stronger the color."},
-        {"type": "string", "const": "dot", "description": "A dot in the color of the value."}
+        {"type": "string", "const": "dot", "description": "A dot in the color of the value."},
+        {
+          "type": "string",
+          "const": "icon",
+          "description": "Only the icon of the value, for those that have one."
+        }
       ]
     },
     "View": {

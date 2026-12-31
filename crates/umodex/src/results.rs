@@ -6,7 +6,7 @@
 use crate::ask::Ask;
 use crate::bind::State;
 use crate::bundle::{Asked, Bundle, bundles, title};
-use crate::find::Say;
+use crate::find::{Say, is_known};
 use crate::items::{Id, infos_json};
 use crate::see::{Get, Rank, Ref, See, sign};
 use rayon::prelude::*;
@@ -456,8 +456,7 @@ fn in_front(see: &See, own: &[Ref], found: &Found, sort: &[By], lead: usize) -> 
     for b in &sort[..lead] {
         let What::Info(p) = &b.what else { return None };
         let k = see.state.key(&p.steps[0].name);
-        // These are known of things without anybody having said them.
-        if !p.is_own() || k.file.is_some() || matches!(k.stem.as_str(), "id" | "title" | "kind" | "said" | "by" | "missing") || see.way(p).is_kind() {
+        if !p.is_own() || k.file.is_some() || is_known(&k.stem) || see.way(p).is_kind() {
             return None;
         }
         l.extend(see.state.having(&k));

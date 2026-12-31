@@ -29,7 +29,7 @@ pub fn saved(s: &Shell, ui: &mut Ui, win: Win, level: Level) {
         let n = name.trim().to_string();
         s.later(move |s| s.save(win, level, &n, false));
         name.clear();
-        metalcore::widgets::pop::close(ui.ctx());
+        metalcore::widgets::pop::close(ui);
     }
     ui.data_mut(|d| d.insert_temp(key, name));
     let all = s.desk.saved(&what);
@@ -50,7 +50,7 @@ pub fn saved(s: &Shell, ui: &mut Ui, win: Win, level: Level) {
                     let Some(group) = group.or(k.group_of(slot)).or(k.apps.keys().next().copied()) else { return };
                     s.load(win, group, slot, &what, &name);
                 });
-                metalcore::widgets::pop::close(ui.ctx());
+                metalcore::widgets::pop::close(ui);
             }
         }
     });

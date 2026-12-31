@@ -42,6 +42,8 @@ pub(crate) enum Way {
     Text(&'static str),
     /// An info, or none: that is called so.
     Info(Fits, &'static str),
+    /// The infos that are shown. They are chosen in the Info Selector.
+    Infos,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +68,7 @@ const fn main(name: &'static str, icon: &'static str, title: &'static str, tip: 
 /// What a sum is made of where one mark stands for several things.
 pub(crate) const SUMS: &[(&str, &str, &str)] = &[("sum", "sigma", "Sum"), ("count", "hash", "How many"), ("average", "divide", "Average"), ("median", "align-center-horizontal", "Median"), ("lowest", "arrow-down-to-line", "Lowest"), ("highest", "arrow-up-to-line", "Highest")];
 
+const INFOS: Opt = main("infos-shown", "info", "Infos", "Which infos stand on each of them", Way::Infos);
 const PICTURE: Opt = main("picture", "scan", "Picture", "Whether all of a picture is seen, or it fills the card", Way::Choice(&[("whole", "scan", "Whole"), ("cut", "crop", "Fills the card")]));
 const NAMES: Opt = main("names", "case-sensitive", "Names of infos", "The name of each info stands before its value", Way::Switch(false));
 const TINT: Opt = main("color", "droplet", "Color", "The info that colors each of them", Way::Info(Fits::Any, "None"));
@@ -90,16 +93,16 @@ pub(crate) fn of(kind: &ViewKind, v: &View) -> Vec<Opt> {
     match kind {
         ViewKind::Icons => vec![
             main("picture", "image", "Pictures", "What stands for each thing", Choice(&[("thumbnail", "image", "Thumbnails"), ("icon", "file", "Icons")])),
-            main("names", "case-sensitive", "Names", "Their names stand below them", Switch(true)),
+            main("names", "case-sensitive", "Names", "Where their names are", Choice(&[("below", "panel-bottom", "Below"), ("beside", "panel-right", "Beside"), ("none", "eye-off", "None")])),
         ],
-        ViewKind::List => vec![main("columns", "columns-3", "Columns", "As many names as possible need several columns", Choice(&[("one", "rows-3", "One column"), ("across", "arrow-right", "Across first"), ("down", "arrow-down", "Down first")]))],
-        ViewKind::Cards | ViewKind::Tiles => vec![PICTURE, NAMES, TINT],
+        ViewKind::List => vec![INFOS, main("columns", "columns-3", "Columns", "As many names as possible need several columns", Choice(&[("one", "rows-3", "One column"), ("across", "arrow-right", "Across first"), ("down", "arrow-down", "Down first")]))],
+        ViewKind::Cards | ViewKind::Tiles => vec![INFOS, PICTURE, NAMES, TINT],
         ViewKind::Bricks => {
             let way = main("rows", "brick-wall", "Bricks", "All of the same width, or all of the same height", Choice(&[("columns", "columns-3", "Same width"), ("rows", "rows-3", "Same height")]));
             if v.rows {
-                vec![way, main("infos", "info", "Infos", "Where the infos are", Choice(&[("beside", "panel-right", "Beside the picture"), ("over", "layers", "Over it, below the mouse"), ("none", "eye-off", "None")])), NAMES]
+                vec![way, main("infos", "panel-right", "Place of the infos", "Where the infos are", Choice(&[("beside", "panel-right", "Beside the picture"), ("over", "layers", "Over it, below the mouse"), ("none", "eye-off", "Nowhere")])), INFOS, NAMES]
             } else {
-                vec![way, main("columns", "columns-3", "Columns", "How many columns there are", Number(0.0, 12.0, 1.0, 0.0, Some((0.0, "As many as fit")))), NAMES, TINT]
+                vec![way, main("columns", "columns-3", "Columns", "How many columns there are", Number(0.0, 12.0, 1.0, 0.0, Some((0.0, "As many as fit")))), INFOS, NAMES, TINT]
             }
         }
         ViewKind::Tree => vec![
@@ -109,9 +112,10 @@ pub(crate) fn of(kind: &ViewKind, v: &View) -> Vec<Opt> {
             opt("single", "file", "Things without others in them", "Whether folders come first, or what has nothing in it", Choice(&[("last", "arrow-down", "Last"), ("first", "arrow-up", "First")])),
         ],
         ViewKind::Board => vec![
-            main("order", "arrow-down-wide-narrow", "Columns", "In which order the columns are", Choice(&[("usual", "list-ordered", "Usual order"), ("most", "arrow-down-wide-narrow", "Fullest first"), ("name", "arrow-down-a-z", "By name")])),
+            INFOS,
+            main("order", "arrow-down-wide-narrow", "Columns", "In which order the columns are. Dragging one by its name puts them in an order of your own", Choice(&[("usual", "list-ordered", "Usual order"), ("most", "arrow-down-wide-narrow", "Fullest first"), ("name", "arrow-down-a-z", "By name"), ("hand", "grip-vertical", "By hand")])),
             main("empty", "square-dashed", "Empty columns", "Columns with nothing in them are there too", Switch(true)),
-            main("most", "gauge", "Most in a column", "A column with more than that turns red", Number(0.0, 100.0, 1.0, 0.0, Some((0.0, "Any number")))),
+            main("most", "gauge", "Most in a column", "A column with more than that turns red. The menu of a column can say another number for it", Number(0.0, 100.0, 1.0, 0.0, Some((0.0, "Any number")))),
         ],
         ViewKind::Lanes => vec![
             main("x", "arrow-right-from-line", "Start", "The info that says when a thing begins", Info(Fits::Time, "Auto")),
@@ -140,7 +144,8 @@ pub(crate) fn of(kind: &ViewKind, v: &View) -> Vec<Opt> {
             opt("points", "circle-dot", "Points", "A dot for each value", Choice(&[("few", "wand-sparkles", "If there are few"), ("on", "circle-dot", "Always"), ("off", "eye-off", "Never")])),
             opt("gaps", "unlink", "Gaps stay open", "Days without a value aren't joined", Switch(false)),
             opt("smooth", "audio-waveform", "Average of the last", "Each point is the average of so many before it", Number(1.0, 60.0, 1.0, 1.0, Some((1.0, "One")))),
-            opt("together", "chart-area", "On top of each other", "The lines add up, with an area below each", Switch(false)),
+            opt("together", "chart-area", "Several values", "How several lines stand together. On top of each other, they are areas that add up", Choice(&[("side", "chart-line", "Each for itself"), ("pile", "chart-area", "Stacked"), ("shares", "percent", "Stacked to 100 %")])),
+            opt("area", "paint-bucket", "Area below", "What is below a line is filled", Switch(false)),
             ranges,
             values,
             below,
@@ -210,9 +215,9 @@ pub(crate) fn of(kind: &ViewKind, v: &View) -> Vec<Opt> {
         ],
         ViewKind::Table | ViewKind::Custom => vec![
             main("totals", "sigma", "Totals", "A row below the last one with the sum, the average and so on of each column", Switch(false)),
-            opt("lines", "align-justify", "Lines", "Lines between the rows", Switch(false)),
+            opt("lines", "grid-lines", "Lines", "Lines between the rows, between the columns, or both", Choice(&[("none", "eye-off", "None"), ("rows", "grid-lines-horizontal", "Rows"), ("columns", "grid-lines-vertical", "Columns"), ("both", "grid-lines", "Both")])),
             opt("wrap", "text-wrap", "Whole texts", "Long texts go on in the next line instead of being cut", Switch(false)),
-            opt("freeze", "pin", "First column stays", "The names stay in sight while the other columns scroll", Switch(true)),
+            opt("freeze", "pin", "Columns that stay", "So many columns, from the first one on, stay in sight while the others scroll", Number(0.0, 6.0, 1.0, 1.0, Some((0.0, "None")))),
         ],
     }
 }
@@ -241,16 +246,21 @@ impl Opts {
             "page" => v.page.map(|n| json!(n)),
             "table" => on(v.table),
             "rows" => v.rows.then_some(json!("rows")),
-            "together" => match (&self.k, &v.together) {
-                (ViewKind::Bars, Some(Together::Stacked)) => Some(json!("pile")),
-                (ViewKind::Bars, Some(Together::SideBySide)) => Some(json!("side")),
-                (ViewKind::Bars, Some(Together::Shares)) => Some(json!("shares")),
-                (ViewKind::Bars, _) => None,
-                (_, t) => on(*t == Some(Together::Stacked)),
+            "together" => match &v.together {
+                Some(Together::Stacked) => Some(json!("pile")),
+                Some(Together::SideBySide) => Some(json!("side")),
+                Some(Together::Shares) => Some(json!("shares")),
+                _ => None,
             },
             "ranges" if !v.options.contains_key("ranges") => v.own_ranges.then_some(json!("normal")),
             // Several views can have the same option with another meaning.
-            n => v.options.get(&self.key(n)).or(v.options.get(n)).cloned(),
+            n => v.options.get(&self.key(n)).or(v.options.get(n)).cloned().map(|j| match (&self.k, n, &j) {
+                // These were only on or off once.
+                (ViewKind::Icons, "names", Json::Bool(b)) => json!(if *b { "below" } else { "none" }),
+                (ViewKind::Table, "lines", Json::Bool(b)) => json!(if *b { "rows" } else { "none" }),
+                (_, "freeze", Json::Bool(b)) => json!(*b as u8),
+                _ => j,
+            }),
         }
     }
 
@@ -299,6 +309,7 @@ fn is_usual(w: &Way, j: &Json) -> bool {
         Way::Switch(b) => *j == json!(b),
         Way::Choice(l) => l.first().is_some_and(|x| *j == json!(x.0)),
         Way::Number(_, _, _, n, _) => j.as_f64() == Some(*n),
+        Way::Infos => true,
         Way::Value(_) | Way::Text(_) | Way::Info(..) => j.is_null() || *j == json!("") || *j == json!([]),
     }
 }
@@ -323,10 +334,13 @@ impl Explorer {
         let days = matches!(kind, ViewKind::Lines | ViewKind::Bars | ViewKind::HeatMap) && time(&self.chart_axes(&kind).0);
         let several = v.y.len() > 1 && v.color.is_none();
         let shared = !several || o.is("ranges", "shared");
-        let piled = o.on("together") || matches!(o.word("together").as_str(), "pile" | "shares");
+        let piled = matches!(o.word("together").as_str(), "pile" | "shares") && (several || v.color.is_some());
         let mut l = of(&kind, &v);
         if !crate::views::is_graph(&kind) && !matches!(kind, ViewKind::Lanes) {
-            l.push(LONGEST);
+            // Names are never cut by it, and icons have no infos.
+            if kind != ViewKind::Icons {
+                l.push(LONGEST);
+            }
             if v.group.is_empty() && !matches!(kind, ViewKind::Tree | ViewKind::Board) {
                 l.push(PAGES);
             }
@@ -338,6 +352,9 @@ impl Explorer {
             ("color", ViewKind::Pie) => v.group.is_empty(),
             ("ranges", _) => several && !piled,
             ("together", _) => several || v.color.is_some(),
+            ("area", _) => !piled && !o.is("form", "steps"),
+            // Where the infos are nowhere, or have a column each, there is nothing to choose here.
+            ("infos-shown", ViewKind::Bricks) => !v.rows || !o.is("infos", "none"),
             ("middle", _) => o.is("colors", "two"),
             ("line" | "mean", _) => shared || piled,
             ("called", _) => o.value("line").is_some() && (shared || piled),
@@ -354,7 +371,8 @@ impl Explorer {
     /// Sets an option of the view that is shown. Null: as usual.
     pub(crate) fn set_option(&mut self, name: &str, j: Json) {
         let kind = self.kind_of_view();
-        let usual = of(&kind, &self.view()).iter().find(|o| o.name == name).is_none_or(|o| is_usual(&o.way, &j));
+        // What a view keeps besides, such as the order of its columns by hand, is only as usual if it is nothing.
+        let usual = of(&kind, &self.view()).iter().find(|o| o.name == name).map_or(j.is_null(), |o| is_usual(&o.way, &j));
         let text = || j.as_str().filter(|s| !s.is_empty()).map(String::from);
         let v = self.view_mut();
         match name {
@@ -388,17 +406,28 @@ mod tests {
     #[test]
     fn only_what_is_unusual_is_saved() {
         let mut o = Opts::new(View::default(), ViewKind::Icons);
-        assert!(o.on("names") && o.is("picture", "thumbnail"));
-        o.v.options.insert("icons-names".into(), json!(false));
-        assert!(!o.on("names"));
+        assert!(o.is("names", "below") && o.is("picture", "thumbnail"));
+        o.v.options.insert("icons-names".into(), json!("beside"));
+        assert!(o.is("names", "beside"));
         // The same name says something else for cards.
         assert!(!Opts::new(o.v.clone(), ViewKind::Cards).on("names"));
         o.v.options.insert("cards-names".into(), json!(true));
-        assert!(Opts::new(o.v.clone(), ViewKind::Cards).on("names") && !o.on("names"));
+        assert!(Opts::new(o.v.clone(), ViewKind::Cards).on("names") && o.is("names", "beside"));
+        // What was only on or off once is still understood.
+        o.v.options.insert("icons-names".into(), json!(false));
+        assert!(o.is("names", "none"));
+        let mut t = Opts::new(View::default(), ViewKind::Table);
+        assert!(t.is("lines", "none") && t.num("freeze") == 1.0);
+        t.v.options.extend([("table-lines".to_string(), json!(true)), ("freeze".into(), json!(false))]);
+        assert!(t.is("lines", "rows") && t.num("freeze") == 0.0);
         for k in crate::views::ALL {
             for o in of(&k.0, &View::default()) {
                 let name = key(&k.0, o.name);
                 assert!(!name.contains(['"', ' ']), "{name}");
+                let more = if let Way::Choice(l) = &o.way { l.iter().map(|c| c.1).collect() } else { vec![] };
+                for icon in more.into_iter().chain([o.icon]) {
+                    assert!(metalcore::icons::find(icon).is_some(), "{icon} of {}", o.title);
+                }
             }
         }
     }

@@ -233,7 +233,7 @@ fn sight(from: f64, to: f64) -> String {
 
 impl<'a> Lanes<'a> {
     /// How wide the ruler is when lanes go downwards.
-    pub const RULER: f32 = 46.0;
+    pub const RULER: f32 = 54.0;
 
     /// `view` is the stretch of time that is seen. It changes as one looks closer or moves along.
     pub fn new(id: &'a str, lanes: &'a [Lane], view: &'a mut (f64, f64), all: (f64, f64)) -> Lanes<'a> {
@@ -387,6 +387,10 @@ impl<'a> Lanes<'a> {
         let (long, least) = if self.down { (r.height(), 34.0) } else { (r.width(), 66.0) };
         let ticks = time_ticks(v0, v1, long, least);
         let faint = mix(t.c.panel, t.c.border, 0.55);
+        // What is in sight has a name at its start, also when its own mark is out of sight. No other text lies half below it.
+        let name = (!self.hours && !self.down).then(|| line(ui, &sight(v0, v1), t.strong_small(), t.c.text_strong, 140.0));
+        let first = ticks.iter().find(|m| m.strong).map_or(f32::MAX, |m| g.place(m.at));
+        let name = name.map(|l| (bar.min.x + l.size().x + 12.0, l)).filter(|x| first > x.0);
         for m in &ticks {
             let at = g.place(m.at).round() + 0.5;
             let strong = m.strong && !self.hours;
@@ -400,18 +404,14 @@ impl<'a> Lanes<'a> {
                 }
             } else {
                 p.vline(at, all.min.y + if strong { 0.0 } else { across - 5.0 }..=r.max.y, Stroke::new(1.0, c));
-                p.with_clip_rect(bar.union(r).intersect(p.clip_rect())).galley(pos2(at + 4.0, all.min.y + 3.0), l, t.c.muted);
+                if name.as_ref().is_none_or(|x| at + 2.0 > x.0) {
+                    p.with_clip_rect(bar.union(r).intersect(p.clip_rect())).galley(pos2(at + 4.0, all.min.y + 3.0), l, t.c.muted);
+                }
             }
         }
-        // What is in sight has a name at its start, also when its own mark is out of sight.
-        if !self.hours && !self.down {
-            let l = line(ui, &sight(v0, v1), t.strong_small(), t.c.text_strong, 140.0);
-            let first = ticks.iter().find(|m| m.strong).map_or(f32::MAX, |m| g.place(m.at));
-            let w = l.size().x + 12.0;
-            if first > bar.min.x + w {
-                p.rect_filled(Rect::from_min_size(bar.min, vec2(w, across)), 0.0, back);
-                p.galley(pos2(bar.min.x + 5.0, bar.min.y + 3.0), l, t.c.text_strong);
-            }
+        if let Some((to, l)) = name {
+            p.rect_filled(Rect::from_min_max(bar.min, pos2(to, bar.min.y + across)), 0.0, back);
+            p.galley(pos2(bar.min.x + 5.0, bar.min.y + 3.0), l, t.c.text_strong);
         }
     }
 
@@ -458,11 +458,14 @@ impl<'a> Lanes<'a> {
                     p.rect_filled(head.shrink(1.0), 3.0, t.c.row_hover);
                 }
                 let ic = if l.icon.is_empty() { 0.0 } else { t.size.text * 1.5 };
-                if ic > 0.0 {
-                    icons::paint(p, pos2(head.min.x + 6.0 + ic * 0.4, head.center().y), &l.icon, t.size.text * 1.1, l.color.unwrap_or(t.c.text_2));
-                }
                 let c = if l.lit { t.c.text_strong } else { t.c.text };
-                put(p, head.with_min_x(head.min.x + 6.0 + ic), line(ui, &l.title, if l.lit { t.strong() } else { t.font() }, c, head.width() - ic - 12.0), c);
+                let name = line(ui, &l.title, if l.lit { t.strong() } else { t.font() }, c, head.width() - ic - 12.0);
+                // Above its lane a name is in the middle, as in the head of a table.
+                let x = if g.down { (head.center().x - (ic + name.size().x) / 2.0).max(head.min.x + 6.0) } else { head.min.x + 6.0 };
+                if ic > 0.0 {
+                    icons::paint(p, pos2(x + ic * 0.4, head.center().y), &l.icon, t.size.text * 1.1, l.color.unwrap_or(t.c.text_2));
+                }
+                put(p, head.with_min_x(x + ic), name, c);
             }
             let c = p.with_clip_rect(band.intersect(p.clip_rect()));
             if l.curve.len() > 1 {

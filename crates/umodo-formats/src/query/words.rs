@@ -109,8 +109,8 @@ pub fn file_kind(name: &str) -> Option<&'static FileKind> {
 /// What kind of file one with this extension is: "audio". Written in small letters.
 pub fn kind_of_ext(ext: &str) -> Option<&'static str> {
     static ALL: std::sync::OnceLock<std::collections::HashMap<&str, &str>> = std::sync::OnceLock::new();
-    // Of several kinds that have it, the first in the list.
-    ALL.get_or_init(|| FILE_KINDS.iter().rev().flat_map(|f| f.ext.iter().map(|e| (*e, f.name))).collect()).get(ext).copied()
+    // Of several kinds that have it, the first in the list. A note is a document too, but that says less.
+    ALL.get_or_init(|| FILE_KINDS.iter().rev().chain(file_kind("note")).flat_map(|f| f.ext.iter().map(|e| (*e, f.name))).collect()).get(ext).copied()
 }
 
 pub fn is_disk(name: &str) -> Option<&'static str> {

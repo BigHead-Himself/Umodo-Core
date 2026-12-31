@@ -236,6 +236,70 @@ fn a_menu_opens_and_closes() {
 }
 
 #[test]
+fn a_panel_stays_while_something_in_it_is_open() {
+    let mut t = Test::new(("one", 0), |ui, s, at| {
+        let b = ui.add(Btn::new("Options"));
+        at("options", &b);
+        pop::panel(&b, |ui| {
+            ui.label("In the panel");
+            let all = ["one", "two", "three"];
+            let mut n = all.iter().position(|x| *x == s.0);
+            at("which", &Drop::new(all).wide(120.0).show(ui, &mut n));
+            s.0 = all[n.unwrap()];
+            let more = ui.add(Btn::new("More"));
+            at("more", &more);
+            pop::menu(&more, |ui| {
+                let r = menu_item(ui, "plus", "One more", "");
+                at("add", &r);
+                if r.clicked() {
+                    s.1 += 1;
+                }
+            });
+            pop::context_menu(&more, |ui| { menu_item(ui, "x", "Less", ""); });
+        });
+    });
+    t.click("options");
+    assert!(t.says("In the panel"));
+    // The list of a dropdown inside doesn't close the panel, and neither does what is chosen in it.
+    t.click("which");
+    assert!(t.says("In the panel") && t.says("three"));
+    let p = t.stage.find("three").unwrap().center();
+    t.click_at(p);
+    assert_eq!(t.state.0, "three");
+    assert!(t.says("In the panel") && !t.says("two"));
+    t.click("more");
+    t.click("add");
+    assert_eq!(t.state.1, 1);
+    assert!(t.says("In the panel") && !t.says("One more"));
+    // A second click on the button closes it, and so does one elsewhere in the panel.
+    for _ in 0..2 {
+        t.click("more");
+        assert!(t.says("One more"));
+        t.click("more");
+        assert!(t.says("In the panel") && !t.says("One more"));
+    }
+    t.click("more");
+    let p = t.stage.find("In the panel").unwrap().center();
+    t.click_at(p);
+    assert!(t.says("In the panel") && !t.says("One more"));
+    // Escape closes one after the other.
+    t.click("more");
+    t.key(Key::Escape);
+    assert!(t.says("In the panel") && !t.says("One more"));
+    t.key(Key::Escape);
+    assert!(!t.says("In the panel"));
+    // A click beside both closes both.
+    t.click("options");
+    t.click("more");
+    assert!(t.says("One more"));
+    t.click_at(egui::pos2(480.0, 380.0));
+    assert!(!t.says("In the panel") && !t.says("One more"));
+    // What was open inside isn't open when the panel comes back.
+    t.click("options");
+    assert!(t.says("In the panel") && !t.says("One more"));
+}
+
+#[test]
 fn a_time_is_typed_part_by_part() {
     let mut t = Test::new(0i64, |ui, ms, at| {
         at("time", &TimeBox::new(ms).show(ui));

@@ -54,21 +54,18 @@ pub enum HeadDid {
 }
 
 /// The header of a table. The text of the first column is at the left, those of the others are in the middle, as what is below
-/// them. `shift`: how far the table is scrolled sideways, and whether the first column stays where it is. `sort`: the column
-/// that it is sorted by, and whether downwards. `menu` gets each column, for a menu of its own.
-pub fn head(ui: &mut Ui, id: Id, r: Rect, shift: (f32, bool), cols: &[Col], sort: Option<(&str, bool)>, mut menu: impl FnMut(&Response, usize)) -> Option<HeadDid> {
+/// them. `shift`: how far the table is scrolled sideways, and how many columns stay where they are. `sort`: the column that it
+/// is sorted by, and whether downwards. `menu` gets each column, for a menu of its own.
+pub fn head(ui: &mut Ui, id: Id, r: Rect, shift: (f32, usize), cols: &[Col], sort: Option<(&str, bool)>, mut menu: impl FnMut(&Response, usize)) -> Option<HeadDid> {
     let t = th(ui);
     ui.painter().rect_filled(r, t.round_small(), t.c.raised);
     let mut x = r.min.x - shift.0;
-    let mut starts: Vec<f32> = cols.iter().map(|c| { let a = x; x += c.wide; a }).collect();
-    let free = if shift.1 && !cols.is_empty() {
-        starts[0] = r.min.x;
-        r.with_min_x(r.min.x + cols[0].wide)
-    } else { r };
+    let starts: Vec<f32> = cols.iter().enumerate().map(|(n, c)| { let a = x; x += c.wide; if n < shift.1 { a + shift.0 } else { a } }).collect();
+    let free = r.with_min_x(r.min.x + cols.iter().take(shift.1).map(|c| c.wide).sum::<f32>());
     let whole = r;
     let mut did = None;
     for (n, c) in cols.iter().enumerate() {
-        let r = if n > 0 { free } else { whole };
+        let r = if n >= shift.1 { free } else { whole };
         let clip = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
         let q = Rect::from_min_size(pos2(starts[n], r.min.y), vec2(c.wide, r.height()));
         if q.max.x < r.min.x || q.min.x > r.max.x {
@@ -339,7 +336,7 @@ impl<'a> Outline<'a> {
                 row(ui, &Spot { n, all: r, name, cells, open: r.intersect(clip) });
             }
         });
-        let did = bar.and_then(|r| head(ui, self.id, r, (out.state.clamped_offset().x, self.keep), &cols, self.sort, menu));
+        let did = bar.and_then(|r| head(ui, self.id, r, (out.state.clamped_offset().x, self.keep as usize), &cols, self.sort, menu));
         Outlined { did, ground: ground.unwrap() }
     }
 }

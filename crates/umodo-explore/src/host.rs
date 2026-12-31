@@ -95,6 +95,7 @@ impl Explores {
     pub fn close(&mut self, area: Area) {
         if let Some(mut e) = self.areas.remove(&area) {
             e.keep_step();
+            self.shelf.borrow_mut().keep_looks();
         }
         if self.last == Some(area) {
             self.last = None;

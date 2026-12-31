@@ -5,7 +5,7 @@
 
 use crate::bind::State;
 use crate::bundle::Bundle;
-use crate::find::{Key, known};
+use crate::find::{Key, kind_of_file, known};
 use crate::items::{id_text, read_id};
 use seekore::disk::Disk;
 use seekore::found::Hit;
@@ -16,7 +16,7 @@ use umodo_formats::arrange::What;
 use umodo_formats::fold::fold;
 use umodo_formats::formula::{Formula, V};
 use umodo_formats::infos::InfoPath;
-use umodo_formats::query::words::{file_kind, is_disk, kind_of_ext, kind_stem};
+use umodo_formats::query::words::{file_kind, is_disk, kind_stem};
 use umodo_formats::query::{Relation, natural};
 use umodo_formats::time::{Micros, Now};
 use umodo_formats::value::Value;
@@ -203,8 +203,7 @@ impl<'a> See<'a> {
         if d.is_folder(h.entry) {
             return "folder";
         }
-        let n = d.name(h.entry);
-        n.rfind('.').filter(|i| *i > 0).and_then(|i| kind_of_ext(&fold(&n[i + 1..]))).unwrap_or("file")
+        kind_of_file(&d.name(h.entry))
     }
 
     /// The infos of the thing itself.
@@ -216,6 +215,9 @@ impl<'a> See<'a> {
         // What the disk says about a file is newer than what was once noted.
         if let (Some(h), Some(key)) = (r.hit(), disk) {
             return self.disks[h.disk].value(key, h.entry).into_iter().collect();
+        }
+        if let (Some(h), "file-kind") = (r.hit(), k.stem.as_str()) {
+            return vec![Value::Text(self.file_kind(h).into())];
         }
         if let Some(n) = self.item(r) {
             let l = self.state.said(n, k);

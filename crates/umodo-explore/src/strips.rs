@@ -595,6 +595,9 @@ impl Explorer {
         // What only the other type has can't be asked for here.
         let infos = self.source.infos(kind);
         self.ask.wants.retain(|w| infos.iter().any(|k| k.name == w.0));
+        if self.mini.is_none() {
+            self.as_last();
+        }
         self.did.push(Did::Changed);
     }
 

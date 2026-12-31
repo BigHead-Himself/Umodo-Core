@@ -1,6 +1,7 @@
 //! Saved searches (`.seek` files, in folders) and quick filters. All areas of an app share them.
 
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use umodo_formats::doc::File;
@@ -91,6 +92,14 @@ impl Saved {
         let find = self.seek.search.as_ref().and_then(|s| s.find.as_deref()).unwrap_or("").trim_start();
         find.strip_prefix('@').and_then(|s| s.split_whitespace().next()).unwrap_or("")
     }
+
+    /// Whether it asks for all things of its type, or for nothing: then it is only a way to look at them.
+    pub fn asks_all(&self) -> bool {
+        self.seek.search.as_ref().is_none_or(|s| {
+            let find = s.find.as_deref().unwrap_or("").trim();
+            (find.is_empty() || find.strip_prefix('@') == Some(self.kind())) && s.filters.is_empty() && s.r#in.is_empty()
+        })
+    }
 }
 
 /// What the parts of a saved search are called, and their hues.
@@ -105,11 +114,45 @@ pub struct Shelf {
     pub filters: Vec<Filter>,
     /// How often each was opened, and how many things it found the last time.
     counts: BTreeMap<String, (u64, u64)>,
+    /// How each type of things was looked at last, and whether that has to be written down.
+    looks: (BTreeMap<String, Last>, bool),
     undo: Option<Undo>,
     /// What was searched before, in all areas of the app.
     pub past: crate::past::Past,
     /// Another number when something has changed.
     pub mark: u64,
+}
+
+/// How things are looked at: the view with its order and its options, and the infos that are shown.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Last {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<View>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub show: Vec<Show>,
+}
+
+impl Last {
+    pub fn is(&self, l: &Last) -> bool {
+        self.show == l.show && self.view.clone().unwrap_or_default() == l.view.clone().unwrap_or_default()
+    }
+
+    /// Only what somebody changed since things were looked at like `lent`. The rest is as in `base`.
+    pub fn since(&self, lent: &Last, base: &Last) -> Last {
+        let part = |l: &Last| json!({ "view": l.view.clone().unwrap_or_default(), "show": l.show });
+        fn go(now: &Value, lent: &Value, base: &Value) -> Value {
+            if now == lent {
+                return base.clone();
+            }
+            // Each option for itself.
+            let (Value::Object(n), l, b) = (now, lent.as_object().cloned().unwrap_or_default(), base.as_object().cloned().unwrap_or_default()) else { return now.clone() };
+            let names: std::collections::BTreeSet<&String> = n.keys().chain(l.keys()).chain(b.keys()).collect();
+            let of = |m: &serde_json::Map<String, Value>, k: &String| m.get(k).cloned().unwrap_or_default();
+            names.into_iter().map(|k| (k.clone(), go(&of(n, k), &of(&l, k), &of(&b, k)))).filter(|x| !x.1.is_null()).collect::<serde_json::Map<_, _>>().into()
+        }
+        serde_json::from_value(go(&part(self), &part(lent), &part(base))).unwrap_or_else(|_| self.clone())
+    }
 }
 
 /// What takes the last change back.
@@ -134,6 +177,7 @@ fn join(folder: &str, name: &str) -> String {
 
 const FILTERS: &str = "_filters.seek";
 const COUNTS: &str = "_visits.json";
+const LOOKS: &str = "_looks.json";
 
 impl Shelf {
     /// Those that an app brings, and those in its folder.
@@ -175,12 +219,40 @@ impl Shelf {
         if let Some(m) = std::fs::read(folder.join(COUNTS)).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
             self.counts = m;
         }
+        if !self.looks.1 && let Some(m) = std::fs::read(folder.join(LOOKS)).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            self.looks.0 = m;
+        }
     }
 
     /// Those right in a folder: its folders and its searches. Folders come first.
     pub fn below(&self, at: &str) -> (Vec<String>, Vec<Saved>) {
         let folders = self.folders.iter().filter(|f| f.rsplit_once('/').map_or("", |x| x.0) == at).cloned().collect();
         (folders, self.seeks.iter().filter(|s| s.folder == at).cloned().collect())
+    }
+
+    /// The one that the app brings for a type of things: it says how they usually look. That is one that asks for all of them
+    /// if there is one, since the view of another one goes with what it looks for.
+    pub fn usual(&self, kind: &str) -> Option<&Saved> {
+        let own = || self.seeks.iter().filter(|s| s.path.is_none() && s.kind() == kind);
+        own().find(|s| s.asks_all()).or_else(|| own().find(|_| !kind.is_empty())).or(self.start().filter(|s| s.kind().is_empty()))
+    }
+
+    /// How the things of a type were looked at last.
+    pub fn look(&self, kind: &str) -> Option<&Last> {
+        self.looks.0.get(kind)
+    }
+
+    /// From now on, the things of a type are looked at this way. None: as they usually are.
+    pub fn set_look(&mut self, kind: &str, l: Option<Last>) {
+        self.looks.1 = true;
+        match l { Some(l) => self.looks.0.insert(kind.into(), l), None => self.looks.0.remove(kind) };
+    }
+
+    /// Writes down how things were looked at last, for the time after a restart.
+    pub fn keep_looks(&mut self) {
+        if std::mem::take(&mut self.looks.1) && let Some(f) = &self.folder && std::fs::create_dir_all(f).is_ok() {
+            let _ = std::fs::write(f.join(LOOKS), serde_json::to_vec_pretty(&self.looks.0).unwrap_or_default());
+        }
     }
 
     /// What is shown at first: the first one that the app brings. Those of people are never shown unasked.
@@ -404,6 +476,30 @@ fn moved_on_disk(a: impl AsRef<Path>, b: impl AsRef<Path>) -> std::io::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_view_of_a_special_search_stays_with_it() {
+        let own = vec![
+            Saved::new("Recent", "", ViewKind::Table, "@file dm:today", "size").sort("-modified").group("modified by day"),
+            Saved::new("All files", "", ViewKind::List, "@file", "").size(40.0),
+        ];
+        let s = Shelf::load(None, own, vec![]);
+        // The one that asks for all files says how files usually look, although it isn't the first.
+        assert_eq!(s.usual("file").unwrap().name, "All files");
+        assert!(!s.seeks[0].asks_all() && s.usual("image").is_none());
+        let look = |s: &Saved| Last { view: s.seek.view.clone(), show: s.seek.show.clone() };
+        let (lent, base) = (look(&s.seeks[0]), look(&s.seeks[1]));
+        assert!(lent.since(&lent, &base).is(&base));
+        // Another view, and an option: that is all that somebody changed.
+        let mut now = lent.clone();
+        let v = now.view.as_mut().unwrap();
+        v.r#as = Some(ViewKind::Icons);
+        v.options.insert("icons-names".into(), json!("beside"));
+        let l = now.since(&lent, &base);
+        let v = l.view.unwrap();
+        assert_eq!((v.r#as, v.size, v.options["icons-names"].as_str()), (Some(ViewKind::Icons), Some(40.0), Some("beside")));
+        assert!(v.sort.is_empty() && v.group.is_empty() && l.show.is_empty());
+    }
 
     #[test]
     fn folders_of_searches_are_folders_on_disk() {

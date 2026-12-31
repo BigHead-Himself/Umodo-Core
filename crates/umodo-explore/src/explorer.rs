@@ -2,7 +2,7 @@
 
 use crate::item::{InfoKind, Item};
 use crate::pictures::Pictures;
-use crate::shelf::{Saved, Shelf};
+use crate::shelf::{Last, Saved, Shelf};
 use crate::source::{Ask, Found, Source, Tree};
 use crate::views::Lay;
 use crate::want::Want;
@@ -212,6 +212,11 @@ pub struct Explorer {
     pub(crate) history: Vec<Step>,
     /// When the step that is shown was noted, until it is written down.
     pub(crate) noted: Option<std::time::Instant>,
+    /// The type of things that was looked at, and how: whatever changes that is there again when it is looked at the next time.
+    looked: Option<(String, Last)>,
+    looked_at: Option<std::time::Instant>,
+    /// How a saved search looks that asks for something special. That goes with it, and isn't how the type of things looks.
+    lent: Option<Last>,
     /// The caret is in the search or in the address.
     pub(crate) in_search: bool,
     /// The active thing has others under it.
@@ -303,6 +308,9 @@ impl Explorer {
             results: None,
             history: vec![],
             noted: None,
+            looked: None,
+            looked_at: None,
+            lent: None,
             in_search: false,
             on_branch: false,
             read_only: false,
@@ -312,10 +320,124 @@ impl Explorer {
             area: Default::default(),
         };
         let first = e.shelf.borrow().start().cloned();
-        if let Some(s) = first {
-            e.put(&s);
+        if let Some(s) = &first {
+            e.put(s);
+        }
+        let last = e.shelf.borrow().look(&e.ask.kind).cloned();
+        if let Some(l) = last && first.is_none_or(|s| s.asks_all()) {
+            e.look_as(l);
         }
         e
+    }
+
+    // ---- Each type of things as it was looked at last.
+
+    /// How things are looked at now.
+    fn look_now(&self) -> Last {
+        let mut view = self.seek.view.clone();
+        if let Some(c) = &self.custom {
+            view.get_or_insert_with(Default::default).options.insert(OWN.into(), json!(c));
+        }
+        Last { view, show: self.seek.show.clone() }
+    }
+
+    fn look_as(&mut self, l: Last) {
+        (self.custom, self.seek.view) = own_view(&l.view);
+        self.seek.show = l.show;
+        self.tab = 0;
+        self.lanes = None;
+    }
+
+    /// How the things of this type usually look, as the app says.
+    pub(crate) fn usual_look(&self) -> Last {
+        let s = self.shelf.borrow().usual(&self.ask.kind).cloned();
+        let mut view = s.as_ref().and_then(|s| s.seek.view.clone());
+        if let Some(c) = s.and_then(|s| s.extra) {
+            view.get_or_insert_with(Default::default).options.insert(OWN.into(), json!(c));
+        }
+        Last { view, show: vec![] }
+    }
+
+    /// Whether the view is as it usually is for things of this type.
+    pub(crate) fn is_usual_view(&self) -> bool {
+        self.look_now().view.unwrap_or_default() == self.usual_look().view.unwrap_or_default()
+    }
+
+    /// The next time, things of this type are looked at as they are now.
+    fn remember(&mut self) {
+        // What is chosen from in a small list is always looked at the same way.
+        if self.mini.is_some() {
+            return;
+        }
+        let (kind, usual, mut now) = (self.ask.kind.clone(), self.usual_look(), self.look_now());
+        if let Some(lent) = &self.lent {
+            let base = self.shelf.borrow().look(&kind).cloned();
+            now = now.since(lent, base.as_ref().unwrap_or(&usual));
+        }
+        let own = !now.is(&usual);
+        self.shelf.borrow_mut().set_look(&kind, own.then_some(now));
+        self.looked_at = Some(std::time::Instant::now());
+    }
+
+    /// Writes down what somebody changes about how things are looked at. Whether that still has to be done.
+    pub(crate) fn keep_look(&mut self) -> bool {
+        let now = self.look_now();
+        match &self.looked {
+            Some((kind, l)) if *kind == self.ask.kind => if *l != now {
+                self.remember();
+            } else if self.looked_at.is_some_and(|t| t.elapsed().as_secs_f32() > 2.0) {
+                self.looked_at = None;
+                self.shelf.borrow_mut().keep_looks();
+            },
+            _ => {}
+        }
+        self.looked = Some((self.ask.kind.clone(), now));
+        self.looked_at.is_some()
+    }
+
+    /// Shows the things of this type as they were looked at last. The first time, as the app says, and if it doesn't, as the
+    /// ones before.
+    pub(crate) fn as_last(&mut self) {
+        let kind = self.ask.kind.clone();
+        let l = { let s = self.shelf.borrow(); s.look(&kind).cloned().or_else(|| s.usual(&kind).filter(|u| u.kind() == kind).map(|_| self.usual_look())) };
+        let l = l.unwrap_or_else(|| {
+            // What these things don't have can't be a column, an order or an axis.
+            let infos = self.source.infos(&kind);
+            let has = |s: &String| { let n = s.trim_end_matches(" desc").split(" by ").next().unwrap_or(s); matches!(n, "title" | "count") || n.contains(['.', '=']) || infos.iter().any(|k| k.name == n) };
+            let mut l = self.look_now();
+            l.show.clear();
+            if let Some(v) = &mut l.view {
+                v.sort.retain(has);
+                v.group.retain(has);
+                v.y.retain(has);
+                for x in [&mut v.x, &mut v.color, &mut v.dot] {
+                    *x = x.take().filter(has);
+                }
+            }
+            l
+        });
+        self.look_as(l);
+        self.turned.clear();
+        self.lent = None;
+        // Only what somebody changes from here on is kept.
+        self.looked = Some((kind, self.look_now()));
+    }
+
+    /// Things of any type, for instance what is in a folder, as they were looked at last. The first time, they are a list by
+    /// name: days and kinds are for searches.
+    pub fn any_kind(&mut self) {
+        if self.ask.kind.is_empty() && self.lent.is_none() {
+            return;
+        }
+        self.ask.kind.clear();
+        let known = { let s = self.shelf.borrow(); s.look("").is_some() || s.usual("").is_some() };
+        self.as_last();
+        if !known {
+            self.view_mut().group.clear();
+            self.view_mut().sort.clear();
+            self.looked = Some((String::new(), self.look_now()));
+        }
+        self.did.push(Did::Changed);
     }
 
     // ---- What is asked, and what comes back.
@@ -324,6 +446,15 @@ impl Explorer {
     pub fn take(&mut self, s: &Saved) {
         self.note();
         self.put(s);
+        if s.path.is_none() || s.seek.view.is_some() || !s.seek.show.is_empty() {
+            if s.asks_all() {
+                self.lent = None;
+                self.remember();
+            } else {
+                self.lent = Some(self.look_now());
+            }
+            self.looked = Some((self.ask.kind.clone(), self.look_now()));
+        }
         self.note();
         self.shelf.borrow_mut().visit(&s.id());
         self.did.push(Did::Changed);
@@ -331,8 +462,12 @@ impl Explorer {
 
     fn put(&mut self, s: &Saved) {
         let own = s.path.is_none();
+        let was = self.ask.kind.clone();
         if own || s.seek.search.is_some() {
             (self.ask, self.on, self.any) = self.read_search(&s.seek.search.clone().unwrap_or_default());
+        }
+        if !own && s.seek.view.is_none() && self.ask.kind != was {
+            self.as_last();
         }
         if own || !s.seek.show.is_empty() {
             self.seek.show = s.seek.show.clone();
@@ -706,7 +841,7 @@ impl Explorer {
                     k.title = t;
                 }
                 if let Some(m) = more {
-                    (k.place, k.look, k.longest) = (m.place.clone().filter(|p| *p != Place::Column), m.look.clone().filter(|l| *l != InfoLook::Text), m.longest);
+                    (k.place, k.look, k.longest) = (m.place.clone().filter(|p| *p != Place::Column), m.look.clone().filter(|l| *l != InfoLook::Text || crate::table::usual_look(&k).is_some()), m.longest);
                 }
                 let w = wide.map_or(k.wide, |w| w as f32);
                 Some((k, w))
@@ -732,11 +867,8 @@ impl Explorer {
 
     /// The view that this type of things has at first.
     pub(crate) fn default_view(&mut self) {
-        let s = { let s = self.shelf.borrow(); s.seeks.iter().find(|s| s.path.is_none() && s.kind() == self.ask.kind).or(s.start()).cloned() };
-        self.seek.view = s.as_ref().and_then(|s| s.seek.view.clone());
-        self.custom = s.and_then(|s| s.extra);
-        self.lanes = None;
-        self.tab = 0;
+        let l = Last { show: self.seek.show.clone(), ..self.usual_look() };
+        self.look_as(l);
     }
 
     /// Writes down which infos are shown, as they are now, to change something about them.

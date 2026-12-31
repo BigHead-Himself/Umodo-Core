@@ -11,8 +11,8 @@ use umodex::live::Live;
 use umodex::results::Row;
 use umodo_core::{core, index::split};
 use umodo_explore::*;
-use umodo_formats::arrange::By;
-use umodo_formats::query::words::{file_kind, kind_of_ext};
+use umodo_formats::arrange::{By, What};
+use umodo_formats::query::words::kind_of_ext;
 use umodo_formats::time::{Now, utc_text};
 use umodo_sdk::Waker;
 
@@ -47,10 +47,6 @@ pub fn kind_of(name: &str, folder: bool) -> &'static str {
         return "folder";
     }
     let ext = name.rsplit_once('.').filter(|x| !x.0.is_empty()).map(|x| x.1.to_lowercase()).unwrap_or_default();
-    // A note is a document too, but that says less.
-    if file_kind("note").is_some_and(|k| k.ext.contains(&ext.as_str())) {
-        return "note";
-    }
     kind_of_ext(&ext).filter(|k| is_file_kind(k)).unwrap_or("file")
 }
 
@@ -80,6 +76,12 @@ fn whole(at: &str) -> String {
 /// A name of an info as the index has it.
 fn inner(info: &str) -> &str {
     match info { "tags" => "tag", "folder" => "path", "title" => "name", i => i }
+}
+
+/// The same for sorting and grouping things of a kind. Files are divided by what they are by their ending, not by the items
+/// that they are: some sounds are songs and others aren't, but all are sound. Within one kind, the ending is what divides them.
+fn dividing<'a>(info: &'a str, kind: &str) -> &'a str {
+    match (info, kind) { ("kind", "" | "disk" | "file") => "file-kind", ("kind", k) if is_file_kind(k) => "ext", (i, _) => inner(i) }
 }
 
 /// A row of the index as an item.
@@ -225,15 +227,20 @@ struct Rows {
     groups: Arc<Vec<Group>>,
 }
 
-fn group(g: &umodex::results::Group, by: &[By], now: &Now) -> Group {
-    let title = by.first().and_then(|b| say_step(b, &umodo_formats::value::Value::read(&g.value, None), now)).unwrap_or_else(|| if g.title.is_empty() { "None".into() } else { g.title.clone() });
-    Group { title, value: g.value.clone(), start: g.start, count: g.count, groups: g.groups.iter().map(|x| group(x, &by[1.min(by.len())..], now)).collect() }
+fn group(g: &umodex::results::Group, by: &[By], infos: &[(String, InfoKind)], now: &Now) -> Group {
+    let said = |b: &By| say_step(b, &umodo_formats::value::Value::read(&g.value, None), now).or_else(|| match &b.what {
+        // A kind of files is called "Pictures", not "image".
+        What::Info(p) if b.step.is_none() => infos.iter().find(|k| k.0 == p.to_string()).map(|k| k.1.say(&g.value, now)),
+        _ => None,
+    });
+    let title = by.first().and_then(said).filter(|s| !s.is_empty()).unwrap_or_else(|| if g.title.is_empty() { "None".into() } else { g.title.clone() });
+    Group { title, value: g.value.clone(), start: g.start, count: g.count, groups: g.groups.iter().map(|x| group(x, &by[1.min(by.len())..], infos, now)).collect() }
 }
 
 impl Rows {
-    fn new(live: Arc<Live>, by: &[By], now: &Now) -> Rows {
+    fn new(live: Arc<Live>, by: &[By], infos: &[(String, InfoKind)], now: &Now) -> Rows {
         let p = live.page(0..0);
-        Rows { total: p.total, groups: Arc::new(p.groups.iter().map(|g| group(g, by, now)).collect()), live }
+        Rows { total: p.total, groups: Arc::new(p.groups.iter().map(|g| group(g, by, infos, now)).collect()), live }
     }
 }
 
@@ -449,8 +456,9 @@ impl Source for Everything {
             return Arc::new(c);
         };
         let hide = self.hides(ask);
-        let by = |l: &[String]| l.iter().map(|s| { let (n, r) = s.split_once(' ').map_or((s.as_str(), String::new()), |x| (x.0, format!(" {}", x.1))); format!("{}{r}", if n == "kind" && is_file_kind(&ask.kind) { "ext" } else { inner(n) }) }).collect::<Vec<_>>().join("; ");
+        let by = |l: &[String]| l.iter().map(|s| { let (n, r) = s.split_once(' ').map_or((s.as_str(), String::new()), |x| (x.0, format!(" {}", x.1))); format!("{}{r}", dividing(n, &ask.kind)) }).collect::<Vec<_>>().join("; ");
         let mut trouble = None;
+        let infos: Vec<(String, InfoKind)> = if ask.group.is_empty() { vec![] } else { self.infos(&ask.kind).into_iter().map(|k| (dividing(&k.name, &ask.kind).to_string(), k)).collect() };
         let mut open = |s: &mut Everything, find: String| {
             let mut a = umodex::ask::Ask { find, ..Default::default() };
             for (l, sort) in [(by(&ask.sort), true), (by(&ask.group), false)] {
@@ -459,7 +467,7 @@ impl Source for Everything {
                 }
             }
             let by = a.group.clone();
-            Arc::new(Rows::new(s.live(&u, a), &by, now)) as Arc<dyn Found>
+            Arc::new(Rows::new(s.live(&u, a), &by, &infos, now)) as Arc<dyn Found>
         };
         let all = text(ask, &ask.kind);
         // In a folder, the folders come first.

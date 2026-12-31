@@ -531,10 +531,18 @@ impl Explorer {
         self.lay = Default::default();
         let shown = self.columns();
         let beside: Vec<_> = shown.iter().filter(|c| !table || c.0.place.is_some()).cloned().collect();
-        let columns: Vec<_> = shown.into_iter().filter(|c| table && c.0.place.is_none()).collect();
+        let mut columns: Vec<_> = shown.into_iter().filter(|c| table && c.0.place.is_none()).collect();
         let bar = beside.iter().any(|c| c.0.place == Some(umodo_formats::types::info::Place::Bar));
         let high = (self.size() * 1.1).max(t.row()) + if bar { t.size.small * 1.6 } else { 0.0 };
-        let mut cols = vec![Col::new("title", "", "Name", self.title_width().unwrap_or(170.0))];
+        let (mut name, room) = (170.0, ui.available_width());
+        if table && self.is_free(&columns) && columns.iter().map(|c| c.1).sum::<f32>() + name > room {
+            let need = rows.iter().take(200).map(|r| {
+                let s = match &r.leaf { Leaf::Fold(f) => &f.title, Leaf::Item(i) => &i.title };
+                r.depth as f32 * outline::STEP + metalcore::draw::line(ui, s, t.font(), t.c.text, room).size().x
+            }).fold(0.0, f32::max) + 62.0;
+            name = crate::table::give_way(&mut columns, need, room);
+        }
+        let mut cols = vec![Col::new("title", "", "Name", self.title_width().unwrap_or(name))];
         cols.extend(columns.iter().map(|(k, w)| Col::new(k.name.as_str(), k.icon.as_str(), k.title.as_str(), *w).tip(k.about.as_str())));
         let sort = self.view().sort.first().cloned().unwrap_or_default();
         let sort = sort.strip_suffix(" desc").map_or((sort.as_str(), false), |s| (s, true));
@@ -548,9 +556,7 @@ impl Explorer {
         let reveal = std::mem::take(&mut self.reveal).then(|| self.active.as_ref().and_then(|a| rows.iter().position(|r| r.item().is_some_and(|i| i.id == a.id)))).flatten();
         let id = ui.scope_id().with("tree");
         let mut w = Outline::new(id, &cols).row(high).more(30.0).sort((!sort.0.is_empty()).then_some(sort)).reveal(reveal);
-        if !table {
-            w = w.no_head();
-        }
+        w = if table { w.keep(true) } else { w.no_head() };
         if !o.on("lines") {
             w = w.no_lines();
         }
@@ -613,11 +619,17 @@ impl Explorer {
             r.max.x -= 22.0;
         }
         let cut = self.name_line(ui, t, now, r, i, beside, over, ViewKind::Tree);
+        // What scrolls goes on below the names, which stay.
+        let clip = ui.clip_rect();
+        if s.cells.first().is_some_and(|c| c.min.x < s.name.max.x) {
+            ui.shrink_clip_rect(egui::Rect::everything_right_of(s.name.max.x + 2.0));
+        }
         for ((k, _), r) in cells.iter().zip(&s.cells) {
             if r.max.x > ui.clip_rect().min.x && r.min.x < ui.clip_rect().max.x {
                 self.info(ui, t, *r, k, i, over, now, true);
             }
         }
+        ui.set_clip_rect(clip);
         if cut {
             resp.tip(&i.title);
         }

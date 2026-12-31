@@ -484,7 +484,7 @@ impl Explorer {
     pub(crate) fn presets(&mut self, ui: &mut Ui, cx: &mut Cx, part: usize, named: bool) {
         let l: Vec<_> = self.shelf.borrow().seeks.iter().filter(|s| seeks::preset_of(s, part, &self.ask.kind)).cloned().collect();
         let can = self.shelf.borrow().folder.is_some();
-        let (what, usual) = if part == 1 { ("infos", self.seek.show.is_empty()) } else { ("view", self.seek.view.is_none()) };
+        let (what, usual) = if part == 1 { ("infos", self.seek.show.is_empty()) } else { ("view", self.is_usual_view()) };
         if ui.add_enabled(!usual, Btn::new("").icon("undo-2").tip(if part == 1 { "Back to the infos that are usually shown here" } else { "Back to the default view of this item type" })).clicked() {
             self.note();
             if part == 1 { self.seek.show.clear() } else { self.default_view() }

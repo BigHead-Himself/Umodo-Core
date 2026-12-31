@@ -19,7 +19,7 @@ The same text works in the search bar, in saved searches (`.seek`), in filters, 
 | `rating:*`, `rating:""` | items that have this info, or don't |
 | `size:>50mb`, `size:1kb..2kb` | `size:1mb` finds everything that shows as 1 MB |
 | `dm:today`, `dm:last-week`, `dm:last7days`, `dm:<2h`, `dm:>1y`, `dm:2026-07` | when it was changed (`dm`) or made (`dc`). `<2h` is less than two hours ago |
-| `ext:png;jpg`, `path:umodo`, `in:C:/Work`, `depth:3`, `children:0`, `name-length:>200` | files by their extension, by anything in their path, by the folder they are below, how deep they are, how much is in them, how long their name is |
+| `ext:png;jpg`, `file-kind:image;video`, `path:umodo`, `in:C:/Work`, `depth:3`, `children:0`, `name-length:>200` | files by their extension, by the kind of file that it stands for, by anything in their path, by the folder they are below, how deep they are, how much is in them, how long their name is |
 | `is:hidden`, `!is:system` | what the disk says about them |
 | `parent(@album year:1965)` | items whose parent is found by the search in brackets. Also `child`, `sibling`, `relative`, `ancestor`, `descendant`, or `p c s r` |
 | `p.album.year:1965`, `p.album:blues` | an info of the parent that is an album, or that album's title. `p` is a parent, `c` a child, `s` a sibling, `r` anything connected; the names can go on: `p.album.p.artist.country:US` |

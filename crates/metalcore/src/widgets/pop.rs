@@ -5,7 +5,7 @@ use super::draw::line;
 use super::tip::Tips;
 use crate::theme::Theme;
 use crate::{icons, th};
-use egui::{Align2, Area, Context, CornerRadius, Frame, Id, Key, Margin, Order, Popup, PopupCloseBehavior, Pos2, Rect, Response, Sense, SetOpenCommand, Shadow, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Area, Context, CornerRadius, Frame, Id, Key, LayerId, Margin, Order, Popup, PopupCloseBehavior, Pos2, Rect, Response, Sense, SetOpenCommand, Shadow, Stroke, StrokeKind, Ui, pos2, vec2};
 
 /// The surface of what pops up.
 pub fn frame(t: &Theme) -> Frame {
@@ -24,43 +24,120 @@ pub fn surface<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
     frame(&t).show(ui, f).inner
 }
 
-fn popup<'a>(r: &'a Response, stays: bool) -> Popup<'a> {
+/// Something that popped up from what had popped up itself, as the list of a dropdown in a panel. egui knows of one at a
+/// time, and opening another would close the panel: so those inside keep for themselves whether they are open.
+#[derive(Clone, Copy)]
+struct Inner {
+    open: bool,
+    /// When it was there last. It is gone with the one around it.
+    seen: u64,
+    at: Option<Pos2>,
+}
+
+fn inner(ctx: &Context, id: Id) -> Option<Inner> {
+    let now = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<Inner>(id)).filter(|i| i.open && i.seen + 1 >= now)
+}
+
+fn keep(ctx: &Context, id: Id, open: bool, at: Option<Pos2>) {
+    let seen = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(id, Inner { open, seen, at }));
+}
+
+/// What popped up around something, if it is in such a thing.
+fn around(ctx: &Context, layer: LayerId) -> Option<Id> {
+    (layer.order == Order::Foreground && (Popup::is_id_open(ctx, layer.id) || inner(ctx, layer.id).is_some())).then_some(layer.id)
+}
+
+/// Shows what popped up inside of `outer`.
+fn inside<R>(ctx: &Context, outer: Id, id: Id, at: Option<Pos2>, open: bool, p: Popup<'_>, f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    let was = inner(ctx, id).is_some();
+    if !open && !was {
+        return None;
+    }
+    keep(ctx, id, open, at);
+    let mut stays = open;
+    let out = p.open_bool(&mut stays).show(f);
+    // What is in it may have closed it.
+    let open = stays && inner(ctx, id).is_some();
+    keep(ctx, id, open, at);
+    if let Some(o) = &out {
+        // A click in here isn't one beside the one around it, which would close that too.
+        let mine = open || !o.response.clicked_elsewhere();
+        egui::containers::menu::MenuState::from_id(ctx, outer, |s| s.open_item = mine.then_some(id));
+        one_by_one(ctx, open);
+    }
+    out.map(|r| r.inner)
+}
+
+/// Escape closes one after the other, beginning with the innermost.
+fn one_by_one(ctx: &Context, open: bool) {
+    if !open {
+        ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+    }
+}
+
+fn popup<R>(r: &Response, stays: bool, f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     let t = Theme::of(&r.ctx);
-    Popup::menu(r)
-        .frame(frame(&t))
-        .gap(3.0)
-        .close_behavior(if stays { PopupCloseBehavior::CloseOnClickOutside } else { PopupCloseBehavior::CloseOnClick })
+    let p = Popup::menu(r).frame(frame(&t)).gap(3.0).close_behavior(if stays { PopupCloseBehavior::CloseOnClickOutside } else { PopupCloseBehavior::CloseOnClick });
+    let id = p.get_id();
+    if let Some(outer) = around(&r.ctx, r.layer_id) {
+        return inside(&r.ctx, outer, id, None, inner(&r.ctx, id).is_some() != r.clicked(), p, f);
+    }
+    p.show(f).map(|o| {
+        one_by_one(&r.ctx, Popup::is_id_open(&r.ctx, id));
+        o.inner
+    })
 }
 
 /// A menu below a button. It goes away with a click on one of its rows.
 pub fn menu<R>(button: &Response, f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
-    popup(button, false).show(f).map(|r| r.inner)
+    popup(button, false, f)
 }
 
 /// The same, but clicks inside leave it open: for controls.
 pub fn panel<R>(button: &Response, f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
-    popup(button, true).show(f).map(|r| r.inner)
+    popup(button, true, f)
 }
 
 /// Whether the menu of a button is open.
 pub fn is_open(button: &Response) -> bool {
-    Popup::is_id_open(&button.ctx, Popup::default_response_id(button))
+    let id = Popup::default_response_id(button);
+    Popup::is_id_open(&button.ctx, id) || inner(&button.ctx, id).is_some()
 }
 
 pub fn open(button: &Response) {
-    Popup::open_id(&button.ctx, Popup::default_response_id(button));
+    let id = Popup::default_response_id(button);
+    if around(&button.ctx, button.layer_id).is_some() { keep(&button.ctx, id, true, None) } else { Popup::open_id(&button.ctx, id) }
 }
 
-/// Closes the pop-ups that are open.
-pub fn close(ctx: &Context) {
-    Popup::close_all(ctx);
+/// Closes the menu of a button.
+pub fn shut(button: &Response) {
+    let id = Popup::default_response_id(button);
+    if inner(&button.ctx, id).is_some() { keep(&button.ctx, id, false, None) } else { Popup::close_id(&button.ctx, id) }
+}
+
+/// Closes what popped up around this: only the innermost.
+pub fn close(ui: &Ui) {
+    let id = ui.layer_id().id;
+    if inner(ui.ctx(), id).is_some() { keep(ui.ctx(), id, false, None) } else { Popup::close_all(ui.ctx()) }
 }
 
 /// The menu of the right mouse button.
 pub fn context_menu<R>(r: &Response, f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     let t = Theme::of(&r.ctx);
+    let p = Popup::context_menu(r).frame(frame(&t)).close_behavior(PopupCloseBehavior::CloseOnClick);
+    let id = p.get_id();
+    if let Some(outer) = around(&r.ctx, r.layer_id) {
+        let old = inner(&r.ctx, id);
+        let at = if r.secondary_clicked() { r.interact_pointer_pos() } else { old.and_then(|i| i.at) }?;
+        return inside(&r.ctx, outer, id, Some(at), old.is_some() || r.secondary_clicked(), p.at_position(at), f);
+    }
     let set = r.secondary_clicked().then_some(SetOpenCommand::Bool(true));
-    Popup::context_menu(r).open_memory(set).frame(frame(&t)).close_behavior(PopupCloseBehavior::CloseOnClick).show(f).map(|r| r.inner)
+    p.open_memory(set).show(f).map(|o| {
+        one_by_one(&r.ctx, Popup::is_id_open(&r.ctx, id));
+        o.inner
+    })
 }
 
 /// The menu of the right mouse button for something that has no response of its own. It opens where `open` says.
@@ -150,7 +227,8 @@ pub fn submenu<R>(ui: &mut Ui, icon: &str, text: &str, f: impl FnOnce(&mut Ui) -
     let r = item(ui, icon, text, " ", None, false);
     icons::paint(ui.painter(), pos2(r.rect.max.x - 10.0, r.rect.center().y), "chevron-right", 13.0, t.c.muted);
     let f = |ui: &mut Ui| {
-        ui.set_max_width(480.0);
+        // Only as wide as its rows need, within limits.
+        ui.set_max_width(ui.available_width().min(480.0));
         f(ui)
     };
     ui.scope(|ui| {

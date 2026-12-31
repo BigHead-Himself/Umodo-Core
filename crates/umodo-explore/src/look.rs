@@ -592,7 +592,7 @@ impl Explorer {
                         w.fresh = Some(k.name.clone());
                         w.find.clear();
                         self.edit = Some(Edit { id: i.id.clone(), info: k.name.clone(), text: String::new(), fresh: true, also: ids.clone() });
-                        pop::close(ui.ctx());
+                        pop::close(ui);
                     }
                 }
             });
@@ -611,7 +611,7 @@ impl Explorer {
                 w.find.clear();
                 self.did.push(Did::Set(ids, name, crate::views::read_any(w.new.1.trim())));
                 w.new = Default::default();
-                pop::close(ui.ctx());
+                pop::close(ui);
             }
         } else if free.is_empty() {
             ui.faint("Things of this type have no other infos that can be written.");
@@ -627,7 +627,7 @@ impl Explorer {
             self.ask.find.clear();
             self.clear_filters();
             if !self.ask.kind.is_empty() && self.source.kinds().iter().any(|k| k.name == i.kind) && self.source.trees().is_empty() {
-                self.ask.kind = i.kind.clone();
+                self.set_kind(&i.kind);
             }
             if self.source.trees().contains(&Tree::Folders) {
                 self.go_in(Tree::Folders, &i.at);

@@ -172,17 +172,22 @@ pub(crate) struct Same {
     /// How wide the names are.
     pub title: f32,
     pub size: f32,
-    /// The names of the things below their icons, or those of the infos on a card.
+    /// The names of the things are below their icons, or those of the infos stand on a card.
     pub names: bool,
+    /// The names of the things are beside their icons.
+    pub side: bool,
     /// A picture fills its place, even if not all of it is seen then.
     pub cut: bool,
     /// Icons, no pictures.
     pub icons: bool,
     pub tint: Option<InfoKind>,
-    pub lines: bool,
+    /// Lines between the rows, and between the columns.
+    pub lines: (bool, bool),
     pub wrap: bool,
     /// The names stay in sight: where the view begins on the screen.
     pub keep: Option<f32>,
+    /// So many columns stay in sight behind the names.
+    pub still: usize,
     /// Of bricks: "beside", "over" or "none".
     pub infos: String,
 }
@@ -195,22 +200,31 @@ pub(crate) enum Part {
     Rows(usize, usize),
 }
 
-/// Where something is, as much of it as there is room for. The end of it says more than its beginning.
-fn path_line(ui: &Ui, s: &str, font: FontId, c: Color32, wide: f32) -> std::sync::Arc<egui::Galley> {
+/// A text that isn't longer than so many characters.
+fn no_longer(s: String, most: Option<u32>) -> String {
+    match most {
+        Some(n) if s.chars().count() > n as usize => format!("{}…", s.chars().take(n as usize).collect::<String>().trim_end()),
+        _ => s,
+    }
+}
+
+/// Where something is, as much of it as there is room for, or as may be seen. The end of it says more than its beginning.
+fn path_line(ui: &Ui, s: &str, most: Option<u32>, font: FontId, c: Color32, wide: f32) -> std::sync::Arc<egui::Galley> {
+    let long = |s: &str| most.is_some_and(|n| s.chars().count() > n as usize);
     let mut g = line(ui, s, font.clone(), c, wide);
     let mut rest = s;
-    while g.elided && let Some((_, less)) = rest.split_once('/') {
+    while (g.elided || long(rest)) && let Some((_, less)) = rest.split_once('/') {
         rest = less;
-        g = line(ui, &format!("…/{rest}"), font.clone(), c, wide);
+        g = line(ui, &format!("…/{}", no_longer(rest.into(), most.filter(|_| !rest.contains('/')))), font.clone(), c, wide);
     }
     g
 }
 
-pub(crate) fn path_in(ui: &Ui, r: Rect, s: &str, font: FontId, c: Color32, mid: bool) {
+fn path_in(ui: &Ui, r: Rect, s: &str, most: Option<u32>, font: FontId, c: Color32, mid: bool) {
     if r.width() < 6.0 || s.is_empty() {
         return;
     }
-    let g = path_line(ui, s, font, c, r.width());
+    let g = path_line(ui, s, most, font, c, r.width());
     let r = if mid { r.with_min_x(r.center().x - g.size().x / 2.0) } else { r };
     put(ui.painter(), r, g, c);
 }
@@ -258,17 +272,22 @@ fn chip_at(ui: &Ui, t: &Theme, at: Pos2, icon: &str, s: &str, hue: Option<f32>, 
     r.width()
 }
 
-/// A name in two lines at most, in the middle. One that is longer loses its middle: how it ends says which file it is.
-fn two_lines(ui: &Ui, s: &str, font: FontId, c: Color32, wide: f32) -> (std::sync::Arc<egui::Galley>, bool) {
-    let lay = |s: String| {
+/// A name in two lines at most, in the middle or from the left on. One that is longer loses its middle: how it ends says which
+/// file it is.
+fn two_lines(ui: &Ui, s: &str, font: FontId, c: Color32, wide: f32, mid: bool) -> (std::sync::Arc<egui::Galley>, bool) {
+    let lay_out = |s: String, anywhere: bool| {
         let mut job = egui::text::LayoutJob::single_section(s, egui::TextFormat::simple(font.clone(), c));
-        job.halign = egui::Align::Center;
-        job.wrap = egui::text::TextWrapping { max_width: wide, max_rows: 2, break_anywhere: true, ..Default::default() };
+        job.halign = if mid { egui::Align::Center } else { egui::Align::Min };
+        job.wrap = egui::text::TextWrapping { max_width: wide, max_rows: 2, break_anywhere: anywhere, ..Default::default() };
         ui.painter().layout_job(job)
     };
-    let g = lay(s.into());
-    if !g.elided {
-        return (g, false);
+    let lay = |s: String| lay_out(s, true);
+    // The second line begins with a word if all of it fits then.
+    for anywhere in [false, true] {
+        let g = lay_out(s.into(), anywhere);
+        if !g.elided {
+            return (g, false);
+        }
     }
     let l: Vec<char> = s.chars().collect();
     let end = 9.min(l.len() / 3);
@@ -303,6 +322,10 @@ impl Explorer {
         self.on_branch = false;
         if self.noted.is_some_and(|n| n.elapsed().as_secs_f32() > 2.0) {
             self.keep_step();
+        }
+        if self.keep_look() || self.noted.is_some() {
+            // Both are written down a little later, also if nothing happens until then.
+            ui.ctx().request_repaint_after_secs(2.1);
         }
         self.wheel_views(ui);
         if self.custom.is_none() {
@@ -479,7 +502,7 @@ impl Explorer {
 
     /// How large pictures are, in points.
     pub fn size(&self) -> f32 {
-        self.view().size.map_or(match self.kind_of_view() { ViewKind::Icons => 64.0, ViewKind::Tiles => 40.0, ViewKind::Cards | ViewKind::Bricks | ViewKind::Board => 120.0, _ => 22.0 }, |s| s as f32)
+        self.view().size.map_or(self.usual_size(), |s| s as f32)
     }
 
     /// The things of this page or tab, below the names of their groups.
@@ -697,6 +720,11 @@ impl Explorer {
 
     // ---- Views in which things fill the room.
 
+    /// How wide the longest of the names is, up to a limit. The first ones stand for all.
+    pub(crate) fn longest_name(&mut self, ui: &Ui, t: &Theme, most: f32) -> f32 {
+        (0..self.total().min(200)).filter_map(|i| self.row(i)).map(|i| line(ui, &i.title, t.font(), t.c.text, most).size().x).fold(0.0, f32::max)
+    }
+
     fn grid(&mut self, ui: &mut Ui, cx: &mut Cx, t: &Theme, now: &Now, style: Style) {
         let o = self.opts();
         let kind = self.kind_of_view();
@@ -709,7 +737,7 @@ impl Explorer {
         let row = t.row();
         let mut same = Same {
             style, kind: kind.clone(), cols, beside, size: s,
-            names: o.on("names"), cut: o.is("picture", "cut"), icons: o.is("picture", "icon"),
+            names: if style == Style::Icon { o.is("names", "below") } else { o.on("names") }, side: style == Style::Icon && o.is("names", "beside"), cut: o.is("picture", "cut"), icons: o.is("picture", "icon"),
             tint: o.info("color").and_then(|n| self.source.infos(&self.ask.kind).into_iter().find(|k| k.name == n)),
             infos: o.word("infos"),
             ..Default::default()
@@ -718,6 +746,12 @@ impl Explorer {
         let infos = same.cols.len().min(if s > 90.0 { 4 } else { 3 });
         let mut fill = Fill::Middle;
         let (least, columns) = match style {
+            Style::Icon if same.side => {
+                // Two lines are half as wide, but a short name isn't broken.
+                let (w, two) = (self.longest_name(ui, t, 340.0), s >= t.size.text * 2.6);
+                let w = if two { (w * 0.6).max(w.min(t.size.text * 9.0)) } else { w };
+                (vec2((s + w.clamp(60.0, 230.0) + 26.0).min(wide), (s + 10.0).max(row)), None)
+            }
             Style::Icon => (vec2(s * 1.25 + if same.names { 34.0 } else { 8.0 }, s + if same.names { t.size.small * 2.7 + 14.0 } else { 12.0 }), None),
             Style::Tile => (vec2(s * 1.4 + 170.0, (s + 12.0).max(row * 1.9)), None),
             Style::Card => (vec2(s * 1.75 + 24.0, s * 1.05 + row + infos as f32 * t.size.small * 1.55 + 14.0), Some(o.num("columns") as usize).filter(|n| *n > 0 && kind == ViewKind::Bricks)),
@@ -726,9 +760,7 @@ impl Explorer {
                 match o.word("columns").as_str() {
                     "one" => (vec2(all, high), Some(1)),
                     way => {
-                        // As wide as the longest name needs, within limits.
-                        let long = (0..self.total().min(200)).filter_map(|i| self.row(i)).map(|i| line(ui, &i.title, t.font(), t.c.text, 340.0).size().x).fold(0.0, f32::max);
-                        let w = (long + s.min(high) + 26.0).clamp(130.0, 400.0).min(wide);
+                        let w = (self.longest_name(ui, t, 340.0) + s.min(high) + 26.0).clamp(130.0, 400.0).min(wide);
                         fill = if way == "down" { Fill::Down((((ui.available_height() - 14.0) / high).floor() as usize).max(1)) } else { Fill::Even };
                         (vec2(w, high), None)
                     }
@@ -884,11 +916,12 @@ impl Explorer {
             }
             Style::Tile if tint.is_some() || over => { p.rect_filled(q, round, tint.map_or(t.c.row_hover, |c| mix(t.c.main, c, if over { 0.32 } else { 0.22 }))); }
             _ if over => { p.rect_filled(q, round, t.c.row_hover); }
-            Style::Row if n % 2 == 1 && !s.lines => { p.rect_filled(q, round, t.c.text.gamma_multiply(0.018)); }
+            Style::Row if n % 2 == 1 && !s.lines.0 => { p.rect_filled(q, round, t.c.text.gamma_multiply(0.018)); }
             _ => {}
         }
-        if s.lines && row {
-            p.hline(r.x_range(), r.max.y - 0.5, Stroke::new(1.0, mix(t.c.main, t.c.border, 0.7)));
+        let rule = Stroke::new(1.0, mix(t.c.main, t.c.border, 0.7));
+        if s.lines.0 && row {
+            p.hline(r.x_range(), r.max.y - 0.5, rule);
         }
         if on {
             p.rect(q, round, t.c.accent.gamma_multiply(0.22), Stroke::new(1.0, t.c.accent), StrokeKind::Inside);
@@ -901,11 +934,13 @@ impl Explorer {
                 let left = s.keep.map_or(r.min.x, |k| k.max(r.min.x));
                 let name = Rect::from_min_max(pos2(left + 5.0, r.min.y), pos2(left + s.title - 6.0, r.max.y));
                 let clip = ui.clip_rect();
-                // What scrolls goes on below the names that stay.
-                if left > r.min.x {
-                    ui.shrink_clip_rect(Rect::everything_right_of(left + s.title));
-                }
-                for ((k, _), c) in s.cols.iter().zip(&places) {
+                let still = left + s.title + s.cols.iter().take(s.still).map(|c| c.1).sum::<f32>();
+                for (n, ((k, _), c)) in s.cols.iter().zip(&places).enumerate() {
+                    // What scrolls goes on below the columns that stay.
+                    ui.set_clip_rect(if n >= s.still && left > r.min.x { clip.intersect(Rect::everything_right_of(still)) } else { clip });
+                    if s.lines.1 {
+                        ui.painter().vline(c.1.min.x - 0.5, r.y_range(), rule);
+                    }
                     let c = c.1.shrink2(vec2(6.0, 0.0));
                     if c.max.x > ui.clip_rect().min.x && c.min.x < ui.clip_rect().max.x {
                         if s.wrap && matches!(k.shown, Shown::Text | Shown::Code) {
@@ -930,13 +965,24 @@ impl Explorer {
                 }
                 cut = self.name_line(ui, t, now, Rect::from_min_max(pos2(r.min.x + 5.0, r.min.y), pos2(x, r.max.y)), i, &s.beside, over, ViewKind::List);
             }
+            Style::Icon if s.side => {
+                let size = s.size.min(q.height() - 2.0);
+                let at = Rect::from_center_size(pos2(q.min.x + 4.0 + size / 2.0, q.center().y), vec2(size, size));
+                if s.icons { icons::paint(ui.painter(), at.center(), icon_of(i), size * 0.72, ic); } else { self.picture(ui, at, i, ic, size * 0.72); }
+                let name = Rect::from_min_max(pos2(at.max.x + 6.0, q.min.y), q.max - vec2(4.0, 0.0));
+                if !self.editing(ui, t, name, i, "title") {
+                    let (g, short) = if name.height() >= t.size.text * 2.6 { two_lines(ui, &i.title, t.font(), ink, name.width(), false) } else { let g = line(ui, &i.title, t.font(), ink, name.width()); let e = g.elided; (g, e) };
+                    cut = short;
+                    ui.painter().galley(pos2(name.min.x, name.center().y - g.size().y / 2.0), g, ink);
+                }
+            }
             Style::Icon => {
                 let size = s.size;
                 let at = Rect::from_center_size(pos2(q.center().x, if s.names { q.min.y + 6.0 + size / 2.0 } else { q.center().y }), vec2(size, size));
                 if s.icons { icons::paint(ui.painter(), at.center(), icon_of(i), size * 0.72, ic); } else { self.picture(ui, at, i, ic, size * 0.72); }
                 let name = Rect::from_min_max(pos2(q.min.x + 3.0, q.min.y + size + 9.0), q.max - vec2(3.0, 1.0));
                 if s.names && !self.editing(ui, t, Rect::from_min_size(name.min, vec2(name.width(), t.row())), i, "title") {
-                    let (g, short) = two_lines(ui, &i.title, t.small(), ink, name.width());
+                    let (g, short) = two_lines(ui, &i.title, t.small(), ink, name.width(), true);
                     cut = short;
                     ui.painter().galley(pos2(name.center().x, name.min.y), g, ink);
                 }
@@ -1046,7 +1092,12 @@ impl Explorer {
     /// Where the columns of a row are.
     pub(crate) fn cells(&self, s: &Same, r: Rect) -> Vec<(InfoKind, Rect)> {
         let mut x = r.min.x + s.title;
-        s.cols.iter().map(|(k, w)| { let c = Rect::from_min_size(pos2(x, r.min.y), vec2(*w, r.height())); x += w; (k.clone(), c) }).collect()
+        let gone = s.keep.map_or(0.0, |k| (k - r.min.x).max(0.0));
+        s.cols.iter().enumerate().map(|(n, (k, w))| {
+            let c = Rect::from_min_size(pos2(if n < s.still { x + gone } else { x }, r.min.y), vec2(*w, r.height()));
+            x += w;
+            (k.clone(), c)
+        }).collect()
     }
 
     /// The icon or the picture of a thing, its name, and the infos that stand beside it. Whether the name was cut.
@@ -1213,10 +1264,14 @@ impl Explorer {
         let v = i.get(&k.name);
         let word = |s: &str, font: FontId| line(ui, s, font, t.c.text, most).size().x;
         let w = match (&k.look, &k.shown) {
+            (Some(InfoLook::Text), _) => word(&self.said(k, &v, now), self.font_of(t, k)) + 1.0,
             (Some(InfoLook::Bars | InfoLook::Heat | InfoLook::Progress), _) => most,
             (Some(InfoLook::Stars), _) => 74.0,
             (Some(InfoLook::Picture), _) => 24.0,
             (Some(InfoLook::Dot), _) => word(&k.say(&v, now), t.small()) + 16.0,
+            (Some(InfoLook::Icon), Shown::Choice(all)) if !v.is_null() && match &v { Json::Array(a) => a.clone(), v => vec![v.clone()] }.iter().all(|v| all.iter().any(|c| c.0 == plain(v) && !c.2.is_empty())) => {
+                v.as_array().map_or(1, |a| a.len()) as f32 * (t.size.text * 1.2 + 4.0) - 4.0
+            }
             (_, Shown::Stars) => 74.0,
             (_, Shown::Progress) => 70.0,
             (_, Shown::Flag) => 22.0,
@@ -1227,7 +1282,7 @@ impl Explorer {
                 let c = all.iter().find(|c| c.0 == plain(v));
                 word(c.map_or(&plain(v), |c| &c.1), t.small()) + 13.0 + c.filter(|c| !c.2.is_empty()).map_or(0.0, |_| t.size.small * 1.35)
             }).sum::<f32>() - 3.0,
-            _ if k.name == "folder" => path_line(ui, v.as_str().unwrap_or(""), self.font_of(t, k), t.c.text, most).size().x + 1.0,
+            _ if k.name == "folder" => path_line(ui, v.as_str().unwrap_or(""), self.longest(k), self.font_of(t, k), t.c.text, most).size().x + 1.0,
             _ => word(&self.said(k, &v, now), self.font_of(t, k)) + 1.0,
         };
         w.clamp(0.0, most)
@@ -1239,11 +1294,12 @@ impl Explorer {
 
     /// A value as a text on one line, not longer than it may be.
     fn said(&self, k: &InfoKind, v: &Json, now: &Now) -> String {
-        let s = k.say(v, now).replace('\n', " ");
-        match k.longest.or(self.view().longest) {
-            Some(n) if s.chars().count() > n as usize => format!("{}…", s.chars().take(n as usize).collect::<String>().trim_end()),
-            _ => s,
-        }
+        no_longer(k.say(v, now).replace('\n', " "), self.longest(k))
+    }
+
+    /// So many characters of an info are shown at most.
+    fn longest(&self, k: &InfoKind) -> Option<u32> {
+        k.longest.or(self.view().longest)
     }
 
     /// An info with its name or its icon before it. All of it is in the middle, or begins at the left.
@@ -1269,7 +1325,7 @@ impl Explorer {
             return;
         }
         let ink = if i.dim { t.c.faint } else { t.c.text_2 };
-        let mut job = egui::text::LayoutJob::single_section(k.say(&i.get(&k.name), now), egui::TextFormat::simple(self.font_of(t, k), ink));
+        let mut job = egui::text::LayoutJob::single_section(no_longer(k.say(&i.get(&k.name), now), self.longest(k)), egui::TextFormat::simple(self.font_of(t, k), ink));
         job.halign = egui::Align::Center;
         job.wrap = egui::text::TextWrapping { max_width: r.width(), max_rows: 8, ..Default::default() };
         let g = ui.painter().layout_job(job);
@@ -1304,10 +1360,11 @@ impl Explorer {
             let ids = if s.selected.contains(&i.id) { s.selected.iter().cloned().collect() } else { vec![i.id.clone()] };
             s.did.push(Did::Set(ids, k.name.clone(), v));
         };
-        if let Some(look) = &k.look && self.looks(ui, t, whole, r, k, look, i, &v, now) {
+        let words = k.look == Some(InfoLook::Text);
+        if let Some(look) = &k.look && !words && self.looks(ui, t, whole, r, k, look, i, &v, now) {
             return;
         }
-        match &k.shown {
+        match if words { &Shown::Text } else { &k.shown } {
             Shown::Stars => {
                 let n = v.as_f64().unwrap_or(0.0).round() as i64;
                 let q = Rect::from_min_max(pos2(r.min.x - 2.0, r.min.y), pos2(r.min.x + 72.0, r.max.y));
@@ -1372,7 +1429,7 @@ impl Explorer {
             _ => {
                 let font = self.font_of(t, k);
                 if k.name == "folder" {
-                    path_in(ui, whole, v.as_str().unwrap_or(""), font, ink, mid);
+                    path_in(ui, whole, v.as_str().unwrap_or(""), self.longest(k), font, ink, mid);
                     return;
                 }
                 text(ui, whole, &self.said(k, &v, now), font, ink, mid);
@@ -1432,6 +1489,18 @@ impl Explorer {
                 ui.painter().circle_filled(pos2(r.min.x + 5.0, r.center().y), 4.2, c);
                 text(ui, r.with_min_x(r.min.x + 14.0), &said, t.small(), t.c.text_2, false);
             }
+            InfoLook::Icon => {
+                let Shown::Choice(all) = &k.shown else { return false };
+                let l: Vec<&(String, String, String, Option<f32>)> = match v { Json::Array(a) => a.clone(), v => vec![v.clone()] }.iter().filter_map(|v| all.iter().find(|c| c.0 == plain(v))).collect();
+                if l.is_empty() || l.iter().any(|c| c.2.is_empty()) {
+                    return false;
+                }
+                let s = t.size.text * 1.2;
+                for (n, c) in l.iter().enumerate() {
+                    icons::paint(ui.painter(), pos2(r.min.x + s / 2.0 + n as f32 * (s + 4.0), r.center().y), &c.2, s, c.3.map_or(t.c.text_2, |h| t.hue(h)));
+                }
+                metalcore::pop::tip_at(ui, whole, ("icon-of", &i.id, &k.name), &format!("{}: {said}", k.title));
+            }
         }
         true
     }
@@ -1479,7 +1548,7 @@ impl Explorer {
                     ui.add_space(6.0);
                     if metalcore::toggle::rate(ui, &mut n, 5).clicked() {
                         did.push(Did::Set(t.iter().map(|i| i.id.clone()).collect(), "rating".into(), json!(n)));
-                        pop::close(ui.ctx());
+                        pop::close(ui);
                     }
                 });
             }

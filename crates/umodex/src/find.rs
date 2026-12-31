@@ -16,7 +16,7 @@ use std::sync::{Arc, RwLock};
 use umodo_formats::fold::fold;
 use umodo_formats::formula::{self, Formula};
 use umodo_formats::infos::InfoPath;
-use umodo_formats::query::words::{file_key, file_kind, is_disk, key_stem, kind_stem};
+use umodo_formats::query::words::{file_key, file_kind, is_disk, key_stem, kind_of_ext, kind_stem};
 use umodo_formats::query::{Fit, Matcher, Query, Relation, Search, Test, TextMatcher};
 use umodo_formats::time::{Micros, Now, Time, utc_text};
 use umodo_formats::value::Value;
@@ -134,6 +134,16 @@ pub fn values(s: &State, n: u32, k: &Key) -> Vec<Value> {
     if own.is_empty() { known(s, n, k) } else { own }
 }
 
+/// What a file is by its extension: "audio". The kind of the item that it is can say more: "song".
+pub fn kind_of_file(name: &str) -> &'static str {
+    name.rfind('.').filter(|i| *i > 0).and_then(|i| kind_of_ext(&fold(&name[i + 1..]))).unwrap_or("file")
+}
+
+/// Infos that things have without anybody having said them.
+pub fn is_known(stem: &str) -> bool {
+    matches!(stem, "id" | "title" | "kind" | "file-kind" | "said" | "by" | "missing")
+}
+
 /// What is known about an item without anybody having said it.
 pub fn known(s: &State, n: u32, k: &Key) -> Vec<Value> {
     let i = &s.items.list[n as usize];
@@ -151,6 +161,7 @@ pub fn known(s: &State, n: u32, k: &Key) -> Vec<Value> {
         "created" => time(i.of.as_ref().and_then(|o| o.created.1)),
         "name-length" => vec![Value::Number(name().chars().count() as f64)],
         "id" => text(crate::items::id_text(i.id)),
+        "file-kind" => if i.of.is_some() { text(kind_of_file(&name()).into()) } else { vec![] },
         "kind" => Some(s.items.kind_of(n)).filter(|k| !k.is_empty()).map(|k| Value::Text(k.into())).into_iter().collect(),
         // When something was last said about it.
         "said" => time(Some(i.last.time)),
@@ -389,7 +400,7 @@ impl State {
         match w {
             Want::Tag(_) => Some(self.having(&self.key("tag"))),
             Want::Key { key, or_none: false, .. }
-                if key.file.is_none() && !matches!(key.stem.as_str(), "id" | "title" | "kind" | "said" | "by" | "missing") =>
+                if key.file.is_none() && !is_known(&key.stem) =>
             {
                 Some(self.having(key))
             }

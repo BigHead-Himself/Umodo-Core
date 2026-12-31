@@ -215,7 +215,7 @@ pub fn picker(ui: &mut Ui, id: &str, chosen: &str, faint: &str, wide: f32, all: 
             }
         });
         if out.is_some() {
-            pop::close(ui.ctx());
+            pop::close(ui);
         }
     });
     let _ = t;
@@ -606,7 +606,7 @@ pub fn icon_picker(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, now:
         }
         ui.data_mut(|d| if out.is_some() { d.remove::<String>(key); } else { d.insert_temp(key, find); });
         if out.is_some() {
-            pop::close(ui.ctx());
+            pop::close(ui);
         }
     });
     out

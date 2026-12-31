@@ -367,7 +367,8 @@ pub fn groups(ui: &mut Ui, id: impl egui::AsIdSalt, count: usize, mut f: impl Fn
                 x += LINE;
             }
             first &= s.x <= 0.0;
-            let mut one = ui.new_child(UiBuilder::new().id_salt(("group", *n)).max_rect(Rect::from_min_size(pos2(x, y), vec2((all.max.x - x).max(s.x), high.max(crate::th(ui).row())))).layout(Layout::left_to_right(Align::Center)));
+            // What is in a group keeps its IDs also when all are measured anew: something that popped up there stays open.
+            let mut one = ui.new_child(UiBuilder::new().scope_id(ui.scope_id().with(("group", *n))).max_rect(Rect::from_min_size(pos2(x, y), vec2((all.max.x - x).max(s.x), high.max(crate::th(ui).row())))).layout(Layout::left_to_right(Align::Center)));
             f(&mut one, *n);
             let used = one.min_rect();
             // Nothing in it: it is as small as what is empty.

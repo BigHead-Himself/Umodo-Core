@@ -185,7 +185,7 @@ impl Moapps {
                         Err(e) => cx.toast("circle-alert", e),
                     }
                     ui.data_mut(|d| d.remove::<String>(id));
-                    pop::close(ui.ctx());
+                    pop::close(ui);
                 }
             });
             let r = ui.btn("folder-plus", "Add a folder", "The folder of an app that is there already");
@@ -198,7 +198,7 @@ impl Moapps {
                 if ui.add_enabled(ok, Btn::new("Add").icon("check").main()).clicked() {
                     self.add(s.trim().trim_matches('"').into());
                     ui.data_mut(|d| d.remove::<String>(id));
-                    pop::close(ui.ctx());
+                    pop::close(ui);
                 }
             });
         });

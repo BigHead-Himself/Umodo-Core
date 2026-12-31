@@ -110,6 +110,7 @@ An info that is shown.
 - `bars`: As long as the value is large.
 - `heat`: The larger the value, the stronger the color.
 - `dot`: A dot in the color of the value.
+- `icon`: Only the icon of the value, for those that have one.
 
 ### View
 

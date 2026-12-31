@@ -320,6 +320,8 @@ words! {
         Heat, Progress, Stars, Picture,
         /// A dot in the color of the value.
         Dot,
+        /// Only the icon of the value, for those that have one.
+        Icon,
     }
     Place { Column,
         /// Right of the item's name.

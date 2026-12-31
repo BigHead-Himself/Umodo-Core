@@ -5,7 +5,7 @@ use crate::item::{InfoKind, Shown};
 use crate::views::{Fill, Same, Style, is_number, text};
 use egui::{Rect, Response, Sense, Ui, pos2, vec2};
 use metalcore::theme::mix;
-use metalcore::{Col, Drop, HeadDid, Theme, Tips, flow, icons, outline, pop};
+use metalcore::{Col, HeadDid, Theme, Tips, flow, icons, outline, pop};
 use serde_json::{Value as Json, json};
 use umodo_formats::time::Now;
 use umodo_formats::types::info::{InfoLook, Place, ViewKind};
@@ -17,13 +17,26 @@ pub(crate) type Later = Vec<Box<dyn FnOnce(&mut Explorer)>>;
 /// What was worked out below a column, until other things are shown or selected.
 #[derive(Default)]
 pub(crate) struct Totals {
-    key: (usize, usize, usize),
+    key: (u64, usize, usize),
     said: std::collections::HashMap<(String, String), String>,
 }
 
 /// The ways that values can look, as the menu of a column offers them.
-const LOOKS: &[(InfoLook, &str, &str)] = &[(InfoLook::Text, "type", "Text"), (InfoLook::Bars, "chart-bar", "Bars"), (InfoLook::Heat, "droplet", "Strong and weak colors"), (InfoLook::Progress, "loader", "Progress"), (InfoLook::Stars, "star", "Stars"), (InfoLook::Picture, "image", "Picture"), (InfoLook::Dot, "circle-dot", "Colored dot")];
+const LOOKS: &[(InfoLook, &str, &str)] = &[(InfoLook::Text, "type", "Text"), (InfoLook::Bars, "chart-bar", "Bars"), (InfoLook::Heat, "droplet", "Strong and weak colors"), (InfoLook::Progress, "loader", "Progress"), (InfoLook::Stars, "star", "Stars"), (InfoLook::Picture, "image", "Picture"), (InfoLook::Dot, "circle-dot", "Colored dot"), (InfoLook::Icon, "shapes", "Icon")];
 const PLACES: &[(Place, &str, &str)] = &[(Place::Column, "columns-3", "A column of its own"), (Place::Beside, "arrow-right", "Right of the name"), (Place::Edge, "arrow-right-to-line", "The right end of the name"), (Place::Bar, "arrow-down", "Below the name")];
+
+/// How the values of an info look as usual, if that isn't a plain text: its icon and its name.
+pub(crate) fn usual_look(k: &InfoKind) -> Option<(&'static str, &'static str)> {
+    Some(match k.shown {
+        Shown::Stars => ("star", "Stars"),
+        Shown::Progress => ("loader", "Progress"),
+        Shown::Choice(_) | Shown::Tags => ("tag", "Chips"),
+        Shown::Flag => ("square-check", "Checkbox"),
+        Shown::Color => ("droplet", "Color"),
+        Shown::Keys => ("keyboard", "Keys"),
+        _ => return None,
+    })
+}
 
 /// One number out of many. None: there is nothing to say.
 pub(crate) fn sum_up(how: &str, v: &[f64]) -> Option<f64> {
@@ -59,7 +72,26 @@ fn least(k: &InfoKind) -> f32 {
     }
 }
 
+/// So much of the room the names get at most when there is little of it.
+pub(crate) const NAMES: f32 = 0.42;
+
+/// There is too little room: the columns get narrower, as far as they can, so that the names can be read. They are what is
+/// looked for. How wide the names are then.
+pub(crate) fn give_way(cols: &mut [(InfoKind, f32)], need: f32, room: f32) -> f32 {
+    let name = need.min(room * NAMES).max(130.0);
+    let over = cols.iter().map(|c| c.1).sum::<f32>() + name - room;
+    let give: f32 = cols.iter().map(|c| (c.1 - least(&c.0)).max(0.0)).sum();
+    let part = (over / give.max(1.0)).clamp(0.0, 1.0);
+    cols.iter_mut().for_each(|c| c.1 = (c.1 - (c.1 - least(&c.0)).max(0.0) * part).floor());
+    name
+}
+
 impl Explorer {
+    /// Whether nobody has said how wide one of these columns is.
+    pub(crate) fn is_free(&self, cols: &[(InfoKind, f32)]) -> bool {
+        !cols.iter().any(|c| self.seek.show.iter().any(|s| matches!(s, umodo_formats::types::info::Show::More(m) if m.info == c.0.name && m.width.is_some())))
+    }
+
     pub(crate) fn table(&mut self, ui: &mut Ui, cx: &mut Cx, t: &Theme, now: &Now) {
         let o = self.opts();
         let shown = self.columns();
@@ -68,16 +100,12 @@ impl Explorer {
         let row = (self.size() * 1.1).max(t.row()) + if bar { t.size.small * 1.6 } else { 0.0 };
         let room = ui.available_width();
         // As long as nobody has sized them, the columns are as wide as the room: they give way as far as they can, or grow.
-        let set = |e: &Explorer, n: &str| e.seek.show.iter().any(|s| matches!(s, umodo_formats::types::info::Show::More(m) if m.info == n && m.width.is_some()));
-        let free = !cols.iter().any(|c| set(self, &c.0.name));
+        let free = self.is_free(&cols);
         let sum = |cols: &[(InfoKind, f32)]| cols.iter().map(|c| c.1).sum::<f32>();
         let mut name = 170.0;
-        let over = sum(&cols) + name - room;
-        if over > 0.0 && free {
-            let give: f32 = cols.iter().map(|c| (c.1 - least(&c.0)).max(0.0)).sum();
-            let part = (over / give.max(1.0)).min(1.0);
-            cols.iter_mut().for_each(|c| c.1 = (c.1 - (c.1 - least(&c.0)).max(0.0) * part).floor());
-            name = 130.0;
+        if free && sum(&cols) + name > room {
+            let need = self.longest_name(ui, t, room * NAMES) + 36.0;
+            name = give_way(&mut cols, need, room);
         }
         let title = self.title_width().unwrap_or((room - sum(&cols)).clamp(name, 640.0));
         let rest = room - title - sum(&cols);
@@ -90,10 +118,16 @@ impl Explorer {
             }
         }
         let wide = title + sum(&cols);
-        let keep = o.on("freeze");
+        // The names stay, and as many columns behind them as somebody wants, if the others keep some room to scroll in.
+        let mut keep = (o.num("freeze") as usize).min(cols.len() + 1);
+        while keep > 1 && title + sum(&cols[..keep - 1]) > room * 0.75 {
+            keep -= 1;
+        }
+        let rules = o.word("lines");
         let mut same = Same {
             style: Style::Row, kind: ViewKind::Table, size: self.size(), title, beside,
-            lines: o.on("lines"), wrap: o.on("wrap"), keep: keep.then_some(f32::MIN), cols,
+            lines: (matches!(rules.as_str(), "rows" | "both"), matches!(rules.as_str(), "columns" | "both")),
+            wrap: o.on("wrap"), keep: (keep > 0).then_some(f32::MIN), still: keep.saturating_sub(1), cols,
             ..Default::default()
         };
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), t.row()), Sense::hover());
@@ -210,26 +244,38 @@ impl Explorer {
                 }
             }
             pop::menu_line(ui);
-            if title {
-                if !tree {
-                    let on = self.opts().on("freeze");
-                    if pop::menu_check(ui, on, "Stays in sight", "").clicked() { then(Box::new(move |e| e.set_option("freeze", json!(!on)))) }
-                }
-            } else {
+            // It stays in sight with all that are before it.
+            let at = if title { Some(0) } else { self.columns().iter().filter(|c| c.0.place.is_none()).position(|c| c.0.name == name).map(|n| n + 1) };
+            if let Some(n) = at.filter(|_| !tree) {
+                let on = n < self.opts().num("freeze") as usize;
+                if pop::menu_check(ui, on, if title { "Stays in sight" } else { "Stays in sight, up to here" }, "").clicked() { then(Box::new(move |e| e.set_option("freeze", json!(if on { n } else { n + 1 })))) }
+            }
+            if !title {
                 pop::submenu(ui, "eye", "Show as", |ui| {
-                    for (look, icon, text) in LOOKS {
-                        let fits = match look { InfoLook::Bars | InfoLook::Heat | InfoLook::Progress | InfoLook::Stars => is_number(&info), InfoLook::Picture => info.shown == Shown::Text, _ => true };
-                        let _ = icon;
-                        if fits && pop::menu_check(ui, info.look.unwrap_or_default() == *look, text, "").clicked() {
-                            let (n, look) = (name.to_string(), *look);
-                            then(Box::new(move |e| e.set_shown(&n, |m| m.look = (look != InfoLook::Text).then_some(look))));
+                    let usual = usual_look(&info);
+                    let mut look = |look: Option<InfoLook>| {
+                        let n = name.to_string();
+                        then(Box::new(move |e| e.set_shown(&n, |m| m.look = look)));
+                    };
+                    if let Some((icon, text)) = usual && pop::menu_item(ui, if info.look.is_none() { "check" } else { icon }, text, "").clicked() {
+                        look(None);
+                    }
+                    for (l, icon, text) in LOOKS.iter().filter(|l| usual.is_none_or(|u| u.1 != l.2)) {
+                        let fits = match l {
+                            InfoLook::Bars | InfoLook::Heat | InfoLook::Progress | InfoLook::Stars => is_number(&info),
+                            InfoLook::Picture => info.shown == Shown::Text,
+                            InfoLook::Icon => matches!(&info.shown, Shown::Choice(l) if l.iter().any(|c| !c.2.is_empty())),
+                            _ => true,
+                        };
+                        let plain = *l == InfoLook::Text && usual.is_none();
+                        if fits && pop::menu_item(ui, if info.look == Some(*l) || plain && info.look.is_none() { "check" } else { icon }, text, "").clicked() {
+                            look((!plain).then_some(*l));
                         }
                     }
                 });
                 pop::submenu(ui, "arrow-right-left", "Send to", |ui| {
                     for (place, icon, text) in PLACES {
-                        let _ = icon;
-                        if pop::menu_check(ui, info.place.unwrap_or_default() == *place, text, "").clicked() {
+                        if pop::menu_item(ui, if info.place.unwrap_or_default() == *place { "check" } else { icon }, text, "").clicked() {
                             let (n, place) = (name.to_string(), *place);
                             then(Box::new(move |e| e.set_shown(&n, |m| m.place = (place != Place::Column).then_some(place))));
                         }
@@ -242,22 +288,21 @@ impl Explorer {
             }
             if pop::menu_item(ui, "info", "Which infos are shown…", "I").clicked() { then(Box::new(|e| e.wants_infos = true)) }
         });
-        if resp.contains_pointer() {
-            // A hotkey can ask for the menu too.
-        }
     }
 
-    /// Those infos that stand beside the names can become columns again.
-    fn totals_row(&mut self, ui: &mut Ui, t: &Theme, r: Rect, shift: (f32, bool), cols: &[Col], infos: &[(InfoKind, f32)], now: &Now) {
+    /// Below each column, what somebody wants to know about all of its values, or about those of what is selected. A click
+    /// chooses it. `shift`: how far the table is scrolled sideways, and how many columns stay where they are.
+    fn totals_row(&mut self, ui: &mut Ui, t: &Theme, r: Rect, shift: (f32, usize), cols: &[Col], infos: &[(InfoKind, f32)], now: &Now) {
         ui.painter().rect_filled(r, t.round_small(), mix(t.c.main, t.c.raised, 0.7));
         let few = self.selected.len() > 1;
         let of: Json = self.opts().raw("totals-of").unwrap_or(json!({}));
         let mut x = r.min.x - shift.0;
         let old = ui.clip_rect();
+        let still = cols.iter().take(shift.1).map(|c| c.wide).sum::<f32>();
         for (n, c) in cols.iter().enumerate() {
-            let q = Rect::from_min_size(pos2(if n == 0 && shift.1 { r.min.x } else { x }, r.min.y), vec2(c.wide, r.height()));
+            let q = Rect::from_min_size(pos2(if n < shift.1 { x + shift.0 } else { x }, r.min.y), vec2(c.wide, r.height()));
             x += c.wide;
-            let clip = if n > 0 && shift.1 { r.with_min_x(r.min.x + cols[0].wide) } else { r };
+            let clip = if n >= shift.1 { r.with_min_x(r.min.x + still) } else { r };
             if q.max.x < clip.min.x || q.min.x > clip.max.x {
                 continue;
             }
@@ -297,7 +342,6 @@ impl Explorer {
             }
         }
         ui.set_clip_rect(old);
-        let _ = Drop::new(Vec::<&str>::new());
     }
 
     /// What stands below a column.
@@ -305,7 +349,7 @@ impl Explorer {
         if how.is_empty() {
             return String::new();
         }
-        let key = (self.found.as_ref().map_or(0, |f| std::sync::Arc::as_ptr(f) as *const u8 as usize), self.selected.len(), self.selected.iter().map(|s| s.bytes().map(|b| b as usize).sum::<usize>()).sum());
+        let key = (self.finds, self.selected.len(), self.selected.iter().map(|s| s.bytes().map(|b| b as usize).sum::<usize>()).sum());
         if self.totals.key != key {
             self.totals = Totals { key, ..Default::default() };
         }

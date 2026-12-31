@@ -274,14 +274,11 @@ impl ExplorerApp {
         } else if i.folder {
             if how == How::Best {
                 if let Some(e) = self.ex.get(area) {
-                    if matches!(e.ask.kind.as_str(), "folder" | "disk") {
-                        e.ask.kind.clear();
+                    if matches!(e.ask.kind.as_str(), "" | "folder" | "disk") {
+                        e.any_kind();
                     }
                     e.ask.find.clear();
                     e.go_in(Tree::Folders, &i.id);
-                    // By days or kinds is for searches. A folder is a list of names.
-                    e.view_mut().group.clear();
-                    e.view_mut().sort.clear();
                 }
                 cx.changed(area);
             } else {
@@ -344,9 +341,8 @@ impl ExplorerApp {
                 let i = &l[0];
                 if let Some(e) = self.ex.get(area) {
                     e.ask.find.clear();
-                    e.ask.kind.clear();
+                    e.any_kind();
                     e.go_in(Tree::Folders, &i.at);
-                    e.view_mut().group.clear();
                     e.pick(&i.id);
                 }
                 cx.changed(area);
@@ -507,10 +503,8 @@ impl App for ExplorerApp {
         let Some(e) = self.ex.get(area) else { return };
         if let Some(p) = state["path"].as_str() {
             let p = p.replace('\\', "/");
+            e.any_kind();
             e.ask = Ask::default();
-            e.view_mut().group.clear();
-            e.view_mut().sort.clear();
-            e.seek.show.clear();
             if index::path(&p).is_dir() || !p.contains('/') {
                 e.go_in(Tree::Folders, p.trim_end_matches('/'));
             } else if p.ends_with(".seek") {

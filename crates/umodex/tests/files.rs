@@ -38,6 +38,14 @@ fn said_and_found() {
     assert_eq!(names("rating desc"), ["Sinnerman.flac", "Feeling Good.flac", "a.png"]);
     let r = &rows(&u, "sinnerman", "name")[0];
     assert_eq!((r.kind.as_str(), json!(r.infos)), ("song", json!({"rating": 5, "year": 1965, "tag": ["live", "jazz/vocal"]})));
+    // What something is as an item can say more than what its file is, and not all songs are known to be songs.
+    d.write("Music/noise.flac", "sch");
+    until("the other sound", || found(&u, "ext:flac").len() == 3);
+    let kinds = |by: &str| {
+        let p = u.search(umodex::ask::Ask::from("ext:flac;png").sort("name").unwrap().group(by).unwrap(), 0..9);
+        p.groups.iter().map(|g| format!("{} {}", g.value.as_str().unwrap_or_default(), g.count)).collect::<Vec<_>>()
+    };
+    assert_eq!((kinds("kind"), kinds("file-kind")), (vec!["audio 1".to_string(), "image 1".into(), "song 2".into()], vec!["audio 3".to_string(), "image 1".into()]));
     // The same after a new start, from the logs alone.
     drop(u);
     let u = d.open("pc");

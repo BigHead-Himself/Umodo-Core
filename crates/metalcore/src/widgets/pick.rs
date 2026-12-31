@@ -230,7 +230,7 @@ pub fn choose(button: &Response, all: &[Choice], now: Option<usize>, wide: f32) 
         });
     });
     if pick.is_some() {
-        pop::close(&button.ctx);
+        pop::shut(button);
     }
     pick
 }
@@ -502,7 +502,7 @@ pub fn icon_button(ui: &mut Ui, id: impl egui::AsIdSalt, now: &str, title: &str,
         }
         ui.data_mut(|d| if out.is_some() { d.remove::<String>(key); } else { d.insert_temp(key, find); });
         if out.is_some() {
-            super::pop::close(ui.ctx());
+            super::pop::close(ui);
         }
     });
     out

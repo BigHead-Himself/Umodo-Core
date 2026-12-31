@@ -166,10 +166,10 @@ impl Explorer {
                     ui.set_width(ui.available_width());
                     let o = self.opts();
                     if parts.contains(&Part::Size) {
-                        let mut s = self.size().round() as f64;
-                        if Setv::new("scaling", "Size").tip("How large things are. Alt and the wheel do it too").slide(ui, &mut s, 16.0, 260.0, 1.0, "", self.usual_size() as f64).changed {
-                            self.view_mut().size = Some(s);
-                            self.did.push(Did::Changed);
+                        let ((title, tip), least) = (self.size_text(), self.least_size());
+                        let mut s = self.size().round().max(least) as f64;
+                        if Setv::new("scaling", title).tip(tip).slide(ui, &mut s, least as f64, 260.0, 1.0, "", self.usual_size() as f64).changed {
+                            self.set_size(s as f32);
                         }
                     }
                     for x in &l {
@@ -206,7 +206,11 @@ impl Explorer {
     /// All views and what belongs to them, in the middle: for the key V.
     pub(crate) fn views_pop(&mut self, ui: &mut Ui, cx: &mut Cx) {
         const WIDE: f32 = 420.0;
-        let p = metalcore::Pop::long(("views", ui.scope_id()), "layout-grid", "View Selector").at(Explorer::pop_at(ui.max_rect(), WIDE)).wide(WIDE).show(ui.ctx(), |ui| self.view_upright(ui, cx));
+        let p = metalcore::Pop::long(("views", ui.scope_id()), "layout-grid", "View Selector").at(Explorer::pop_at(ui.max_rect(), WIDE)).wide(WIDE).show(ui.ctx(), |ui| {
+            // It scrolls only if the window hasn't got room for all of it.
+            ui.set_max_height((ui.ctx().content_rect().height() * 0.72).max(240.0));
+            self.view_upright(ui, cx);
+        });
         if p.ended.is_some() {
             self.pop = None;
         }
@@ -299,6 +303,15 @@ impl Explorer {
         }
     }
 
+    /// What the size is called where things are in rows, and elsewhere.
+    fn size_text(&self) -> (&'static str, &'static str) {
+        match self.kind_of_view() {
+            ViewKind::Table | ViewKind::List | ViewKind::Tree => ("Row height", "How high the rows are. Alt and the wheel do it too"),
+            _ => ("Size", "How large things are. Alt and the wheel do it too"),
+        }
+    }
+
+    /// How large things are as long as nobody has said it.
     pub(crate) fn usual_size(&self) -> f32 {
         match self.kind_of_view() { ViewKind::Icons => 64.0, ViewKind::Tiles => 40.0, ViewKind::Cards | ViewKind::Bricks | ViewKind::Board => 120.0, _ => 22.0 }
     }
@@ -308,10 +321,23 @@ impl Explorer {
         let (r, _) = ui.allocate_exact_size(vec2(t.size.text * 1.5, t.row()), egui::Sense::hover());
         icons::paint(ui.painter(), r.center(), "scaling", t.size.text * 1.15, t.c.text_2);
         let mut s = self.size();
-        if ui.add(Slide::new(&mut s, 16.0, 260.0).long(long).tip("Size: how large things are. Alt and the wheel do it too")).changed() {
-            self.view_mut().size = Some(s.round() as f64);
-            self.did.push(Did::Changed);
+        let (title, tip) = self.size_text();
+        let least = self.least_size();
+        s = s.max(least);
+        if ui.add(Slide::new(&mut s, least.into(), 260.0).long(long).tip(&format!("{title}: {}{}", tip[..1].to_lowercase(), &tip[1..]))).changed() {
+            self.set_size(s);
         }
+    }
+
+    /// Rows are never less high than their texts.
+    fn least_size(&self) -> f32 {
+        if matches!(self.kind_of_view(), ViewKind::Table | ViewKind::List | ViewKind::Tree) { self.usual_size() } else { 16.0 }
+    }
+
+    /// None is saved for the usual one.
+    fn set_size(&mut self, s: f32) {
+        self.view_mut().size = (s.round() != self.usual_size()).then_some(s.round() as f64);
+        self.did.push(Did::Changed);
     }
 
     // ---- Sorting and grouping.
@@ -330,79 +356,88 @@ impl Explorer {
 
     /// The levels of sorting or of grouping: a button for each, and one that adds another. `wide`: each has a row of its own.
     fn levels(&mut self, ui: &mut Ui, cx: &mut Cx, sort: bool, say: Say, wide: Option<f32>) {
+        enum Act {
+            Cut(usize),
+            Put(usize, String),
+            Add(String),
+            Ask(usize),
+        }
         let v = self.view();
         let l = if sort { v.sort.clone() } else { v.group.clone() };
-        let (icon, title, none) = if sort { ("arrow-up-down", "Sort by", "Usual order") } else { ("group", "Group by", "Nothing") };
-        let small = Btn::new("").icon("x").needs(ui);
-        let mut new = l.clone();
-        let mut ask = None;
-        for n in 0..l.len().max(1) {
-            let now = l.get(n).map(|s| s.strip_suffix(" desc").map_or((s.as_str(), false), |s| (s, true)));
-            let said = now.map(|s| self.said_by(s.0));
-            let mut row = |e: &mut Explorer, ui: &mut Ui| {
-                let text = match (&said, wide) { (Some(s), None) if n == 0 => say.of(title, s), (Some(s), _) => say.of("", s), (None, Some(_)) => none.into(), _ => say.of("", title) };
-                let mut b = Btn::new(text).icon(icon).arrow().tip(match (&said, n) { (None, _) => title.to_string(), (Some(s), 0) => format!("{title}: {s}"), (Some(s), _) => format!("Then {}: {s}", title.to_lowercase()) });
-                if let Some(w) = wide {
-                    b = b.wide(w - if now.is_some() { small + 3.0 } else { 0.0 });
-                } else {
-                    b = b.most(if say == Say::Both { 260.0 } else { 190.0 });
-                }
-                let b = ui.add(b);
-                let picked = e.info_menu(&b, if n == 0 { title } else if sort { "Then sort by" } else { "Then group by" }, &now.map(|s| s.0.to_string()).into_iter().collect::<Vec<_>>(), if n == 0 { none } else { "Nothing more" }, Fits::Any, true, !sort, false);
-                match picked {
-                    Some(Picked::Nothing) => if n < new.len() { new.truncate(n) },
-                    Some(Picked::Info(s) | Picked::More(s)) => {
-                        let s = if now.is_some_and(|x| x.1) { format!("{s} desc") } else { s };
-                        if n < new.len() { new[n] = s } else { new.push(s) }
-                    }
-                    Some(Picked::Other) => ask = Some(n),
-                    None => {}
-                }
-                if let Some((s, down)) = now {
-                    let (i, tip) = if down { ("arrow-down", "Highest first") } else { ("arrow-up", "Lowest first") };
-                    if ui.add(Btn::new("").icon(i).tip(tip)).clicked() {
-                        new[n] = if down { s.to_string() } else { format!("{s} desc") };
-                    }
-                }
-            };
-            if wide.is_some() { ui.horizontal(|ui| row(self, ui)); } else { row(self, ui) }
-        }
-        let mut end = |e: &mut Explorer, ui: &mut Ui| {
-            if l.is_empty() {
-                return;
-            }
-            let into = e.split_into();
-            if !sort && !matches!(e.kind_of_view(), ViewKind::Board | ViewKind::Lanes | ViewKind::Treemap | ViewKind::Pie | ViewKind::Nodes) {
-                // A chart can't have sections.
-                let all: Vec<_> = INTO.iter().filter(|i| i.0.is_some() || !is_graph(&e.kind_of_view())).collect();
-                let at = all.iter().position(|i| i.0 == into).unwrap_or(0);
-                let mut b = Btn::new(say.of("", all[at].2)).icon(all[at].1).tip(format!("{}: {}", all[at].2, all[at].3));
-                if let Some(w) = wide {
-                    b = b.wide(w - small - 3.0);
-                }
-                if ui.add(b).clicked() {
-                    e.view_mut().into = all[(at + 1) % all.len()].0.clone();
-                    e.tab = 0;
-                    e.did.push(Did::Changed);
-                }
-            }
-            let title = if sort { "Then sort by" } else { "Then group by" };
-            let b = ui.add(Btn::new("").icon("plus").tip(title));
-            match e.info_menu(&b, title, &[], "", Fits::Any, true, !sort, false) {
-                Some(Picked::Info(s) | Picked::More(s)) => { new.retain(|x| x.trim_end_matches(" desc") != s); new.push(s) }
-                Some(Picked::Other) => ask = Some(l.len()),
+        let (icon, title, none, then) = if sort { ("arrow-up-down", "Sort by", "Usual order", "Then sort by") } else { ("group", "Group by", "Nothing", "Then group by") };
+        let small = Btn::new("").icon("x").needs(ui) + 3.0;
+        let act = std::cell::Cell::new(None);
+        let plus = |e: &Explorer, ui: &mut Ui| {
+            let b = ui.add(Btn::new("").icon("plus").tip(then));
+            match e.info_menu(&b, then, &[], "", Fits::Any, true, !sort, false) {
+                Some(Picked::Info(s) | Picked::More(s)) => act.set(Some(Act::Add(s))),
+                Some(Picked::Other) => act.set(Some(Act::Ask(l.len()))),
                 _ => {}
             }
         };
-        if wide.is_some() { ui.horizontal(|ui| end(self, ui)); } else { end(self, ui) }
+        let row = |e: &Explorer, ui: &mut Ui, n: usize| {
+            let now = l.get(n).map(|s| s.strip_suffix(" desc").map_or((s.as_str(), false), |s| (s, true)));
+            let said = now.map(|s| e.said_by(s.0));
+            // The last one has the button for another one beside it.
+            let last = wide.is_some() && n + 1 == l.len();
+            let text = match (&said, wide) { (Some(s), None) if n == 0 => say.of(title, s), (Some(s), _) => say.of("", s), (None, Some(_)) => none.into(), _ => say.of("", title) };
+            let b = Btn::new(text).icon(icon).arrow().tip(match (&said, n) { (None, _) => title.to_string(), (Some(s), 0) => format!("{title}: {s}"), (Some(s), _) => format!("{then}: {s}") });
+            let b = ui.add(match wide {
+                Some(w) => b.wide(w - small * (now.is_some() as u8 + last as u8) as f32),
+                None => b.most(if say == Say::Both { 260.0 } else { 190.0 }),
+            });
+            let picked = e.info_menu(&b, if n == 0 { title } else { then }, &now.map(|s| s.0.to_string()).into_iter().collect::<Vec<_>>(), if n == 0 { none } else { "Nothing more" }, Fits::Any, true, !sort, false);
+            match picked {
+                Some(Picked::Nothing) => act.set(Some(Act::Cut(n))),
+                Some(Picked::Info(s) | Picked::More(s)) => act.set(Some(Act::Put(n, if now.is_some_and(|x| x.1) { format!("{s} desc") } else { s }))),
+                Some(Picked::Other) => act.set(Some(Act::Ask(n))),
+                None => {}
+            }
+            if let Some((s, down)) = now {
+                let (i, tip) = if down { ("arrow-down", "Highest first") } else { ("arrow-up", "Lowest first") };
+                if ui.add(Btn::new("").icon(i).tip(tip)).clicked() {
+                    act.set(Some(Act::Put(n, if down { s.to_string() } else { format!("{s} desc") })));
+                }
+            }
+            if last {
+                plus(e, ui);
+            }
+        };
+        for n in 0..l.len().max(1) {
+            if wide.is_some() { ui.horizontal(|ui| row(self, ui, n)); } else { row(self, ui, n) }
+        }
+        let kind = self.kind_of_view();
+        if !sort && !l.is_empty() && !matches!(kind, ViewKind::Board | ViewKind::Lanes | ViewKind::Treemap | ViewKind::Pie | ViewKind::Nodes) {
+            let into = self.split_into();
+            // A chart can't have sections.
+            let all: Vec<_> = INTO.iter().filter(|i| i.0.is_some() || !is_graph(&kind)).collect();
+            let at = all.iter().position(|i| i.0 == into).unwrap_or(0);
+            let b = Btn::new(say.of("", all[at].2)).icon(all[at].1).tip(format!("{}: {}", all[at].2, all[at].3));
+            if ui.add(match wide { Some(w) => b.wide(w), None => b }).clicked() {
+                self.view_mut().into = all[(at + 1) % all.len()].0.clone();
+                self.tab = 0;
+                self.did.push(Did::Changed);
+            }
+        }
+        if wide.is_none() && !l.is_empty() {
+            plus(self, ui);
+        }
+        let mut new = l.clone();
+        match act.take() {
+            Some(Act::Cut(n)) => new.truncate(n),
+            Some(Act::Put(n, s)) => if n < new.len() { new[n] = s } else { new.push(s) },
+            Some(Act::Add(s)) => {
+                new.retain(|x| x.trim_end_matches(" desc") != s);
+                new.push(s);
+            }
+            Some(Act::Ask(n)) => self.choose_info(ui, cx, if sort { For::Sort(n) } else { For::Group(n) }),
+            None => {}
+        }
         if new != l {
             let v = self.view_mut();
             if sort { v.sort = new } else { v.group = new }
             self.tab = 0;
             self.did.push(Did::Changed);
-        }
-        if let Some(n) = ask {
-            self.choose_info(ui, cx, if sort { For::Sort(n) } else { For::Group(n) });
         }
     }
 
@@ -449,7 +484,7 @@ impl Explorer {
                                     let s = format!("{} by {step}", k.name);
                                     if pop::menu_check(ui, now.contains(&s), &format!("By {step}"), "").clicked() {
                                         out = Some(Picked::Info(s));
-                                        pop::close(ui.ctx());
+                                        pop::close(ui);
                                     }
                                 }
                             });
@@ -544,6 +579,12 @@ impl Explorer {
         let named = say != Say::Icons;
         let mut to = None;
         match &x.way {
+            Way::Infos => {
+                let n = self.columns().len();
+                if ui.add(Btn::new(match say { Say::Icons => String::new(), Say::Values => infos_text(n), Say::Both => format!("{}: {n}", x.title) }).icon(x.icon).tip(format!("{}: {}", infos_text(n), x.tip)).hot("I")).clicked() {
+                    self.wants_infos = true;
+                }
+            }
             Way::Switch(_) => {
                 let mut on = o.on(x.name);
                 if ui.lit(&mut on, x.icon, if named { x.title } else { "" }, &if named { x.tip.to_string() } else { format!("{}: {}", x.title, x.tip) }).clicked() {
@@ -592,9 +633,16 @@ impl Explorer {
 
     /// An option as a row with its name.
     fn setv(&mut self, ui: &mut Ui, cx: &mut Cx, x: &Opt, o: &Opts) {
-        let s = Setv::new(x.icon, x.title).tip(x.tip);
+        // All controls end at the same place, before the room of what brings back the usual.
+        let s = Setv::new(x.icon, x.title).tip(x.tip).resets(true);
         let mut to = None;
         match &x.way {
+            Way::Infos => {
+                let n = self.columns().len();
+                let mut wants = false;
+                s.show(ui, None, |ui, room| { wants = ui.add(Btn::new(infos_text(n)).wide(room.min(220.0)).tip(x.tip).hot("I")).clicked(); false });
+                self.wants_infos |= wants;
+            }
             Way::Switch(usual) => {
                 let mut on = o.on(x.name);
                 if s.switch(ui, &mut on, *usual).changed {
@@ -612,7 +660,7 @@ impl Explorer {
                 let mut n = o.num(x.name);
                 let mut back = false;
                 let mut undo = || back = true;
-                let changed = s.resets(true).show(ui, (n != *usual).then_some(&mut undo as &mut dyn FnMut()), |ui, room| {
+                let changed = s.show(ui, (n != *usual).then_some(&mut undo as &mut dyn FnMut()), |ui, room| {
                     let boxed = 84.0f32.min(room);
                     let mut c = room > 130.0 && ui.add(Slide::new(&mut n, *a, *b).step(*step).long(room - boxed - 4.0)).changed();
                     match word.filter(|w| w.0 == n) {
@@ -635,7 +683,7 @@ impl Explorer {
                 let mut n = o.value(x.name);
                 let mut back = false;
                 let mut undo = || back = true;
-                let changed = s.resets(true).show(ui, n.is_some().then_some(&mut undo as &mut dyn FnMut()), |ui, room| match &mut n {
+                let changed = s.show(ui, n.is_some().then_some(&mut undo as &mut dyn FnMut()), |ui, room| match &mut n {
                     Some(v) => ui.add(Num::new(v).step(0.1).endless().wide(room.min(130.0))).changed(),
                     None => { let c = ui.add(Btn::new(*none).wide(room.min(130.0)).tip("A click sets a number")).clicked(); if c { n = Some(1.0) } c }
                 }).changed;
@@ -647,14 +695,18 @@ impl Explorer {
             }
             Way::Text(none) => {
                 let mut v = o.info(x.name).unwrap_or_default();
-                if s.show(ui, None, |ui, room| Field::new(&mut v).faint(none).wide(room.min(190.0)).show(ui).response.changed()).changed {
-                    to = Some(if v.is_empty() { Json::Null } else { json!(v) });
+                let mut back = false;
+                let mut undo = || back = true;
+                let changed = s.show(ui, (!v.is_empty()).then_some(&mut undo as &mut dyn FnMut()), |ui, room| Field::new(&mut v).faint(none).wide(room.min(220.0)).show(ui).response.changed()).changed;
+                if changed {
+                    to = Some(if back || v.is_empty() { Json::Null } else { json!(v) });
                 }
             }
             Way::Info(..) => {
                 let (now, text) = self.chosen_for(x, o);
                 let mut b = None;
-                s.show(ui, None, |ui, room| { b = Some(ui.add(Btn::new(text.as_str()).arrow().wide(room.min(220.0)).tip(x.tip))); false });
+                let mut undo = || to = Some(Json::Null);
+                s.show(ui, (!now.is_empty()).then_some(&mut undo as &mut dyn FnMut()), |ui, room| { b = Some(ui.add(Btn::new(text.as_str()).arrow().wide(room.min(220.0)).tip(x.tip))); false });
                 if let Some(b) = b {
                     self.pick_for(ui, cx, &b, x, &now);
                 }
@@ -664,4 +716,9 @@ impl Explorer {
             self.set_option(x.name, j);
         }
     }
+}
+
+/// How many infos are shown, in words.
+fn infos_text(n: usize) -> String {
+    match n { 0 => "No infos".into(), 1 => "1 info".into(), n => format!("{n} infos") }
 }
