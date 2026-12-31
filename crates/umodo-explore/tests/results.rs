@@ -152,7 +152,9 @@ fn other_views_show_the_same() {
     q.click("As a tree");
     q.settle();
     assert!(!q.says("Birch"), "folders are closed at first");
-    q.click("Table");
+    // The view below them is called the same.
+    let c = q.stage.texts.iter().filter(|t| t.0 == "Table").map(|t| t.1.center()).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    q.click_at(c.x, c.y);
     q.settle();
     q.click("Beech");
     q.hot("Shift+ArrowDown");

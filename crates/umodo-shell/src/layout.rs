@@ -458,8 +458,9 @@ impl Panelled<'_> {
             if self.about(s).is_some_and(|a| a.rows) {
                 let room = least(e) - self.row;
                 let rows = ((d.size - room) / self.row).round().max(1.0);
-                // A single row can have something higher in it, or a bar to scroll with.
-                let used = if rows < 1.5 { self.used(&s.name).map_or(0.0, |u| u.y + 10.0) } else { 0.0 };
+                // A single row can have something higher in it, or a bar to scroll with. What is higher than that was measured
+                // when there were several rows.
+                let used = if rows < 1.5 { self.used(&s.name).filter(|u| u.y < self.row * 1.7).map_or(0.0, |u| u.y + 10.0) } else { 0.0 };
                 return (rows * self.row + room).max(used.min(least(e) + self.row)).round();
             }
         }
@@ -496,10 +497,16 @@ impl Panelled<'_> {
         let fills = |s: &Sec| self.about(s).is_some_and(|a| a.fills) && s.high.is_none();
         if e.upright() {
             const PAD: f32 = 12.0;
+            // As high as what is in it. A list that scrolls by itself leaves half of the room to others.
+            let most = if active.iter().filter(|s| !s.folded).count() > 1 { body.height() * 0.5 } else { body.height() - if low { 0.0 } else { HEADER } }.max(110.0).floor();
+            let fits = |s: &Sec| s.high.unwrap_or_else(|| {
+                let y = self.used(&s.name).map_or(90.0, |u| u.y) + PAD;
+                if self.about(s).is_some_and(|a| a.rows) { y.min(most) } else { y }
+            });
             // Those that take what is left share it.
             let fixed: f32 = active.iter().map(|s| {
                 let head = if bare(s) { 0.0 } else { HEADER };
-                head + if s.folded || fills(s) { 0.0 } else { s.high.unwrap_or_else(|| self.used(&s.name).map_or(90.0, |u| u.y) + PAD) }
+                head + if s.folded || fills(s) { 0.0 } else { fits(s) }
             }).sum();
             let greedy = active.iter().filter(|s| fills(s) && !s.folded).count().max(1) as f32;
             let left = ((body.height() - fixed) / greedy).max(110.0).floor();
@@ -511,7 +518,7 @@ impl Panelled<'_> {
             for s in active {
                 let head = (!bare(s)).then(|| Rect::from_min_size(pos2(body.min.x, y), vec2(body.width() - bar, HEADER)));
                 y += if head.is_some() { HEADER } else { 0.0 };
-                let high = if s.folded { 0.0 } else if fills(s) { left } else { s.high.unwrap_or_else(|| self.used(&s.name).map_or(90.0, |u| u.y) + PAD) };
+                let high = if s.folded { 0.0 } else if fills(s) { left } else { fits(s) };
                 let all = Rect::from_min_size(pos2(body.min.x, y), vec2(body.width() - bar, high));
                 y += high;
                 g.sections.push(SecGeo { name: s.name.clone(), head, body: all.shrink2(vec2(8.0, 6.0)), clip: all.intersect(body), upright: false, folded: s.folded });

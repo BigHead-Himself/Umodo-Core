@@ -63,6 +63,12 @@ fn quoted(s: &str) -> String {
     if s.contains([' ', ';', '"', '(', ')', '|']) { format!("\"{}\"", s.replace('"', "")) } else { s.into() }
 }
 
+/// A search that others can be written beside: "a | b c" would be a, or b and c.
+pub(crate) fn grouped(s: &str) -> String {
+    let s = s.trim();
+    if s.contains('|') { format!("<{s}>") } else { s.into() }
+}
+
 impl Ask {
     /// All of it but the order, as a text for the search bar.
     pub fn text(&self) -> String {
@@ -71,7 +77,7 @@ impl Ask {
             l.push(format!("@{}", self.kind));
         }
         if !self.find.trim().is_empty() {
-            l.push(if self.find.contains('|') { format!("({})", self.find.trim()) } else { self.find.trim().to_string() });
+            l.push(grouped(&self.find));
         }
         if !self.at.is_empty() {
             l.push(match (self.tree, self.levels) {
@@ -83,7 +89,7 @@ impl Ask {
         }
         let yes: Vec<String> = self.tags.iter().filter(|t| t.1).map(|t| format!("#{}", quoted(&t.0))).collect();
         if !yes.is_empty() {
-            l.push(if self.any && yes.len() > 1 { format!("({})", yes.join(" | ")) } else { yes.join(" ") });
+            l.push(if self.any { grouped(&yes.join(" | ")) } else { yes.join(" ") });
         }
         l.extend(self.tags.iter().filter(|t| !t.1).map(|t| format!("!#{}", quoted(&t.0))));
         l.extend(self.wants.iter().filter(|w| !w.1.is_nothing()).map(|(k, w)| w.text(k)));
@@ -621,5 +627,22 @@ pub fn plain(j: &Json) -> String {
     match j {
         Json::String(s) => s.clone(),
         j => j.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use umodo_formats::query::{Query, parse};
+
+    #[test]
+    fn a_search_with_or_stays_together() {
+        let mut a = Ask { find: "4 | list".into(), at: "C:/films".into(), levels: Some(0), tags: vec![("sea".into(), true), ("harbor".into(), true)], any: true, ..Default::default() };
+        let Query::All(l) = parse(&a.text()).query else { panic!("{}", a.text()) };
+        assert!(l.len() == 3 && matches!(&l[0], Query::One(l) if l.len() == 2) && matches!(&l[2], Query::One(l) if l.len() == 2), "{}", a.text());
+        a.any = false;
+        a.find = "list".into();
+        let Query::All(l) = parse(&a.text()).query else { panic!("{}", a.text()) };
+        assert_eq!(l.len(), 4, "{}", a.text());
     }
 }

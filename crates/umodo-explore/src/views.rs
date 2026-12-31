@@ -48,6 +48,9 @@ pub enum Fill {
     Down(usize),
 }
 
+/// So much is free at the left and at the right of things that fill the room.
+const EDGE: f32 = 6.0;
+
 /// Where everything is, without looking at each thing: there may be millions.
 #[derive(Clone, Debug, Default)]
 pub struct Lay {
@@ -192,17 +195,22 @@ pub(crate) enum Part {
     Rows(usize, usize),
 }
 
-/// Where something is. The end of it says more than its beginning.
+/// Where something is, as much of it as there is room for. The end of it says more than its beginning.
+fn path_line(ui: &Ui, s: &str, font: FontId, c: Color32, wide: f32) -> std::sync::Arc<egui::Galley> {
+    let mut g = line(ui, s, font.clone(), c, wide);
+    let mut rest = s;
+    while g.elided && let Some((_, less)) = rest.split_once('/') {
+        rest = less;
+        g = line(ui, &format!("…/{rest}"), font.clone(), c, wide);
+    }
+    g
+}
+
 pub(crate) fn path_in(ui: &Ui, r: Rect, s: &str, font: FontId, c: Color32, mid: bool) {
     if r.width() < 6.0 || s.is_empty() {
         return;
     }
-    let mut g = line(ui, s, font.clone(), c, r.width());
-    let mut rest = s;
-    while g.elided && let Some((_, less)) = rest.split_once('/') {
-        rest = less;
-        g = line(ui, &format!("…/{rest}"), font.clone(), c, r.width());
-    }
+    let g = path_line(ui, s, font, c, r.width());
     let r = if mid { r.with_min_x(r.center().x - g.size().x / 2.0) } else { r };
     put(ui.painter(), r, g, c);
 }
@@ -694,7 +702,9 @@ impl Explorer {
         let kind = self.kind_of_view();
         let shown = self.columns();
         let (beside, cols): (Vec<_>, Vec<_>) = shown.into_iter().partition(|c| c.0.place.is_some());
-        let wide = ui.available_width() - 10.0;
+        // The bar to scroll with is on the last points of the room: the same is left free on the other side.
+        let all = ui.available_width();
+        let wide = all - 2.0 * EDGE;
         let s = self.size();
         let row = t.row();
         let mut same = Same {
@@ -714,7 +724,7 @@ impl Explorer {
             _ => {
                 let high = (s * 1.15).max(row);
                 match o.word("columns").as_str() {
-                    "one" => (vec2(wide, high), Some(1)),
+                    "one" => (vec2(all, high), Some(1)),
                     way => {
                         // As wide as the longest name needs, within limits.
                         let long = (0..self.total().min(200)).filter_map(|i| self.row(i)).map(|i| line(ui, &i.title, t.font(), t.c.text, 340.0).size().x).fold(0.0, f32::max);
@@ -731,7 +741,7 @@ impl Explorer {
             same.style = Style::Tile;
             same.size = s.min(wide * 0.36);
             let lines = same.cols.len().min(4) as f32;
-            self.lay = self.lay_out(wide, vec2(wide, (same.size + 12.0).max(row + lines * t.size.small * 1.5 + 6.0)), 1, head, Fill::Even);
+            self.lay = self.lay_out(all, vec2(wide, (same.size + 12.0).max(row + lines * t.size.small * 1.5 + 6.0)), 1, head, Fill::Even);
             self.scroll(ui, cx, t, now, &mut same);
             return;
         }
@@ -742,11 +752,11 @@ impl Explorer {
         };
         self.lay = if kind == ViewKind::Bricks && self.view().rows {
             same.style = Style::Brick;
-            self.bricks_in_rows(ui, wide, &same, head)
+            self.bricks_in_rows(ui, all, &same, head)
         } else if kind == ViewKind::Bricks {
-            self.bricks(ui, t, wide, cell.x, columns, &same, head, now)
+            self.bricks(ui, t, all, cell.x, columns, &same, head, now)
         } else {
-            self.lay_out(wide, cell, columns, head, fill)
+            self.lay_out(all, cell, columns, head, fill)
         };
         self.scroll(ui, cx, t, now, &mut same);
     }
@@ -796,7 +806,9 @@ impl Explorer {
     fn bricks_in_rows(&mut self, ui: &Ui, wide: f32, same: &Same, head: f32) -> Lay {
         const GAP: f32 = 6.0;
         let beside = if same.infos == "beside" { (same.size * 1.1).clamp(110.0, 220.0) } else { 0.0 };
-        self.places(wide, head, |e, start, count| {
+        let all = wide;
+        let wide = all - 2.0 * EDGE;
+        self.places(all, head, |e, start, count| {
             let shape = |e: &Explorer, i: usize| e.rows.get(&(i / PAGE)).and_then(|l| l.get(i % PAGE)).map_or(1.0, |i| i.picture.as_ref().map_or(0.8, |p| e.pictures.borrow_mut().shape(ui.ctx(), p).unwrap_or(1.33)).clamp(0.3, 4.0));
             let mut rects = vec![];
             let (mut y, mut from) = (0.0, start);
@@ -816,8 +828,8 @@ impl Explorer {
                 let fixed = l.len() as f32 * (beside + GAP);
                 let k = ((wide - fixed) / l.iter().sum::<f32>().max(1.0)).clamp(0.4, if last { 1.0 } else { 1.6 });
                 let high = same.size * k + GAP;
-                let all: f32 = l.iter().map(|w| w * k + beside + GAP).sum();
-                let mut x = ((wide - all) / 2.0).max(0.0).floor();
+                let row: f32 = l.iter().map(|w| w * k + beside + GAP).sum();
+                let mut x = ((all - row) / 2.0).max(0.0).floor();
                 for w in &l {
                     let w = w * k + beside + GAP;
                     rects.push(Rect::from_min_size(pos2(x, y), vec2(w, high)));
@@ -1215,6 +1227,7 @@ impl Explorer {
                 let c = all.iter().find(|c| c.0 == plain(v));
                 word(c.map_or(&plain(v), |c| &c.1), t.small()) + 13.0 + c.filter(|c| !c.2.is_empty()).map_or(0.0, |_| t.size.small * 1.35)
             }).sum::<f32>() - 3.0,
+            _ if k.name == "folder" => path_line(ui, v.as_str().unwrap_or(""), self.font_of(t, k), t.c.text, most).size().x + 1.0,
             _ => word(&self.said(k, &v, now), self.font_of(t, k)) + 1.0,
         };
         w.clamp(0.0, most)

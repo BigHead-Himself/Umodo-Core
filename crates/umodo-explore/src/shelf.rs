@@ -385,13 +385,8 @@ impl Shelf {
     /// The text that the quick filters that are on add to a search.
     pub fn text(&self, on: &BTreeSet<String>, any: bool) -> String {
         let l: Vec<String> = self.filters.iter().filter(|f| on.contains(&f.filter)).filter_map(|f| f.find.clone()).filter(|s| !s.trim().is_empty()).collect();
-        let one = |s: &String| if s.contains('|') { format!("({s})") } else { s.clone() };
-        match l.len() {
-            0 => String::new(),
-            1 => one(&l[0]),
-            _ if any => format!("({})", l.iter().map(|s| format!("({s})")).collect::<Vec<_>>().join(" | ")),
-            _ => l.iter().map(one).collect::<Vec<_>>().join(" "),
-        }
+        // The loosest sign joins those of which one is enough, so they need nothing around them.
+        if any { crate::source::grouped(&l.join(" | ")) } else { l.iter().map(|s| crate::source::grouped(s)).collect::<Vec<_>>().join(" ") }
     }
 }
 
@@ -461,8 +456,8 @@ mod tests {
         assert!(s.undo() && s.filters.len() == 2);
         let s = Shelf::load(Some(&dir), vec![], vec![]);
         let on: BTreeSet<String> = ["Loud".to_string(), "New".into()].into();
-        assert_eq!(s.text(&on, false), "(#loud | #noise) dm:thisweek");
-        assert_eq!(s.text(&on, true), "((#loud | #noise) | (dm:thisweek))");
+        assert_eq!(s.text(&on, false), "<#loud | #noise> dm:thisweek");
+        assert_eq!(s.text(&on, true), "<#loud | #noise | dm:thisweek>");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

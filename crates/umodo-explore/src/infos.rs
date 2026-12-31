@@ -112,6 +112,26 @@ impl Explorer {
     }
 
     pub(crate) fn infos_section(&mut self, ui: &mut Ui, cx: &mut Cx, _v: &View) {
+        let row = (th(ui).row() * 0.94).round();
+        // The tables get the height that everything else leaves free. If that is only a few rows, all of it scrolls instead.
+        let key = ui.scope_id().with(("others", self.chooser.open, self.chooser.one.is_some()));
+        let others = ui.data(|d| d.get_temp::<f32>(key));
+        let room = ui.available_height() - others.unwrap_or(220.0);
+        let least = row * if self.chooser.open == [true, true] && self.chooser.one.is_none() { 7.0 } else { 4.0 };
+        let mut body = |ui: &mut Ui| {
+            let from = ui.cursor().min.y;
+            let tables = self.infos_body(ui, cx, room.max(least));
+            ui.min_rect().max.y - from - tables
+        };
+        let now = if room < least { egui::ScrollArea::vertical().id_salt("infos").auto_shrink(false).show(ui, body).inner } else { body(ui) };
+        if others.is_none_or(|o| (o - now).abs() > 0.5) {
+            ui.data_mut(|d| d.insert_temp(key, now));
+            ui.ctx().request_discard("the height of the tables of infos");
+        }
+    }
+
+    /// All of it. `room`: how high both tables are together, at most. It gives how high they are.
+    fn infos_body(&mut self, ui: &mut Ui, cx: &mut Cx, room: f32) -> f32 {
         let t = th(ui);
         self.chooser.at = ui.input(|i| i.time);
         ui.spacing_mut().item_spacing.y = 7.0;
@@ -149,11 +169,11 @@ impl Explorer {
         let fits = |o: &One| c.offered.as_ref().map_or_else(|| c.find.trim().is_empty() || finder.fits(&as_item(o)), |l| l.contains(&o.path));
         let mut found: Vec<One> = known.iter().filter(|o| (c.one.is_some() || !shown.iter().any(|s| s.path == o.path)) && fits(o)).cloned().collect();
         found.truncate(3000);
-        // What the two tables share.
-        let heads = 2.0 * (t.row() + 2.0 + 13.0) + 9.0 + 14.0;
-        let room = (ui.available_height() - heads - (t.row() + 2.0) * 2.0).max(120.0);
-        let upper = if c.one.is_some() { 0.0 } else if !c.open[1] { room } else { (room * c.share).max(50.0) };
-        let lower = if !c.open[0] || c.one.is_some() { room } else { (room - upper).max(50.0) };
+        // None of the two tables is higher than it needs to be, and what one of them leaves is for the other one.
+        let row = (t.row() * 0.94).round();
+        let needs = |n: usize| (n as f32 * row).max(row);
+        let upper = if c.one.is_some() || !c.open[0] { 0.0 } else if !c.open[1] { room.min(needs(shown.len())) } else { (room * c.share).max(room - needs(found.len())).max(row * 2.0).min(needs(shown.len())) };
+        let lower = if c.open[1] { (room - upper).min(needs(found.len())) } else { 0.0 };
         if c.one.is_none() {
             let count = shown.len().to_string();
             let me = std::cell::RefCell::new((&mut *self, &mut *cx));
@@ -183,7 +203,8 @@ impl Explorer {
             }
         }, |ui| {
             if found.is_empty() {
-                ui.faint(if known.len() == shown.len() { "All infos are shown." } else { "No infos found." });
+                ui.vertical_centered(|ui| ui.faint(if known.len() == shown.len() { "All infos are shown." } else { "No infos found." }));
+                return;
             }
             self.info_table(ui, cx, &mut c, &found, 1, lower);
         });
@@ -196,6 +217,7 @@ impl Explorer {
         if self.prompt.as_ref().is_some_and(|p| p.about != About::Search) {
             self.ask_pop(ui, cx);
         }
+        upper + lower
     }
 
     fn info_controls(&mut self, ui: &mut Ui, cx: &mut Cx, c: &mut Chooser, n: usize) {

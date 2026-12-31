@@ -36,6 +36,8 @@ pub(crate) struct Seeks {
     sort: Option<(String, bool)>,
     /// It is about hops, the places to come back to.
     pub hops: bool,
+    /// The one that has just been made. It is brought into sight.
+    made: Option<String>,
 }
 
 impl Seeks {
@@ -276,7 +278,10 @@ impl Explorer {
         seek.hotkey = (!s.keys.ends_with('+') && umodo_formats::keys::Keys::read(&s.keys).is_ok()).then(|| s.keys.clone());
         seek.twice = s.twice && seek.hotkey.is_some();
         let name = crate::shelf::file_name(&s.name);
-        self.shelf.borrow_mut().save(&s.folder, &name, &s.icon, seek, s.of.as_deref())?;
+        let id = self.shelf.borrow_mut().save(&s.folder, &name, &s.icon, seek, s.of.as_deref())?;
+        let l = if s.hop.is_some() { &mut self.hops } else { &mut self.seeks };
+        l.open.extend(s.folder.match_indices('/').map(|(n, _)| s.folder[..n].to_string()).chain([s.folder.clone()]));
+        l.made = Some(id);
         Ok(name)
     }
 
@@ -329,6 +334,7 @@ impl Explorer {
                 r.map(|id| {
                     self.seeks.open.insert(at);
                     self.seeks.naming = Some((id.clone(), last(&id).into(), true));
+                    self.seeks.made = Some(id.clone());
                     ("folder-plus", format!("\"{}\" is there", last(&id)))
                 })
             }
@@ -479,6 +485,7 @@ impl Explorer {
 
     fn seeks_flat(&mut self, ui: &mut Ui, cx: &mut Cx, form: Form, turns: bool, todo: &mut Option<Todo>) -> bool {
         let base = self.seeks.base();
+        let made = self.seeks.made.take();
         let (mut folders, seeks, can) = { let s = self.shelf.borrow(); let (f, l) = s.below(base); (f, l, s.folder.is_some()) };
         folders.retain(|f| f != HOPS);
         let mut l = vec![];
@@ -513,9 +520,25 @@ impl Explorer {
         let start = ui.available_rect_before_wrap();
         let mut one = |ui: &mut Ui, n: usize, w: f32| turned |= self.piece(ui, cx, &l[n], w, form, todo);
         ui.spacing_mut().interact_size.y = round;
+        // What has just been made is brought into sight, or the folder that it is in.
+        let made = made.and_then(|id| l.iter().position(|p| match p { Piece::Seek(s) => s.id() == id, Piece::Folder(f) => id == *f || id.starts_with(&format!("{f}/")), _ => false }));
         if form == Form::Row && sum > room {
-            flow::strip(ui, "seeks", |ui| needs.iter().enumerate().for_each(|(n, w)| one(ui, n, w.0)));
+            // The buttons for all of them stay where they are, and the seeks scroll beside them.
+            let from = l.iter().position(|p| matches!(p, Piece::Line)).map_or(0, |n| n + 1);
+            ui.horizontal_top(|ui| {
+                ui.horizontal(|ui| needs.iter().enumerate().take(from).for_each(|(n, w)| one(ui, n, w.0)));
+                flow::strip(ui, "seeks", |ui| for (n, w) in needs.iter().enumerate().skip(from) {
+                    let at = ui.cursor().min;
+                    one(ui, n, w.0);
+                    if made == Some(n) {
+                        ui.scroll_to_rect(Rect::from_min_max(at, ui.min_rect().max), None);
+                    }
+                });
+            });
         } else {
+            if let Some(n) = made {
+                flow::bring(ui, "seeks", n);
+            }
             let rows = if form == Form::Row { 1 } else { ((start.height() + 6.0) / high).floor().max(1.0) as usize };
             flow::bricks(ui, "seeks", &needs, rows, &mut one);
         }
@@ -633,10 +656,10 @@ impl Explorer {
         let mut rows: Vec<(usize, Result<Saved, (String, bool)>)> = vec![];
         list(&self.shelf.borrow(), &self.seeks, &words, self.seeks.base(), 0, &mut rows);
         let mut cols = vec![
-            Col::new("name", "", "Name", 110.0),
-            Col::new("visits", "eye", "", 34.0).tip("How many times it was run"),
-            Col::new("results", "", "®", 40.0).tip("How many results it had the last time"),
-            Col::new("saves", "circle-dot", "", 58.0).tip("What it brings back"),
+            Col::new("name", "", "Name", 90.0),
+            Col::new("visits", "eye", "", 28.0).tip("How many times it was run"),
+            Col::new("results", "(R)", "", 32.0).tip("How many results it had the last time"),
+            Col::new("saves", "circle-dot", "", 42.0).tip("What it brings back"),
         ];
         cols.extend(MORE.iter().filter(|m| self.seeks.more.contains(m.0)).map(|m| Col::new(m.0, "", m.1, m.2)));
         let twigs: Vec<Twig> = rows.iter().map(|(d, x)| Twig { depth: *d, arrow: x.is_err() }).collect();
@@ -647,8 +670,10 @@ impl Explorer {
         let mut named = None;
         let mut fold = None;
         let sort = self.seeks.sort.clone();
+        // What has just been made is brought into sight.
+        let made = self.seeks.made.take().and_then(|id| rows.iter().position(|r| match &r.1 { Ok(s) => s.id() == id, Err((f, _)) => *f == id }));
         let me = &*self;
-        let out = Outline::new(id, &cols).sort(sort.as_ref().map(|s| (s.0.as_str(), s.1))).more(t.row()).show(ui, &twigs, |ui, spot| {
+        let out = Outline::new(id, &cols).sort(sort.as_ref().map(|s| (s.0.as_str(), s.1))).more(t.row()).reveal(made).show(ui, &twigs, |ui, spot| {
             let (key, icon, title, open) = match &rows[spot.n].1 {
                 Ok(s) => (s.id(), s.icon.as_str(), s.name.as_str(), None),
                 Err((f, open)) => (f.clone(), if *open { "folder-open" } else { "folder" }, last(f), Some(*open)),
@@ -673,14 +698,14 @@ impl Explorer {
                 Ok(s) => {
                     let (visits, results) = me.shelf.borrow().count(&key);
                     outline::cell(ui, spot.cells[0], &if visits > 0 { visits.to_string() } else { String::new() }, t.small(), t.c.muted);
-                    outline::cell(ui, spot.cells[1], &results.map_or(String::new(), |n| n.to_string()), t.small(), t.c.muted);
+                    outline::cell(ui, spot.cells[1], &results.filter(|_| s.parts()[0]).map_or(String::new(), |n| n.to_string()), t.small(), t.c.muted);
                     let mut dots: Vec<f32> = PARTS.iter().zip(s.parts()).filter(|p| p.1).map(|p| p.0.1).collect();
                     if s.seek.word.is_some() {
                         dots.push(0.0);
                     }
                     let q = spot.cells[2];
                     for (n, h) in dots.iter().enumerate() {
-                        ui.painter().circle_filled(pos2(q.center().x + (n as f32 - (dots.len() as f32 - 1.0) / 2.0) * 9.0, q.center().y), 3.0, t.hue(*h));
+                        ui.painter().circle_filled(pos2(q.center().x + (n as f32 - (dots.len() as f32 - 1.0) / 2.0) * 7.5, q.center().y), 2.7, t.hue(*h));
                     }
                     for (c, q) in cols.iter().zip([Rect::NOTHING].iter().chain(&spot.cells)).skip(4) {
                         let text = match c.name.as_str() {

@@ -1081,11 +1081,13 @@ fn own_view(v: &Option<View>) -> (Option<String>, Option<View>) {
     (own, v)
 }
 
-/// Tags as `Ask::text` writes them: "#a #b !#c", or "(#a | #b)" if one of them is enough.
+/// Tags as `Ask::text` writes them: "#a #b !#c", or "<#a | #b>" if one of them is enough.
 fn read_tags(s: &str) -> Option<(Vec<(String, bool)>, bool)> {
     use umodo_formats::query::{Query, parse};
     let mut l = vec![];
     let mut any = false;
+    // Files of the first versions have other signs around them.
+    let s = s.strip_prefix('(').and_then(|x| x.strip_suffix(')')).unwrap_or(s);
     let q = match parse(s).query { Query::All(l) => l, q => vec![q] };
     for q in q {
         match q {

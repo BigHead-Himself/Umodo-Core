@@ -104,7 +104,7 @@ pub(crate) fn of(kind: &ViewKind, v: &View) -> Vec<Opt> {
         }
         ViewKind::Tree => vec![
             main("open", "list-tree", "Open levels", "How many levels are open at first", Number(0.0, 10.0, 1.0, 0.0, Some((10.0, "All")))),
-            main("table", "table-2", "Table", "The infos stand in columns", Switch(false)),
+            main("table", "table-2", "Columns", "The infos stand in columns", Switch(false)),
             opt("lines", "git-fork", "Lines", "Lines from each folder to what is in it", Switch(true)),
             opt("single", "file", "Things without others in them", "Whether folders come first, or what has nothing in it", Choice(&[("last", "arrow-down", "Last"), ("first", "arrow-up", "First")])),
         ],
@@ -131,8 +131,8 @@ pub(crate) fn of(kind: &ViewKind, v: &View) -> Vec<Opt> {
             values,
         ],
         ViewKind::Lines => vec![
-            main("x", "arrow-right", "X", "What runs along the bottom", Info(Fits::Any, "Auto")),
-            main("y", "arrow-up", "Y", "What is counted or added up. Several are a line each", Info(Fits::Sum, "How many")),
+            main("x", "arrow-right", "Along X", "What runs along the bottom", Info(Fits::Any, "Auto")),
+            main("y", "arrow-up", "Up Y", "What is counted or added up. Several are a line each", Info(Fits::Sum, "How many")),
             main("color", "droplet", "Color", "A line for each value of this info", Info(Fits::Any, "None")),
             by,
             per,
@@ -151,8 +151,8 @@ pub(crate) fn of(kind: &ViewKind, v: &View) -> Vec<Opt> {
             mean,
         ],
         ViewKind::Bars => vec![
-            main("x", "arrow-right", "X", "What each bar stands for", Info(Fits::Any, "Auto")),
-            main("y", "arrow-up", "Y", "What is counted or added up. Several are a bar each", Info(Fits::Sum, "How many")),
+            main("x", "arrow-right", "Along X", "What each bar stands for", Info(Fits::Any, "Auto")),
+            main("y", "arrow-up", "Up Y", "What is counted or added up. Several are a bar each", Info(Fits::Sum, "How many")),
             main("color", "droplet", "Color", "The bars are divided by this info", Info(Fits::Any, "None")),
             by,
             per,
@@ -168,8 +168,8 @@ pub(crate) fn of(kind: &ViewKind, v: &View) -> Vec<Opt> {
             mean,
         ],
         ViewKind::Bubbles => vec![
-            main("x", "arrow-right", "X", "What runs along the bottom", Info(Fits::Any, "Auto")),
-            main("y", "arrow-up", "Y", "What runs upwards", Info(Fits::Sum, "Auto")),
+            main("x", "arrow-right", "Along X", "What runs along the bottom", Info(Fits::Any, "Auto")),
+            main("y", "arrow-up", "Up Y", "What runs upwards", Info(Fits::Sum, "Auto")),
             main("color", "droplet", "Color", "What decides the color", Info(Fits::Any, "Auto")),
             main("dot", "circle-dot", "Size", "What decides how large they are", Info(Fits::Sum, "All the same")),
             opt("names", "case-sensitive", "Names", "Whose names stand beside them", Choice(&[("fit", "maximize", "All that fit"), ("chosen", "square-check", "Selected ones"), ("off", "eye-off", "None")])),

@@ -307,6 +307,9 @@ impl<'a> Outline<'a> {
             area = area.max_height(m);
         }
         let all = rows.len() as f32 * high + self.more;
+        if self.most.is_none() {
+            super::flow::wants(ui, ui.cursor().min.y + all);
+        }
         let mut ground = None;
         let out = area.show_viewport(ui, |ui, seen| {
             ui.set_min_size(vec2(wide, all));

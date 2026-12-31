@@ -213,7 +213,9 @@ impl Host {
                 } else {
                     app.view(&mut one, cx, &v);
                 }
-                used.insert((p.area, p.part.clone()), one.min_rect().size());
+                let more = metalcore::flow::wanted(ui.ctx()).map_or(0.0, |y| y - p.rect.min.y);
+                let size = one.min_rect().size();
+                used.insert((p.area, p.part.clone()), Vec2::new(size.x, size.y.max(more)));
             }
             ui.ctx().layer_painter(between).with_clip_rect(Rect::NOTHING).add(Shape::Noop);
             drags = metalcore::fingers::drags(ui.ctx());

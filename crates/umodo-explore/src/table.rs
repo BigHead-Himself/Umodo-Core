@@ -48,6 +48,17 @@ pub(crate) fn sum_up(how: &str, v: &[f64]) -> Option<f64> {
     })
 }
 
+/// How narrow a column gets by itself when there is little room.
+fn least(k: &InfoKind) -> f32 {
+    match k.shown {
+        Shown::Flag => 40.0,
+        Shown::Stars => 82.0,
+        Shown::Size | Shown::Number(_) | Shown::Duration | Shown::Color => 80.0,
+        Shown::Time => 118.0,
+        _ => 90.0,
+    }
+}
+
 impl Explorer {
     pub(crate) fn table(&mut self, ui: &mut Ui, cx: &mut Cx, t: &Theme, now: &Now) {
         let o = self.opts();
@@ -55,23 +66,28 @@ impl Explorer {
         let (beside, mut cols): (Vec<_>, Vec<_>) = shown.into_iter().partition(|c| c.0.place.is_some());
         let bar = beside.iter().any(|c| c.0.place == Some(Place::Bar));
         let row = (self.size() * 1.1).max(t.row()) + if bar { t.size.small * 1.6 } else { 0.0 };
-        let room = ui.available_width() - 10.0;
-        // As long as nobody has sized them, the columns are as wide as the room: they give way a little, or grow.
+        let room = ui.available_width();
+        // As long as nobody has sized them, the columns are as wide as the room: they give way as far as they can, or grow.
         let set = |e: &Explorer, n: &str| e.seek.show.iter().any(|s| matches!(s, umodo_formats::types::info::Show::More(m) if m.info == n && m.width.is_some()));
         let free = !cols.iter().any(|c| set(self, &c.0.name));
         let sum = |cols: &[(InfoKind, f32)]| cols.iter().map(|c| c.1).sum::<f32>();
-        let over = sum(&cols) + 170.0 - room;
+        let mut name = 170.0;
+        let over = sum(&cols) + name - room;
         if over > 0.0 && free {
-            let give: f32 = cols.iter().map(|c| (c.1 - 90.0).max(0.0)).sum();
-            if give >= over {
-                cols.iter_mut().for_each(|c| c.1 -= (c.1 - 90.0).max(0.0) * over / give);
-            }
+            let give: f32 = cols.iter().map(|c| (c.1 - least(&c.0)).max(0.0)).sum();
+            let part = (over / give.max(1.0)).min(1.0);
+            cols.iter_mut().for_each(|c| c.1 = (c.1 - (c.1 - least(&c.0)).max(0.0) * part).floor());
+            name = 130.0;
         }
-        let title = self.title_width().unwrap_or((room - sum(&cols)).clamp(170.0, 640.0));
+        let title = self.title_width().unwrap_or((room - sum(&cols)).clamp(name, 640.0));
         let rest = room - title - sum(&cols);
         if rest > 0.0 && free && !cols.is_empty() {
-            let k = (1.0 + rest / sum(&cols).max(1.0)).min(1.8);
-            cols.iter_mut().for_each(|c| c.1 = (c.1 * k).floor());
+            let k = 1.0 + rest / sum(&cols).max(1.0);
+            cols.iter_mut().for_each(|c| c.1 = (c.1 * k.min(1.8)).floor());
+            // What is left of the last point goes to the last one.
+            if k <= 1.8 {
+                cols.last_mut().unwrap().1 += room - title - sum(&cols);
+            }
         }
         let wide = title + sum(&cols);
         let keep = o.on("freeze");

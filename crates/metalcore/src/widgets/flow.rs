@@ -132,6 +132,8 @@ pub fn strip<R>(ui: &mut Ui, id: impl egui::AsIdSalt, f: impl FnOnce(&mut Ui) ->
             ScrollArea::horizontal().id_salt(id).auto_shrink([false, true]).show(ui, |ui| {
                 usual.back(ui);
                 ui.style_mut().always_scroll_the_only_direction = false;
+                // What is out of sight is as wide as it needs to be too.
+                ui.set_max_width(100_000.0);
                 ui.horizontal(|ui| {
                     ui.add_space(((room - was) / 2.0).max(0.0).floor());
                     let from = ui.cursor().min.x;
@@ -256,6 +258,9 @@ pub fn bricks(ui: &mut Ui, id: impl egui::AsIdSalt, needs: &[(f32, bool)], most:
         let steps = super::draw::wheel(ui, &over);
         let end = rows.len().saturating_sub(most);
         first = (first as i64 - steps.signum() as i64).clamp(0, end as i64) as usize;
+        if let Some(k) = ui.data_mut(|d| d.remove_temp::<usize>(id.with("bring"))).and_then(|n| rows.iter().position(|r| (r.0..r.1).contains(&n))) {
+            first = first.clamp((k + 1).saturating_sub(most), k).min(end);
+        }
         ui.data_mut(|d| d.insert_temp(id, first));
         let t = crate::th(ui);
         let (x, high) = (all.max.x - 3.0, all.height() - 6.0);
@@ -280,9 +285,41 @@ pub fn bricks(ui: &mut Ui, id: impl egui::AsIdSalt, needs: &[(f32, bool)], most:
     }
 }
 
-/// How large each group of [`groups`] was the last time, if they were drawn already.
-pub fn group_sizes(ui: &Ui, id: impl egui::AsIdSalt) -> Option<Vec<Vec2>> {
-    ui.data(|d| d.get_temp(ui.scope_id().with(id)))
+/// Says that something would go on down to here if there was room for it. A part of a panel that is as high as what is in it gets
+/// higher then.
+pub fn wants(ui: &Ui, y: f32) {
+    ui.data_mut(|d| {
+        let v = d.get_temp_mut_or(Id::unique("more room"), f32::NEG_INFINITY);
+        *v = v.max(y);
+    });
+}
+
+/// What was said with [`wants`] since the last time.
+pub fn wanted(ctx: &egui::Context) -> Option<f32> {
+    ctx.data_mut(|d| d.remove_temp(Id::unique("more room")))
+}
+
+/// Scrolls [`bricks`] so that this one is in sight when they are drawn next.
+pub fn bring(ui: &Ui, id: impl egui::AsIdSalt, n: usize) {
+    let id = ui.scope_id().with(id).with("bring");
+    ui.data_mut(|d| d.insert_temp(id, n));
+}
+
+/// How large each group of [`groups`] is: as it was the last time, or measured now, without being seen.
+pub fn group_sizes(ui: &mut Ui, id: impl egui::AsIdSalt, count: usize, mut f: impl FnMut(&mut Ui, usize)) -> Vec<Vec2> {
+    let id = ui.scope_id().with(id);
+    if let Some(l) = ui.data(|d| d.get_temp::<Vec<Vec2>>(id)).filter(|l| l.len() == count) {
+        return l;
+    }
+    let at = Rect::from_min_size(ui.cursor().min, vec2(10_000.0, crate::th(ui).row()));
+    let l: Vec<Vec2> = (0..count).map(|n| {
+        let mut one = ui.new_child(UiBuilder::new().id_salt((id, "measured", n)).max_rect(at).layout(Layout::left_to_right(Align::Center)).sizing_pass().invisible());
+        f(&mut one, n);
+        let used = one.min_rect();
+        if used.width() < 1.0 { Vec2::ZERO } else { used.size() }
+    }).collect();
+    ui.data_mut(|d| d.insert_temp(id, l.clone()));
+    l
 }
 
 /// How wide a row with all groups in it is.

@@ -43,6 +43,26 @@ const INTO: [(Option<Split>, &str, &str, &str); 3] = [
     (Some(Split::Pages), "file-stack", "Pages", "Each group is a page"),
 ];
 
+/// How much the buttons of options say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Say {
+    Icons,
+    /// "Changed"
+    Values,
+    /// "Sort by: Changed"
+    Both,
+}
+
+impl Say {
+    fn of(self, title: &str, value: &str) -> String {
+        match self {
+            Say::Icons => String::new(),
+            Say::Both if !title.is_empty() => format!("{title}: {value}"),
+            _ => value.into(),
+        }
+    }
+}
+
 impl Explorer {
     pub(crate) fn view_section(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {
         if !v.flat {
@@ -53,20 +73,22 @@ impl Explorer {
         let parts = self.view_parts();
         let icon = Btn::new("").icon("x").needs(ui);
         let needs: Vec<f32> = self.view_names().iter().map(|v| Btn::new(v.1.as_str()).icon(v.2.as_str()).needs(ui)).collect();
-        // Everything has its name if there is room for that in one row. Then the options become icons, then the names of the views
-        // are cut, and at last they are icons too.
+        // Everything says all it can if there is room for that in one row; otherwise the options say less, down to icons. If that
+        // isn't enough either, the views have a row of their own, where their names are cut before only the icons are left, and the
+        // options have the next one.
         let what = egui::util::hash((umodo_formats::json::line(&json!(self.seek.view)), &self.custom, &self.ask.kind, needs.len(), t.size.text.to_bits()));
-        let all = ui.available_width();
-        let (compact, names) = match flow::group_sizes(ui, ("view", false, what)) {
-            Some(s) if flow::groups_wide(&s) > all + 0.5 => {
-                let others = flow::group_sizes(ui, ("view", true, what)).map_or(0.0, |mut s| { s[0].x = 0.0; flow::groups_wide(&s) + 15.0 });
-                let one = flow::names(&needs, icon, 3.0, all - others);
-                // Where even that isn't enough, they have a row of their own.
-                (true, if one == Names::Icons && needs.len() as f32 * (icon + 3.0) + others > all { flow::names(&needs, icon, 3.0, all) } else { one })
-            }
-            _ => (false, Names::Whole),
+        let all = ui.available_width() + 0.5;
+        let views = needs.iter().sum::<f32>() + 3.0 * needs.len() as f32 + 15.0;
+        let mut others = |ui: &mut Ui, say: Say| {
+            let mut l = flow::group_sizes(ui, ("view", say, what), parts.len(), |ui, n| self.view_part(ui, cx, parts[n], say, Names::Whole));
+            l[0].x = 0.0;
+            flow::groups_wide(&l)
         };
-        flow::groups(ui, ("view", compact, what), parts.len(), |ui, n| self.view_part(ui, cx, parts[n], !compact, names));
+        let (say, names) = match [Say::Both, Say::Values, Say::Icons].into_iter().find(|s| views + others(ui, *s) <= all) {
+            Some(say) => (say, Names::Whole),
+            None => ([Say::Both, Say::Values].into_iter().find(|s| others(ui, *s) <= all).unwrap_or(Say::Icons), flow::names(&needs, icon, 3.0, all)),
+        };
+        flow::groups(ui, ("view", say, what), parts.len(), |ui, n| self.view_part(ui, cx, parts[n], say, names));
     }
 
     /// The groups of buttons that there are for this view, in their order.
@@ -92,20 +114,20 @@ impl Explorer {
         l
     }
 
-    fn view_part(&mut self, ui: &mut Ui, cx: &mut Cx, p: Part, named: bool, names: Names) {
+    fn view_part(&mut self, ui: &mut Ui, cx: &mut Cx, p: Part, say: Say, names: Names) {
         match p {
             Part::Views => for n in 0..self.view_names().len() { self.view_button(ui, n, names, None) },
-            Part::Sort => self.levels(ui, cx, true, named, None),
-            Part::Group => self.levels(ui, cx, false, named, None),
+            Part::Sort => self.levels(ui, cx, true, say, None),
+            Part::Group => self.levels(ui, cx, false, say, None),
             Part::Size => self.size_slide(ui, 90.0),
-            Part::Options => self.flat_options(ui, cx, named),
+            Part::Options => self.flat_options(ui, cx, say),
             Part::Chart => {
-                self.chart_button(ui, named || is_graph(&self.kind_of_view()) && names != Names::Icons, None);
+                self.chart_button(ui, say != Say::Icons || is_graph(&self.kind_of_view()) && names != Names::Icons, None);
                 if self.custom.is_none() && is_graph(&self.kind_of_view()) {
-                    self.flat_options(ui, cx, named);
+                    self.flat_options(ui, cx, say);
                 }
             }
-            Part::Presets => self.presets(ui, cx, 2, named),
+            Part::Presets => self.presets(ui, cx, 2, say != Say::Icons),
             Part::Count => {
                 let t = th(ui);
                 metalcore::show::entry(ui, "", &self.count_text(), t.small(), t.c.muted);
@@ -132,7 +154,7 @@ impl Explorer {
                 if parts.contains(&p) {
                     seg().badge(icon, title).show(ui, |ui| {
                         let w = ui.available_width();
-                        self.levels(ui, cx, p == Part::Sort, true, Some(w));
+                        self.levels(ui, cx, p == Part::Sort, Say::Values, Some(w));
                     });
                 }
             }
@@ -307,7 +329,7 @@ impl Explorer {
     }
 
     /// The levels of sorting or of grouping: a button for each, and one that adds another. `wide`: each has a row of its own.
-    fn levels(&mut self, ui: &mut Ui, cx: &mut Cx, sort: bool, named: bool, wide: Option<f32>) {
+    fn levels(&mut self, ui: &mut Ui, cx: &mut Cx, sort: bool, say: Say, wide: Option<f32>) {
         let v = self.view();
         let l = if sort { v.sort.clone() } else { v.group.clone() };
         let (icon, title, none) = if sort { ("arrow-up-down", "Sort by", "Usual order") } else { ("group", "Group by", "Nothing") };
@@ -318,12 +340,12 @@ impl Explorer {
             let now = l.get(n).map(|s| s.strip_suffix(" desc").map_or((s.as_str(), false), |s| (s, true)));
             let said = now.map(|s| self.said_by(s.0));
             let mut row = |e: &mut Explorer, ui: &mut Ui| {
-                let text = match (&said, wide) { (Some(s), _) => s.as_str(), (None, Some(_)) => none, _ => title };
-                let mut b = Btn::new(if named { text } else { "" }).icon(icon).arrow().tip(match (&said, n) { (None, _) => title.to_string(), (Some(s), 0) => format!("{title}: {s}"), (Some(s), _) => format!("Then {}: {s}", title.to_lowercase()) });
+                let text = match (&said, wide) { (Some(s), None) if n == 0 => say.of(title, s), (Some(s), _) => say.of("", s), (None, Some(_)) => none.into(), _ => say.of("", title) };
+                let mut b = Btn::new(text).icon(icon).arrow().tip(match (&said, n) { (None, _) => title.to_string(), (Some(s), 0) => format!("{title}: {s}"), (Some(s), _) => format!("Then {}: {s}", title.to_lowercase()) });
                 if let Some(w) = wide {
                     b = b.wide(w - if now.is_some() { small + 3.0 } else { 0.0 });
                 } else {
-                    b = b.most(190.0);
+                    b = b.most(if say == Say::Both { 260.0 } else { 190.0 });
                 }
                 let b = ui.add(b);
                 let picked = e.info_menu(&b, if n == 0 { title } else if sort { "Then sort by" } else { "Then group by" }, &now.map(|s| s.0.to_string()).into_iter().collect::<Vec<_>>(), if n == 0 { none } else { "Nothing more" }, Fits::Any, true, !sort, false);
@@ -354,7 +376,7 @@ impl Explorer {
                 // A chart can't have sections.
                 let all: Vec<_> = INTO.iter().filter(|i| i.0.is_some() || !is_graph(&e.kind_of_view())).collect();
                 let at = all.iter().position(|i| i.0 == into).unwrap_or(0);
-                let mut b = Btn::new(if named { all[at].2 } else { "" }).icon(all[at].1).tip(format!("{}: {}", all[at].2, all[at].3));
+                let mut b = Btn::new(say.of("", all[at].2)).icon(all[at].1).tip(format!("{}: {}", all[at].2, all[at].3));
                 if let Some(w) = wide {
                     b = b.wide(w - small - 3.0);
                 }
@@ -451,11 +473,11 @@ impl Explorer {
     // ---- The options of the view.
 
     /// The main options as buttons, and the others behind three dots.
-    fn flat_options(&mut self, ui: &mut Ui, cx: &mut Cx, named: bool) {
+    fn flat_options(&mut self, ui: &mut Ui, cx: &mut Cx, say: Say) {
         let o = self.opts();
         let (first, more): (Vec<Opt>, Vec<Opt>) = self.options().into_iter().partition(|x| x.first);
         for x in &first {
-            self.flat(ui, cx, x, &o, named);
+            self.flat(ui, cx, x, &o, say);
             if self.swaps_after(x) {
                 self.swap_button(ui, false);
             }
@@ -518,7 +540,8 @@ impl Explorer {
     }
 
     /// An option as a button.
-    fn flat(&mut self, ui: &mut Ui, cx: &mut Cx, x: &Opt, o: &Opts, named: bool) {
+    fn flat(&mut self, ui: &mut Ui, cx: &mut Cx, x: &Opt, o: &Opts, say: Say) {
+        let named = say != Say::Icons;
         let mut to = None;
         match &x.way {
             Way::Switch(_) => {
@@ -530,7 +553,7 @@ impl Explorer {
             Way::Choice(l) => {
                 let now = o.word(x.name);
                 let c = l.iter().find(|c| c.0 == now).unwrap_or(&l[0]);
-                let b = ui.add(Btn::new(if named { c.2 } else { "" }).icon(c.1).arrow().tip(format!("{}: {}", x.title, c.2)));
+                let b = ui.add(Btn::new(say.of(x.title, c.2)).icon(c.1).arrow().tip(format!("{}: {}", x.title, c.2)));
                 pop::menu(&b, |ui| {
                     pop::menu_title(ui, x.title);
                     for c in *l {
@@ -542,13 +565,13 @@ impl Explorer {
             }
             Way::Info(..) => {
                 let (now, text) = self.chosen_for(x, o);
-                let b = ui.add(Btn::new(if named { text.as_str() } else { "" }).icon(x.icon).arrow().most(170.0).tip(format!("{}: {text}\n{}", x.title, x.tip)));
+                let b = ui.add(Btn::new(say.of(x.title, &text)).icon(x.icon).arrow().most(if say == Say::Both { 260.0 } else { 170.0 }).tip(format!("{}: {text}\n{}", x.title, x.tip)));
                 self.pick_for(ui, cx, &b, x, &now);
             }
             Way::Number(_, _, step, _, word) => {
                 let n = o.num(x.name);
                 let said = word.filter(|w| w.0 == n).map_or_else(|| metalcore::number::write(n, *step), |w| w.1.to_string());
-                let b = ui.add(Btn::new(if named { said.as_str() } else { "" }).icon(x.icon).arrow().tip(format!("{}: {said}\n{}", x.title, x.tip)));
+                let b = ui.add(Btn::new(say.of(x.title, &said)).icon(x.icon).arrow().tip(format!("{}: {said}\n{}", x.title, x.tip)));
                 pop::panel(&b, |ui| {
                     ui.set_width(300.0);
                     self.setv(ui, cx, x, o);

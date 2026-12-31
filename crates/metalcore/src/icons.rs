@@ -81,10 +81,14 @@ pub fn text(name: &str, size: f32) -> (String, FontId) {
     (find("circle-question-mark").unwrap_or('?').into(), FontId::new(size, FontFamily::Name(FAMILY.into())))
 }
 
-/// Draws an icon with its middle at `at`, on whole pixels.
+/// Draws an icon with its middle at `at`, on whole pixels. "(R)" is the letter in a circle.
 pub fn paint(p: &Painter, at: Pos2, name: &str, size: f32, color: Color32) {
     if name.is_empty() {
         return;
+    }
+    if let Some(s) = name.strip_prefix('(').and_then(|s| s.strip_suffix(')')).filter(|s| !s.is_empty()) {
+        p.circle_stroke(at, size * 0.5, egui::Stroke::new((size / 13.0).max(1.0), color));
+        return paint(p, at, s, size * 0.86, color);
     }
     let (text, font) = text(name, size);
     let g = p.layout_no_wrap(text, font, color);
