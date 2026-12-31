@@ -646,7 +646,7 @@ impl Core {
         let shell = |command: &'static str| {
             let a = Args(Value::Object(with.clone()));
             // Not `run`: that gives back to the core what the shell can't do, and it would go round in a circle.
-            self.window(move |s| drop(s.does(command, &a, None)));
+            self.window(move |s| { s.does(command, &a, None); });
         };
         match what {
             "show" => drop(crate::services::call(self, "", "front", Value::Null)?),

@@ -628,7 +628,15 @@ fn clock(h: &Hooked) {
     }
 }
 
+/// Whether one of Umodo's own windows is in front.
+fn own_window() -> bool {
+    let mut id = 0;
+    unsafe { W::GetWindowThreadProcessId(W::GetForegroundWindow(), &mut id) };
+    id == std::process::id()
+}
+
 fn feed(h: &mut Hooked, code: Code, place: Option<Code>, down: bool, at: (i32, i32), types: Option<char>, inside: bool) -> bool {
+    h.own(own_window());
     let taken = h.feed(code, place, down, at, types, inside);
     clock(h);
     taken
@@ -674,6 +682,11 @@ unsafe extern "system" fn on_key(code: i32, w: F::WPARAM, l: F::LPARAM) -> F::LR
                 }
                 return 1;
             }
+        }
+        // Other programs with hotkeys don't get the keys of Umodo's windows. AutoHotkey would keep vkc0 and Esc, if it has
+        // hotkeys that they lead, and there would be no diving any more.
+        if own_window() {
+            return 0;
         }
     }
     unsafe { W::CallNextHookEx(null_mut(), code, w, l) }

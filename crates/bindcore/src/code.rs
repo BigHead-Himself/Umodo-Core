@@ -51,6 +51,7 @@ impl Code {
     pub const WIN: Code = Code(0x0F00);
     pub const BACKSPACE: Code = Code(0x08);
     pub const ESC: Code = Code(0x1B);
+    pub const CAPS_LOCK: Code = Code(0x14);
 
     pub fn named(n: &str) -> Option<Code> {
         NAMED.iter().find(|x| x.0 == n).map(|x| Code(x.1))

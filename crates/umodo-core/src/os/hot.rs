@@ -3,7 +3,7 @@
 use crate::core::Core;
 use crate::menus::{Ask, MenuKeys};
 use crate::sys::{Sys, Window};
-use bindcore::{Code, Fire, Input, Matcher, Phase, Verdict};
+use bindcore::{Bound, Code, Fire, Input, Matcher, Phase, Verdict};
 use serde_json::Map;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -32,6 +32,17 @@ pub struct Hooked {
     asks_field: bool,
     /// Whether the caret stands in the window in front.
     caret: fn() -> bool,
+    /// One of Umodo's own windows is in front.
+    own: bool,
+    /// Another program with hotkeys runs.
+    others: bool,
+}
+
+/// Whether a hotkey runs while one of Umodo's own windows is in front. They hear their keys themselves, also that vkc0, Esc
+/// and the like are held, which is what jumping, diving and tiling are made of. Only CapsLock they never hear.
+fn in_own_windows(b: &Bound) -> bool {
+    let keys = || b.held.iter().chain(&b.key);
+    keys().any(|c| *c == Code::CAPS_LOCK) || b.key.is_some() && keys().all(|c| c.is_mouse() || c.is_wheel())
 }
 
 /// What is handed to the thread that runs things.
@@ -43,7 +54,7 @@ pub enum Heard {
 impl Hooked {
     pub fn new(core: &Arc<Core>, out: Sender<Heard>, caret: fn() -> bool) -> Hooked {
         let mark = core.keys.mark();
-        Hooked { m: Matcher::new(core.keys.global()), menu: Matcher::default(), menu_keys: Default::default(), menu_mark: 0, menu_open: false, to_menu: false, mark, core: core.clone(), out, since: Instant::now(), on: true, set: u64::MAX, asks_field: core.keys.asks_field(), caret }
+        Hooked { m: Matcher::new(core.keys.global()), menu: Matcher::default(), menu_keys: Default::default(), menu_mark: 0, menu_open: false, to_menu: false, mark, core: core.clone(), out, since: Instant::now(), on: true, set: u64::MAX, asks_field: core.keys.asks_field(), caret, own: false, others: false }
     }
 
     fn now(&self) -> f64 {
@@ -76,7 +87,14 @@ impl Hooked {
     /// Whether another program with hotkeys runs, which gets what leads nothing here.
     #[cfg(windows)]
     pub fn beside(&mut self, on: bool) {
-        self.m.beside = on;
+        self.others = on;
+    }
+
+    /// Whether one of Umodo's own windows is in front. On Linux, nothing of that matters: the keys are taken before any
+    /// window has them.
+    #[cfg(windows)]
+    pub fn own(&mut self, on: bool) {
+        self.own = on;
     }
 
     /// Whether no key is held.
@@ -162,7 +180,10 @@ impl Hooked {
         }
         let now = core.now();
         let w = core.world.read().unwrap();
-        self.m.feed(i, |b| b.when.iter().all(|c| w.holds(c, &now)))
+        let own = self.own;
+        // The others don't get the keys of Umodo's windows.
+        self.m.beside = self.others && !own;
+        self.m.feed(i, |b| (!own || in_own_windows(b)) && b.when.iter().all(|c| w.holds(c, &now)))
     }
 
     /// The mouse moved. On Linux nobody says where to.
@@ -267,5 +288,61 @@ pub fn run(core: Arc<Core>, rx: Receiver<Heard>) {
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::Home;
+
+    #[test]
+    fn capslock_leads_hotkeys_in_umodos_windows_and_the_rest_stays_theirs() {
+        let root = std::env::temp_dir().join(format!("umodo-own-windows-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("your-stuff/assets/hotkeys")).unwrap();
+        std::fs::write(root.join("umodo.json"), "{\"umodo\":\"main/1\"}").unwrap();
+        let keys = r#"{"umodo":"keys/1","keys":[
+            {"hotkey":"CapsLock+Space","id":"menu","does":"umodo:menu"},
+            {"hotkey":"CapsLock+LCtrl","id":"speak","does":"umodo:menu"},
+            {"hotkey":"[Backquote]+1","id":"one","does":"umodo:menu"},
+            {"hotkey":"Ctrl+Alt+K","id":"k","does":"umodo:menu"},
+            {"hotkey":"RMouse+LMouse","id":"both","does":"umodo:menu"}]}"#;
+        std::fs::write(root.join("your-stuff/assets/hotkeys/Own.ukeys"), keys).unwrap();
+        let core = Core::open(Home::open(&root).unwrap(), crate::os::sys(), vec![]);
+        let (out, _heard) = std::sync::mpsc::channel();
+        let mut h = Hooked::new(&core, out, || false);
+        let place = |c: u16| (c == 0xC0).then_some(Code(bindcore::PLACE + 0x29));
+        // Presses keys one after the other, and lets them go: which hotkeys ran, which keys the window heard go down, and
+        // what was pressed for it.
+        let mut press = |own: bool, l: &[u16]| {
+            h.own(own);
+            h.beside(true);
+            let (mut ran, mut heard, mut sent) = (vec![], vec![], vec![]);
+            for (c, down) in l.iter().map(|c| (*c, true)).chain(l.iter().rev().map(|c| (*c, false))) {
+                let v = h.verdict(Code(c), place(c), down, (0, 0), None, false);
+                ran.extend(v.fires.iter().map(|f| core.keys.global().all[f.n].id.rsplit('/').next().unwrap().to_string()));
+                sent.extend(v.send.iter().filter(|s| s.1).map(|s| s.0.0));
+                if v.pass && down {
+                    heard.push(c);
+                }
+            }
+            (ran, heard, sent)
+        };
+        let (caps, ctrl, alt, left_of_1) = (0x14, 0xA2, 0xA4, 0xC0);
+        for own in [false, true] {
+            assert_eq!(press(own, &[caps, 0x20]), (vec!["menu".into()], vec![], vec![]), "own window: {own}");
+            assert_eq!(press(own, &[caps, ctrl]), (vec!["speak".into()], vec![], vec![]), "own window: {own}");
+            assert_eq!(press(own, &[2, 1]).0, ["both"], "own window: {own}");
+        }
+        assert_eq!(press(false, &[left_of_1, 0x31]).0, ["one"]);
+        assert_eq!(press(false, &[ctrl, alt, 0x4B]).0, ["k"]);
+        // At once, not only when something else is pressed or it is let go.
+        assert_eq!(press(true, &[left_of_1, 0x31]), (vec![], vec![left_of_1, 0x31], vec![]));
+        assert_eq!(press(true, &[ctrl, alt, 0x4B]), (vec![], vec![ctrl, alt, 0x4B], vec![]));
+        // CapsLock and a key that is no hotkey: it doesn't switch to capitals there, though another program with hotkeys runs.
+        assert_eq!(press(true, &[caps, 0x58]), (vec![], vec![0x58], vec![]));
+        // By itself it does what it always does.
+        assert_eq!(press(true, &[caps]).2, [caps]);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows_sys::Win32::UI::Input as I;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse as K;
 use windows_sys::Win32::UI::WindowsAndMessaging as W;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -18,6 +19,13 @@ pub fn handle(w: &Window) -> Option<isize> {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
         _ => None,
     }
+}
+
+/// winit asks the system for the raw keys of the keyboard. While a window of a program that does so is in front, the system
+/// passes over the program's hook for hotkeys, and none of them ran in Umodo's own windows. Nothing here needs those keys.
+pub fn no_raw_keys() {
+    let keyboard = I::RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: I::RIDEV_REMOVE, hwndTarget: null_mut() };
+    unsafe { I::RegisterRawInputDevices(&keyboard, 1, size_of::<I::RAWINPUTDEVICE>() as u32) };
 }
 
 /// Brings a window to the front and gives it the keyboard.
@@ -123,4 +131,25 @@ pub fn heard(m: *const std::ffi::c_void) -> bool {
         }
         true
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_keyboards_raw_keys_are_left_alone() {
+        use winit::platform::windows::EventLoopBuilderExtWindows;
+        let _events = winit::event_loop::EventLoop::<()>::with_user_event().with_any_thread(true).build().unwrap();
+        let keyboard = || unsafe {
+            let mut l = [I::RAWINPUTDEVICE { usUsagePage: 0, usUsage: 0, dwFlags: 0, hwndTarget: null_mut() }; 16];
+            let mut n = l.len() as u32;
+            let n = I::GetRegisteredRawInputDevices(l.as_mut_ptr(), &mut n, size_of::<I::RAWINPUTDEVICE>() as u32);
+            assert_ne!(n, u32::MAX);
+            l[..n as usize].iter().any(|d| (d.usUsagePage, d.usUsage) == (1, 6))
+        };
+        assert!(keyboard(), "winit doesn't ask for them any more: no_raw_keys can go");
+        no_raw_keys();
+        assert!(!keyboard());
+    }
 }

@@ -100,6 +100,8 @@ pub fn run(options: Options, make: impl FnOnce(Teller) -> Shell) -> Result<(), S
         events.with_dpi_aware(true).with_msg_hook(sys::heard);
     }
     let events = events.build().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    sys::no_raw_keys();
     let teller = Teller(events.create_proxy());
     let shell = make(teller.clone());
     let ctx = Context::default();
