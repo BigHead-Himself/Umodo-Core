@@ -2,6 +2,7 @@
 
 use crate::core::Core;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -24,6 +25,8 @@ pub struct Recorder {
     /// Nothing is noted down until then. The largest number: until somebody says otherwise.
     paused: AtomicI64,
     pub on: AtomicBool,
+    /// Apps that have asked for something about tracks: they want to hear of what is new.
+    asked: Mutex<BTreeSet<String>>,
 }
 
 impl Recorder {
@@ -84,10 +87,17 @@ impl Core {
         }
     }
 
-    /// Says to all apps that there is something new in tracks. `from`: everything before that moment is as it was.
+    /// Says to the apps that read tracks that there is something new in them. `from`: everything before that moment is as it was.
     fn tracks_new(&self, track: &str, from: Option<i64>) {
-        let t = track.to_string();
-        self.window(move |s| s.apps.say_all(&ToApp::Event { name: "tracks".into(), with: json!({"track": t, "from": from}) }));
+        let (t, to) = (track.to_string(), self.recorder_of_tracks.asked.lock().unwrap().clone());
+        if to.is_empty() {
+            return;
+        }
+        self.window(move |s| {
+            for app in to.iter().filter(|a| s.apps.running.contains_key(*a)).cloned().collect::<Vec<_>>() {
+                s.apps.say(&app, ToApp::Event { name: "tracks".into(), with: json!({"track": t, "from": from}) });
+            }
+        });
     }
 
     pub fn tracking_paused(&self) -> Option<i64> {
@@ -133,12 +143,20 @@ struct Watch {
     last: (String, String),
     minute: i64,
     hour: i64,
+    looked: i64,
+    /// When the last record of each state begins.
+    states: BTreeMap<&'static str, i64>,
+    /// When apps were told of new records last, and since when there are some that they don't know of.
     told: i64,
+    news: Option<i64>,
 }
+
+/// Apps aren't told of new records more often than that: some programs change their titles all the time.
+const TELLS: i64 = 2 * SECOND;
 
 impl Watch {
     fn new(core: Arc<Core>) -> Watch {
-        Watch { core, front: Value::Null, there: None, last: Default::default(), minute: 0, hour: 0, told: 0 }
+        Watch { core, front: Value::Null, there: None, last: Default::default(), minute: 0, hour: 0, looked: 0, states: Default::default(), told: 0, news: None }
     }
 
     fn alive(&self) -> std::path::PathBuf {
@@ -165,11 +183,24 @@ impl Watch {
                     return;
                 }
             };
-            self.look(at);
+            if let Some(from) = self.look(at) {
+                self.core.tracks_new("", Some(from));
+            }
         }
     }
 
-    fn note(&self, kind: &str, r: Rec) {
+    /// Something is so from a moment on. What was so before ends with that, so it can't be earlier: who goes away a minute after the
+    /// last key was pressed ends what has come to the front since then too.
+    fn state(&mut self, kind: &'static str, at: i64, now: i64, v: Value) {
+        let t = &self.core.tracks;
+        let last = *self.states.entry(kind).or_insert_with(|| t.read(&format!("{}/core/{kind}", t.device), now - 40 * trakore::DAY, now.max(1), now + 1).last().map_or(0, |r| if r.end() > now { r.t } else { r.end() }));
+        let at = at.max(last + 1);
+        self.states.insert(kind, at);
+        self.note(kind, Rec::new(at, 0, v));
+    }
+
+    fn note(&mut self, kind: &str, r: Rec) {
+        self.news = Some(self.news.map_or(r.t, |n| n.min(r.t)));
         let main = trakore::known(kind).map_or("", |k| k.main);
         let v = match &r.v { Value::Bool(b) => json!(b), Value::Null => Value::Null, _ => json!(r.what(main)) };
         self.core.world.write().unwrap().tracks.insert(kind.into(), v);
@@ -178,16 +209,17 @@ impl Watch {
         }
     }
 
-    fn look(&mut self, now: i64) {
+    /// Notes down what is different. Some: from that moment on there are new records, and it is time to say so.
+    fn look(&mut self, now: i64) -> Option<i64> {
         let c = self.core.clone();
-        if now / SECOND != self.told / SECOND {
+        if now / SECOND != self.looked / SECOND {
             c.track_rules();
         }
+        self.looked = now;
         let off = !c.settings.is_on("trakore", "on") || c.tracking_paused().is_some();
         let idle = c.sys.idle().map_or(0, |d| d.as_micros() as i64);
         let away = (c.settings.get("trakore", "away").as_f64().unwrap_or(3.0).max(1.0) * MINUTE as f64) as i64;
         let there = idle < away;
-        let was = self.front.clone();
         let since = if there { now } else { now - idle };
         let (app, title) = self.last.clone();
         let doc = document(&title).unwrap_or_default();
@@ -201,12 +233,12 @@ impl Watch {
             m
         };
         let now_there = if off { None } else { Some(there) };
-        if front != was {
-            self.note("app.focus", Rec::new(if front.is_null() { since } else { now }, 0, front.clone()));
+        if front != self.front {
+            self.state("app.focus", if front.is_null() { since } else { now }, now, front.clone());
             self.front = front;
         }
         if now_there != self.there {
-            self.note("device.active", Rec::new(since, 0, now_there.map_or(Value::Null, |t| json!(t))));
+            self.state("device.active", since, now, now_there.map_or(Value::Null, |t| json!(t)));
             self.there = now_there;
             c.triggers.look(&c);
         }
@@ -225,15 +257,23 @@ impl Watch {
                 eprintln!("trakore: {e}");
             }
         }
-        if self.front != was && now - self.told > 2 * SECOND {
-            c.tracks_new("app.focus", Some(self.told));
+        if (now - self.told).abs() < TELLS {
+            return None;
         }
+        let from = self.news.take()?;
         self.told = now;
+        Some(from)
     }
 }
 
 /// `track.*`: what apps ask for.
 pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Value, String> {
+    if !who.is_empty() {
+        let mut l = core.recorder_of_tracks.asked.lock().unwrap();
+        if !l.contains(who) {
+            l.insert(who.into());
+        }
+    }
     let t = &core.tracks;
     let now = core.now().at;
     let text = |k: &str| with[k].as_str().unwrap_or("").to_string();
@@ -310,6 +350,98 @@ pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::Sys;
+    use crate::Home;
+
+    /// Somebody who last touched a key so long ago.
+    #[derive(Default)]
+    struct Person(AtomicI64);
+    impl Sys for Person {
+        fn idle(&self) -> Option<Duration> {
+            Some(Duration::from_micros(self.0.load(Relaxed) as u64))
+        }
+    }
+
+    /// A watch that nobody else tells anything. Times are seconds after the beginning.
+    struct Try {
+        root: std::path::PathBuf,
+        who: Arc<Person>,
+        w: Watch,
+    }
+
+    const BEGIN: i64 = 1_790_000_000 * SECOND;
+
+    impl Try {
+        fn new(name: &str) -> Try {
+            let root = std::env::temp_dir().join(format!("umodo-tracks-{name}-test-{}", std::process::id()));
+            std::fs::create_dir_all(root.join("your-stuff")).unwrap();
+            std::fs::write(root.join("umodo.json"), "{\"umodo\":\"main/1\"}").unwrap();
+            let who = Arc::new(Person::default());
+            let core = Core::open(Home::open(&root).unwrap(), who.clone(), vec![]);
+            Try { w: Watch::new(core), root, who }
+        }
+
+        /// So many seconds after the beginning, a window is in front, and the last key was pressed a while ago.
+        fn at(&mut self, s: f64, app: &str, title: &str, idle: f64) -> Option<f64> {
+            self.w.last = (app.into(), title.into());
+            self.who.0.store((idle * SECOND as f64) as i64, Relaxed);
+            self.w.look(BEGIN + (s * SECOND as f64) as i64).map(|t| (t - BEGIN) as f64 / SECOND as f64)
+        }
+
+        /// When something began, and for how long it was so.
+        fn records(&self, kind: &str) -> Vec<(i64, i64, String)> {
+            let t = &self.w.core.tracks;
+            let to = BEGIN + HOUR;
+            t.read(&format!("{}/core/{kind}", t.device), BEGIN - HOUR, to, to).into_iter().map(|r| ((r.t - BEGIN) / SECOND, r.d / SECOND, r.v["app"].as_str().map_or(r.v.to_string(), String::from))).collect()
+        }
+    }
+
+    impl Drop for Try {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn whoever_goes_away_ends_what_came_last() {
+        let mut t = Try::new("away");
+        t.at(0.0, "blender.exe", "scene", 0.0);
+        // A window comes by itself five seconds after the last key, and nobody is there any more.
+        t.at(10.0, "explorer.exe", "Downloads", 5.0);
+        t.at(100.0, "explorer.exe", "Downloads", 95.0);
+        t.at(190.0, "explorer.exe", "Downloads", 185.0);
+        let is = |t: i64, d: i64, v: &str| (t, d, v.to_string());
+        assert_eq!(t.records("app.focus"), [is(0, 10, "Blender"), is(10, 0, "Windows Explorer")]);
+        assert_eq!(t.records("device.active"), [is(0, 5, "true"), is(5, 3595, "false")]);
+        // Somebody moves the mouse for a moment: what the system says about that can be a little older than the look.
+        t.at(1000.0, "explorer.exe", "Downloads", 0.4);
+        t.at(1180.0, "explorer.exe", "Downloads", 180.4);
+        assert_eq!(t.records("app.focus")[2..], [is(1000, 0, "Windows Explorer")]);
+        assert_eq!(t.records("device.active")[1..], [is(5, 995, "false"), is(1000, 0, "true"), is(1000, 2599, "false")]);
+        // So it is after a new start, when the last key is older than the end of what was written down before it.
+        let core = t.w.core.clone();
+        end_states(&core.tracks, BEGIN + 1190 * SECOND);
+        t.w = Watch::new(core);
+        t.at(1200.0, "explorer.exe", "Downloads", 200.4);
+        assert_eq!(t.records("device.active")[3..], [is(1000, 189, "false"), is(1190, 2409, "false")]);
+    }
+
+    #[test]
+    fn apps_hear_of_everything_that_is_new() {
+        let mut t = Try::new("news");
+        assert_eq!(t.at(0.0, "blender.exe", "scene", 0.0), Some(0.0));
+        // There is a look every second, and one whenever a window comes to the front.
+        let heard: Vec<(f64, f64)> = (1..=12).map(|n| n as f64 / 2.0).filter_map(|s| Some((s, t.at(s, "code.exe", &format!("{s}"), 0.0)?))).collect();
+        assert_eq!(heard, [(2.0, 0.5), (4.0, 2.5), (6.0, 4.5)], "not with each of them, but of all of them");
+        // What comes right after they were told is told with one of the next looks, though nothing else happens.
+        assert_eq!(t.at(6.3, "blender.exe", "scene", 0.0), None);
+        assert_eq!(t.at(7.3, "blender.exe", "scene", 0.0), None);
+        assert_eq!(t.at(8.3, "blender.exe", "scene", 0.0), Some(6.3));
+        // And nothing if nothing is new, until the minute is over in which something was typed.
+        assert!((9..40).all(|s| t.at(s as f64, "blender.exe", "scene", 0.0).is_none()));
+        // An end that lies in the past is new from there on.
+        assert_eq!(t.at(250.0, "blender.exe", "scene", 200.0), Some(50.0));
+    }
 
     #[test]
     fn names() {
