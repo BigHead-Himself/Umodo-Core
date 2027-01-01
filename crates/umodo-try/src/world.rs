@@ -119,6 +119,11 @@ pub fn run(q: &mut Quiet, app: &str, c: &str, with: serde_json::Value) {
     rest(q);
 }
 
+/// An app is told that something has happened.
+pub fn tell(q: &mut Quiet, app: &str, name: &str, with: serde_json::Value) {
+    q.shell.apps.say(app, umodo_host::ToApp::Event { name: name.into(), with });
+}
+
 /// A picture of the window for whoever wants to see one: in the folder that UMODO_SHOTS names, if it names any.
 pub fn shot(q: &Quiet, name: &str) {
     if let Ok(d) = std::env::var("UMODO_SHOTS") {

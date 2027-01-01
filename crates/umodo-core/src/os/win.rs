@@ -1043,9 +1043,10 @@ unsafe extern "system" fn on_tray(h: F::HWND, msg: u32, w: F::WPARAM, l: F::LPAR
     if msg == TRAY {
         let core = crate::core::core();
         match (l & 0xFFFF) as u32 {
-            W::WM_LBUTTONUP | S::NIN_BALLOONUSERCLICK => {
+            W::WM_LBUTTONUP => {
                 let _ = crate::services::call(core, "", "front", serde_json::Value::Null);
             }
+            S::NIN_BALLOONUSERCLICK => core.clicked_message(),
             W::WM_RBUTTONUP => crate::menus::show(core, "Tray", serde_json::Map::new()),
             _ => {}
         }

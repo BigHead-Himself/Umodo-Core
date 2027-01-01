@@ -151,6 +151,8 @@ pub enum Say {
     Hotkeys { when: String, all: Vec<(String, String, crate::cx::Args)> },
     /// A line about what happened. With a command, it can be taken back.
     Toast { icon: String, text: String, undo: Option<(String, crate::cx::Args)> },
+    /// A line over the windows of all programs, or what becomes of one that is there.
+    Note(Note),
     /// What the tips bar says now.
     Tip(String),
     /// What the tips bar of this app shows now, in place of its hotkeys. Nothing in it: the hotkeys again.
@@ -197,12 +199,34 @@ pub struct Over {
     pub tips: Option<TipsBar>,
     /// Another number than before: it comes above all others that stay on top, as what the app has just brought there.
     pub raised: u32,
+    /// The area itself is shown there too, with nothing behind it. Otherwise only its panels are: the app draws the rest itself.
+    pub shows: bool,
+    /// The left button drags it to another place. The app is told "over-moved" with what it covers then (`at`).
+    pub moves: bool,
+    /// Where the area itself takes the mouse, in pixels of the desktop.
+    pub takes: Vec<[i32; 4]>,
 }
 
 impl Over {
     /// On Windows, the class of the window that takes the mouse wherever something is shown there. An app that catches the mouse
     /// itself leaves it alone while this is what lies under it.
     pub const CLASS: &str = "UmodoOver";
+}
+
+/// A line over the windows of all programs, for an app that has something to say while another program is used. The mouse passes
+/// through it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Note {
+    /// It takes the place of the one of this app that had the same name.
+    pub name: String,
+    pub icon: String,
+    /// Nothing in it: the one with this name goes.
+    pub text: String,
+    /// How long it is there. None: until it is taken back.
+    pub seconds: Option<f32>,
+    /// It is in the lower right corner of the screen, and not beside the mouse.
+    pub corner: bool,
 }
 
 /// What the tips bar shows of an app: what can be done at this moment, the likeliest first, and what is measured, at its

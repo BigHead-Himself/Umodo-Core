@@ -4,10 +4,11 @@
 
 use crate::explorer::Explorer;
 use umodo_sdk::explore::Shown;
-use egui::Ui;
+use egui::{Shape, Stroke, Ui, vec2};
 use metalcore::pop::Ended;
 use metalcore::{Btn, Field, Metal, Pop, flow, th};
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
+use std::f32::consts::TAU;
 use umodo_host::{Cx, ai};
 
 /// What it is asked for.
@@ -16,6 +17,89 @@ pub(crate) enum About {
     Search,
     Infos,
     Formula,
+}
+
+/// The app that turns what is said into text.
+const HEARS: &str = "mindoo";
+
+/// What is said into the box. The app that hears it writes down in the core how far it is.
+#[derive(Default)]
+struct Mic {
+    /// That app is there. None: nobody has looked yet.
+    there: Option<bool>,
+    /// What this time goes by. None: nobody speaks.
+    of: Option<u64>,
+    phase: String,
+    level: f32,
+    /// When something was last heard from the app.
+    last: f64,
+}
+
+impl Mic {
+    fn is_there(&mut self, cx: &Cx) -> bool {
+        *self.there.get_or_insert_with(|| cx.call("apps", Json::Null).is_ok_and(|l| l.as_array().into_iter().flatten().any(|a| a["name"] == HEARS)))
+    }
+
+    /// Begins, or ends, so that what was said becomes text.
+    fn press(&mut self, cx: &mut Cx, time: f64) {
+        if self.of.is_some() {
+            return cx.run(HEARS, "dictate", json!({"do": "send"}));
+        }
+        let n = cx.now().at as u64 ^ (time * 1e3) as u64;
+        (self.of, self.phase, self.level, self.last) = (Some(n), "starts".into(), 0.0, time);
+        cx.run(HEARS, "dictate", json!({"do": "start", "for": n}));
+    }
+
+    /// Nobody wants it any more.
+    fn leave(&mut self, cx: &mut Cx) {
+        if self.of.take().is_some() {
+            cx.run(HEARS, "dictate", json!({"do": "cancel"}));
+        }
+    }
+
+    /// Looks how far it is. Some: it has ended, with a text, or with why there is none.
+    fn look(&mut self, cx: &Cx, ctx: &egui::Context) -> Option<Result<String, String>> {
+        let n = self.of?;
+        ctx.request_repaint_after_secs(0.08);
+        let time = ctx.input(|i| i.time);
+        let v = cx.call("dictation", Json::Null).unwrap_or_default();
+        if v["for"].as_u64() != Some(n) {
+            return (time - self.last > 8.0).then(|| {
+                self.of = None;
+                Err("Mindoo doesn't answer".into())
+            });
+        }
+        (self.phase, self.level, self.last) = (v["phase"].as_str().unwrap_or("").into(), v["level"].as_f64().unwrap_or(0.0) as f32, time);
+        let more = v["more"].as_str().unwrap_or("").to_string();
+        let end = match self.phase.as_str() {
+            "done" => Ok(more),
+            "gone" => Err(more),
+            _ => return None,
+        };
+        self.of = None;
+        Some(end)
+    }
+
+    /// The button, with a ring around it that shows how loud it is.
+    fn show(&self, ui: &mut Ui) -> bool {
+        let t = th(ui);
+        let on = self.of.is_some();
+        let b = Btn::new("").icon("mic").big().tip(match self.phase.as_str() {
+            _ if !on => "Say it instead of typing. It becomes text at the end of the box",
+            "writes" => "What you have said becomes text",
+            "starts" => "The microphone starts",
+            _ => "You are heard. Click again when you have said it",
+        });
+        let r = ui.add_enabled(!on || self.phase != "writes", if on { b.on(true) } else { b });
+        if on {
+            let (c, far) = (r.rect.center(), r.rect.height() / 2.0 + 3.0);
+            ui.painter().circle_stroke(c, far, Stroke::new(2.0, t.c.border_strong));
+            let part = if self.phase == "records" { self.level.clamp(0.0, 1.0) * TAU } else { 0.0 };
+            let all = (0..=48).map(|n| part * n as f32 / 48.0).map(|a| c + far * vec2(a.sin(), -a.cos()));
+            ui.painter().add(Shape::line(all.collect(), Stroke::new(3.0, t.c.accent_light)));
+        }
+        r.clicked()
+    }
 }
 
 /// The menu while it is open.
@@ -29,11 +113,17 @@ pub(crate) struct Prompt {
     /// Why there is no answer.
     trouble: Option<String>,
     there: bool,
+    mic: Mic,
 }
 
 impl Prompt {
     pub fn new(about: About) -> Prompt {
-        Prompt { about, text: String::new(), high: 88.0, fresh: true, asked: None, trouble: None, there: ai::find().is_some() }
+        Prompt { about, text: String::new(), high: 88.0, fresh: true, asked: None, trouble: None, there: ai::find().is_some(), mic: Mic::default() }
+    }
+
+    /// It is closed.
+    pub fn leave(mut self, cx: &mut Cx) {
+        self.mic.leave(cx);
     }
 
     fn about(&self) -> &'static str {
@@ -50,9 +140,20 @@ impl Explorer {
         let Some(mut p) = self.prompt.take() else { return };
         const WIDE: f32 = 460.0;
         let waits = p.asked.is_some();
+        let hears = p.mic.is_there(cx);
+        match p.mic.look(cx, ui.ctx()) {
+            Some(Ok(said)) => {
+                let gap = if p.text.is_empty() || p.text.ends_with(char::is_whitespace) { "" } else { " " };
+                p.text.push_str(&format!("{gap}{}", said.trim()));
+                (p.fresh, p.trouble) = (true, None);
+            }
+            Some(Err(why)) => p.trouble = Some(why).filter(|w| !w.is_empty()),
+            None => {}
+        }
         let mut send = false;
         let mut stop = false;
-        let out = Pop::long(("ask-ai", ui.scope_id()), "bot", "Ask AI").at(Explorer::pop_at(ui.max_rect(), WIDE)).wide(WIDE).confirm(Some("Send")).can(p.there && !waits && !p.text.trim().is_empty()).show(ui.ctx(), |ui| {
+        let mut speak = false;
+        let out = Pop::long(("ask-ai", ui.scope_id()), "bot", "Ask AI").at(Explorer::pop_at(ui.max_rect(), WIDE)).wide(WIDE).confirm(Some("Send")).can(p.there && !waits && p.mic.of.is_none() && !p.text.trim().is_empty()).show(ui.ctx(), |ui| {
             let t = th(ui);
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.md(p.about());
@@ -71,6 +172,9 @@ impl Explorer {
             }
             flow::middle(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
+                if hears && !waits {
+                    speak = p.mic.show(ui);
+                }
                 if ui.add_enabled(!p.text.trim().is_empty(), Btn::new("").icon("volume-2").big().tip("Read it aloud")).clicked() {
                     ai::speak(&p.text);
                 }
@@ -80,11 +184,15 @@ impl Explorer {
                     stop = ui.add(Btn::new("Stop").icon("square").tip("Doesn't wait for the answer")).clicked();
                 } else {
                     let tip = if p.there { "Sends it, with what the AI has to know about the things here: their types, their infos and how a search is written (Ctrl+Enter)" } else { "Claude Code isn't on this computer" };
-                    send = ui.add_enabled(p.there && !p.text.trim().is_empty(), Btn::new("Send").icon("check").main().tip(tip)).clicked();
+                    send = ui.add_enabled(p.there && p.mic.of.is_none() && !p.text.trim().is_empty(), Btn::new("Send").icon("check").main().tip(tip)).clicked();
                 }
             });
         });
-        if send || out.ended == Some(Ended::Done) && !waits {
+        if speak {
+            p.trouble = None;
+            p.mic.press(cx, ui.input(|i| i.time));
+        }
+        if send || out.ended == Some(Ended::Done) && !waits && p.mic.of.is_none() {
             p.trouble = None;
             let about = self.background(p.about, &cx.now());
             p.asked = Some(ai::ask(&about, p.text.trim(), cx.waker.clone()));
@@ -99,7 +207,9 @@ impl Explorer {
                 Err(e) => p.trouble = Some(e),
             }
         }
-        if out.ended != Some(Ended::Left) {
+        if out.ended == Some(Ended::Left) {
+            p.mic.leave(cx);
+        } else {
             self.prompt = Some(p);
         }
     }

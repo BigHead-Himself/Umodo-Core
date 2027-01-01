@@ -1102,7 +1102,10 @@ impl Explorer {
                     self.take_told(cx, &s);
                 }
             }
-            "ask-ai" => self.prompt = if self.prompt.is_some() { None } else { Some(crate::ask::Prompt::new(crate::ask::About::Search)) },
+            "ask-ai" => match self.prompt.take() {
+                Some(p) => p.leave(cx),
+                None => self.prompt = Some(crate::ask::Prompt::new(crate::ask::About::Search)),
+            },
             "open-all" | "close-all" => {
                 // At first all groups are open, and all folders are closed.
                 self.turned.clear();

@@ -1406,6 +1406,26 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     p.galley(pos2(room.max.x - g.size().x - 4.0, room.center().y - g.size().y / 2.0), g, t.c.muted);
 }
 
+/// A line over the windows of all programs, as it looks, and the room that it takes.
+pub fn note(ui: &mut Ui, icon: &str, text: &str) -> egui::Vec2 {
+    let t = Theme::of(ui.ctx());
+    // Around it, its shadow.
+    const SHADE: egui::Vec2 = vec2(16.0, 18.0);
+    let room = Rect::from_min_size(ui.max_rect().min + SHADE, vec2(440.0, 2000.0));
+    let r = ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+        pop::frame(&t).show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                if !icon.is_empty() {
+                    let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+                    icons::paint(ui.painter(), r.center(), icon, 16.0, t.c.accent_light);
+                }
+                ui.add(egui::Label::new(egui::RichText::new(text).font(t.font()).color(t.c.text)).selectable(false).wrap());
+            });
+        })
+    });
+    r.inner.response.rect.size() + SHADE * 2.0
+}
+
 fn toasts(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
     let win = geo.win;
     // Over the screen only those that don't ask anything: the others wait.

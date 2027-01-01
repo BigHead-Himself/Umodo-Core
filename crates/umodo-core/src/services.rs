@@ -248,9 +248,25 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
             core.toast(&t("icon"), t("text"));
             Value::Null
         }
+        // With `open`, a click on it opens that file or page.
         "remind" => {
-            core.remind(&t("icon"), &t("title"), &t("text"));
+            core.remind_of(&t("icon"), &t("title"), &t("text"), &t("open"));
             Value::Null
+        }
+        // The screen that a place is on, or the mouse: what bars leave of it and the whole of it, in pixels of the desktop, and
+        // how many of them a point has.
+        "screen" => {
+            let at = with["at"].as_array().and_then(|a| Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32)));
+            let s = core.sys.screen(at.unwrap_or_else(|| core.sys.mouse()));
+            json!({"work": s.work, "whole": s.whole, "scale": s.scale})
+        }
+        // What somebody dictates into a field. The app that hears it says here how far it is, and the field looks.
+        "dictation" => {
+            let mut d = core.dictation.lock().unwrap();
+            if let Some(v) = with.get("is") {
+                d.clone_from(v);
+            }
+            d.clone()
         }
         // Whether recordings of the screen show the pop-ups of an app, and what was opened from them.
         "in-recordings" => {
@@ -262,6 +278,8 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
             core.sound(&t("name"))?;
             Value::Null
         }
+        // The apps that are there now.
+        "apps" => json!(core.apps.read().unwrap().iter().map(|m| json!({"name": m.name, "title": m.title, "icon": m.icon})).collect::<Vec<_>>()),
         "installed" => json!(core.installed().iter().map(|i| json!({"name": i.name, "kind": i.kind, "version": i.version, "off": i.off})).collect::<Vec<_>>()),
         o => {
             // Tracks, boxes and searches answer for themselves.

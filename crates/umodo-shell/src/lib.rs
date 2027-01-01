@@ -27,4 +27,4 @@ pub mod sheet;
 pub mod shell;
 pub mod view;
 
-pub use shell::{Ask, Carry, Desk, NoDesk, Shell};
+pub use shell::{Ask, Carry, Desk, NoDesk, Noted, Shell};

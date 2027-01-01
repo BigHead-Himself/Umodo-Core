@@ -104,6 +104,14 @@ pub struct Toast {
     pub n: u64,
 }
 
+/// A line of an app over the windows of all programs.
+#[derive(Clone, Debug)]
+pub struct Noted {
+    pub app: String,
+    pub note: Note,
+    pub n: u64,
+}
+
 /// The window that a pop-up was opened from, and the apps it goes with: if that one was a pop-up too, its own.
 #[derive(Clone, Debug, Default)]
 struct Came {
@@ -211,6 +219,9 @@ pub struct Shell {
     pub desk: Arc<dyn Desk>,
     pub live: HashMap<Win, Live>,
     pub toasts: Vec<Toast>,
+    /// Lines over the windows of all programs, and whether they can be there. If not, they are toasts.
+    pub notes: Vec<Noted>,
+    pub has_notes: bool,
     pub carry: Option<Carry>,
     /// What is carried comes from another program: over which window it is, and whether it is let go now.
     outside: Option<(Win, bool)>,
@@ -308,6 +319,8 @@ impl Shell {
             desk,
             live: Default::default(),
             toasts: vec![],
+            notes: vec![],
+            has_notes: false,
             carry: None,
             outside: None,
             asks: vec![],
@@ -449,7 +462,7 @@ impl Shell {
     /// An app draws over the screen, in another way than before, or not any more: its panels come, follow or go. How they are is
     /// kept for the next time.
     pub fn over(&mut self, app: &str, now: Option<Over>) {
-        let has = self.over.keys().copied().find(|w| self.window(*w).is_some_and(|w| w.now().apps.values().any(|a| a.now().app == app)));
+        let has = self.over.keys().copied().find(|w| self.app_over(*w) == app);
         let key = format!("over-{app}");
         match (has, now) {
             (None, Some(o)) => {
@@ -475,6 +488,26 @@ impl Shell {
             }
             (None, None) => (),
         }
+    }
+
+    /// The app that a window over the screen is for.
+    pub fn app_over(&self, w: Win) -> &str {
+        self.window(w).and_then(|w| w.now().apps.values().next()).map_or("", |a| &a.now().app)
+    }
+
+    /// Whether recordings of the screen leave out what an app has over it.
+    pub fn is_secret(&self, app: &str) -> bool {
+        self.in_recordings.get(app) == Some(&false)
+    }
+
+    /// Somebody has dragged a window over the screen to another place.
+    pub fn over_moved(&mut self, w: Win, at: [i32; 4]) {
+        let Some(o) = self.over.get_mut(&w) else { return };
+        let by = [at[0] - o.at[0], at[1] - o.at[1]];
+        o.takes.iter_mut().for_each(|t| *t = [t[0] + by[0], t[1] + by[1], t[2] + by[0], t[3] + by[1]]);
+        o.at = at;
+        let app = self.app_over(w).to_string();
+        self.apps.say(&app, ToApp::Event { name: "over-moved".into(), with: json!({ "at": at }) });
     }
 
     /// Where a window over the screen is, and how.
@@ -504,6 +537,11 @@ impl Shell {
         all.extend(sides.flat_map(|s| &s.divisions).map(|d| d.rect));
         all.extend(l.geo.groups.iter().filter_map(|g| g.tips));
         all.extend(&l.floats);
+        if let Some(o) = self.over.get(&w).filter(|o| o.shows) {
+            let k = o.scale * self.zoom;
+            let here = |x: i32, y: i32| pos2((x - o.at[0]) as f32 / k, (y - o.at[1]) as f32 / k);
+            all.extend(o.takes.iter().map(|t| Rect::from_min_max(here(t[0], t[1]), here(t[2], t[3]))));
+        }
         all
     }
 
@@ -516,7 +554,7 @@ impl Shell {
             let clear = self.clear(area).filter(|c| c.is_positive()).map(|c| [px(c.min.x, o.at[0]), px(c.min.y, o.at[1]), px(c.max.x, o.at[0]), px(c.max.y, o.at[1])]);
             let now = json!({ "area": area, "keys": self.over_popup(w).is_some() || self.types(w) || self.menu_open(w), "clear": clear });
             if self.over_told.get(&w) != Some(&now) {
-                let app = self.window(w).and_then(|w| w.now().apps.values().next()).map(|a| a.now().app.clone()).unwrap_or_default();
+                let app = self.app_over(w).to_string();
                 self.apps.say(&app, ToApp::Event { name: "over".into(), with: now.clone() });
                 self.over_told.insert(w, now);
             }
@@ -1265,6 +1303,19 @@ impl Shell {
         }
     }
 
+    /// A line of an app over the windows of all programs.
+    pub fn note(&mut self, app: &str, note: Note) {
+        self.notes.retain(|x| x.app != app || x.note.name != note.name);
+        if note.text.is_empty() {
+            return;
+        }
+        if !self.has_notes {
+            return self.toast(&note.icon, note.text, None);
+        }
+        self.next_toast += 1;
+        self.notes.push(Noted { app: app.into(), note, n: self.next_toast });
+    }
+
     // ----- what apps say -------------------------------------------------------------------------------
 
     fn heard(&mut self, app: &str, m: FromApp) {
@@ -1384,6 +1435,7 @@ impl Shell {
                 self.hot.clear();
             }
             Say::Toast { icon, text, undo } => self.toast(&icon, text, undo.map(|(c, a)| (app.to_string(), c, a))),
+            Say::Note(n) => self.note(app, n),
             Say::Tip(s) => self.tip = s,
             Say::TipsBar(t) if t == TipsBar::default() => drop(self.tips.remove(app)),
             Say::TipsBar(t) => drop(self.tips.insert(app.into(), t)),
@@ -1400,7 +1452,7 @@ impl Shell {
             Say::Over(o) => self.over(app, o),
             Say::OverInput(all) => {
                 let all = all.iter().filter_map(umodo_host::input::event).collect();
-                let w = self.over.keys().copied().find(|w| self.window(*w).is_some_and(|w| w.now().apps.values().any(|a| a.now().app == app)));
+                let w = self.over.keys().copied().find(|w| self.app_over(*w) == app);
                 self.over_input.extend(w.map(|w| (w, all)));
             }
         }
@@ -1829,11 +1881,12 @@ impl Shell {
             if i.kind.is_empty() || i.part == crate::sheet::SHEET || !self.apps.known.contains_key(&i.app) || i.main.width() < 1.0 || i.main.height() < 1.0 {
                 continue;
             }
-            // Over the screen, the program behind the window draws what the area would show.
-            if i.part.is_empty() && self.over.contains_key(&win) {
+            // Over the screen, the program behind the window may draw what the area would show.
+            let over = self.over.get(&win);
+            if i.part.is_empty() && over.is_some_and(|o| !o.shows) {
                 continue;
             }
-            let bare = self.apps.known.get(&i.app).and_then(|k| k.manifest.area(&i.kind)).is_some_and(|a| a.bare);
+            let bare = over.is_some() || self.apps.known.get(&i.app).and_then(|k| k.manifest.area(&i.kind)).is_some_and(|a| a.bare);
             let rect = if bare { i.main } else { i.main.shrink2(egui::vec2(8.0, 6.0)) };
             let (area, part) = if i.part.is_empty() { (i.area, Part::Main) } else { (i.leads, Part::Section(i.part.clone())) };
             let alone = !i.part.is_empty() && !self.apps.known[&i.app].manifest.section(&i.part).is_some_and(|s| s.fills);

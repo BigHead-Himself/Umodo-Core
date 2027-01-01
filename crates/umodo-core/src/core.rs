@@ -67,6 +67,10 @@ pub struct Core {
     clock: RwLock<Option<(String, Now)>>,
     /// One of Umodo's windows has the keyboard.
     pub in_front: AtomicBool,
+    /// What a click on the last message of the system opens.
+    reminded: Mutex<String>,
+    /// What somebody dictates into a field, as the app that hears it says.
+    pub dictation: Mutex<Value>,
     /// Runs end once this counts up.
     pub(crate) stop: AtomicI64,
     pub quiet: AtomicBool,
@@ -184,6 +188,8 @@ impl Core {
             front: Mutex::new(None),
             clock: Default::default(),
             in_front: AtomicBool::new(false),
+            reminded: Default::default(),
+            dictation: Default::default(),
             stop: AtomicI64::new(0),
             quiet: AtomicBool::new(false),
             quiet_until: AtomicI64::new(0),
@@ -330,8 +336,27 @@ impl Core {
 
     /// Something that shouldn't be missed: a line in Umodo's window if somebody is there, else a message of the system.
     pub fn remind(&self, icon: &str, title: &str, text: &str) {
+        self.remind_of(icon, title, text, "");
+    }
+
+    /// The same, and a click on it opens a file or a page.
+    pub fn remind_of(&self, icon: &str, title: &str, text: &str, open: &str) {
+        *self.reminded.lock().unwrap() = open.into();
         if self.in_front.load(Ordering::Relaxed) || !self.settings.is_on("umodo", "messages") || !self.sys.notify(title, text) {
-            self.toast(icon, if text.is_empty() { title.to_string() } else { format!("{title}, {text}") });
+            let line = if text.is_empty() { title.to_string() } else { format!("{title}, {text}") };
+            if open.is_empty() {
+                return self.toast(icon, line);
+            }
+            let (i, b) = (icon.to_string(), vec![("Open".to_string(), String::new(), "open".to_string(), umodo_host::Args(json!({"path": open})))]);
+            self.window(move |s| s.ask(&i, line, b));
+        }
+    }
+
+    /// Somebody has clicked on the message of the system.
+    pub(crate) fn clicked_message(self: &Arc<Self>) {
+        let open = std::mem::take(&mut *self.reminded.lock().unwrap());
+        if open.is_empty() || self.open_any(&open).is_err() {
+            let _ = crate::services::call(self, "", "front", Value::Null);
         }
     }
 

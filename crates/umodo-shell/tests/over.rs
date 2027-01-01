@@ -305,3 +305,57 @@ fn questions_wait_while_an_app_draws() {
     assert!(q.stage.find("It is saved").is_none());
     assert_eq!(q.shell.toasts.len(), 1, "it is there still");
 }
+
+#[test]
+fn an_area_can_be_shown_there_itself() {
+    let (mut q, seen) = open(true);
+    let here = |shows: bool| Over { shows, moves: true, takes: vec![[1100, 650, 1300, 750]], tips: None, ..here() };
+    assert!(!q.says("Press main"));
+    say(&mut q, "draw", json!(here(true)));
+    for _ in 0..400 {
+        q.frame();
+        if q.says("Press main") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    q.settle();
+    // Two pixels are a point, and its left upper corner is at 100, 50.
+    assert!(q.says("Press main") && takes(&q, 550.0, 325.0) && !takes(&q, 480.0, 325.0) && !takes(&q, 20.0, 650.0));
+    assert!(behind(&q, 700, 500), "nothing is behind it");
+    // Dragged to another place, it takes the mouse where it took it.
+    q.shell.over_moved(q.win, [200, 40, 2200, 1440]);
+    assert_eq!(q.shell.is_over(q.win).map(|o| (o.at, o.takes[0])), Some(([200, 40, 2200, 1440], [1200, 640, 1400, 740])));
+    assert!(takes(&q, 550.0, 325.0) && !takes(&q, 480.0, 325.0));
+    for _ in 0..400 {
+        if seen.lock().unwrap().told.iter().any(|t| t.0 == "over-moved" && t.1["at"] == json!([200, 40, 2200, 1440])) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("the app wasn't told");
+}
+
+#[test]
+fn a_line_lies_over_the_windows_of_all_programs() {
+    let (mut q, _) = open(false);
+    let note = |name: &str, text: &str| Note { name: name.into(), icon: "mic".into(), text: text.into(), ..Default::default() };
+    // Where nothing can, it is a toast.
+    q.shell.note("draws", note("", "Nobody floats"));
+    q.settle();
+    assert!(q.shell.notes.is_empty() && q.says("Nobody floats"));
+    q.shell.has_notes = true;
+    q.shell.note("draws", note("", "One"));
+    q.shell.note("draws", note("other", "Two"));
+    q.shell.note("draws", note("", "Three"));
+    q.shell.note("else", note("", "Four"));
+    let all = |q: &Quiet| q.shell.notes.iter().map(|n| n.note.text.clone()).collect::<Vec<_>>();
+    assert_eq!(all(&q), ["Two", "Three", "Four"], "one takes the place of the one with its name");
+    q.shell.note("draws", note("other", ""));
+    assert_eq!(all(&q), ["Three", "Four"]);
+    let mut size = egui::Vec2::ZERO;
+    q.stage.frame(0.1, |ui| size = umodo_shell::view::note(ui, "mic", "Short"));
+    let mut long = egui::Vec2::ZERO;
+    q.stage.frame(0.1, |ui| long = umodo_shell::view::note(ui, "mic", &"A line that goes on. ".repeat(20)));
+    assert!(size.x < 130.0 && size.y < 75.0 && long.x > 400.0 && long.x < 480.0 && long.y > size.y + 40.0, "{size} {long}");
+}

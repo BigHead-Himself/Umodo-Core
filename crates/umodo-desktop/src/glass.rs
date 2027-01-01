@@ -31,6 +31,24 @@ enum Did {
     Leave,
     Button(PointerButton, bool, f32, f32),
     Wheel(f32, f32),
+    /// It was dragged to another place.
+    Moved,
+}
+
+/// Where something is that isn't on the window.
+const FAR: f32 = -9999.0;
+
+/// A window that can be dragged: the one that is seen over it, and while the left button is down, where it was pressed on the
+/// desktop, where the window was then, and whether it has moved.
+struct Grip {
+    seen: isize,
+    from: Option<([i32; 2], [i32; 2], bool)>,
+}
+
+enum Pull {
+    Begins,
+    Goes,
+    Ends,
 }
 
 thread_local! {
@@ -39,6 +57,46 @@ thread_local! {
     static CURSOR: Cell<W::HCURSOR> = const { Cell::new(null_mut()) };
     /// The buttons that are down.
     static DOWN: Cell<u8> = const { Cell::new(0) };
+    static GRIPS: RefCell<Vec<(isize, Grip)>> = const { RefCell::new(vec![]) };
+}
+
+fn place(h: F::HWND) -> [i32; 4] {
+    let mut r = F::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    unsafe { W::GetWindowRect(h, &mut r) };
+    [r.left, r.top, r.right, r.bottom]
+}
+
+fn put(h: F::HWND, x: i32, y: i32) {
+    unsafe { W::SetWindowPos(h, null_mut(), x, y, 0, 0, W::SWP_NOSIZE | W::SWP_NOZORDER | W::SWP_NOACTIVATE) };
+}
+
+/// Lets a window that can be dragged follow the mouse, which is at `x`, `y` on it. None: it isn't dragged.
+fn pull(h: F::HWND, msg: u32, x: i32, y: i32) -> Option<Pull> {
+    let at = place(h);
+    let now = [at[0] + x, at[1] + y];
+    let (seen, to, what) = GRIPS.with(|g| {
+        let mut g = g.borrow_mut();
+        let one = &mut g.iter_mut().find(|g| g.0 == h as isize)?.1;
+        match msg {
+            W::WM_LBUTTONDOWN => {
+                one.from = Some((now, [at[0], at[1]], false));
+                None
+            }
+            W::WM_MOUSEMOVE => {
+                let (from, was, moves) = one.from.as_mut()?;
+                let by = [now[0] - from[0], now[1] - from[1]];
+                let begins = !*moves && by[0].abs().max(by[1].abs()) > 5;
+                *moves |= begins;
+                moves.then_some((one.seen, Some([was[0] + by[0], was[1] + by[1]]), if begins { Pull::Begins } else { Pull::Goes }))
+            }
+            _ => one.from.take()?.2.then_some((one.seen, None, Pull::Ends)),
+        }
+    })?;
+    if let Some([x, y]) = to {
+        put(h, x, y);
+        put(seen as F::HWND, x, y);
+    }
+    Some(what)
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -61,6 +119,26 @@ unsafe extern "system" fn on_catch(h: F::HWND, msg: u32, w: F::WPARAM, l: F::LPA
         unsafe { if down { K::SetCapture(h); } else if all == 0 { K::ReleaseCapture(); } }
         say(Did::Button(b, down, at().0, at().1));
     };
+    if matches!(msg, W::WM_LBUTTONDOWN | W::WM_MOUSEMOVE | W::WM_LBUTTONUP | W::WM_CAPTURECHANGED) {
+        match pull(h, msg, at().0 as i32, at().1 as i32) {
+            // What was pressed there isn't clicked.
+            Some(Pull::Begins) => say(Did::Move(FAR, FAR)),
+            Some(Pull::Goes) => (),
+            Some(Pull::Ends) => {
+                DOWN.with(|d| d.set(d.get() & !1));
+                unsafe { K::ReleaseCapture() };
+                say(Did::Button(PointerButton::Primary, false, FAR, FAR));
+                say(Did::Moved);
+            }
+            None => return hear(h, msg, w, l, say, at, button),
+        }
+        return 0;
+    }
+    hear(h, msg, w, l, say, at, button)
+}
+
+/// What the mouse does on a window that isn't dragged.
+fn hear(h: F::HWND, msg: u32, w: F::WPARAM, l: F::LPARAM, say: impl Fn(Did), at: impl Fn() -> (f32, f32), button: impl Fn(PointerButton, u8, bool)) -> F::LRESULT {
     match msg {
         // Clicked, the program below keeps the keyboard.
         W::WM_MOUSEACTIVATE => return W::MA_NOACTIVATE as F::LRESULT,
@@ -129,6 +207,14 @@ pub struct Glass {
     shown: bool,
     /// The mouse is on it.
     pub inside: bool,
+    /// Somebody has dragged it to where it is.
+    pub moved: bool,
+}
+
+impl Drop for Glass {
+    fn drop(&mut self) {
+        self.grip(false);
+    }
 }
 
 impl Glass {
@@ -150,7 +236,7 @@ impl Glass {
         };
         let paper = paper().map_err(|e| format!("The screen can't be painted on: {e}"))?;
         let surface = unsafe { render.instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CompositionVisual(paper.0.as_raw())) }.map_err(|e| e.to_string())?;
-        let g = Glass { surface, _paper: paper, seen, catch, at, scale, events: vec![], mods: Modifiers::NONE, shape: None, hidden: false, shown: false, inside: false };
+        let g = Glass { surface, _paper: paper, seen, catch, at, scale, events: vec![], mods: Modifiers::NONE, shape: None, hidden: false, shown: false, inside: false, moved: false };
         g.set_up(render);
         unsafe { g._paper.2.Commit() }.map_err(|e| e.to_string())?;
         Ok(g)
@@ -171,7 +257,31 @@ impl Glass {
         });
     }
 
-    fn pixels(&self) -> [u32; 2] {
+    /// Whether the left button drags it.
+    pub fn grip(&self, on: bool) {
+        let h = self.id();
+        GRIPS.with(|g| {
+            let mut g = g.borrow_mut();
+            match g.iter().position(|g| g.0 == h) {
+                Some(n) if !on => drop(g.remove(n)),
+                None if on => g.push((h, Grip { seen: self.seen(), from: None })),
+                _ => (),
+            }
+        });
+    }
+
+    /// Puts it somewhere else, as large as it is.
+    pub fn go(&mut self, at: [i32; 4]) {
+        [self.seen.0, self.catch.0].into_iter().for_each(|h| put(h, at[0], at[1]));
+        self.at = at;
+    }
+
+    /// The window that is seen.
+    pub fn seen(&self) -> isize {
+        self.seen.0 as isize
+    }
+
+    pub fn pixels(&self) -> [u32; 2] {
         [(self.at[2] - self.at[0]).max(1) as u32, (self.at[3] - self.at[1]).max(1) as u32]
     }
 
@@ -226,12 +336,16 @@ impl Glass {
             let at = |x: f32, y: f32| pos2(x / k, y / k);
             for (_, d) in did.iter().filter(|d| d.0 == h) {
                 let e = match *d {
+                    Did::Moved => {
+                        (g.at, g.moved) = (place(g.catch.0), true);
+                        Event::PointerGone
+                    }
                     Did::Move(x, y) => Event::PointerMoved(at(x, y)),
                     Did::Leave => Event::PointerGone,
                     Did::Button(button, pressed, x, y) => Event::PointerButton { pos: at(x, y), button, pressed, modifiers: mods },
                     Did::Wheel(x, y) => Event::MouseWheel { unit: MouseWheelUnit::Line, delta: vec2(x, y), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: mods },
                 };
-                g.inside = !matches!(d, Did::Leave);
+                g.inside = !matches!(d, Did::Leave | Did::Moved);
                 g.heard(e);
                 new.push(h);
             }

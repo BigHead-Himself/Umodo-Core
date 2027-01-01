@@ -89,12 +89,21 @@ struct Pane {
     next: Option<Instant>,
 }
 
+/// A line over the windows of all programs, and when it goes.
+#[cfg(windows)]
+struct Line {
+    glass: glass::Glass,
+    until: Option<Instant>,
+}
+
 struct Desktop {
     shell: Shell,
     #[cfg(windows)]
     teller: Teller,
     #[cfg(windows)]
     panes: HashMap<Win, Pane>,
+    #[cfg(windows)]
+    lines: HashMap<u64, Line>,
     /// It is never seen. The graphics card is only there for a window of the system, and there may be no other one.
     #[cfg(windows)]
     spare: Option<Arc<winit::window::Window>>,
@@ -150,9 +159,12 @@ pub fn run(options: Options, make: impl FnOnce(Teller) -> Shell) -> Result<(), S
         #[cfg(windows)]
         panes: HashMap::new(),
         #[cfg(windows)]
+        lines: HashMap::new(),
+        #[cfg(windows)]
         spare: None,
         shell, ctx, painter, windows: HashMap::new(), options, started, first: None, kept: Instant::now(),
     };
+    desktop.shell.has_notes = cfg!(windows);
     events.run_app(&mut desktop).map_err(|e| e.to_string())
 }
 
@@ -182,7 +194,9 @@ impl Desktop {
         self.panes.retain(|w, _| all.iter().any(|a| a.0 == *w));
         let mut soon = before != self.panes.len();
         if all.is_empty() {
-            self.spare = None;
+            if self.shell.notes.is_empty() {
+                self.spare = None;
+            }
             return;
         }
         let zoom = self.ctx.zoom_factor();
@@ -199,6 +213,10 @@ impl Desktop {
             // Tries are beside all screens, as the windows are.
             let aside = self.aside(r);
             let at = [at[0] + aside, at[1], at[2] + aside, at[3]];
+            let size = |a: [i32; 4]| [a[2] - a[0], a[3] - a[1]];
+            if let Some(p) = self.panes.get_mut(&w).filter(|p| p.glass.at != at && p.glass.scale == scale && size(p.glass.at) == size(at)) {
+                p.glass.go(at);
+            }
             if self.panes.get(&w).is_none_or(|p| (p.glass.at, p.glass.scale) != (at, scale)) {
                 self.panes.remove(&w);
                 let made = self.graphics(events).and_then(|g| glass::Glass::new(&g, &self.teller, at, scale));
@@ -212,8 +230,10 @@ impl Desktop {
                 }
                 soon = true;
             }
+            let secret = self.shell.over_of(w).is_some_and(|w| self.shell.is_secret(self.shell.app_over(w)));
             let p = self.panes.get_mut(&w).unwrap();
-            p.glass.hide(o.hidden);
+            p.glass.hide(o.hidden || secret);
+            p.glass.grip(o.moves);
             if std::mem::replace(&mut p.raised, o.raised) != o.raised {
                 p.glass.raise();
             }
@@ -221,6 +241,89 @@ impl Desktop {
         if soon {
             self.panes.values_mut().for_each(|p| p.next = Some(Instant::now()));
         }
+    }
+
+    /// Shows the lines that apps have for somebody who uses another program, and takes those away that have been there long enough.
+    fn sync_lines(&mut self, events: &ActiveEventLoop) {
+        let now = Instant::now();
+        let over: Vec<u64> = self.lines.iter().filter(|l| l.1.until.is_some_and(|t| t <= now)).map(|l| *l.0).collect();
+        self.shell.notes.retain(|n| !over.contains(&n.n));
+        let all = self.shell.notes.clone();
+        self.lines.retain(|n, _| all.iter().any(|a| a.n == *n));
+        // Those in the corner stand on each other.
+        let mut high = 0;
+        for n in all {
+            let secret = self.shell.is_secret(&n.app);
+            if !self.lines.contains_key(&n.n) {
+                let Some(glass) = self.line(events, &n, high, secret) else {
+                    self.shell.notes.retain(|x| x.n != n.n);
+                    self.shell.toast(&n.note.icon, n.note.text, None);
+                    continue;
+                };
+                let until = n.note.seconds.map(|s| now + Duration::from_secs_f32(s.clamp(0.1, 600.0)));
+                self.lines.insert(n.n, Line { glass, until });
+            }
+            let l = self.lines.get_mut(&n.n).unwrap();
+            l.glass.hide(secret);
+            if n.note.corner {
+                high += l.glass.pixels()[1] as i32;
+            }
+        }
+    }
+
+    /// A line in a window of its own, as large as its text needs it: beside the mouse, or in the corner of its screen.
+    fn line(&mut self, events: &ActiveEventLoop, n: &umodo_shell::Noted, high: i32, secret: bool) -> Option<glass::Glass> {
+        let (mouse, work, scale) = self.shell.desk.mouse()?;
+        let render = self.graphics(events).map_err(|e| eprintln!("{e}")).ok()?;
+        let k = scale * self.ctx.zoom_factor();
+        self.shell.before(&self.ctx);
+        let id = ViewportId(egui::Id::unique(("line", n.n)));
+        // Once to see how large it gets, and then to be seen.
+        let mut size = vec2(480.0, 2100.0);
+        for last in [false, true] {
+            let info = egui::ViewportInfo { native_pixels_per_point: Some(k / self.ctx.zoom_factor()), ..Default::default() };
+            let raw = egui::RawInput {
+                viewport_id: id,
+                viewports: std::iter::once((id, info)).collect(),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                time: Some(self.started.elapsed().as_secs_f64()),
+                max_texture_side: self.painter.max_texture_side(),
+                ..Default::default()
+            };
+            let mut out = self.ctx.run_ui(raw, |ui| size = umodo_shell::view::note(ui, &n.note.icon, &n.note.text));
+            let what = self.ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
+            {
+                let mut r = render.renderer.write();
+                for (id, all) in &out.textures_delta.set {
+                    all.iter().for_each(|d| r.update_texture(&render.device, &render.queue, *id, d));
+                }
+            }
+            let mut glass = None;
+            if last {
+                let [w, h] = [(size.x * k).ceil() as i32, (size.y * k).ceil() as i32];
+                let px = |p: f32| (p * k) as i32;
+                let (x, y) = if n.note.corner {
+                    (work[2] - w, work[3] - h - high)
+                } else {
+                    // Under the pointer, or above it where there is no room.
+                    let y = mouse.1 + px(8.0);
+                    ((mouse.0 + px(2.0)).min(work[2] - w).max(work[0]), if y + h > work[3] { (mouse.1 - h).max(work[1]) } else { y })
+                };
+                let x = x + self.aside(work[2]);
+                glass = glass::Glass::new(&render, &self.teller, [x, y, x + w, y + h], k).map_err(|e| eprintln!("{e}")).ok();
+                if let Some(g) = &mut glass {
+                    g.hide(secret);
+                    g.paint(&render, &what);
+                }
+            }
+            let mut r = render.renderer.write();
+            out.textures_delta.free.iter().for_each(|id| r.free_texture(id));
+            out.textures_delta.clear();
+            if last {
+                return glass;
+            }
+        }
+        None
     }
 
     /// How far a pane on a screen that ends at `right` is moved.
@@ -387,7 +490,11 @@ impl Desktop {
                 }
             }
             for app in self.shell.in_recordings.keys() {
-                sys::mind(app, self.shell.popups_of(app).iter().filter_map(|w| self.windows.get(w)).filter_map(|o| Some((sys::handle(&o.window)?, o.recorded))).collect());
+                let own = self.shell.popups_of(app);
+                let windows = own.iter().filter_map(|w| self.windows.get(w)).filter_map(|o| Some((sys::handle(&o.window)?, o.recorded)));
+                let panes = self.panes.iter().filter(|(w, _)| self.shell.over_of(**w).is_some_and(|w| self.shell.app_over(w) == app)).map(|p| &p.1.glass);
+                let lines = self.shell.notes.iter().filter(|n| n.app == *app).filter_map(|n| self.lines.get(&n.n)).map(|l| &l.glass);
+                sys::mind(app, windows.chain(panes.chain(lines).map(|g| (g.seen(), !g.hidden))).collect());
             }
         }
         #[cfg(not(windows))]
@@ -397,7 +504,10 @@ impl Desktop {
     /// Makes the windows that the shell has and the system hasn't, and the other way around.
     fn sync(&mut self, events: &ActiveEventLoop) {
         #[cfg(windows)]
-        self.sync_panes(events);
+        {
+            self.sync_panes(events);
+            self.sync_lines(events);
+        }
         let ids: Vec<Win> = self.shell.windows.iter().map(|w| w.id).filter(|w| self.shell.over_of(*w).is_none()).collect();
         self.arrange();
         let gone: Vec<Win> = self.windows.keys().filter(|w| !ids.contains(w)).copied().collect();
@@ -691,6 +801,11 @@ impl ApplicationHandler<Tell> for Desktop {
                 {
                     let new = glass::Glass::mouse(self.panes.values_mut().map(|p| &mut p.glass));
                     self.panes.values_mut().filter(|p| new.contains(&p.glass.id())).for_each(|p| p.next = Some(Instant::now()));
+                    let moved: Vec<(Win, [i32; 4])> = self.panes.iter_mut().filter_map(|(w, p)| std::mem::take(&mut p.glass.moved).then_some((*w, p.glass.at))).collect();
+                    for (w, at) in moved {
+                        let aside = self.shell.is_over(w).map_or(0, |o| self.aside(o.at[2]));
+                        self.shell.over_moved(w, [at[0] - aside, at[1], at[2] - aside, at[3]]);
+                    }
                 }
             }
             Tell::Quit => events.exit(),
@@ -764,7 +879,11 @@ impl ApplicationHandler<Tell> for Desktop {
         self.paint_panes(events);
         let now = Instant::now();
         #[cfg(windows)]
-        let mut next: Option<Instant> = self.panes.values().filter_map(|p| p.next).min();
+        if self.lines.values().any(|l| l.until.is_some_and(|t| t <= now)) {
+            self.sync(events);
+        }
+        #[cfg(windows)]
+        let mut next: Option<Instant> = self.panes.values().filter_map(|p| p.next).chain(self.lines.values().filter_map(|l| l.until)).min();
         #[cfg(not(windows))]
         let mut next: Option<Instant> = None;
         for o in self.windows.values_mut() {
@@ -791,7 +910,10 @@ impl ApplicationHandler<Tell> for Desktop {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.keep();
         #[cfg(windows)]
-        self.panes.clear();
+        {
+            self.panes.clear();
+            self.lines.clear();
+        }
         self.painter.destroy();
         // On Wayland, their clipboard needs the connection that the loop of events is about to close.
         self.windows.clear();
