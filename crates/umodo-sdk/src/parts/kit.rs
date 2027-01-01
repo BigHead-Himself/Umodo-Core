@@ -317,6 +317,7 @@ pub struct Rows<'a> {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum RowDid {
     /// A cell was left with another text: row, column, text. The row behind the last one is a new one.
     Set(usize, usize, String),

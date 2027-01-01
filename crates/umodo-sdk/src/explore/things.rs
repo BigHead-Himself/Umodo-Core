@@ -169,6 +169,7 @@ impl Action {
 /// What somebody did, for the app to carry out.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Did {
     Open(Item, How),
     /// An action of the app, or one that all have: "new", "duplicate", "delete", "hide", "toggle", "copy", "cut", "paste".

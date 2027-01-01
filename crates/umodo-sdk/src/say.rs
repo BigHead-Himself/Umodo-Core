@@ -66,6 +66,7 @@ pub struct Chosen {
 
 /// What an area shows that can follow others.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum Follow {
     /// What is chosen in the area of its app that was used last, wherever that is.
     #[default]

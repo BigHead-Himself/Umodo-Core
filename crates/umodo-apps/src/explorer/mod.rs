@@ -442,7 +442,7 @@ impl ExplorerApp {
         match self.previews.get(&area) {
             None | Some(Follow::Last) => self.ex.first(),
             Some(Follow::Area { area, .. }) => Some(*area).filter(|a| self.ex.areas.contains_key(a)),
-            Some(Follow::Nothing) => None,
+            Some(_) => None,
         }
     }
 
@@ -581,7 +581,7 @@ impl App for ExplorerApp {
                     self.ex.alone(area, "contents").choose(&l);
                 }
             }
-            Follow::Nothing => (),
+            _ => (),
         }
         cx.changed(area);
     }

@@ -75,7 +75,7 @@ impl Draw<'_> {
             Some(Played::Speed(v)) => s.speed = v,
             Some(Played::Again(on)) => s.again = on,
             Some(Played::Loud(v)) => s.loud = v,
-            None => {}
+            _ => {}
         }
         for d in transport::strip_with(ui, &s, x.more, |ui| self.inside(ui, &n.inside)) {
             let d = match d {

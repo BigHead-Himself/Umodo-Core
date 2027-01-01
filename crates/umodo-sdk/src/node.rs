@@ -442,6 +442,7 @@ impl Playing {
 
 /// What somebody did on the strip of what plays.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum Played {
     Play(bool),
     /// To this moment, in seconds.
@@ -578,6 +579,7 @@ pub struct Stay {
 
 /// What was done in weeks.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum WeekDid {
     Clicked(u64),
     Double(u64),
@@ -596,6 +598,7 @@ pub enum WeekDid {
 
 /// What is under the mouse in weeks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum WeekOver {
     #[default]
     Nothing,
@@ -606,6 +609,7 @@ pub enum WeekOver {
 
 /// What was done in lanes.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum LaneDid {
     Clicked { lane: usize, id: u64 },
     Double { lane: usize, id: u64 },
@@ -637,6 +641,7 @@ pub enum LaneDid {
 
 /// What is under the mouse in lanes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum LaneOver {
     #[default]
     Nothing,
