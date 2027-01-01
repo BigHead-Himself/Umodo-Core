@@ -14,6 +14,7 @@ pub mod ids;
 pub mod infos;
 pub mod json;
 pub mod keys;
+pub mod md;
 pub mod merge;
 pub mod pattern;
 pub mod query;

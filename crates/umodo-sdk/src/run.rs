@@ -396,7 +396,9 @@ impl Runner {
         for (at, new) in views {
             let p = self.parts.get_mut(&at).expect("a part that is there");
             if p.sent.as_ref() != Some(&new) {
-                (self.tell)(Back::View { area: at.0, part: at.1, view: new.0.clone(), holds: new.1.clone() });
+                // Of what is as it was, only that is said.
+                let view = p.sent.as_ref().map_or_else(|| new.0.clone(), |had| new.0.news(&had.0));
+                (self.tell)(Back::View { area: at.0, part: at.1, view, holds: new.1.clone() });
                 p.sent = Some(new);
             }
         }

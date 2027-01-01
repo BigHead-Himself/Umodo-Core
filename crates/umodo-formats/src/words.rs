@@ -63,13 +63,12 @@ pub fn short(v: f64, step: f64) -> String {
     format!("{}{unit}", if t == "-0" { "0".into() } else { t })
 }
 
-/// "1 h 20 min", from microseconds.
 /// Seconds as on a stopwatch: "1:30", "1:02:03", "-0:05".
 pub fn watch(s: i64) -> String {
     day::clock(s * 1000, false)
 }
 
-/// The same that a duration is in words.
+/// "1 h 20 min", from microseconds.
 pub fn duration(us: f64) -> String {
     let s = (us / 1e6).round() as i64;
     match s {

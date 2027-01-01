@@ -2,11 +2,13 @@
 
 mod goals;
 mod period;
+mod play;
 mod quick;
 mod rows;
 mod stack;
 
 use crate::draw::{Draw, color, held};
+pub(crate) use play::{Heard, Now};
 use egui::{Color32, Response, Ui};
 use metalcore::graph::{self, Form};
 use metalcore::lanes::{self, LaneDid as Did0, LaneOver as Over0};
@@ -14,7 +16,7 @@ use metalcore::weeks::{self, WeekDid as Week0, WeekOver as WeekOver0};
 use metalcore::widgets::{Graph, Lanes, Series, Weeks};
 use serde_json::json;
 use std::cell::RefCell;
-use umodo_formats::time::Now;
+use umodo_formats::time;
 use umodo_sdk::kit::{Period, Scale};
 use umodo_host::Carry;
 use umodo_sdk::node::{self, Did, LaneDid, LaneOver, Node, WeekDid, WeekOver, What};
@@ -92,6 +94,10 @@ impl Draw<'_> {
                 self.finds.view(ui, self.cx, self.v);
             }
             What::Lanes(x) => return Some(self.lanes(ui, n, x)),
+            What::Strip(x) => self.strip(ui, n, x),
+            What::Film(x) => return Some(self.film(ui, x)),
+            What::Sound(x) => self.sound(ui, n.id, x),
+            What::Reader(x) => self.reader(ui, n.id, x),
             What::Weeks(x) => return Some(self.weeks(ui, n.id, x)),
             What::Graph(x) => return Some(self.graph(ui, n.id, x)),
             What::Heat(x) => {
@@ -115,7 +121,7 @@ impl Draw<'_> {
             What::Period(x) => {
                 let Some(mut p) = Period::read(&self.now(n.id, &x.now)) else { return None };
                 let scales: Vec<Scale> = x.scales.iter().filter_map(|s| Scale::read(s)).collect();
-                let now = self.cx.hello.now.as_deref().map_or_else(Now::here, Now::fixed);
+                let now = self.cx.hello.now.as_deref().map_or_else(time::Now::here, time::Now::fixed);
                 if period::strip(ui, &mut p, &scales, &now, &|d| x.marked.contains(&d.to_string()), |ui| self.inside(ui, &n.inside)) {
                     self.set(n.id, p.json());
                 }
@@ -178,7 +184,9 @@ impl Draw<'_> {
         let t = self.t.clone();
         // As high as there is room for, within reason.
         let high = if x.fills { ((ui.clip_rect().height() - 40.0) / x.lanes.len().max(1) as f32).clamp(t.row() * 1.3, t.row() * 1.75) } else { 0.0 };
-        let all: Vec<lanes::Lane> = x
+        // As long as the app says nothing new, they are the same.
+        let made = self.k.made.remove(&id).filter(|m| m.0 == self.n && m.1 == t.dark && !x.fills);
+        let all: Vec<lanes::Lane> = if let Some(m) = made { m.2 } else { x
             .lanes
             .iter()
             .map(|l| lanes::Lane {
@@ -194,16 +202,19 @@ impl Draw<'_> {
                 lit: l.lit,
                 fixed: l.fixed,
             })
-            .collect();
+            .collect() };
         let said: Option<LanesSaid> = self.k.set.get(&id).and_then(|v| serde_json::from_value(v.0.clone()).ok());
         let mut view = match said {
             Some(LanesSaid::View(a, b)) => (a, b),
             _ => (x.view[0], x.view[1]),
         };
         let was = view;
+        let head = if x.plays { self.head(ui, id, &mut view, x.all) } else { x.head };
+        // What is said at this moment stands out, unless the app has chosen something.
+        let chosen = x.chosen.or_else(|| head.filter(|_| x.plays).and_then(|at| all.first()?.spans.iter().find(|s| s.from <= at && at < s.to).map(|s| s.id)));
         let key = id.to_string();
         let tops: Option<Vec<lanes::Top>> = x.tops.as_ref().map(|l| l.iter().map(|s| lanes::Top { id: s.id, from: s.from, to: s.to, text: s.text.clone(), icon: s.icon.clone(), color: self.ink(&s.color, t.c.accent), about: s.about.clone(), faint: s.faint, fixed: s.fixed }).collect());
-        let mut b = Lanes::new(&key, &all, &mut view, (x.all[0], x.all[1])).chosen(x.chosen).range(x.range).down(x.down).name_tip(&x.name_tip);
+        let mut b = Lanes::new(&key, &all, &mut view, (x.all[0], x.all[1])).chosen(chosen).range(x.range).down(x.down).name_tip(&x.name_tip);
         if let Some(l) = &tops {
             b = b.tops(l);
         }
@@ -214,7 +225,7 @@ impl Draw<'_> {
         if let Some(at) = x.now {
             b = b.now(at);
         }
-        if let Some(at) = x.head {
+        if let Some(at) = head {
             b = b.head(at);
         }
         if let Some(w) = x.left {
@@ -242,6 +253,7 @@ impl Draw<'_> {
             self.did.push((id, Did::set(json!(LanesSaid::Did(did(d), held(ui.ctx()))))));
         }
         self.k.spots.insert(id, o.spots);
+        self.k.made.insert(id, (self.n, t.dark, all));
         // What is carried here goes to the moment under the mouse, which is marked as long as it is carried.
         let kinds: Vec<&str> = n.takes.iter().map(String::as_str).collect();
         if !kinds.is_empty()

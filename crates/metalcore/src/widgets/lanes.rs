@@ -559,7 +559,9 @@ impl<'a> Lanes<'a> {
                 let ic = if l.icon.is_empty() { 0.0 } else { t.size.text * 1.5 };
                 let c = if l.lit || over == LaneOver::Head(n) { t.c.text_strong } else { t.c.text };
                 let c = l.color.filter(|_| g.down && l.icon.is_empty()).unwrap_or(c);
-                let name = line(ui, &l.title, if l.lit { t.strong() } else { t.font() }, c, head.width() - ic - 12.0);
+                // Where there is only room for its icon, that says it.
+                let room = head.width() - ic - 12.0;
+                let name = line(ui, if ic > 0.0 && room < t.size.text * 1.5 { "" } else { &l.title }, if l.lit { t.strong() } else { t.font() }, c, room);
                 // Above its lane a name is in the middle, as in the head of a table.
                 let x = if g.down { (head.center().x - (ic + name.size().x) / 2.0).max(head.min.x + 6.0) } else { head.min.x + 6.0 };
                 if ic > 0.0 {

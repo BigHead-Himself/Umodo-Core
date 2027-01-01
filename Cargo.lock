@@ -4700,6 +4700,7 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "jiff",
+ "mediacore",
  "metalcore",
  "serde",
  "serde_json",

@@ -12,9 +12,10 @@ use umodo_host::{Drawn, Frame, FromApp, Link, NoServices, Place, ToApp};
 use umodo_sdk::color::Color;
 use umodo_sdk::explore::{self, Did, Explorer, Explores, InfoKind, Item, Kind, Listed, Saved, Shared, Shown};
 use umodo_sdk::kit::{Goal, Period, Scale};
-use umodo_sdk::node::{Lane, LaneDid, Span};
+use umodo_sdk::node::{Group, Lane, LaneDid, Span};
 use umodo_sdk::parts::kit::{Added, Cell, Head, Lanes, Quick, RowDid, Rows, Stay, Top, WeekDid, Weeks, goal_bars, stack, strip};
-use umodo_sdk::parts::{self, Columns, Field, Month, Pop, Reel, Slide, pop, show};
+use umodo_sdk::parts::play::{Film, Link as Goes, Player, Reader, film, reader};
+use umodo_sdk::parts::{self, Columns, Field, Month, Pop, Reel, Setv, Slide, pop, show, split};
 use umodo_sdk::run::{App, View};
 use umodo_sdk::ui::{Id, Ui};
 use umodo_sdk::{Cx, Hello, Load, Manifest, Opened, Part, Run, Say, Section};
@@ -454,10 +455,10 @@ fn days_are_drawn_by_the_core() {
     t.types("Spade");
     t.frames(2, vec![]);
     assert!(t.sees("Spade"), "{:?}", t.texts());
-    assert!(t.sees("writing: false"), "that is another part: {:?}", t.texts());
+    assert!(t.sees("writing: true"), "also in another part: {:?}", t.texts());
     t.key(egui::Key::Enter);
     t.frames(2, vec![]);
-    assert!(t.sees("named Spade") && !t.sees("Its name"), "{:?}", t.texts());
+    assert!(t.sees("named Spade") && !t.sees("Its name") && t.sees("writing: false"), "{:?}", t.texts());
 
     // ----- a line with an eye, and a slider whose value is kept once it is let go
     t.icon("eye");
@@ -637,4 +638,112 @@ fn a_clock_columns_and_a_list_without_an_end() {
     let said = t.texts().iter().find(|s| s.starts_with("day ")).unwrap().to_string();
     let n: Vec<i64> = said.split(' ').filter_map(|w| w.parse().ok()).collect();
     assert!(n[0] == n[1] && l.iter().any(|d| d.0 == n[0]), "{said} {l:?}");
+}
+
+// ----- a talk that is played back beside what was written about it -------------------------------------------------------------
+
+struct Talk {
+    play: Player,
+    view: (f64, f64),
+    sure: usize,
+    runs: usize,
+    said: Vec<String>,
+}
+
+impl App for Talk {
+    fn manifest(&self) -> Manifest {
+        Manifest { sections: vec![Section::new("text", "Text", "file-text", "")], ..Manifest::new("talk", "Talk", "mic", 160.0, "") }
+    }
+    fn view(&mut self, ui: &mut Ui, _: &mut Cx, v: &View) {
+        let s = 1e6;
+        if v.section() == "text" {
+            self.runs += 1;
+            let text = "# A title\n\nFirst this. Then that.\n\nAt last the end.".to_string();
+            let link = |line, from, to, at| Goes { line, from, to, at: Some(at), tip: format!("at {at}") };
+            let links = vec![link(2, 0, 11, 1.0), link(2, 12, 22, 20.0), link(4, 0, 16, 40.0)];
+            let done = self.play.clone().show(ui, |ui| ui.group(Group::default().how("col").high(300.0), |ui| reader(ui, Reader { text, links, stays: 12.0, ..Default::default() })).inner);
+            if let Some(n) = done {
+                self.play.go([1.0, 20.0, 40.0][n]);
+                self.said.push(format!("link {n}"));
+            }
+            ui.add_enabled_ui(self.sure < 9, |ui| {
+                Setv::new("gauge", "Effort").steps(ui, &mut self.sure, &["low".into(), "high".into(), "most".into()], 1);
+            });
+            ui.label(format!("effort {}", self.sure));
+            ui.label(format!("at {:.0} on {}", self.play.at(), self.play.is_on()));
+            ui.label(format!("runs {}", self.runs));
+            return drop(ui.label(self.said.join(", ")));
+        }
+        self.play.clone().show(ui, |ui| {
+            ui.group(Group::default().how("col").high(300.0), |ui| {
+                split(ui, "two", &[1.0, 1.0], 100.0, |ui, n| {
+                    if n == 0 {
+                        ui.label("left of it");
+                    } else if film(ui, Film { says: vec![(0.0, 5.0, "hello".into()), (20.0, 25.0, "and there".into())], text: "No pictures".into(), icon: "image-off".into(), ..Default::default() }).clicked() {
+                        self.play.play(!self.play.is_on());
+                    }
+                })
+            });
+            let words = (0..60u64).map(|n| Span { id: n, from: n as f64 * s, to: (n as f64 + 0.9) * s, text: format!("word{n}"), ..Default::default() }).collect();
+            let lanes = [Lane { title: "Voice".into(), high: 24.0, spans: words, fixed: true, ..Default::default() }];
+            match Lanes::new("lanes", &lanes, &mut self.view, (0.0, 60.0 * s)).plays().played().show(ui).did {
+                Some(LaneDid::Clicked { id, .. }) => self.play.go(id as f64),
+                Some(LaneDid::Empty { at, .. } | LaneDid::Ruler(at)) => self.play.go(at / s),
+                _ => (),
+            }
+        });
+        let mut more = false;
+        self.play.strip(ui, true, 32.0, |ui| more = ui.add(parts::Btn::new("").icon("film").tip("More")).clicked());
+        if more {
+            self.said.push("more".into());
+        }
+    }
+}
+
+#[test]
+fn what_plays_goes_on_without_the_app() {
+    let app = || -> Box<dyn App> { Box::new(Talk { play: Player::new(60.0), view: (0.0, 10e6), sure: 1, runs: 0, said: vec![] }) };
+    let parts = [(Part::Main, 760.0), (Part::Section("text".into()), 420.0)];
+    let mut t = Try::new(umodo_thin::run("talk", app, Arc::new(NoServices), Arc::new(|| ())), "explore", Value::Null, &parts);
+    assert!(t.sees("0:00 of 1:00") && t.sees("hello") && t.sees("word0") && !t.sees("word30"), "{:?}", t.texts());
+    assert!(t.sees("First this.") && t.sees("A title"), "{:?}", t.texts());
+    let runs = |t: &Try| t.texts().iter().find_map(|s| s.strip_prefix("runs ").and_then(|n| n.parse::<usize>().ok())).unwrap();
+
+    // ----- it plays, and nobody asks the app
+    t.icon("play");
+    assert!(t.sees("on true"), "{:?}", t.texts());
+    let before = runs(&t);
+    std::thread::sleep(Duration::from_millis(1100));
+    t.frames(1, vec![]);
+    assert!(t.sees("0:01 of 1:00"), "{:?}", t.texts());
+    assert_eq!(runs(&t), before, "nobody asked the app");
+    t.icon("pause");
+    assert!(t.sees("on false"), "{:?}", t.texts());
+
+    // ----- a sentence of the text leads to its moment, and everything else goes there
+    t.click("At last the end.");
+    t.frames(2, vec![]);
+    assert!(t.sees("link 2") && t.sees("0:40 of 1:00") && t.sees("word40") && !t.sees("word0"), "{:?}", t.texts());
+    // A word leads to where it was said.
+    t.click("word42");
+    t.frames(2, vec![]);
+    assert!(t.sees("0:42 of 1:00"), "{:?}", t.texts());
+    t.icon("film");
+    assert!(t.sees("more"), "{:?}", t.texts());
+
+    // ----- two columns whose edge can be dragged
+    let (left, film) = (t.at("left of it"), t.at("No pictures"));
+    let edge = (t.parts[0].1.min.x + t.parts[0].1.max.x) / 2.0;
+    t.drag(pos2(edge, 200.0), pos2(edge - 120.0, 200.0));
+    t.frames(2, vec![]);
+    assert!((t.at("left of it") - left).length() < 2.0 && film.x - t.at("No pictures").x > 40.0, "{film:?} {:?}", t.at("No pictures"));
+
+    // ----- a slider over names
+    assert!(t.sees("high") && t.sees("effort 1"));
+    let y = t.at("Effort").y;
+    let r = t.parts[1].1;
+    let name = t.at("high").x;
+    t.drag(pos2((r.min.x + name) / 2.0 + 10.0, y), pos2(name - 30.0, y));
+    t.frames(2, vec![]);
+    assert!(t.sees("most") && t.sees("effort 2"), "{:?}", t.texts());
 }

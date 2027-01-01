@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::hash::Hash;
 
 pub mod kit;
+pub mod play;
 
 // ----- texts ---------------------------------------------------------------------------------------------------------
 
@@ -482,8 +483,9 @@ impl<'a> Setv<'a> {
         self.n.share = Some(s);
         self
     }
+    /// Leaves room for what brings the usual value back, also while it isn't needed.
     pub fn resets(mut self, r: bool) -> Self {
-        self.n.resets = Some(r);
+        self.n.resets = self.n.resets.or(r.then_some(false));
         self
     }
 
@@ -520,7 +522,7 @@ impl<'a> Setv<'a> {
         let (mixed, mut now) = (self.n.mixed, *v);
         let mut back = false;
         let mut f = || back = true;
-        let mut done = self.show(ui, if now != usual { Some(&mut f) } else { None }, |ui, _| {
+        let mut done = self.resets(true).show(ui, if now != usual { Some(&mut f) } else { None }, |ui, _| {
             let a = ui.add(Slide::new(&mut now, from, to).step(step)).changed();
             let b = ui.add(Num::new(&mut now).range(from, to).step(step).unit(unit).mixed(mixed)).changed();
             a | b
@@ -533,6 +535,26 @@ impl<'a> Setv<'a> {
         done
     }
 
+    /// A slider over names: its place says how much of something there is.
+    pub fn steps(self, ui: &mut Ui, n: &mut usize, names: &[String], usual: usize) -> Set {
+        if names.is_empty() {
+            return Set::default();
+        }
+        let (title, now, last) = (self.n.title.clone(), *n, names.len() - 1);
+        let mut back = false;
+        let mut f = || back = true;
+        let mut done = self.resets(true).show(ui, (now != usual).then_some(&mut f as &mut dyn FnMut()), |ui, _| {
+            let mut s = Slide::new(n, 0.0, last.max(1) as f64).name(title);
+            s.n.names = names.to_vec();
+            ui.add(s).changed()
+        });
+        if back {
+            (*n, done.changed) = (usual, true);
+        }
+        *n = (*n).min(last);
+        done
+    }
+
     pub fn number<T: Numeric>(self, ui: &mut Ui, v: &mut T, range: std::ops::RangeInclusive<f64>, step: f64, unit: &str) -> bool {
         let mixed = self.n.mixed;
         self.show(ui, None, |ui, w| ui.add(Num::new(v).range(*range.start(), *range.end()).step(step).unit(unit).mixed(mixed).wide(w)).changed()).changed
@@ -541,7 +563,7 @@ impl<'a> Setv<'a> {
     pub fn switch(self, ui: &mut Ui, v: &mut bool, usual: bool) -> Set {
         let (now, mut back) = (*v, false);
         let mut f = || back = true;
-        let mut done = self.show(ui, if now != usual { Some(&mut f) } else { None }, |ui, _| toggle::switch(ui, v, "").changed());
+        let mut done = self.resets(true).show(ui, if now != usual { Some(&mut f) } else { None }, |ui, _| toggle::switch(ui, v, "").changed());
         if back {
             *v = usual;
             done.changed = true;
@@ -553,7 +575,7 @@ impl<'a> Setv<'a> {
         let mut back = false;
         let mut f = || back = true;
         let unusual = usual.as_ref().is_some_and(|u| u != v);
-        let mut done = self.show(ui, if unusual { Some(&mut f) } else { None }, |ui, w| {
+        let mut done = self.resets(usual.is_some()).show(ui, if unusual { Some(&mut f) } else { None }, |ui, w| {
             let mut n = all.iter().position(|a| a.0 == *v);
             let r = Drop::new(all.iter().map(|a| a.1)).wide(w).show(ui, &mut n);
             if let Some(a) = n.filter(|_| r.changed()).and_then(|n| all.get(n)) {
@@ -583,7 +605,7 @@ impl<'a> Setv<'a> {
         let mut back = false;
         let mut f = || back = true;
         let unusual = usual.is_some_and(|u| u != *v);
-        let mut done = self.show(ui, if unusual { Some(&mut f) } else { None }, |ui, _| color_button(ui, v, true, "").changed());
+        let mut done = self.resets(usual.is_some()).show(ui, if unusual { Some(&mut f) } else { None }, |ui, _| color_button(ui, v, true, "").changed());
         if let Some(u) = usual.filter(|_| back) {
             *v = u;
             done.changed = true;
@@ -715,6 +737,11 @@ pub fn scroll_y<R>(ui: &mut Ui, id: impl Hash, f: impl FnOnce(&mut Ui) -> R) -> 
 }
 pub fn scroll_x<R>(ui: &mut Ui, id: impl Hash, f: impl FnOnce(&mut Ui) -> R) -> R {
     ui.hold(id, node::Scroll::default().across(true), f).inner
+}
+
+/// Columns beside each other that share the room, as large as `shares` says at first. The edges between them can be dragged.
+pub fn split(ui: &mut Ui, id: impl Hash, shares: &[f32], least: f32, mut f: impl FnMut(&mut Ui, usize)) {
+    ui.hold(id, node::Split { shares: shares.to_vec(), least }, |ui| (0..shares.len()).for_each(|i| drop(ui.hold(i, node::Group::default(), |ui| f(ui, i)))));
 }
 
 /// Columns beside each other, each on a ground of its own, between which things can be carried.

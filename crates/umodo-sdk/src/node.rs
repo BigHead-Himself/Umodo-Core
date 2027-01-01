@@ -8,6 +8,7 @@ use crate::say::{Held, Load};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// One thing of a view, with those inside of it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -34,6 +35,52 @@ pub struct Node {
     /// How the pointer looks over it, as in CSS: "grab", "pointer", "ew-resize".
     #[serde(skip_serializing_if = "usual")]
     pub cursor: String,
+}
+
+impl Node {
+    /// It says more than that it is there, so that it is worth not to say it twice.
+    fn large(&self) -> bool {
+        use What::*;
+        self.id != 0 && (!self.inside.is_empty() || matches!(self.what, Lanes(_) | Weeks(_) | Graph(_) | Heat(_) | Cells(_) | Canvas(_) | Film(_) | Reader(_)))
+    }
+
+    fn all_large<'a>(&'a self, all: &mut HashMap<u64, &'a Node>) {
+        if self.large() {
+            all.entry(self.id).or_insert(self);
+        }
+        self.inside.iter().for_each(|n| n.all_large(all));
+    }
+
+    /// What is to be said of a view if `old` was the last that was said of it: of what is as it was, only that.
+    pub fn news(&self, old: &Node) -> Node {
+        fn one(n: &Node, had: &HashMap<u64, &Node>) -> Node {
+            if n.large() && had.get(&n.id).is_some_and(|o| *o == n) {
+                return Node { id: n.id, what: Same {}.into(), ..Default::default() };
+            }
+            let inside = n.inside.iter().map(|n| one(n, had)).collect();
+            Node { id: n.id, what: n.what.clone(), inside, tip: n.tip.clone(), asks: n.asks, load: n.load.clone(), takes: n.takes.clone(), cursor: n.cursor.clone() }
+        }
+        let mut had = HashMap::new();
+        old.all_large(&mut had);
+        one(self, &had)
+    }
+
+    /// The whole view again, out of its [`news`](Node::news) and the one before.
+    pub fn whole(mut self, old: &Node) -> Node {
+        fn one(n: &mut Node, had: &HashMap<u64, &Node>) {
+            if let What::Same(_) = n.what {
+                if let Some(o) = had.get(&n.id) {
+                    *n = (*o).clone();
+                }
+                return;
+            }
+            n.inside.iter_mut().for_each(|n| one(n, had));
+        }
+        let mut had = HashMap::new();
+        old.all_large(&mut had);
+        one(&mut self, &had);
+        self
+    }
 }
 
 /// What can be asked for with [`Node::asks`].
@@ -184,13 +231,16 @@ macro_rules! kinds {
 }
 
 kinds! {
+    /// As it was the last time that this view was said, with everything in it.
+    Same {}
     // ----- where things are ------------------------------------------------------------------------------------
     /// Things in a "row", a row that "wrap"s, a "col"umn, or in the "center" of one. "ends" has two groups inside, one for each
     /// end of the row. "first" is the first row of a part, between the icons in the corners.
     Group { how s, gap (Option<[f32; 2]>), /// What is in it can't be used now.
         off b, fade f, indent f, wide f, high f, /// The keys that the view asks for, before anything else gets them.
         keys (Vec<String>), /// Those that it gets as long as nobody types in a field.
-        typed (Vec<String>) }
+        typed (Vec<String>), /// What plays: everything inside that follows it goes on by itself.
+        play (Option<Playing>) }
     /// What doesn't fit scrolls. `to`: this one of the things in it is brought into view.
     Scroll { across b, both b, to (Option<usize>) }
     Gap { size f }
@@ -214,6 +264,9 @@ kinds! {
     /// taken to be as high as `guess`. Inside are groups for those in `has`. The app is told which are in sight. `go`: it goes to one
     /// of them, once for each number: to its end, or to its beginning.
     Reel { from (i64), to (i64), has (Vec<i64>), guess f, go (Option<(u64, i64, bool)>) }
+    /// Columns beside each other that share the room, as large as `shares` says at first. The edges between them can be dragged. Inside
+    /// is a group for each.
+    Split { least f, shares (Vec<f32>) }
     // ----- what pops up ----------------------------------------------------------------------------------------
     /// The menu of what it is inside of: for the left button, a "panel" for controls that stays open, "context" for the right
     /// button. Inside of another menu with an icon and a text, it is a "sub"menu.
@@ -255,7 +308,9 @@ kinds! {
     Num { value (f64), step (f64), min (Option<f64>), max (Option<f64>), unit s, tip s, name s, wide f, arrows y, endless y, typing b, mixed b, bare y,
         /// Only whole numbers.
         whole b }
-    Slide { value (f64), high (Option<f64>), from (f64), to (f64), step (f64), log y, upright y, long f, colors (Vec<Color>), marks (Vec<f64>), tip s, name s, whole b }
+    Slide { value (f64), high (Option<f64>), from (f64), to (f64), step (f64), log y, upright y, long f, colors (Vec<Color>), marks (Vec<f64>), tip s, name s, whole b,
+        /// It goes over these, and the one that it is on is said at its right.
+        names (Vec<String>) }
     Dial { value (f64), from (f64), to (f64), step (f64), size f, tip s, whole b }
     /// A name with a control at its right and a way back to what is usual. Inside is the control.
     Setv { icon s, title s, tip s, mixed b, copy b, lock (Option<bool>), resets (Option<bool>), back s, share (Option<f32>) }
@@ -277,6 +332,18 @@ kinds! {
     // ----- the app's own drawing -------------------------------------------------------------------------------
     /// A picture of its own. A width of 0 is all there is. Places are measured from its corner.
     Canvas { size ([f32; 2]), shapes (Vec<Shape>), drags b, clicks b }
+    // ----- what plays ------------------------------------------------------------------------------------------
+    /// The strip under what plays: to play it, the moment, how fast and how loud. Inside is what else is at its end, in so much room.
+    Strip { ready b, loud (f64), marks (Vec<f64>), more f }
+    /// A film made of pictures, in all the room there is: each is seen from its moment on. `points`: where a pointer is from a moment on,
+    /// as a part of the width and the height. `says`: what is written below it, from when to when. `icon` and `text` stand there as
+    /// long as there is no picture.
+    Film { pictures (Vec<(f64, String)>), points (Vec<(f64, f32, f32)>), says (Vec<(f64, f64, String)>), icon s, text s }
+    /// A file that is heard from the moment `from` on, as long as this is in sight. What is leapt over isn't in it.
+    Sound { file s, from (f64), loud (f64) }
+    /// A text with Markdown, with its pictures, whose files are in `folder`. Its `links` can be clicked. One that has a moment lights up
+    /// when what plays comes there, and stays so for `stays` seconds.
+    Reader { text s, folder s, links (Vec<Link>), stays (f64) }
     // ----- from the core's services ----------------------------------------------------------------------------
     /// Spans of time in lanes, along a ruler.
     Lanes { lanes (Vec<Lane>), view ([f64; 2]), all ([f64; 2]), now (Option<f64>), head (Option<f64>), chosen (Option<u64>), range (Option<(usize, f64, f64)>), left (Option<f32>),
@@ -284,6 +351,8 @@ kinds! {
         edit (Option<f64>), near b, down b, share b, within b, hours b, played b, no_names b, long f, least f,
         /// Lanes get a little higher where there is room for it.
         fills b,
+        /// Its head is where what plays is, and the view goes on with it.
+        plays b,
         /// Above lanes that go downwards: what takes whole ones.
         tops (Option<Vec<Top>>),
         /// What a click on the name of a lane does.
@@ -307,6 +376,95 @@ kinds! {
     /// What is understood of a line while it is typed, and what was added before.
     Quick { text s, example s, words (Vec<crate::kit::Word>), before (Vec<(String, String)>), focus b }
     Goals { all (Vec<crate::kit::Goal>) }
+}
+
+/// How something plays, such as a sound or a film, when this is said. From then on, it goes on by itself.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Playing {
+    /// Where it is and how long it is, in seconds.
+    pub at: f64,
+    pub long: f64,
+    #[serde(skip_serializing_if = "usual")]
+    pub on: bool,
+    /// 1: as fast as it was recorded.
+    pub speed: f64,
+    /// It begins again when it is over.
+    #[serde(skip_serializing_if = "usual")]
+    pub again: bool,
+    /// Stretches that it leaps over: from, to.
+    #[serde(skip_serializing_if = "usual")]
+    pub skips: Vec<(f64, f64)>,
+}
+
+impl Default for Playing {
+    fn default() -> Playing {
+        Playing { at: 0.0, long: 0.0, on: false, speed: 1.0, again: false, skips: vec![] }
+    }
+}
+
+impl Playing {
+    /// Where it is so many seconds later.
+    pub fn after(&self, seconds: f64) -> f64 {
+        if !self.on {
+            return self.at;
+        }
+        let (mut at, mut left) = (self.at, seconds.max(0.0) * self.speed.max(0.0));
+        // However short it is, and however long it plays over and over: this is enough.
+        for _ in 0..10_000 {
+            let next = self.skips.iter().filter(|p| p.1 > at && p.1 > p.0 && p.0 < self.long).min_by(|a, b| a.0.total_cmp(&b.0));
+            let end = next.map_or(self.long, |p| p.0.max(at));
+            if at + left < end {
+                return at + left;
+            }
+            left -= end - at;
+            at = next.map_or(self.long, |p| p.1.min(self.long));
+            if at >= self.long {
+                if !self.again || self.long <= 0.0 {
+                    return self.long;
+                }
+                at = 0.0;
+            }
+        }
+        at
+    }
+
+    /// Whether it still goes on so many seconds later.
+    pub fn goes(&self, seconds: f64) -> bool {
+        self.on && self.long > 0.0 && (self.again || self.after(seconds) < self.long)
+    }
+
+    /// How much of a stretch it leaps over.
+    pub fn skipped(&self, from: f64, to: f64) -> f64 {
+        self.skips.iter().map(|p| (p.1.min(to) - p.0.max(from)).max(0.0)).sum()
+    }
+}
+
+/// What somebody did on the strip of what plays.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Played {
+    Play(bool),
+    /// To this moment, in seconds.
+    Go(f64),
+    Speed(f64),
+    Again(bool),
+    /// From 0 to 1.
+    Loud(f64),
+}
+
+/// A part of a line that can be clicked, in [`Reader`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Link {
+    pub line: usize,
+    /// Bytes of what the line says without its marks. A picture is a link as a whole.
+    pub from: usize,
+    pub to: usize,
+    /// The moment that it belongs to, in seconds.
+    #[serde(skip_serializing_if = "usual")]
+    pub at: Option<f64>,
+    #[serde(skip_serializing_if = "usual")]
+    pub tip: String,
 }
 
 /// A span of time in a lane.
@@ -584,6 +742,34 @@ mod tests {
         let j = serde_json::to_value(&all).unwrap();
         assert_eq!(j, json!({"i": 0, "w": {"k": "Group", "how": "row"}, "in": [{"i": u64::MAX, "w": {"k": "Btn", "text": "Split", "icon": "scissors", "on": true}}]}));
         assert_eq!(serde_json::from_str::<Node>(&j.to_string()).unwrap(), all);
+    }
+
+    #[test]
+    fn what_plays_goes_on_by_itself() {
+        let mut p = Playing { at: 1.0, long: 10.0, on: true, speed: 2.0, skips: vec![(4.0, 6.0), (9.0, 10.0)], ..Default::default() };
+        assert_eq!((p.after(0.0), p.after(1.0), p.after(1.5), p.after(2.0)), (1.0, 3.0, 6.0, 7.0));
+        // The last stretch is leapt over, so it is over when it gets there.
+        assert_eq!((p.after(3.0), p.goes(2.9), p.goes(3.0)), (10.0, true, false));
+        assert_eq!((p.skipped(0.0, 5.0), p.skipped(5.0, 10.0)), (1.0, 2.0));
+        p.again = true;
+        assert_eq!((p.after(3.5), p.goes(1000.0)), (1.0, true));
+        p.on = false;
+        assert_eq!((p.after(3.0), p.goes(0.0)), (1.0, false));
+    }
+
+    #[test]
+    fn what_is_as_it_was_is_only_said_once() {
+        let words = |id: u64, s: &str| Node { id, what: Text::default().text(s).into(), ..Default::default() };
+        let held = |id: u64, inside: Vec<Node>| Node { id, what: Group::default().into(), inside, ..Default::default() };
+        let old = held(1, vec![held(2, vec![words(3, "a"), words(4, "b")]), held(5, vec![words(6, "c")])]);
+        let new = held(1, vec![held(5, vec![words(6, "c")]), held(2, vec![words(3, "a"), words(4, "B")]), held(7, vec![])]);
+        let news = new.news(&old);
+        assert_eq!((&news.inside[0].what, news.inside[0].inside.len()), (&Same {}.into(), 0));
+        assert_eq!(news.inside[1].inside[1], words(4, "B"));
+        assert_eq!(news.whole(&old), new);
+        // All of it at once.
+        assert_eq!(old.news(&old).what, Same {}.into());
+        assert_eq!(old.news(&old).whole(&old), old);
     }
 
     #[test]

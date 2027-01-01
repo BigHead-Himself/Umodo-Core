@@ -53,8 +53,9 @@ struct Shown {
     window: Win,
     drawn: bool,
     kept: Kept,
-    /// When the tree was said.
+    /// When the tree was said, and how many there were.
     came: Option<Instant>,
+    n: u64,
 }
 
 pub struct Thin {
@@ -99,7 +100,11 @@ impl Thin {
         match m {
             Back::View { area, part, view, holds } => {
                 let p = self.parts.entry((area, part)).or_default();
-                (p.tree, p.holds, p.came) = (Some(Arc::new(view)), holds, Some(Instant::now()));
+                let view = match &p.tree {
+                    Some(old) => view.whole(old),
+                    None => view,
+                };
+                (p.tree, p.holds, p.came, p.n) = (Some(Arc::new(view)), holds, Some(Instant::now()), p.n + 1);
                 return true;
             }
             Back::Holds { all } => {
@@ -286,6 +291,7 @@ impl App for Thin {
         for c in &p.holds {
             cx.context(c);
         }
+        let mut last = 0;
         if v.focus && let umodo_sdk::node::What::Group(g) = &tree.what {
             // While somebody types, what is typed belongs to the field.
             let typed = if metalcore::is_writing(ui.ctx()) { &[][..] } else { &g.typed[..] };
@@ -298,17 +304,15 @@ impl App for Thin {
             }
             for key in all {
                 let what = umodo_sdk::node::Did::Key { key, held: Default::default() };
-                self.out.lock().unwrap().say(&To::Did { area: v.area, part: v.part.clone(), id: 0, what });
-                ui.ctx().request_discard("a key for the app");
+                last = self.out.lock().unwrap().say(&To::Did { area: v.area, part: v.part.clone(), id: 0, what });
             }
         }
         let p = self.parts.get_mut(&key).expect("a part that is shown");
-        let since = p.came.map_or(0, |c| c.elapsed().as_millis() as i64);
-        let mut d = Draw { t: theme_of(ui), k: &mut p.kept, cx, did: vec![], v, room: None, finds: &mut self.finds.ex, found: false, down: ui.input(|i| i.pointer.any_down()), since };
+        let since = p.came.map_or(0.0, |c| c.elapsed().as_secs_f64());
+        let mut d = Draw { t: theme_of(ui), k: &mut p.kept, cx, did: vec![], v, room: None, finds: &mut self.finds.ex, found: false, down: ui.input(|i| i.pointer.any_down()), since, n: p.n, play: None };
         d.inside(ui, &tree.inside);
         d.after(ui, &tree);
         let (did, found) = (d.did, d.found);
-        let mut last = 0;
         for (id, what) in did {
             last = self.say(To::Did { area: v.area, part: v.part.clone(), id, what });
             let k = &mut self.parts.get_mut(&key).expect("a part that is shown").kept;

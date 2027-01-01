@@ -134,12 +134,17 @@ fn slider(ui: &mut Ui, p: &Plays, wide: f32, out: &Out) {
 /// Buttons to play something, the moment that plays, how fast and how loud. One row if there is room, otherwise two: the slider, and
 /// below it the buttons, with a large one to play in the middle.
 pub fn strip(ui: &mut Ui, p: &Plays) -> Vec<Played> {
+    strip_with(ui, p, 0.0, |_| {})
+}
+
+/// The same with something more at its end, which is so wide.
+pub fn strip_with(ui: &mut Ui, p: &Plays, more: f32, f: impl FnOnce(&mut Ui)) -> Vec<Played> {
     let out: Out = Default::default();
     ui.add_enabled_ui(p.ready, |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let one = Btn::new("").icon("play").needs(ui);
         let all = ui.available_width();
-        if all >= one * 5.0 + 62.0 + 90.0 + 170.0 {
+        if all >= one * 5.0 + 62.0 + 90.0 + 170.0 + more {
             flow::fill_row(ui, |ui| {
                 back(ui, p, -1.0, &out);
                 play(ui, p, false, &out);
@@ -149,6 +154,7 @@ pub fn strip(ui: &mut Ui, p: &Plays) -> Vec<Played> {
                 speed(ui, p, &out);
                 again(ui, p, &out);
                 loud(ui, p, &out);
+                f(ui);
             });
             return;
         }
@@ -157,7 +163,7 @@ pub fn strip(ui: &mut Ui, p: &Plays) -> Vec<Played> {
         let big = Btn::new("").icon("play").big().needs(ui);
         row(ui, |ui| {
             // The one to play is in the very middle.
-            let side = left.max(right).min((all - big - 8.0) / 2.0);
+            let side = left.max(right + more).min((all - big - 8.0) / 2.0);
             ui.add_space(((all - big) / 2.0 - 4.0 - side + (side - left).max(0.0)).max(0.0).floor());
             speed(ui, p, &out);
             back(ui, p, -1.0, &out);
@@ -165,6 +171,7 @@ pub fn strip(ui: &mut Ui, p: &Plays) -> Vec<Played> {
             back(ui, p, 1.0, &out);
             again(ui, p, &out);
             loud(ui, p, &out);
+            f(ui);
         });
     });
     out.into_inner()

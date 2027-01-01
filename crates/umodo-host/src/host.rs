@@ -281,7 +281,7 @@ impl Host {
         d.ime = out.platform_output.ime.as_ref().map(|i| (i.rect, i.cursor_rect));
         d.commands = std::mem::take(&mut out.platform_output.commands);
         let field = self.ctx.text_edit_focused();
-        d.typing = field || metalcore::is_writing(&self.ctx);
+        d.typing = metalcore::is_writing(&self.ctx);
         // A key that ended a field was still meant for it.
         let before = if self.ctx.egui_wants_keyboard_input() { self.wrote.insert(d.window, field) } else { self.wrote.remove(&d.window) };
         let busy = before.is_some() || self.wrote.contains_key(&d.window);

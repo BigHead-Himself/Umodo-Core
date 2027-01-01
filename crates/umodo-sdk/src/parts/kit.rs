@@ -82,6 +82,11 @@ impl<'a> Lanes<'a> {
         self.n.within = true;
         self
     }
+    /// Its head is where what plays around it is ([`crate::parts::play::Player::show`]), and what it shows goes on with that.
+    pub fn plays(mut self) -> Self {
+        self.n.plays = true;
+        self
+    }
     pub fn hours(mut self) -> Self {
         self.n.hours = true;
         self

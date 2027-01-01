@@ -304,6 +304,25 @@ pub struct Slide<'a> {
     name: &'a str,
 }
 
+/// A slider over names, in `wide`. Its place says how much of something there is, and the name is at its right. Its length only
+/// depends on the room, not on the name that is there.
+pub fn steps(ui: &mut Ui, n: &mut usize, names: &[&str], wide: f32, tip: &str, title: &str) -> Response {
+    let last = names.len().saturating_sub(1);
+    let name = 58.0f32.min(wide * 0.45);
+    let high = th(ui).row();
+    let mut r = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let r = ui.add_sized(vec2(wide - name - 6.0, high), Slide::new(n, 0.0, last.max(1) as f64).marks((0..=last).map(|x| x as f64)).tip(tip).name(title));
+        let t = th(ui);
+        let at = ui.allocate_exact_size(vec2(name, high), Sense::hover()).0;
+        put(ui.painter(), at, line(ui, names.get(*n).copied().unwrap_or(""), t.font(), t.c.text_strong, name), t.c.text_strong);
+        r
+    });
+    *n = (*n).min(last);
+    r.inner.rect = r.inner.rect.union(r.response.rect);
+    r.inner
+}
+
 impl<'a> Slide<'a> {
     pub fn new<T: Numeric>(v: &'a mut T, from: f64, to: f64) -> Slide<'a> {
         Slide { value: get_set(v), high: None, from, to, step: if T::INTEGRAL { 1.0 } else { 0.0 }, log: false, upright: false, long: None, colors: None, marks: vec![], tip: "", name: "" }
@@ -538,6 +557,38 @@ pub fn dial<T: Numeric>(ui: &mut Ui, v: &mut T, from: f64, to: f64, step: f64, s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::Stage;
+    use egui::PointerButton;
+
+    #[test]
+    fn a_slider_over_names_stays_as_long_as_it_is() {
+        let all = ["low", "medium", "high", "xhigh", "max"];
+        for wide in [150.0, 200.0, 260.0, 340.0, 520.0] {
+            let mut s = Stage::new(wide, 60.0);
+            let (mut n, mut at) = (0, Rect::NOTHING);
+            let mut frame = |s: &mut Stage, n: &mut usize| {
+                s.run(0.02, |ui| {
+                    let w = ui.available_width();
+                    at = steps(ui, n, &all, w, "How long it thinks", "Effort").rect;
+                });
+                at
+            };
+            let first = frame(&mut s, &mut n);
+            assert!(first.width() > 60.0 && first.max.x <= wide + 0.5, "{first:?} in {wide}");
+            let track = first.with_max_x(first.max.x - 58.0f32.min(first.width() * 0.45) - 6.0);
+            s.mouse(track.min.x + 8.0, track.center().y);
+            frame(&mut s, &mut n);
+            s.button(track.min.x + 8.0, track.center().y, PointerButton::Primary, true);
+            let mut seen = vec![];
+            for i in 0..=40 {
+                s.mouse(track.min.x + track.width() * i as f32 / 40.0, track.center().y);
+                assert_eq!(frame(&mut s, &mut n), first, "at {} in {wide}", all[n]);
+                seen.push(n);
+            }
+            seen.dedup();
+            assert_eq!(seen, [0, 1, 2, 3, 4]);
+        }
+    }
 
     #[test]
     fn numbers() {

@@ -44,6 +44,13 @@ pub(crate) struct Kept {
     pub row: HashMap<u64, usize>,
     /// What was clicked with the right button, and in which pass.
     right: Option<(u64, u64)>,
+    /// How the room is shared between columns.
+    shares: HashMap<u64, Vec<f32>>,
+    /// Files that are heard.
+    pub sounds: HashMap<u64, crate::kit::Heard>,
+    /// Lanes as they are drawn, for the tree with this number, in the dark or not. And where their heads were.
+    pub made: HashMap<u64, (u64, bool, Vec<metalcore::Lane>)>,
+    pub heads: HashMap<u64, f64>,
 }
 
 pub(crate) struct Draw<'a> {
@@ -60,7 +67,11 @@ pub(crate) struct Draw<'a> {
     /// A button of the mouse is down.
     pub down: bool,
     /// How many milliseconds ago the app has said what is drawn here.
-    pub since: i64,
+    pub since: f64,
+    /// The number of the tree.
+    pub n: u64,
+    /// What plays around what is drawn now.
+    pub play: Option<crate::kit::Now>,
 }
 
 pub(crate) fn color(t: &Theme, c: &Color) -> Option<Color32> {
@@ -225,6 +236,13 @@ impl Draw<'_> {
                 self.reel(ui, n, x);
                 None
             }
+            What::Split(x) => {
+                let count = n.inside.len();
+                let mut shares = self.k.shares.remove(&n.id).filter(|s| s.len() == count).unwrap_or_else(|| if x.shares.len() == count { x.shares.clone() } else { vec![1.0; count] });
+                widgets::flow::split(ui, &n.id.to_string(), &mut shares, x.least, |ui, i| self.inside(ui, &n.inside[i].inside));
+                self.k.shares.insert(n.id, shares);
+                None
+            }
             What::Pop(p) => {
                 self.pop(ui, n, p);
                 None
@@ -259,6 +277,13 @@ impl Draw<'_> {
     }
 
     fn group(&mut self, ui: &mut Ui, n: &Node, g: &Group) {
+        let Some(p) = &g.play else { return self.held(ui, n, g) };
+        let was = self.play.replace(crate::kit::Now::new(p, self.since));
+        self.held(ui, n, g);
+        self.play = was;
+    }
+
+    fn held(&mut self, ui: &mut Ui, n: &Node, g: &Group) {
         let pair = |d: &mut Self, ui: &mut Ui| {
             let (l, r) = (n.inside.first(), n.inside.get(1));
             // Both are drawn by this one, one after the other.
@@ -548,7 +573,8 @@ impl Draw<'_> {
             What::Progress(x) => show::progress(ui, x.part, self.wide(x.wide), &x.text, x.mark),
             What::Ring(x) => show::ring(ui, x.part, x.size, &x.icon),
             What::Clock(x) => {
-                let ms = if x.still { x.ms } else if x.down { x.ms - self.since } else { x.ms + self.since };
+                let since = (self.since * 1000.0) as i64;
+                let ms = if x.still { x.ms } else if x.down { x.ms - since } else { x.ms + since };
                 let c = |c: &Option<Color>, usual| c.as_ref().map_or(usual, |c| or(&t, c, usual));
                 show::Clock { ms, down: x.down, still: x.still, of: x.of, size: x.size, text: &x.text, says: &x.says, over: &x.over, color: c(&x.color, if x.size > 0.0 { t.c.accent } else { t.c.text }), soon: x.soon.as_ref().map(|s| (s.0, or(&t, &s.1, t.c.star))), font: x.font.as_ref().map(|f| font(&t, f)) }.show(ui)
             }
@@ -626,6 +652,15 @@ impl Draw<'_> {
                 let r = ui.add(b);
                 if r.changed() {
                     self.set(id, json!(v));
+                }
+                r
+            }
+            What::Slide(x) if !x.names.is_empty() => {
+                let mut v = self.now(id, &x.value) as usize;
+                let wide = if x.long > 0.0 { self.wide(x.long) } else { ui.available_width() };
+                let r = widgets::number::steps(ui, &mut v, &x.names.iter().map(String::as_str).collect::<Vec<_>>(), wide, &x.tip, &x.name);
+                if r.changed() {
+                    self.set(id, json!(v as f64));
                 }
                 r
             }
@@ -869,9 +904,7 @@ impl Draw<'_> {
         if x.lock.is_some() {
             b = b.lock(&mut lock);
         }
-        if let Some(r) = x.resets {
-            b = b.resets(r);
-        }
+        b = b.resets(x.resets.is_some());
         if !x.back.is_empty() {
             b = b.back(&x.back);
         }
@@ -879,7 +912,9 @@ impl Draw<'_> {
             b = b.share(s);
         }
         let reset: Option<&mut dyn FnMut()> = if x.resets == Some(true) { Some(&mut f) } else { None };
-        let did = b.show(ui, reset, |ui, _| {
+        let did = b.show(ui, reset, |ui, room| {
+            // What brings the usual value back has its place beside it.
+            ui.set_max_width(room);
             self.inside(ui, &n.inside);
             false
         });

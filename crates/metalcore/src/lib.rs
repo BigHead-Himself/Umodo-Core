@@ -22,8 +22,11 @@ pub fn writes(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("umodo writes"), now));
 }
 
-/// Whether somebody wrote in such a widget in the picture that was just made.
+/// Whether somebody writes: in a text field, or in such a widget in the picture that was just made.
 pub fn is_writing(ctx: &egui::Context) -> bool {
+    if ctx.text_edit_focused() {
+        return true;
+    }
     let now = ctx.cumulative_pass_nr();
     ctx.data(|d| d.get_temp::<u64>(egui::Id::unique("umodo writes"))).is_some_and(|n| n + 1 >= now)
 }
