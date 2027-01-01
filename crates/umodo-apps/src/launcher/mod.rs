@@ -19,7 +19,7 @@ use umodo_core::pictures::Icons;
 use umodo_formats::types::common::Color;
 use umodo_formats::types::menu::{Category, Menu, MenuType};
 use umodo_formats::types::metal::{Part, Tiles};
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// Its own loads, which only its folders and its order understand.
 const LOAD: &str = "launch";

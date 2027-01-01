@@ -17,7 +17,7 @@ pub mod settings;
 pub mod themes;
 pub mod triggers;
 
-use umodo_sdk::App;
+use umodo_host::App;
 
 /// What makes each of them.
 pub fn all() -> Vec<fn() -> Box<dyn App>> {

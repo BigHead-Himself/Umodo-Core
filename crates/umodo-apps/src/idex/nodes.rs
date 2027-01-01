@@ -24,7 +24,7 @@ use umodo_formats::types::canvas::LineType;
 use umodo_formats::types::metal::{Control, Part, Tiles};
 use umodo_formats::types::run::ValueSpec;
 use umodo_formats::value::Kind as Of;
-use umodo_sdk::{Cx, Waker};
+use umodo_host::{Cx, Waker};
 
 /// An output or an input: the line of a page that it belongs to, by its key, and its name.
 pub type End = (u64, String);

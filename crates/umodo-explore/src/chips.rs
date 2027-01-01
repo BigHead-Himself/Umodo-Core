@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use umodo_formats::query::{Fit, Op, Test};
 use umodo_formats::time::{Now, read_when};
 use umodo_formats::value::Value;
-use umodo_sdk::{Cx, View};
+use umodo_host::{Cx, View};
 
 /// What things can be filtered by wherever they have it.
 const ALWAYS: [&str; 10] = ["tags", "rating", "dc", "dm", "created", "changed", "modified", "made-by", "author", "kind"];

@@ -4,7 +4,7 @@ use egui::Ui;
 use metalcore::{Btn, Metal, Theme, Tips, show};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use umodo_sdk::*;
+use umodo_host::*;
 
 #[derive(Default)]
 pub struct Launcher {

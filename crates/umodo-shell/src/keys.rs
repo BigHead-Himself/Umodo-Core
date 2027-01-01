@@ -2,7 +2,7 @@
 
 use egui::{Key, Modifiers};
 use umodo_formats::keys::{Key as Named, Keys};
-use umodo_sdk::{Args, Manifest};
+use umodo_host::{Args, Manifest};
 
 /// A hotkey, and the command that it runs.
 #[derive(Clone, Debug)]

@@ -4491,7 +4491,7 @@ dependencies = [
  "umodo-core",
  "umodo-desktop",
  "umodo-formats",
- "umodo-sdk",
+ "umodo-host",
  "umodo-shell",
  "windows-sys 0.61.2",
 ]
@@ -4514,7 +4514,7 @@ dependencies = [
  "umodo-demo",
  "umodo-explore",
  "umodo-formats",
- "umodo-sdk",
+ "umodo-host",
  "umodo-shell",
  "umodo-try",
 ]
@@ -4536,8 +4536,8 @@ dependencies = [
  "trakore",
  "umodex",
  "umodo-formats",
+ "umodo-host",
  "umodo-keys",
- "umodo-sdk",
  "umodo-shell",
  "wayland-client",
  "wayland-protocols",
@@ -4575,7 +4575,7 @@ dependencies = [
  "trakore",
  "umodo-core",
  "umodo-formats",
- "umodo-sdk",
+ "umodo-host",
 ]
 
 [[package]]
@@ -4589,7 +4589,7 @@ dependencies = [
  "png 0.18.1",
  "pollster 0.4.0",
  "serde_json",
- "umodo-sdk",
+ "umodo-host",
  "umodo-shell",
  "windows",
  "windows-sys 0.61.2",
@@ -4609,7 +4609,7 @@ dependencies = [
  "serde",
  "serde_json",
  "umodo-formats",
- "umodo-sdk",
+ "umodo-host",
  "umodo-shell",
 ]
 
@@ -4626,6 +4626,22 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-normalization",
+]
+
+[[package]]
+name = "umodo-host"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "egui",
+ "epaint",
+ "jiff",
+ "metalcore",
+ "postcard",
+ "serde",
+ "serde_json",
+ "umodo-formats",
+ "umodo-sdk",
 ]
 
 [[package]]
@@ -4650,7 +4666,7 @@ dependencies = [
  "trakore",
  "umodo-explore",
  "umodo-formats",
- "umodo-sdk",
+ "umodo-host",
 ]
 
 [[package]]
@@ -4662,7 +4678,7 @@ dependencies = [
  "serde_json",
  "umodo-core",
  "umodo-formats",
- "umodo-sdk",
+ "umodo-host",
  "umodo-try",
 ]
 
@@ -4670,11 +4686,8 @@ dependencies = [
 name = "umodo-sdk"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
- "egui",
- "epaint",
- "metalcore",
- "postcard",
+ "emath",
+ "jiff",
  "serde",
  "serde_json",
  "umodo-formats",
@@ -4691,7 +4704,7 @@ dependencies = [
  "serde_json",
  "tmec",
  "umodo-formats",
- "umodo-sdk",
+ "umodo-host",
 ]
 
 [[package]]
@@ -4706,7 +4719,7 @@ dependencies = [
  "umodo-apps",
  "umodo-core",
  "umodo-demo",
- "umodo-sdk",
+ "umodo-host",
  "umodo-shell",
 ]
 

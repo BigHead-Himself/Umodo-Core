@@ -18,7 +18,7 @@ use umodo_explore::mini::{Here, hop_to, key_of};
 use umodo_explore::*;
 use umodo_formats::types::draw::Drawing;
 use umodo_formats::types::info::Seek;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// What is open now.
 #[derive(Clone, Debug, PartialEq)]

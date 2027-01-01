@@ -1,6 +1,6 @@
 //! The way between the shell and an app: a channel to a thread, or the standard streams of a process.
 
-use crate::app::{App, Services};
+use crate::app::App;
 use crate::host::Host;
 use crate::say::*;
 use serde::{Serialize, de::DeserializeOwned};
@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use umodo_sdk::Services;
 
 /// What the shell holds of an app that runs.
 pub struct Link {
@@ -214,8 +215,8 @@ pub fn spawn(mut program: Command, services: Arc<dyn Services>, bell: Bell) -> i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::{Cx, View};
-    use crate::manifest::Manifest;
+    use crate::app::View;
+    use umodo_sdk::*;
     use egui::{Event, Rect, Ui, pos2, vec2};
     use serde_json::json;
 

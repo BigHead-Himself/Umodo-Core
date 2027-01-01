@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// How an app is started.
 pub type Starter = Arc<dyn Fn(link::Bell) -> Result<Link, String> + Send + Sync>;

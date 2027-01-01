@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use tmec::Id as Slot;
 use umodo_formats::keys::Keys;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// What the section is called, and what the windows remember about it.
 pub const SHEET: &str = "cheat-sheet";
@@ -163,7 +163,7 @@ fn lines_of(m: &Manifest) -> Vec<Line> {
 /// The keys that the areas of an app take themselves. What is a hotkey there already isn't said twice.
 fn taken(m: &Manifest, hot: &[Line]) -> Vec<Line> {
     let had: BTreeSet<(String, &str)> = hot.iter().filter(|l| l.of == m.name).map(|l| (l.shown().to_lowercase(), l.area.strip_prefix(&m.name).unwrap_or(&l.area).trim_start_matches('/'))).collect();
-    let is = |t: &umodo_sdk::Taken| ["", &t.area].iter().any(|a| had.contains(&(t.keys.to_lowercase(), a)));
+    let is = |t: &umodo_host::Taken| ["", &t.area].iter().any(|a| had.contains(&(t.keys.to_lowercase(), a)));
     m.takes.iter().filter(|t| !is(t)).enumerate().map(|(n, t)| Line {
         id: format!("{}~{n}", m.name),
         of: m.name.clone(),

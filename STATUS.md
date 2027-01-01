@@ -12,7 +12,8 @@ Umodo's Alpha: the core with its core apps (Settings, Bridges, Plugins, Moapps, 
 |---|---|---|
 | `tmec` | The tiling mechanic, without drawing | done, 77 tests; `examples/demo` is the demo it comes from |
 | `metalcore` | Default metal: theme, fonts, icons, controls, graphs, lanes, tables of settings; draws without a GPU too | done, 18 tests; `files.rs` draws metal that is described in files (`umodo_formats::types::metal`), without tests so far |
-| `umodo-sdk` | What an app is (`App`, `Cx`, `Manifest`), on a thread or as a process | done |
+| `umodo-sdk` | What an app is made with: `App`, `Cx`, `Manifest`, and views that it describes. No drawing in it | main apps are moving over |
+| `umodo-host` | The core's side: core apps draw by themselves with it, and it stands in for apps that only describe (`thin`) | done |
 | `umodo-shell` | Windows made of areas of any app, or of a single section of an area: tabs, tiling, panels, palette, cheat sheet, workspaces; `quiet::Quiet` uses them without a screen | works, 10 tests; with `Plan.touch` it is the shell of a phone: one narrow page, a small head, panels that lie over the area |
 | `umodo-desktop` | Puts the shell's windows on the screen (winit, wgpu) | seen working on Windows, KDE and GNOME |
 | `bindcore` | What a key press means: contexts, sets of hotkeys, hotstrings | done, 9 tests |
@@ -34,7 +35,7 @@ The main apps have private repositories of their own, each with one crate, on th
 
 **Umobi** has its repository too (Umobi-Core): the crate `umobi` puts the core and the shell on the one page of a phone, with fingers instead of a mouse and Umokey instead of a keyboard; its `apps/` say which apps are in each of the eight phone apps (Core, Dev, and one for each main app).
 
-The messages between Umodo and an app of its own, and their numbers, changed with the phones: a main app has to be built against the commit that Umodo was built from, or one with the same `umodo_sdk::LINK`.
+The messages between Umodo and a main app that still draws by itself changed with the phones: it has to be built against the commit that Umodo was built from, or one with the same `umodo_host::LINK`.
 
 ## How to look at it
 
@@ -90,7 +91,7 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 - Nothing that an app calls while it draws may ask a window of Umodo for something, not even for its title (`InternalGetWindowText`, never `GetWindowTextW`): the window waits for the app's picture and answers only after that. What an editor draws of an automenu is up to half a second old (`Autos::lately`).
 - No list may keep the computer busy only because something has changed on a disk: a long one is made again at most a thirtieth of the time (`umodex::live`). A disk whose changes were missed is read again at once, and if that happens again, after 4, 8, 16 … seconds.
 - The recycle bin of disks that aren't NTFS isn't in the index: all their folders are read at each start.
-- Messages between Umodo and an app of its own have a number (`umodo_sdk::LINK`, made from the files that define them). A package with another number isn't started and says so.
+- The contract between the core and its apps has a version (`umodo_sdk::run::CONTRACT`): the messages (JSON, each with its length before it), what a view is made of (`node.rs`), and the services. It is only added to. A core starts every app up to its own number; one that needs more isn't started and says which Umodo it needs. Main apps that still draw by themselves go by `umodo_host::LINK` until they have moved over, a number made from the files that define those messages.
 
 - Linux gives a program neither keys nor windows of its own accord. Keys go through `umodo-keys`; windows, the pointer and the keyboard's layout come from KWin's scripts or from GNOME's extension; menus are layer-shell windows, which GNOME doesn't have, so there the extension shows them. On other desktops menus work, and what needs the desktop's word doesn't.
 - On a phone there are no buttons of the window and no tips at the bottom, what is rarely wanted is behind the logo, and a panel at the side takes the place of the area until a tap beside it.

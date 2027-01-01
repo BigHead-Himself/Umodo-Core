@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use umodo_formats::time::Now;
-use umodo_sdk::{Area, Cx, Part, Run, View};
+use umodo_host::{Area, Cx, Part, Run, View};
 
 /// A list that several areas show at once.
 pub type Shared = Rc<RefCell<Listed>>;

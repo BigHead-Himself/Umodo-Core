@@ -1,6 +1,6 @@
 //! Runs an app: gets the shell's messages, and draws what they ask for.
 
-use crate::app::{App, Cx, Services, Teller, Waker};
+use crate::app::App;
 use crate::say::*;
 use egui::{Color32, Context, Event, Id, Key, LayerId, Modifiers, Order, RawInput, Rect, Shape, UiBuilder, Vec2, ViewportId};
 use metalcore::Theme;
@@ -12,6 +12,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use umodo_formats::doc::File;
 use umodo_formats::types::look;
+use umodo_sdk::{Area, Cx, Look, Part, Say, Services, Teller, Waker, Win};
 
 pub struct Host {
     app: Box<dyn App>,
@@ -50,6 +51,13 @@ pub fn theme(l: &Look) -> Theme {
     t
 }
 
+/// Sets how tooltips, buttons and movements are in a program, after its theme. `many`: it is used with many hotkeys.
+pub fn dress(l: &Look, ctx: &Context, many: bool) {
+    metalcore::theme::keep_still(ctx, l.still);
+    metalcore::button::show_keys(ctx, l.keys && many);
+    metalcore::tip::say(ctx, match l.tips.as_str() { "short" => metalcore::tip::Say::Short, "off" => metalcore::tip::Say::Off, _ => metalcore::tip::Say::Full });
+}
+
 impl Host {
     pub fn new(app: Box<dyn App>, services: Arc<dyn Services>, say: Arc<dyn Fn(FromApp) + Send + Sync>) -> Host {
         let ctx = Context::default();
@@ -70,7 +78,7 @@ impl Host {
 
     /// The way that its messages come. The app can send itself some too, and has to be told when the last one has come.
     pub(crate) fn itself(mut self, to: Sender<ToApp>) -> Host {
-        self.cx.teller = Teller(Some(to));
+        self.cx.teller = Teller(Some(Arc::new(move |name, with| drop(to.send(ToApp::Event { name: name.into(), with })))));
         self
     }
 
@@ -151,7 +159,7 @@ impl Host {
             }
             ToApp::Event { name, with } => {
                 if name == "arrangement" && let Some(a) = with["area"].as_u64() {
-                    self.cx.arranged.insert(a as crate::Area, with["ui"].clone());
+                    self.cx.arranged.insert(a as Area, with["ui"].clone());
                 }
                 self.app.event(&mut self.cx, &name, &with)
             }
@@ -167,7 +175,7 @@ impl Host {
     fn look(&self, l: &Look) {
         self.busy.store(true, SeqCst);
         Arc::new(theme(l)).apply(&self.ctx);
-        l.set(&self.ctx, self.many_keys);
+        dress(l, &self.ctx, self.many_keys);
         self.busy.store(false, SeqCst);
     }
 
@@ -204,6 +212,7 @@ impl Host {
         metalcore::set_vkc0(&self.ctx, f.vkc0);
         self.cx.drag = f.drag;
         self.cx.contexts.clear();
+        self.cx.window = f.window;
         self.cx.shown = f.places.iter().map(|p| p.area).collect();
         self.app.tick(&mut self.cx);
         let mut used: BTreeMap<(Area, Part), Vec2> = Default::default();

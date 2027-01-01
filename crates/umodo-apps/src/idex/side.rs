@@ -18,7 +18,7 @@ use std::time::Instant;
 use umodo_core::core;
 use umodo_formats::fold::Exact;
 use umodo_formats::types::metal::Fold;
-use umodo_sdk::*;
+use umodo_host::*;
 
 #[derive(Default)]
 pub(crate) struct Side {

@@ -5,7 +5,7 @@ use crate::shell::Shell;
 use egui::{Align2, Area, Color32, Id, Key, Modifiers, Order, Pos2, Rect, Sense, TextFormat, Ui, pos2, text::LayoutJob, vec2};
 use metalcore::widgets::pop;
 use metalcore::{Field, Theme, icons, th};
-use umodo_sdk::*;
+use umodo_host::*;
 
 #[derive(Clone, Debug, Default)]
 pub struct Palette {
@@ -19,7 +19,7 @@ pub struct Palette {
     pub follow: bool,
 }
 
-type Area_ = umodo_sdk::Area;
+type Area_ = umodo_host::Area;
 
 /// Something that can be done.
 #[derive(Clone, Debug)]

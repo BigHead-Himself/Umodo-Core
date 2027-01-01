@@ -9,7 +9,7 @@ use metalcore::{Btn, Col, Field, HeadDid, Metal, Node, Outline, Pop, Tips, Twig,
 use serde_json::{Value as Json, json};
 use std::collections::BTreeSet;
 use umodo_formats::types::work::Ui as Panels;
-use umodo_sdk::{Cx, Load, View};
+use umodo_host::{Carry, Cx, Load, View};
 
 /// How saved searches are shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -783,7 +783,7 @@ impl Explorer {
     }
 
     /// The hotkeys that somebody gave to saved searches, as the shell wants them.
-    pub(crate) fn seek_hotkeys(shelf: &Shelf) -> Vec<(String, String, umodo_sdk::Args)> {
+    pub(crate) fn seek_hotkeys(shelf: &Shelf) -> Vec<(String, String, umodo_host::Args)> {
         shelf.seeks.iter().filter_map(|s| {
             let k = s.seek.hotkey.clone().filter(|_| s.path.is_some())?;
             Some((format!("{k}{}", if s.seek.twice { " twice" } else { "" }), "seek-take".to_string(), json!({ "seek": s.id() }).into()))

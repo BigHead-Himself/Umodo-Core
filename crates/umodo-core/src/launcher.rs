@@ -16,7 +16,7 @@ use umodo_formats::types::menu::{Auto, Band, Category, Curve, Face, Menu, MenuTy
 use umodo_formats::types::metal::{Control, More, Part, Side, Tiles};
 use umodo_formats::types::run::{Call, Does};
 use umodo_formats::types::work::Work;
-use umodo_sdk::AppKind;
+use umodo_host::AppKind;
 
 /// The app that all of this is a setting of.
 const APP: &str = "launcher";
@@ -155,7 +155,7 @@ pub fn every(core: &Core, of: &str) -> Vec<Entry> {
     let open = core.open_apps();
     let apps = core.apps.read().unwrap().clone();
     let app = |n: &str| apps.iter().find(|m| m.name == n);
-    let kind_of = |m: &umodo_sdk::Manifest| match m.kind { AppKind::Main => "Main apps", AppKind::User => "Yours", _ if SET_UP.contains(&m.name.as_str()) => "Set up", _ => "Core" };
+    let kind_of = |m: &umodo_host::Manifest| match m.kind { AppKind::Main => "Main apps", AppKind::User => "Yours", _ if SET_UP.contains(&m.name.as_str()) => "Set up", _ => "Core" };
     let area = |id: &str, kind: Option<&'static str>| {
         let (a, k) = id.split_once('/')?;
         let m = app(a)?;
@@ -183,7 +183,7 @@ pub fn every(core: &Core, of: &str) -> Vec<Entry> {
     }
     let Some(m) = app(of) else { return l };
     l.extend(m.areas.iter().filter(|a| !a.hidden).filter_map(|a| area(&format!("{of}/{}", a.name), Some("Areas"))));
-    if m.accepts == umodo_sdk::Accepts::Own && of != "idex" && let Some(i) = app("idex") {
+    if m.accepts == umodo_host::Accepts::Own && of != "idex" && let Some(i) = app("idex") {
         l.extend(i.areas.iter().filter(|a| matches!(a.name.as_str(), "page" | "canvas")).filter_map(|a| area(&format!("idex/{}", a.name), Some("Areas"))));
     }
     if of == "settings" {

@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 umodo-formats.workspace = true
-umodo-sdk.workspace = true
+umodo-host.workspace = true
 draw-core = { path = "../draw-core", features = ["raster"] }
 metalcore.workspace = true
 mediacore.workspace = true

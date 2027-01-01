@@ -5,7 +5,7 @@ use crate::model::*;
 use egui::{FontId, Pos2, Rect, Ui, Vec2, pos2, vec2};
 use metalcore::Theme;
 use tmec::{Id, Placed, Surface, Tiling};
-use umodo_sdk::{Area, Edge, Manifest, Part, Shown, Win};
+use umodo_host::{Area, Edge, Manifest, Part, Shown, Win};
 
 /// The header of a window.
 pub const HEAD: f32 = 30.0;
@@ -392,7 +392,7 @@ impl Panelled<'_> {
         self.apps.running.get(self.app)?.used.get(&(self.area, Part::Section(name.into()))).copied()
     }
 
-    fn about(&self, s: &Sec) -> Option<&umodo_sdk::Section> {
+    fn about(&self, s: &Sec) -> Option<&umodo_host::Section> {
         self.manifest.and_then(|m| m.section(&s.name))
     }
 
@@ -623,7 +623,7 @@ impl Plan<'_> {
         let corner = [top && rect.min.x < g.rect.min.x + 2.0, top && rect.max.x > g.rect.max.x - 2.0];
         let links = !now.part.is_empty() || m.and_then(|m| m.area(&now.kind)).is_some_and(|a| a.links());
         // Where areas of all apps lie side by side, nothing is linked by itself. So it is in the narrow ones there too.
-        let any = self.apps.known.get(&w.apps[&g.id].now().app).is_some_and(|k| k.manifest.accepts == umodo_sdk::Accepts::Any);
+        let any = self.apps.known.get(&w.apps[&g.id].now().app).is_some_and(|k| k.manifest.accepts == umodo_host::Accepts::Any);
         let spiral = links && (!few || any || now.link.is_some());
         let (own, outer) = (own_icons(few, spiral), g.icons());
         let mut free = [plate(own[0]) + if corner[0] { plate(outer[0]) } else { 0.0 }, plate(own[1]) + if corner[1] { plate(outer[1]) } else { 0.0 }];

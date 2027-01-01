@@ -372,15 +372,15 @@ const PAD: f32 = 16.0;
 pub fn theme_for(core: &Core, m: &Menu) -> metalcore::Theme {
     use umodo_formats::types::menu::Look;
     match &m.look {
-        Some(Look::File(n)) => umodo_sdk::host::theme(&crate::services::look_of(core, n.trim_end_matches(".ulook"))),
-        Some(Look::Own(l)) => umodo_sdk::host::theme(&crate::services::look(core)).with(l),
+        Some(Look::File(n)) => umodo_host::host::theme(&crate::services::look_of(core, n.trim_end_matches(".ulook"))),
+        Some(Look::Own(l)) => umodo_host::host::theme(&crate::services::look(core)).with(l),
         None => match core.settings.text("umodo", "menu-theme").as_str() {
-            "" => umodo_sdk::host::theme(&crate::services::look(core)),
+            "" => umodo_host::host::theme(&crate::services::look(core)),
             n => {
                 // On top of what everything has, as most of them only say a few things.
                 let mut l = crate::services::look(core);
                 l.files.extend(crate::services::look_of(core, n).files);
-                umodo_sdk::host::theme(&l)
+                umodo_host::host::theme(&l)
             }
         },
     }

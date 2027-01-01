@@ -20,7 +20,7 @@ use umodo_formats::types::doo::GoodFor;
 use umodo_formats::types::info::ViewKind;
 use umodo_formats::types::run::{Input, Output, ValueSpec};
 use umodo_formats::value::Kind as Of;
-use umodo_sdk::*;
+use umodo_host::*;
 
 const GOOD: &[(GoodFor, &str, &str, &str, f32)] = &[
     (GoodFor::Node, "node", "Node", "waypoints", 200.0),

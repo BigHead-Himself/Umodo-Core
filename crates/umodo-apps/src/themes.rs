@@ -17,7 +17,7 @@ use umodo_core::services;
 use umodo_formats::doc::File;
 use umodo_formats::types::common::{Color, Head};
 use umodo_formats::types::look::{COLORS, Scheme, Theme as Doc};
-use umodo_sdk::*;
+use umodo_host::*;
 
 pub const NAME: &str = "themes";
 
@@ -97,7 +97,7 @@ impl Looks {
         match self.made.get(&key) {
             Some((s, t)) if *s == text => t.clone(),
             _ => {
-                let t = Arc::new(umodo_sdk::host::theme(&Look { files: vec![text.clone()], light, ..Default::default() }));
+                let t = Arc::new(umodo_host::host::theme(&Look { files: vec![text.clone()], light, ..Default::default() }));
                 self.made.insert(key, (text, t.clone()));
                 t
             }
@@ -327,7 +327,7 @@ impl Work {
 
     /// What it starts from, without its own changes.
     fn below(&self) -> Theme {
-        umodo_sdk::host::theme(&services::look_in(core(), self.doc.base.as_deref().unwrap_or(""), self.light))
+        umodo_host::host::theme(&services::look_in(core(), self.doc.base.as_deref().unwrap_or(""), self.light))
     }
 
     fn theme(&self) -> Theme {
@@ -1113,7 +1113,7 @@ mod tests {
             // Those that are only for dark rooms aren't tried in light ones.
             let only = serde_json::from_str::<Value>(&s).unwrap()["scheme"].as_str().map(|s| s == "light");
             for light in [false, true].into_iter().filter(|l| only.is_none_or(|o| o == *l)) {
-                let t = umodo_sdk::host::theme(&Look { files: vec![s.clone()], light, ..Default::default() });
+                let t = umodo_host::host::theme(&Look { files: vec![s.clone()], light, ..Default::default() });
                 bad.extend(checks(&t).into_iter().map(|c| format!("{p}: {}", c.1)));
                 n += 1;
             }

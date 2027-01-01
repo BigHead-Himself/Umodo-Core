@@ -10,7 +10,7 @@ umodo-core.workspace = true
 umodo-apps.workspace = true
 umodo-desktop.workspace = true
 umodo-shell.workspace = true
-umodo-sdk.workspace = true
+umodo-host.workspace = true
 umodo-formats.workspace = true
 metalcore.workspace = true
 serde_json = { version = "1", features = ["preserve_order"] }

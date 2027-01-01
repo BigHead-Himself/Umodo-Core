@@ -238,7 +238,7 @@ fn in_a_box(w: &World) {
     rest(&mut q);
     assert!(q.stage.next > 0.2, "with the mouse on it, the window comes to rest: {}", q.stage.next);
     assert!(seen(&q) >= 1);
-    q.shell.run("idex", "slide", umodo_sdk::Args::default(), Some(g));
+    q.shell.run("idex", "slide", umodo_host::Args::default(), Some(g));
     way(&mut q, "Second", "");
     assert_eq!(q.shell.guest_kind(g), "page");
 }

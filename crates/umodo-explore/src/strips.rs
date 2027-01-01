@@ -7,7 +7,7 @@ use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use metalcore::draw::line;
 use metalcore::flow::{self, Names};
 use metalcore::{Btn, Field, Metal, Tips, icons, nest, pop, th};
-use umodo_sdk::{Cx, How, View};
+use umodo_host::{Carry, Cx, How, View};
 
 const GAP: f32 = 3.0;
 

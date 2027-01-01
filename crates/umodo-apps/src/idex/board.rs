@@ -11,7 +11,7 @@ use serde_json::json;
 use umodo_core::core;
 use umodo_formats::types::canvas::LineType;
 use umodo_formats::types::text::Style;
-use umodo_sdk::*;
+use umodo_host::*;
 
 impl Idex {
     pub(super) fn board_view(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {

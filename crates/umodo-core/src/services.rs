@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use umodo_formats::types::run::Does;
-use umodo_sdk::{Look, Services, SetBy, Setting};
+use umodo_host::{Look, Services, SetBy, Setting};
 
 pub fn settings() -> Vec<Setting> {
     let c = |l: &[&str]| SetBy::Choice(l.iter().map(|s| s.to_string()).collect());
@@ -170,7 +170,7 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
             if core.of(&a, |_| ()).is_none() {
                 return Err(format!("There is no app \"{a}\""));
             }
-            core.window(move |s| if state.is_null() { s.open_or_focus(&a, &k, "") } else { s.open(&a, &k, umodo_sdk::How::Best, None, state); });
+            core.window(move |s| if state.is_null() { s.open_or_focus(&a, &k, "") } else { s.open(&a, &k, umodo_host::How::Best, None, state); });
             Value::Null
         }
         "setting" => core.settings.get(&app(), &t("name")),

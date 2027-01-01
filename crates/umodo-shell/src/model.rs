@@ -6,7 +6,7 @@ use tmec::grips::{Hand, Tap};
 use tmec::{Axis, Child, Id, Kind, Node, Surface, Tiling};
 use umodo_formats::types::common::{Head, Link};
 use umodo_formats::types::work;
-use umodo_sdk::{Area, Edge, Manifest, Shown, Win};
+use umodo_host::{Area, Edge, Manifest, Shown, Win};
 
 /// The app whose area says which apps there are.
 pub const LAUNCHER: &str = "launcher";
@@ -191,7 +191,7 @@ impl Side {
 pub struct Panels(pub [Side; 4]);
 
 impl Panels {
-    pub fn new(all: &[umodo_sdk::Panel]) -> Panels {
+    pub fn new(all: &[umodo_host::Panel]) -> Panels {
         let mut out = Panels::default();
         for p in all {
             let side = &mut out.0[p.edge as usize];
@@ -488,7 +488,7 @@ impl Maker<'_> {
     /// The list of the areas that an app has.
     pub fn list(&mut self, app: &str) -> InnerTab {
         // One that takes areas of all others offers them in its own way.
-        if (self.known)(app).is_some_and(|m| m.accepts == umodo_sdk::Accepts::Any) {
+        if (self.known)(app).is_some_and(|m| m.accepts == umodo_host::Accepts::Any) {
             return self.tab(app, "", Value::Null);
         }
         if app == LAUNCHER {

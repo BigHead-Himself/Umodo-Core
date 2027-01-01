@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use umodo_formats::doc::File;
 use umodo_formats::types::own::{Main, Package, Setup, Uses};
-use umodo_sdk::{Manifest, SetBy};
+use umodo_host::{Manifest, SetBy};
 
 const HELP: &str = "\
 umodo-pack <program>… --to <main folder>

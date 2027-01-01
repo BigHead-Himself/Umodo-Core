@@ -18,7 +18,7 @@ mod windows {
     use std::ptr::null_mut;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
-    use umodo_sdk::*;
+    use umodo_host::*;
     use umodo_shell::{NoDesk, Shell};
     use windows_sys::Win32::Foundation as F;
     use windows_sys::Win32::Graphics::Gdi as G;

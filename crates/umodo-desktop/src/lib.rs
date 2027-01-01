@@ -10,7 +10,7 @@ use egui_wgpu::{RendererOptions, WgpuConfiguration, WgpuSetup, winit::Painter};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use umodo_sdk::Win;
+use umodo_host::Win;
 use umodo_shell::{Ask, Shell};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -177,7 +177,7 @@ const BORDER: f64 = 5.0;
 impl Desktop {
     /// Makes those that the shell has now, and takes the others away.
     fn sync_panes(&mut self, events: &ActiveEventLoop) {
-        let all: Vec<(Win, umodo_sdk::Over)> = self.shell.windows.iter().filter_map(|w| Some((w.id, self.shell.is_over(self.shell.over_of(w.id)?)?.clone()))).collect();
+        let all: Vec<(Win, umodo_host::Over)> = self.shell.windows.iter().filter_map(|w| Some((w.id, self.shell.is_over(self.shell.over_of(w.id)?)?.clone()))).collect();
         let before = self.panes.len();
         self.panes.retain(|w, _| all.iter().any(|a| a.0 == *w));
         let mut soon = before != self.panes.len();

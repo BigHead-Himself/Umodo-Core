@@ -8,7 +8,7 @@ use egui::Ui;
 use metalcore::pop::Ended;
 use metalcore::{Btn, Field, Metal, Pop, flow, th};
 use serde_json::Value as Json;
-use umodo_sdk::{Cx, ai};
+use umodo_host::{Cx, ai};
 
 /// What it is asked for.
 #[derive(Clone, Copy, Debug, PartialEq)]

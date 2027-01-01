@@ -19,7 +19,7 @@ use umodo_formats::types::canvas::Pages;
 use umodo_formats::types::common::Infos;
 use umodo_formats::types::metal::Fold;
 use umodo_formats::types::text::PageHead;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// Whose look the controls of a page set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

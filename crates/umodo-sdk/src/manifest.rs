@@ -76,6 +76,12 @@ pub struct Manifest {
     /// Keys that its areas take themselves. The cheat sheet has them beside the hotkeys.
     #[serde(default)]
     pub takes: Vec<Taken>,
+    /// The contract with the core that it needs at least. 0: the one that it was made with.
+    #[serde(default)]
+    pub needs: u32,
+    /// The first version of Umodo that has it.
+    #[serde(default)]
+    pub since: String,
 }
 
 /// Keys that an area takes itself, because they are held or dragged with, or mean something else from one moment to the next.

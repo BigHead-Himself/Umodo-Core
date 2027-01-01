@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use umodo_core::{Core, Home, bridges, desk, os, services};
 use umodo_formats::doc::File;
 use umodo_formats::types::work::Work;
-use umodo_sdk::Hello;
+use umodo_host::Hello;
 use umodo_shell::Shell;
 
 const HELP: &str = "\

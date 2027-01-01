@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use umodo_core::core;
 use umodo_formats::types::text::Style;
-use umodo_sdk::*;
+use umodo_host::*;
 
 pub(crate) struct Paper {
     pub page: Shared,

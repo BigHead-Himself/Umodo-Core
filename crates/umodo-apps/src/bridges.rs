@@ -16,7 +16,7 @@ use umodo_core::packages::{ASKS, Getting, Offer};
 use umodo_explore::{Action, Did, Explorer, Explores, InfoKind, Item, Kind, Listed, Saved, Shared, Shown};
 use umodo_formats::types::info::ViewKind;
 use umodo_formats::types::run::Context as When;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// A program with its bridge, or with the offer of one.
 #[derive(Clone)]

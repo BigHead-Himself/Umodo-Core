@@ -13,7 +13,7 @@ use umodo_formats::address::Address;
 use umodo_formats::types::common::Link;
 use umodo_formats::types::metal::Tiles;
 use umodo_formats::types::work::{self, Areas, Ui as Uis};
-use umodo_sdk::{Cx, Embed};
+use umodo_host::{Cx, Embed};
 
 /// The smallest size that a part of an app is shown at.
 const SMALL: egui::Vec2 = vec2(130.0, 64.0);
@@ -183,7 +183,7 @@ impl Lent<'_> {
             over |= !still && ui.rect_contains_pointer(r);
             let from = self.came.as_ref().filter(|c| c.0 == name).map_or(0, |c| c.1);
             let whole = if n == 0 { super::visit::whole(parts, &self.at) } else { Value::Null };
-            umodo_sdk::embed(ui, Embed { area: host, key: format!("{name}/{n}"), app: s.app, kind: s.kind, section: s.section, state: s.state, rect: r, clip: ui.clip_rect(), scale: z, still, faint: name.starts_with("guest "), from, whole, at: 0 });
+            umodo_host::embed(ui, Embed { area: host, key: format!("{name}/{n}"), app: s.app, kind: s.kind, section: s.section, state: s.state, rect: r, clip: ui.clip_rect(), scale: z, still, faint: name.starts_with("guest "), from, whole, at: 0 });
         }
         over
     }

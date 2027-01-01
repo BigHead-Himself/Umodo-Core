@@ -3,7 +3,7 @@
 
 use egui::{Key, Modifiers, PointerButton, vec2};
 use serde_json::json;
-use umodo_sdk::{Area, How};
+use umodo_host::{Area, How};
 use umodo_shell::quiet::Quiet;
 use umodo_try::{World, rest, until};
 

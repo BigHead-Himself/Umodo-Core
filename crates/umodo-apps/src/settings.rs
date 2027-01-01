@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use umodo_core::core;
 use umodo_core::settings::{self, Was};
-use umodo_sdk::*;
+use umodo_host::*;
 
 #[derive(Clone, Debug)]
 struct Page {

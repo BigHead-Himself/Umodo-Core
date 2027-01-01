@@ -9,7 +9,7 @@ use std::time::Duration;
 use trakore::{HOUR, KINDS, MINUTE, Rec, Rules, SECOND, Tracks};
 use umodo_formats::types::common::Head;
 use umodo_formats::types::track::{Shape, TrackHead};
-use umodo_sdk::{SetBy, Setting, ToApp};
+use umodo_host::{SetBy, Setting, ToApp};
 
 /// The window in front is another one, or has another title: when, the program, the title.
 type Front = (i64, String, String);

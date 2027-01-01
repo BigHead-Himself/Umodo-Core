@@ -201,7 +201,7 @@ fn alone(w: &World, path: &str) {
     let mut q = w.window("explorer", "contents", json!({"path": path, "seek": {"umodo": "seek/1", "view": {"as": "icons"}}}));
     until(&mut q, "the files", |q| q.says("Drum.wav"));
     let area = area(&q);
-    q.shell.open("explorer", "preview", umodo_sdk::How::Beside, Some(area), json!({}));
+    q.shell.open("explorer", "preview", umodo_host::How::Beside, Some(area), json!({}));
     rest(&mut q);
     let c = q.stage.texts.iter().find(|t| t.0.starts_with("Bell") && t.1.min.x > 215.0 && t.1.min.y > 190.0).expect("the first file").1.center();
     q.click_at(c.x, c.y);

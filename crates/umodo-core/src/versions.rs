@@ -19,8 +19,7 @@ fn fitting(up: &Path) -> Vec<String> {
     if all.len() < 2 {
         return all;
     }
-    let link = |v: &String| std::fs::read_to_string(up.join(v).join("app.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v["link"].as_u64());
-    let l: Vec<String> = all.iter().filter(|v| link(v) == Some(umodo_sdk::LINK as u64)).cloned().collect();
+    let l: Vec<String> = all.iter().filter(|v| Core::way(&up.join(v)).is_ok()).cloned().collect();
     if l.is_empty() { all } else { l }
 }
 
@@ -177,14 +176,22 @@ mod tests {
         };
         let runs = |h: &Home| h.each_package().iter().map(|p| h.short(p).replace("packages/apps/main/", "")).collect::<Vec<_>>();
         let started = || name(Home::chosen(&root).unwrap().parent().unwrap().parent().unwrap());
-        app("one", "0.1.0", umodo_sdk::LINK);
-        app("stays", "0.1.0", umodo_sdk::LINK);
+        app("one", "0.1.0", umodo_host::LINK);
+        app("stays", "0.1.0", umodo_host::LINK);
         core(VERSION);
         let h = open();
-        app("one", "0.1.1-test.1", umodo_sdk::LINK);
-        app("one", "0.1.1-test.2", umodo_sdk::LINK);
+        app("one", "0.1.1-test.1", umodo_host::LINK);
+        app("one", "0.1.1-test.2", umodo_host::LINK);
         app("one", "0.2.0", 1);
-        app("stays", "0.1.1", umodo_sdk::LINK);
+        // One with a contract is offered as long as the core has all of it.
+        let said = |v: &str, contract: u32| std::fs::write(root.join("packages/apps/main/thin").join(v).join("app.json"), json!({"contract": contract, "name": "thin"}).to_string()).unwrap();
+        for (v, contract) in [("0.1.0", 1), ("0.2.0", umodo_host::run::CONTRACT), ("0.3.0", umodo_host::run::CONTRACT + 1)] {
+            app("thin", v, 0);
+            said(v, contract);
+        }
+        assert_eq!(fitting(&root.join("packages/apps/main/thin")), ["0.1.0", "0.2.0"]);
+        std::fs::remove_dir_all(root.join("packages/apps/main/thin")).unwrap();
+        app("stays", "0.1.1", umodo_host::LINK);
         core("9.0.0");
         assert_eq!(runs(&h), ["one/0.1.0", "stays/0.1.0"]);
         let h = open();

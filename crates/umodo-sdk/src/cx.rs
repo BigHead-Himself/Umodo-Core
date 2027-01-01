@@ -1,14 +1,11 @@
-//! What an app is to Umodo, and what it can ask for.
+//! What an app can reach while it runs, and what it is told to do.
 
-use crate::manifest::Manifest;
 use crate::say::*;
-use egui::{Rect, Response, Ui, pos2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 use umodo_formats::time::Now;
 
 /// What comes with a command.
@@ -42,93 +39,6 @@ pub struct Run {
     pub area: Option<Area>,
 }
 
-/// The part of an area that is to be drawn.
-pub struct View<'a> {
-    pub area: Area,
-    pub kind: &'a str,
-    pub part: &'a Part,
-    /// It has the keyboard.
-    pub focus: bool,
-    /// How much of its first row belongs to the icons in the corners, at the left and at the right.
-    pub room: [f32; 2],
-    /// A section of a panel at the top or at the bottom: it has width to spare, and little height.
-    pub flat: bool,
-}
-
-impl View<'_> {
-    /// The section that is meant, or "" for the main part. One that there can be several of has a number behind its name
-    /// from the second on: "mini~2".
-    pub fn section(&self) -> &str {
-        if let Part::Section(s) = self.part { s } else { "" }
-    }
-    pub fn is_main(&self) -> bool {
-        *self.part == Part::Main
-    }
-
-    /// The first row of a part that goes up to the top of its area: between the icons in the corners.
-    pub fn first_row<R>(&self, ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
-        let [l, r] = self.room;
-        let all = ui.available_rect_before_wrap();
-        let at = Rect::from_min_max(pos2(all.min.x + l, all.min.y), pos2((all.max.x - r).max(all.min.x + l), all.max.y));
-        let mut one = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::left_to_right(egui::Align::Min)));
-        // What doesn't fit goes on beyond the icons at its end. The wheel, or a finger, brings it.
-        let key = one.scope_id().with(("first-row", self.section()));
-        let was: f32 = one.data(|d| d.get_temp(key)).unwrap_or(0.0);
-        let (out, wide) = if was > at.width() + 0.5 || metalcore::fingers::are_used(one.ctx()) {
-            one.style_mut().always_scroll_the_only_direction = true;
-            let o = egui::ScrollArea::horizontal().id_salt("first-row").auto_shrink([false, true]).show(&mut one, |ui| ui.horizontal(f).inner);
-            (o.inner, o.content_size.x)
-        } else {
-            let o = f(&mut one);
-            (o, one.min_rect().width())
-        };
-        // What is drawn once more anyway, since something in it has another width now, says it then.
-        if (wide - was).abs() > 0.5 && !one.ctx().will_discard() {
-            one.data_mut(|d| d.insert_temp(key, wide));
-            if (wide > at.width() + 0.5) != (was > at.width() + 0.5) {
-                one.ctx().request_discard("a first row that didn't fit, or does now");
-            }
-        }
-        let used = one.min_rect();
-        // As wide as all of it, so that what comes below isn't moved in.
-        ui.advance_cursor_after_rect(Rect::from_min_max(pos2(all.min.x, used.min.y), pos2(used.max.x.max(all.min.x), used.max.y)));
-        out
-    }
-}
-
-/// An app.
-pub trait App {
-    fn manifest(&self) -> Manifest;
-    /// Before anything else.
-    fn start(&mut self, _cx: &mut Cx) {}
-    /// An inner area was opened. `state` is what `save` gave for it once, or null.
-    fn open(&mut self, _cx: &mut Cx, _area: Area, _kind: &str, _state: &Value) {}
-    fn close(&mut self, _cx: &mut Cx, _area: Area) {}
-    fn save(&self, _area: Area) -> Value {
-        Value::Null
-    }
-    /// Once per frame, before the views.
-    fn tick(&mut self, _cx: &mut Cx) {}
-    /// Draws a part of an area.
-    fn view(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View);
-    /// Once per frame, after the views.
-    fn drawn(&mut self, _cx: &mut Cx) {}
-    /// Runs a command. False: it isn't one of its own.
-    fn run(&mut self, _cx: &mut Cx, _r: &Run) -> bool {
-        false
-    }
-    fn event(&mut self, _cx: &mut Cx, _name: &str, _with: &Value) {}
-    /// An area follows another one from now on, or something else is chosen in that one. Only for kinds of areas that say what
-    /// they take (`AreaKind::takes`).
-    fn follow(&mut self, _cx: &mut Cx, _area: Area, _what: &Follow) {}
-    /// What it does while nobody looks: reminders, and the contexts that hold wherever somebody is (`cx.context`), which
-    /// the core then knows. It is called when the app has started, after an event or a command, after `cx.beat()`, and once
-    /// the seconds have passed that it gave the last time.
-    fn beat(&mut self, _cx: &mut Cx) -> Option<f64> {
-        None
-    }
-}
-
 /// The core's services, wherever the app runs. A call answers quickly; what takes long says so later with an event.
 pub trait Services: Send + Sync {
     fn call(&self, what: &str, with: Value) -> Result<Value, String>;
@@ -156,12 +66,12 @@ impl Waker {
 /// Tells an app something from a thread of its own that works in the background. It comes as an event (`App::event`), also
 /// while nothing of the app is shown.
 #[derive(Clone)]
-pub struct Teller(pub(crate) Option<Sender<ToApp>>);
+pub struct Teller(pub Option<Arc<dyn Fn(&str, Value) + Send + Sync>>);
 
 impl Teller {
     pub fn tell(&self, name: &str, with: Value) {
         if let Some(t) = &self.0 {
-            let _ = t.send(ToApp::Event { name: name.into(), with });
+            t(name, with);
         }
     }
 }
@@ -176,23 +86,30 @@ pub struct Cx {
     pub drag: Option<Load>,
     /// The areas that this frame shows something of.
     pub shown: BTreeSet<Area>,
-    pub(crate) says: Vec<Say>,
+    /// The window that this frame is of.
+    pub window: Win,
+    #[doc(hidden)]
+    pub says: Vec<Say>,
     tips: TipsBar,
-    pub(crate) contexts: BTreeSet<String>,
+    #[doc(hidden)]
+    pub contexts: BTreeSet<String>,
     /// How the panels of areas are, as far as that was asked for.
-    pub(crate) arranged: std::collections::HashMap<Area, Value>,
+    #[doc(hidden)]
+    pub arranged: std::collections::HashMap<Area, Value>,
     /// `App::beat` is to be called now.
-    pub(crate) due: bool,
+    #[doc(hidden)]
+    pub due: bool,
     now: Option<Now>,
     name: String,
 }
 
 impl Cx {
     pub fn new(name: &str, services: Arc<dyn Services>, waker: Waker) -> Cx {
-        Cx { hello: Hello::default(), services, waker, teller: Teller(None), drag: None, shown: Default::default(), says: vec![], tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
+        Cx { hello: Hello::default(), services, waker, teller: Teller(None), drag: None, shown: Default::default(), window: 0, says: vec![], tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
     }
 
-    pub(crate) fn greet(&mut self, h: Hello) {
+    #[doc(hidden)]
+    pub fn greet(&mut self, h: Hello) {
         self.now = h.now.as_deref().map(Now::fixed);
         self.hello = h;
     }
@@ -319,27 +236,5 @@ impl Cx {
     /// The area has to be saved again.
     pub fn changed(&mut self, area: Area) {
         self.say(Say::Changed(area));
-    }
-
-    /// If this is being dragged, the mouse carries `load` from now on, also into other apps.
-    pub fn drag(&mut self, r: &Response, load: impl FnOnce() -> Load) {
-        if r.drag_started_by(egui::PointerButton::Primary) {
-            let l = load();
-            self.drag = Some(l.clone());
-            self.say(Say::Drag(l));
-        }
-    }
-
-    /// What is carried over this now, if it is of one of these kinds.
-    pub fn over(&self, r: &Response, kinds: &[&str]) -> Option<&Load> {
-        let l = self.drag.as_ref()?;
-        let at = r.ctx.input(|i| i.pointer.latest_pos())?;
-        (kinds.contains(&l.kind.as_str()) && r.interact_rect.contains(at)).then_some(l)
-    }
-
-    /// What was let go over this just now.
-    pub fn dropped(&self, r: &Response, kinds: &[&str]) -> Option<Load> {
-        let l = self.over(r, kinds)?;
-        r.ctx.input(|i| i.pointer.primary_released()).then(|| l.clone())
     }
 }

@@ -10,7 +10,7 @@ use metalcore::{Btn, Field, Metal, Theme, Tips, flow, icons, pop, th};
 use serde_json::{Value as Json, json};
 use umodo_formats::time::Now;
 use umodo_formats::types::info::{InfoLook, Into as Split, Place, Show, ViewKind};
-use umodo_sdk::{Cx, How, Load};
+use umodo_host::{Carry, Cx, How, Load};
 
 /// All views, their titles and icons.
 pub const ALL: &[(ViewKind, &str, &str)] = &[

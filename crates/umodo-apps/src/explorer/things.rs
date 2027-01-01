@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use umodo_core::core;
 use umodo_explore::*;
 use umodo_formats::time::Now;
-use umodo_sdk::Waker;
+use umodo_host::Waker;
 
 /// Their names, titles and icons, and the app that each belongs to.
 pub const KINDS: &[(&str, &str, &str, &str)] = &[

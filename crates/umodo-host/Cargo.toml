@@ -1,0 +1,25 @@
+[package]
+name = "umodo-host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "An Umodo app that draws by itself: core apps, and the stand-in for an app that only describes its views"
+
+[dependencies]
+metalcore.workspace = true
+umodo-formats.workspace = true
+umodo-sdk.workspace = true
+egui = { workspace = true, features = ["serde"] }
+epaint = { version = "0.37", features = ["serde", "bytemuck"] }
+bytemuck.workspace = true
+postcard.workspace = true
+serde.workspace = true
+serde_json = "1"
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+
+[lib]
+doctest = false
+
+[[test]]
+name = "both"
+harness = false

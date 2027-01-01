@@ -13,7 +13,7 @@ use umodo_formats::types::common::Head;
 use umodo_formats::types::doo::{Doos as Group, GoodFor, Node as One, Wire};
 use umodo_formats::types::run::{Does, Input, Output, ValueSpec};
 use umodo_formats::value::Kind as Of;
-use umodo_sdk::*;
+use umodo_host::*;
 
 impl Idex {
     /// Saves the doos among the selected nodes as a group, and puts one node of it beside them. They stay as they are.

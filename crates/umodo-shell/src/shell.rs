@@ -13,7 +13,7 @@ use std::sync::Arc;
 use tmec::grips::Hand;
 use tmec::{Id, Op, Target, Tiling};
 use umodo_formats::types::work;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// What the shell needs from the rest of Umodo.
 pub trait Desk: Send + Sync {
@@ -371,10 +371,10 @@ impl Shell {
     }
 
     /// An app that is part of this program: it runs on a thread of its own.
-    pub fn add(&mut self, services: Arc<dyn umodo_sdk::Services>, make: fn() -> Box<dyn umodo_sdk::App>) {
+    pub fn add(&mut self, services: Arc<dyn umodo_host::Services>, make: fn() -> Box<dyn umodo_host::App>) {
         let manifest = make().manifest();
         let name = manifest.name.clone();
-        self.install(manifest, Arc::new(move |bell| Ok(umodo_sdk::start(&name, make, services.clone(), bell))));
+        self.install(manifest, Arc::new(move |bell| Ok(umodo_host::start(&name, make, services.clone(), bell))));
     }
 
     pub fn look(&mut self, l: Look) {
@@ -1388,6 +1388,7 @@ impl Shell {
             Say::Chosen { area, what } => self.chosen(area, what),
             Say::Over(o) => self.over(app, o),
             Say::OverInput(all) => {
+                let all = all.iter().filter_map(umodo_host::input::event).collect();
                 let w = self.over.keys().copied().find(|w| self.window(*w).is_some_and(|w| w.now().apps.values().any(|a| a.now().app == app)));
                 self.over_input.extend(w.map(|w| (w, all)));
             }

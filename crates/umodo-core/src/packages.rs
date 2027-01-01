@@ -8,10 +8,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::sync::atomic::{AtomicU64, Ordering};
+use umodo_host::thin::{self, Way};
 use umodo_formats::doc::File;
 use umodo_formats::types::common::Head;
 use umodo_formats::types::own::{Package, Setup, Uses};
-use umodo_sdk::Manifest;
+use umodo_host::Manifest;
 use umodo_shell::apps::Starter;
 
 /// Where a server will say what there is.
@@ -441,13 +442,19 @@ impl Core {
         serde_json::from_str(&std::fs::read_to_string(i.folder.join("app.json")).ok()?).ok()
     }
 
+    /// How an app in this folder talks to the core, or why it can't.
+    pub fn way(folder: &std::path::Path) -> Result<Way, String> {
+        let said = std::fs::read_to_string(folder.join("app.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok());
+        thin::way(&said.unwrap_or_default())
+    }
+
     /// How an app runs that is installed as a package: as a process of its own.
     pub fn program(self: &Arc<Core>, i: &Installed) -> Option<(Manifest, Starter)> {
         let m = Core::app_of(i)?;
-        let link = std::fs::read_to_string(i.folder.join("app.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v["link"].as_u64());
-        if link != Some(umodo_sdk::LINK as u64) {
-            return Some((m, Arc::new(|_| Err("It was made for another version of Umodo. Moapps may have a newer one.".into()))));
-        }
+        let way = match Core::way(&i.folder) {
+            Ok(w) => w,
+            Err(e) => return Some((m, Arc::new(move |_| Err(e.clone())))),
+        };
         let runs = &i.manifest.runs;
         let sys = format!("{}-{}", std::env::consts::OS, if std::env::consts::ARCH == "x86_64" { "x64" } else { std::env::consts::ARCH });
         let words = runs.get(&sys).or(runs.get(std::env::consts::OS)).or(runs.get("any"))?.clone();
@@ -457,7 +464,12 @@ impl Core {
             let w: Vec<String> = words.iter().map(|w| metalcore::files::fill(w, &at)).collect();
             let mut c = std::process::Command::new(&w[0]);
             c.args(&w[1..]).current_dir(&folder);
-            umodo_sdk::spawn(c, Arc::new(crate::services::For(core.clone(), name.clone())), bell).map_err(|e| format!("{}: {e}", w[0]))
+            let services = Arc::new(crate::services::For(core.clone(), name.clone()));
+            match way {
+                Way::Thin => thin::spawn(&name, c, services, bell),
+                Way::Own => umodo_host::spawn(c, services, bell),
+            }
+            .map_err(|e| format!("{}: {e}", w[0]))
         });
         Some((m, start))
     }

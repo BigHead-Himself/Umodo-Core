@@ -18,7 +18,7 @@ use umodo_core::sys::Clip;
 use umodo_core::{core, index};
 use umodo_explore::*;
 use umodo_formats::types::info::ViewKind;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// What is in a file, for the preview.
 #[derive(Clone, Default)]

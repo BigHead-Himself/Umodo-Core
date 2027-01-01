@@ -6,7 +6,7 @@ use egui::Ui;
 use metalcore::pop::{Ended, Pop};
 use serde_json::json;
 use umodo_formats::types::info::ViewKind;
-use umodo_sdk::{AreaKind, Cx, Division, Edge, Panel, Section, View};
+use umodo_host::{AreaKind, Cx, Division, Edge, Panel, Section, View};
 
 /// The sections that every area with results can have.
 pub fn sections() -> Vec<Section> {

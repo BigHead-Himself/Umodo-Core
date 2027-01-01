@@ -11,7 +11,7 @@ use umodo_core::pictures::Icons;
 use umodo_formats::types::run::{Call, Does, Holds, Input};
 use umodo_formats::types::run::Context as When;
 use umodo_formats::value::Kind;
-use umodo_sdk::SetBy;
+use umodo_host::SetBy;
 
 thread_local! {
     static ICONS: RefCell<Icons> = RefCell::default();
@@ -531,7 +531,7 @@ pub fn who(name: &str) -> (String, String) {
 }
 
 /// The places where something is used, as rows; two clicks open them in their apps.
-pub fn used_by(ui: &mut Ui, cx: &mut umodo_sdk::Cx, area: umodo_sdk::Area, l: &[umodo_core::uses::Use]) {
+pub fn used_by(ui: &mut Ui, cx: &mut umodo_host::Cx, area: umodo_host::Area, l: &[umodo_core::uses::Use]) {
     if l.is_empty() {
         ui.faint("Nothing uses it yet.");
     }
@@ -540,7 +540,7 @@ pub fn used_by(ui: &mut Ui, cx: &mut umodo_sdk::Cx, area: umodo_sdk::Area, l: &[
         let r = ui.add(Btn::new(if u.app == "hotkeys" { say_keys(&u.title) } else { u.title.clone() }).icon(u.icon.as_str()).left().flat().wide(ui.available_width()).tip(format!("{of}. A click opens it")));
         if r.clicked() {
             let (kind, state) = match u.app { "menus" => ("editor", json!({"menu": u.id})), _ => ("explore", json!({"active": u.id})) };
-            cx.open_in(u.app, kind, umodo_sdk::How::Best, Some(area), state);
+            cx.open_in(u.app, kind, umodo_host::How::Best, Some(area), state);
         }
     }
 }

@@ -31,7 +31,7 @@ use umodo_formats::types::info::ViewKind;
 use umodo_formats::types::menu::{Menu, MenuType, Thing};
 use umodo_formats::types::metal::{Column, Control, Layout, More, Part, Sizes, Tiles};
 use umodo_formats::types::run::Does;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// The types: value, title, icon, what it is.
 pub const TYPES: &[(MenuType, &str, &str, &str)] = &[
@@ -1538,7 +1538,7 @@ impl Menus {
 
 /// The theme as the core has it, for what is laid out without a window.
 fn th_of() -> Arc<Theme> {
-    Arc::new(umodo_sdk::host::theme(&umodo_core::services::look(core())))
+    Arc::new(umodo_host::host::theme(&umodo_core::services::look(core())))
 }
 
 /// Slots as large as their items, or alike: what the file says of the band of a slot.

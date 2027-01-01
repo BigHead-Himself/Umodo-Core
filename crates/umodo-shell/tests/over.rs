@@ -5,7 +5,7 @@ use egui::{Color32, Key, Ui, pos2};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use umodo_sdk::*;
+use umodo_host::*;
 use umodo_shell::Desk;
 use umodo_shell::quiet::Quiet;
 
@@ -94,7 +94,7 @@ fn open(over: bool) -> (Quiet, Arc<Mutex<Seen>>) {
     let s = seen.clone();
     let run = move |bell| {
         let s = s.clone();
-        Ok(umodo_sdk::start("draws", move || Box::new(Draws(s)), Arc::new(NoServices), bell))
+        Ok(umodo_host::start("draws", move || Box::new(Draws(s)), Arc::new(NoServices), bell))
     };
     q.shell.install(Draws(seen.clone()).manifest(), Arc::new(run));
     if over {

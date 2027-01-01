@@ -3,7 +3,7 @@
 use crate::model::*;
 use crate::shell::*;
 use tmec::Id;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// The commands of the shell, as an app has them.
 pub fn manifest() -> Manifest {

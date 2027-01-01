@@ -5,7 +5,7 @@ mod demo;
 
 use serde_json::{Value, json};
 use std::sync::Arc;
-use umodo_sdk::{Edge, Hello, How, NoServices};
+use umodo_host::{Edge, Hello, How, NoServices};
 use umodo_shell::{Ask, NoDesk};
 use umodo_shell::model::{Full, State};
 use umodo_shell::quiet::Quiet;
@@ -183,7 +183,7 @@ fn panels() {
 fn commands_without_a_window() {
     struct Core(std::sync::atomic::AtomicUsize);
     impl umodo_shell::shell::Desk for Core {
-        fn run(&self, _: &str, _: &Value, _: Option<umodo_sdk::Area>) -> Result<Value, String> {
+        fn run(&self, _: &str, _: &Value, _: Option<umodo_host::Area>) -> Result<Value, String> {
             self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Ok(Value::Null)
         }
@@ -279,7 +279,7 @@ fn kept_and_read() {
     q.shell.new_inner_tab(q.win, slot);
     q.settle();
     let work = q.shell.window(q.win).unwrap().now().clone();
-    let all: std::collections::BTreeMap<String, umodo_sdk::Manifest> = q.shell.apps.known.iter().map(|(n, k)| (n.clone(), k.manifest.clone())).collect();
+    let all: std::collections::BTreeMap<String, umodo_host::Manifest> = q.shell.apps.known.iter().map(|(n, k)| (n.clone(), k.manifest.clone())).collect();
     let known = |n: &str| all.get(n).cloned();
     let a = umodo_shell::model::write(&work, &known);
     let text = serde_json::to_string(&a).unwrap();

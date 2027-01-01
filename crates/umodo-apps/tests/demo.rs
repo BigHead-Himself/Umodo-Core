@@ -1,7 +1,7 @@
 //! The core apps in the made-up world, without a screen: every area opens, and a few things are done as people do them.
 //! One test, since a process has one core.
 
-use umodo_sdk::Args;
+use umodo_host::Args;
 use umodo_try::{World, look, rest, run, until};
 
 #[test]

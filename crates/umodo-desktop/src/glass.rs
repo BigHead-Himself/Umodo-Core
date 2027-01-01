@@ -12,7 +12,7 @@ use egui_wgpu::wgpu::{self, CurrentSurfaceTexture as Got};
 use egui_wgpu::{RenderState, ScreenDescriptor};
 use std::cell::{Cell, RefCell};
 use std::ptr::{null, null_mut};
-use umodo_sdk::Over;
+use umodo_host::Over;
 use windows::Win32::Graphics::DirectComposition as C;
 use windows::core::Interface;
 use windows_sys::Win32::Foundation as F;

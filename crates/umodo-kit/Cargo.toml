@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 trakore.workspace = true
 umodo-formats.workspace = true
-umodo-sdk.workspace = true
+umodo-host.workspace = true
 umodo-explore.workspace = true
 metalcore.workspace = true
 egui.workspace = true

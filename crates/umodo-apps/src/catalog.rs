@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use umodo_core::core;
 use umodo_core::packages::{ASKS, Comment, Getting, Installed, Offer, folder};
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// Something of the catalogue, or something that is installed, or both.
 #[derive(Clone, Debug, PartialEq)]

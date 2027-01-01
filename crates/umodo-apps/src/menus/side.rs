@@ -1,5 +1,6 @@
 //! The panels beside the editor: what can be added, the chosen item, the menu as a whole, and the menus in trees.
 
+use umodo_host::Carry;
 use super::*;
 use crate::hotkeys;
 use crate::kit::{Leaf, Twig, does_editor, hotk, icon_picker, picker, tree, typed};

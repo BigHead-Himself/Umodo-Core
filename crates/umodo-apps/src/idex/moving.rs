@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Instant;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// How long it takes, in seconds.
 const TIME: f32 = 0.25;

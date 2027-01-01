@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
-use umodo_sdk::*;
+use umodo_host::*;
 
 struct Counter(i32);
 

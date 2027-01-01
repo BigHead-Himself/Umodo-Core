@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use umodo_explore::{Explorer, Explores, Item, Listed, Pictures, Shared, Shelf};
 use umodo_formats::time::Now;
-use umodo_sdk::{Area, Cx};
+use umodo_host::{Area, Cx};
 
 struct Sight {
     period: Period,

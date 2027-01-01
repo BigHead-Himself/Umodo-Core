@@ -8,7 +8,7 @@ use std::sync::Arc;
 use umodo_explore::*;
 use umodo_formats::time::Now;
 use umodo_formats::types::info::ViewKind;
-use umodo_sdk::{App, Area, Cx, Hello, Manifest, NoServices, Run, View};
+use umodo_host::{App, Area, Cx, Hello, Manifest, NoServices, Run, View};
 use umodo_shell::NoDesk;
 use umodo_shell::quiet::Quiet;
 

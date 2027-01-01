@@ -236,7 +236,7 @@ pub fn found(core: &Arc<Core>, a: &Auto, with: &Map<String, Value>) -> Result<Ve
             let show = text("show");
             let open: Vec<String> = core.open_apps();
             let l = core.apps.read().unwrap();
-            Ok(l.iter().filter(|m| match show.as_str() { "core" => m.kind == umodo_sdk::AppKind::Core, "main" => m.kind != umodo_sdk::AppKind::Core, "running" => open.contains(&m.name), _ => true }).map(|m| Thing { title: Some(m.title.clone()), icon: Some(m.icon.clone()), tip: Some(format!("{}\n{}", m.about, if open.contains(&m.name) { "Goes to the window that has it" } else { "Opens a window with it" })), does: call("umodo:open-app", json!({"app": m.name, "how": "window"})), with: [("app".to_string(), json!(m.name)), ("running".to_string(), json!(open.contains(&m.name)))].into_iter().collect(), ..Default::default() }).collect())
+            Ok(l.iter().filter(|m| match show.as_str() { "core" => m.kind == umodo_host::AppKind::Core, "main" => m.kind != umodo_host::AppKind::Core, "running" => open.contains(&m.name), _ => true }).map(|m| Thing { title: Some(m.title.clone()), icon: Some(m.icon.clone()), tip: Some(format!("{}\n{}", m.about, if open.contains(&m.name) { "Goes to the window that has it" } else { "Opens a window with it" })), does: call("umodo:open-app", json!({"app": m.name, "how": "window"})), with: [("app".to_string(), json!(m.name)), ("running".to_string(), json!(open.contains(&m.name)))].into_iter().collect(), ..Default::default() }).collect())
         }
         crate::launcher::AUTO => Ok(crate::launcher::things(core, &text("of"))),
         "umodo:clipboard" => {

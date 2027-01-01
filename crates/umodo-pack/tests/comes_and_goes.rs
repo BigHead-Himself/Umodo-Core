@@ -4,7 +4,7 @@
 use metalcore::Metal;
 use serde_json::{Value, json};
 use std::process;
-use umodo_sdk::*;
+use umodo_host::*;
 use umodo_try::{World, rest, until};
 
 struct Counter(i64);

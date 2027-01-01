@@ -16,7 +16,7 @@ use umodo_formats::types::common::{Head, OneOrMany};
 use umodo_formats::types::own::{SetWhen, Settings as Doc};
 use umodo_formats::types::run::Holds;
 use umodo_formats::types::track::{Moment, Record};
-use umodo_sdk::Setting;
+use umodo_host::Setting;
 
 /// Whoever changes settings in Umodo's windows.
 pub const USER: &str = "user";
@@ -617,7 +617,7 @@ fn shorten(h: &mut History) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use umodo_sdk::SetBy;
+    use umodo_host::SetBy;
 
     fn at(root: &Path, device: &str) -> Settings {
         let s = Settings { folder: root.into(), right: root.join(device), device: device.into(), ..Default::default() };

@@ -1,5 +1,5 @@
 //! Umodo's windows. They hold workspaces, those hold the areas of apps, and those hold inner areas with their tabs and
-//! panels. Apps only draw what is inside of all that; see [`umodo_sdk`].
+//! panels. Apps only draw what is inside of all that; see [`umodo_host`].
 //!
 //! - [`shell`]: the windows, what is opened and closed in them, and who gets which input.
 //! - [`model`]: what is open, and how it is written as a workspace file.

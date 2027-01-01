@@ -6,7 +6,7 @@ publish.workspace = true
 description = "Umodo's windows: workspaces, app areas, inner areas, tabs and panels, with whatever apps draw in them"
 
 [dependencies]
-umodo-sdk.workspace = true
+umodo-host.workspace = true
 umodo-formats.workspace = true
 metalcore.workspace = true
 tmec.workspace = true

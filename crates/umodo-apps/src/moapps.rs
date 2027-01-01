@@ -10,7 +10,7 @@ use umodo_core::core;
 use umodo_core::packages::{Installed, Offer};
 use umodo_formats::doc::File;
 use umodo_formats::types::own::Package;
-use umodo_sdk::*;
+use umodo_host::*;
 
 pub const NAME: &str = "moapps";
 
@@ -127,7 +127,7 @@ fn template(folder: &std::path::Path, name: &str, title: &str) -> Result<(), Str
     let exe = if cfg!(windows) { format!("target/release/{name}.exe") } else { format!("target/release/{name}") };
     w("manifest.json", serde_json::to_string_pretty(&json!({"umodo": "package/1", "title": title, "about": "What it is for.", "icon": "sparkles", "package": name, "type": "app", "version": "0.1.0", "runs": {"any": [format!("{{folder}}/{exe}")]}})).unwrap())?;
     w("Cargo.toml", format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\numodo-sdk = {{ git = \"https://github.com/BigHead-Himself/Umodo-Core\" }}\n"))?;
-    w("src/main.rs", format!(r#"use umodo_sdk::*;
+    w("src/main.rs", format!(r#"use umodo_host::*;
 
 #[derive(Default)]
 struct Mine {{

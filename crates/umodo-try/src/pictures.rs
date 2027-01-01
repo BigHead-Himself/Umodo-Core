@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use umodo_core::sys::{Clip, Screen, Sys, Window};
 use umodo_core::{Core, Home, desk, services};
-use umodo_sdk::{Hello, How};
+use umodo_host::{Hello, How};
 use umodo_shell::quiet::Quiet;
 
 use crate::Make;
@@ -102,7 +102,7 @@ pub fn pictures(more: Vec<Make>) {
                     "drag" => { let l: Vec<f32> = v.split(',').map(|x| x.trim().parse().unwrap()).collect(); q.drag((l[0], l[1]), (l[2], l[3])); }
                     "hold" => { let l: Vec<f32> = v.split(',').map(|x| x.trim().parse().unwrap()).collect(); q.hold((l[0], l[1]), (l[2], l[3])); }
                     "shift" => drop(q.tap_shift()),
-                    "run" => { let (c, w) = v.split_once(' ').unwrap_or((v, "null")); let (a, c) = c.split_once(':').unwrap_or((app, c)); q.shell.run(a, c, umodo_sdk::Args(serde_json::from_str(w).unwrap()), None); q.settle(); }
+                    "run" => { let (c, w) = v.split_once(' ').unwrap_or((v, "null")); let (a, c) = c.split_once(':').unwrap_or((app, c)); q.shell.run(a, c, umodo_host::Args(serde_json::from_str(w).unwrap()), None); q.settle(); }
                     "show" => {
                         let a = q.shell.window(q.win).and_then(|w| w.now().inner.values().next().map(|i| i.now().area)).unwrap();
                         q.shell.section(a, v, Some(true));

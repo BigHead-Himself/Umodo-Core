@@ -9,7 +9,7 @@ use umodo_formats::doc::File;
 use umodo_formats::types::common::{Head, Things};
 use umodo_formats::types::doo::{Change, Keys as KeySet};
 use umodo_formats::types::run::{Context, Does, Hotkey};
-use umodo_sdk::Manifest;
+use umodo_host::Manifest;
 use umodo_shell::keys::plain;
 
 /// Somebody's own hotkeys, and what they have changed about others.
@@ -118,7 +118,7 @@ pub fn of_app(m: &Manifest) -> Set {
 
 /// Those of them that work in every program.
 fn everywhere(m: &Manifest) -> Option<Set> {
-    let l: Vec<umodo_sdk::Command> = m.commands.iter().filter(|c| c.everywhere).cloned().collect();
+    let l: Vec<umodo_host::Command> = m.commands.iter().filter(|c| c.everywhere).cloned().collect();
     (!l.is_empty()).then(|| of_app(&Manifest { commands: l, ..m.clone() }))
 }
 

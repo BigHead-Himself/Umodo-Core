@@ -24,7 +24,7 @@ use umodo_formats::time::Now;
 use umodo_formats::types::doo::Doos as Group;
 use umodo_formats::types::run::{Call, Does, Input};
 use umodo_formats::value::Kind;
-use umodo_sdk::{Args, How, Manifest};
+use umodo_host::{Args, How, Manifest};
 use umodo_shell::Shell;
 
 /// A service of another crate, by the word before the dot: "track.add".
@@ -341,7 +341,7 @@ impl Core {
             self.sys.notify("Umodo", text);
         }
         let (i, t) = (icon.to_string(), text.to_string());
-        let b = buttons.into_iter().map(|b| (b.0.to_string(), b.1.to_string(), b.2.to_string(), umodo_sdk::Args(b.3))).collect();
+        let b = buttons.into_iter().map(|b| (b.0.to_string(), b.1.to_string(), b.2.to_string(), umodo_host::Args(b.3))).collect();
         self.window(move |s| s.ask(&i, t, b));
     }
 

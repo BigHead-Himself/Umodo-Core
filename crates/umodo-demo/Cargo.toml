@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 umodo-core.workspace = true
 umodo-formats.workspace = true
-umodo-sdk.workspace = true
+umodo-host.workspace = true
 trakore.workspace = true
 metalcore.workspace = true
 draw-core = { path = "../draw-core" }

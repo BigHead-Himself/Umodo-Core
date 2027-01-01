@@ -4,7 +4,7 @@
 use egui::{Modifiers, PointerButton, Rect};
 use serde_json::{Value, json};
 use std::path::Path;
-use umodo_sdk::{Args, How};
+use umodo_host::{Args, How};
 use umodo_shell::layout::InnerGeo;
 use umodo_shell::quiet::Quiet;
 use umodo_try::{World, rest, until};

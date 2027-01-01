@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use umodo_formats::time::Now;
 use umodo_formats::types::info::{Filter, InfoLook, Place, Search, Seek, Show, ShowMore, View, ViewKind};
-use umodo_sdk::{Chosen, Command, Context, Cx, How, Load, Run};
+use umodo_host::{Chosen, Command, Context, Cx, How, Load, Run};
 
 /// Something that the app can do with items.
 #[derive(Clone, Debug, Default)]
@@ -232,7 +232,7 @@ pub struct Explorer {
     pub(crate) here: usize,
     pub(crate) did: Vec<Did>,
     /// The area that it is in.
-    pub(crate) area: umodo_sdk::Area,
+    pub(crate) area: umodo_host::Area,
 }
 
 impl Explorer {

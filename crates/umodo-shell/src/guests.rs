@@ -9,7 +9,7 @@ use epaint::Mesh;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// The window it is in, the area that shows it, and its name there.
 pub type Key = (Win, Area, String);

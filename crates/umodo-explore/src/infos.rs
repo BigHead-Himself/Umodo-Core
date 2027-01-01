@@ -14,7 +14,7 @@ use std::rc::Rc;
 use umodo_formats::infos::{InfoPath, Step};
 use umodo_formats::query::Relation;
 use umodo_formats::types::info::{Show, ViewKind};
-use umodo_sdk::{Cx, View};
+use umodo_host::{Cx, View};
 
 /// How large the window is that it opens in.
 pub const SIZE: [f32; 2] = [780.0, 540.0];

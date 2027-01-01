@@ -14,7 +14,7 @@ use umodo_explore::{Action, Did, Explorer, Explores, Fold, InfoKind, Item, Kind,
 use umodo_formats::types::common::Duration;
 use umodo_formats::types::info::ViewKind;
 use umodo_formats::types::run::{Context as When, Does, Holds, Hotkey, HotkeyType};
-use umodo_sdk::*;
+use umodo_host::*;
 
 pub(crate) const TYPES: &[(HotkeyType, &str, &str, &str)] = &[
     (HotkeyType::Press, "press", "Press", "Runs once when the last key goes down"),

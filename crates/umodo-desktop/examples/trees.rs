@@ -4,7 +4,7 @@
 mod demo;
 
 use std::sync::Arc;
-use umodo_sdk::{Hello, NoServices};
+use umodo_host::{Hello, NoServices};
 use umodo_shell::{NoDesk, Shell};
 
 fn main() {

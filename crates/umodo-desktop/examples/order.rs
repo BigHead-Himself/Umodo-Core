@@ -23,7 +23,7 @@ mod checks {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use umodo_desktop::Teller;
-    use umodo_sdk::{Hello, How, NoServices, Win};
+    use umodo_host::{Hello, How, NoServices, Win};
     use umodo_shell::{NoDesk, Shell};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;

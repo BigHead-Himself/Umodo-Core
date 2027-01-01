@@ -11,7 +11,7 @@ use metalcore::theme::mix;
 use metalcore::widgets::{draw, nest, pop};
 use metalcore::{Btn, Theme, Tips, icons, tiles};
 use tmec::Id;
-use umodo_sdk::{Args, Edge, How, Shown, Win};
+use umodo_host::{Args, Edge, How, Shown, Win};
 
 /// The colors of a level: its details, its bars, and the surface behind the tabs of its panels.
 #[derive(Clone, Copy)]
@@ -778,9 +778,9 @@ struct StripOf<'a> {
     h: Hue,
     model: &'a Div,
     panels: &'a Panels,
-    m: &'a umodo_sdk::Manifest,
+    m: &'a umodo_host::Manifest,
     key: (Win, Id, Option<Id>, Edge, usize),
-    area: umodo_sdk::Area,
+    area: umodo_host::Area,
 }
 
 /// The buttons or tabs that say which sections a division has.
@@ -855,7 +855,7 @@ struct SectionOf<'a> {
     r: Rect,
     d: &'a DivGeo,
     x: &'a SecGeo,
-    about: &'a umodo_sdk::Section,
+    about: &'a umodo_host::Section,
     h: Hue,
     group: Id,
     slot: Option<Id>,
@@ -1240,7 +1240,7 @@ fn areas(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &InnerGeo) {
     let (win, slot) = (geo.win, g.slot);
     let Some(m) = s.apps.known.get(&g.app).map(|k| k.manifest.clone()) else { return };
     let group = s.window(win).and_then(|w| w.now().apps.get(&g.group)).map(|a| a.now().app.clone()).unwrap_or(g.app.clone());
-    let mut all: Vec<(String, umodo_sdk::AreaKind)> = m.areas.iter().filter(|a| !a.hidden).map(|a| (g.app.clone(), a.clone())).collect();
+    let mut all: Vec<(String, umodo_host::AreaKind)> = m.areas.iter().filter(|a| !a.hidden).map(|a| (g.app.clone(), a.clone())).collect();
     // Pages and canvases are at home everywhere.
     if group != "idex" && s.accepts(&group, "idex") {
         if let Some(k) = s.apps.known.get("idex") {
@@ -1311,7 +1311,7 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
         if ico(ui, b, id(("tips", win, g.id, icon)), icon, if icon == "heart" { t.c.support } else { t.c.text_2 }, false, tip).clicked() {
             let app = app.clone();
             s.later(move |s| match icon {
-                "x" if over => s.apps.say(&app, umodo_sdk::ToApp::Event { name: "over-tips".into(), with: false.into() }),
+                "x" if over => s.apps.say(&app, umodo_host::ToApp::Event { name: "over-tips".into(), with: false.into() }),
                 "x" => {
                     let set = |v: serde_json::Value| Args(serde_json::json!({ "app": "umodo", "name": "tips-bar", "value": v }));
                     s.run("umodo", "setting", set(false.into()), None);
@@ -1355,7 +1355,7 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     let held = s.contexts(win);
     let kind = k.focus.and_then(|f| k.inner.get(&f)).filter(|i| i.now().app == app).map(|i| i.now().kind.clone()).unwrap_or_default();
     let tip = if s.tip.is_empty() { m.tips.first().cloned().unwrap_or_default() } else { s.tip.clone() };
-    let mut hots: Vec<(&keys::Hot, &umodo_sdk::Command)> = s.hot.iter().filter(|h| h.app == app).filter_map(|h| m.commands.iter().find(|c| c.name == h.command).map(|c| (h, c))).filter(|(h, c)| !c.quiet && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|w| held.contains(&if w.contains(':') { w.clone() } else { format!("{app}:{w}") }))).collect();
+    let mut hots: Vec<(&keys::Hot, &umodo_host::Command)> = s.hot.iter().filter(|h| h.app == app).filter_map(|h| m.commands.iter().find(|c| c.name == h.command).map(|c| (h, c))).filter(|(h, c)| !c.quiet && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|w| held.contains(&if w.contains(':') { w.clone() } else { format!("{app}:{w}") }))).collect();
     // The most specific ones are the ones worth telling: those of this place, and of what is under the mouse.
     hots.sort_by_key(|(h, _)| std::cmp::Reverse((!h.anywhere, !h.area.is_empty(), h.when.len())));
     let mut had: Vec<&str> = vec![];
@@ -1522,7 +1522,7 @@ pub enum Drop {
     Section { group: Id, slot: Option<Id>, edge: Edge, n: usize, at: usize },
     Out,
     /// It is linked with this area.
-    Link(umodo_sdk::Area),
+    Link(umodo_host::Area),
     /// It can't go here, and why.
     No(&'static str),
 }

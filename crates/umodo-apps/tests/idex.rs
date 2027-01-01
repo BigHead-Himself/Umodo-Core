@@ -10,7 +10,7 @@ fn has(q: &mut umodo_shell::quiet::Quiet, p: &std::path::Path, what: &str) {
     until(q, &format!("{what:?} in {}", p.display()), |_| std::fs::read_to_string(p).is_ok_and(|s| s.contains(what)));
 }
 
-fn area(q: &umodo_shell::quiet::Quiet) -> umodo_sdk::Area {
+fn area(q: &umodo_shell::quiet::Quiet) -> umodo_host::Area {
     q.shell.window(q.win).and_then(|w| w.now().inner.values().next().map(|i| i.now().area)).unwrap()
 }
 

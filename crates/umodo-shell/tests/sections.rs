@@ -4,7 +4,7 @@
 use egui::Ui;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use umodo_sdk::*;
+use umodo_host::*;
 use umodo_shell::NoDesk;
 use umodo_shell::model::{Panels, State};
 use umodo_shell::quiet::Quiet;
@@ -53,7 +53,7 @@ impl App for Songs {
 
 fn open() -> Quiet {
     let mut q = Quiet::new(1000.0, 700.0, Hello::default(), Arc::new(NoDesk));
-    let start = |bell| Ok(umodo_sdk::start("songs", || Box::new(Songs::default()), Arc::new(NoServices), bell));
+    let start = |bell| Ok(umodo_host::start("songs", || Box::new(Songs::default()), Arc::new(NoServices), bell));
     q.shell.install(Songs::default().manifest(), Arc::new(start));
     q.shell.open_window("songs");
     q.settle();

@@ -11,7 +11,7 @@ use metalcore::flow::{self, Names};
 use metalcore::{Btn, Field, Metal, Num, Setv, Slide, icons, pop, seg, th};
 use serde_json::{Value as Json, json};
 use umodo_formats::types::info::{Into as Split, ViewKind};
-use umodo_sdk::{Cx, View};
+use umodo_host::{Cx, View};
 
 /// A group of buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

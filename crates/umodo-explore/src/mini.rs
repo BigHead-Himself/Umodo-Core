@@ -10,7 +10,7 @@ use metalcore::{Btn, Theme, Tips, flow, nest, show, th};
 use serde_json::{Map, Value as Json, json};
 use std::collections::BTreeMap;
 use umodo_formats::types::info::ViewKind;
-use umodo_sdk::{Cx, View};
+use umodo_host::{Cx, View};
 
 /// The folder of the saved searches that hops are in.
 pub(crate) const HOPS: &str = "Hops";

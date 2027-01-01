@@ -9,7 +9,7 @@ use metalcore::{Col, HeadDid, Theme, Tips, flow, icons, outline, pop};
 use serde_json::{Value as Json, json};
 use umodo_formats::time::Now;
 use umodo_formats::types::info::{InfoLook, Place, ViewKind};
-use umodo_sdk::Cx;
+use umodo_host::Cx;
 
 /// Changes to be made when a menu is done.
 pub(crate) type Later = Vec<Box<dyn FnOnce(&mut Explorer)>>;

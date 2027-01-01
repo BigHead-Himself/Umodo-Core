@@ -1,20 +1,17 @@
-//! An Umodo app: it says what it is ([`Manifest`]), and draws the parts that the shell asks for ([`App`]). It runs on a
-//! thread of its own ([`start`]) or in a process of its own ([`serve`] and [`spawn`]); the shell can't tell the difference.
-//!
-//! An app never sees a window. It gets the rectangles that its inner areas and panel sections have in one, with the input
-//! that is meant for them, and gives back triangles. So a slow or broken app can't stop the others, and everything around
-//! the areas looks and works the same in all of them.
+//! What an Umodo app is made with. It says what it is ([`Manifest`]), what it can do, and what it shows, and Umodo's core
+//! draws it and does everything else.
 
 pub mod ai;
-pub mod app;
-pub mod host;
-pub mod link;
+pub mod color;
+pub mod cx;
 pub mod manifest;
+pub mod node;
+pub mod parts;
+pub mod run;
 pub mod say;
+pub mod ui;
 
-pub use app::{App, Args, Cx, NoServices, Run, Services, Teller, View, Waker};
-pub use host::{Host, embed};
-pub use link::{LINK, Link, serve, spawn, start};
+pub use cx::{Args, Cx, NoServices, Run, Services, Teller, Waker};
 pub use manifest::*;
 pub use say::*;
 

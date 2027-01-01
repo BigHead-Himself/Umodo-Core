@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use umodo_core::sys::Sys;
 use umodo_core::{Core, Home, desk, services};
-use umodo_sdk::{Args, Hello, How};
+use umodo_host::{Args, Hello, How};
 use umodo_shell::quiet::Quiet;
 
 /// A system without windows, whose trash is really empty.

@@ -6,7 +6,7 @@ use egui::Ui;
 use metalcore::*;
 use serde_json::{Value, json};
 use umodo_core::core;
-use umodo_sdk::*;
+use umodo_host::*;
 
 pub const NAME: &str = "plugins";
 

@@ -4,7 +4,7 @@ use crate::shell::{Ask, Desk, Shell};
 use egui::{Key, Modifiers, PointerButton, Rect, vec2};
 use metalcore::render::Stage;
 use std::sync::{Arc, Mutex};
-use umodo_sdk::{Hello, Win};
+use umodo_host::{Hello, Win};
 
 /// A window that is only drawn into memory.
 pub struct Quiet {

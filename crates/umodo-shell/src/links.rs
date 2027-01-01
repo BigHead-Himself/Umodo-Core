@@ -13,7 +13,7 @@ use metalcore::{Theme, icons};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tmec::Id;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// What is known of links while Umodo runs. What is linked stands in the tabs themselves ([`InnerTab::link`]).
 #[derive(Default)]

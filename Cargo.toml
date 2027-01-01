@@ -20,6 +20,7 @@ bindcore = { path = "crates/bindcore" }
 boxcore = { path = "crates/boxcore" }
 umodo-explore = { path = "crates/umodo-explore" }
 metalcore = { path = "crates/metalcore" }
+umodo-host = { path = "crates/umodo-host" }
 umodo-sdk = { path = "crates/umodo-sdk" }
 umodo-shell = { path = "crates/umodo-shell" }
 umodo-core = { path = "crates/umodo-core" }

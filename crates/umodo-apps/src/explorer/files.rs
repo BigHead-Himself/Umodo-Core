@@ -14,7 +14,7 @@ use umodo_explore::*;
 use umodo_formats::arrange::{By, What};
 use umodo_formats::query::words::kind_of_ext;
 use umodo_formats::time::{Now, utc_text};
-use umodo_sdk::Waker;
+use umodo_host::Waker;
 
 /// Kinds of files: name, title, icon and hue.
 pub const FILES: &[(&str, &str, &str, f32)] = &[

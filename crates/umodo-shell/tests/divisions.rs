@@ -2,7 +2,7 @@
 
 use egui::{Pos2, Ui, pos2};
 use std::sync::Arc;
-use umodo_sdk::*;
+use umodo_host::*;
 use umodo_shell::NoDesk;
 use umodo_shell::layout::SideGeo;
 use umodo_shell::model::State;
@@ -31,7 +31,7 @@ fn open(panels: Vec<Panel>) -> Quiet {
     let p = panels.clone();
     let start = move |bell| {
         let p = p.clone();
-        Ok(umodo_sdk::start("parts", move || Box::new(Parts(p)), Arc::new(NoServices), bell))
+        Ok(umodo_host::start("parts", move || Box::new(Parts(p)), Arc::new(NoServices), bell))
     };
     q.shell.install(Parts(panels).manifest(), Arc::new(start));
     q.shell.open_window("parts");

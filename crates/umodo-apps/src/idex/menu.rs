@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use umodo_core::core;
 use umodo_formats::types::common::Link;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// What is looked for in a small window: a file, a part of an app, where a link goes.
 struct Choose {

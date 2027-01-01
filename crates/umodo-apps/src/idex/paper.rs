@@ -12,7 +12,7 @@ use egui::{Id, Ui, pos2, vec2};
 use metalcore::*;
 use serde_json::json;
 use umodo_core::core;
-use umodo_sdk::*;
+use umodo_host::*;
 
 /// A table to begin with.
 pub fn small_table() -> Block {

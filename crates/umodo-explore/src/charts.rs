@@ -16,7 +16,7 @@ use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use umodo_formats::time::Now;
 use umodo_formats::types::info::{View, ViewKind};
-use umodo_sdk::{Cx, How};
+use umodo_host::{Cx, How};
 
 const DAY: f64 = 86400e6;
 

@@ -3,7 +3,7 @@
 use egui::{Event, PointerButton, Pos2, Rect, Ui};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use umodo_sdk::*;
+use umodo_host::*;
 use umodo_shell::NoDesk;
 use umodo_shell::quiet::Quiet;
 
@@ -45,7 +45,7 @@ fn open(takes: u64) -> (Quiet, Arc<Mutex<Seen>>) {
     let s = seen.clone();
     let start = move |bell| {
         let s = s.clone();
-        Ok(umodo_sdk::start("slow", move || Box::new(Slow(s)), Arc::new(NoServices), bell))
+        Ok(umodo_host::start("slow", move || Box::new(Slow(s)), Arc::new(NoServices), bell))
     };
     q.shell.install(Slow(seen.clone()).manifest(), Arc::new(start));
     q.shell.open_window("slow");

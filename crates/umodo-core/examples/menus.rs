@@ -8,7 +8,7 @@ use umodo_core::menus::Ask;
 use umodo_core::menus::front::{Front, Happened, Overlay, Stand};
 use umodo_core::sys::{Clip, Screen, Sys, Window};
 use umodo_core::{Core, Home};
-use umodo_sdk::Manifest;
+use umodo_host::Manifest;
 
 struct Fake;
 

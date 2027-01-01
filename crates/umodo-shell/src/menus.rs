@@ -10,7 +10,7 @@ use metalcore::widgets::toggle;
 use metalcore::{Btn, Field, Metal, Num, th};
 use serde_json::{Value, json};
 use tmec::Id;
-use umodo_sdk::{Area, Args, Edge, Manifest, Shown, Win};
+use umodo_host::{Area, Args, Edge, Manifest, Shown, Win};
 
 /// The workspaces that are saved of a window, an app or an area, and a way to save this one.
 pub fn saved(s: &Shell, ui: &mut Ui, win: Win, level: Level) {
@@ -48,7 +48,7 @@ pub fn saved(s: &Shell, ui: &mut Ui, win: Win, level: Level) {
                     let Some(k) = s.work(win) else { return };
                     let slot = slot.or(group.and_then(|g| k.apps[&g].now().last)).or(k.focus).unwrap_or_default();
                     let Some(group) = group.or(k.group_of(slot)).or(k.apps.keys().next().copied()) else { return };
-                    s.load(Some((win, group, slot)), &what, &name, umodo_sdk::How::Here);
+                    s.load(Some((win, group, slot)), &what, &name, umodo_host::How::Here);
                 });
                 metalcore::widgets::pop::close(ui);
             }
@@ -143,7 +143,7 @@ pub fn apps(s: &Shell, ui: &mut Ui, win: Win, group: Id) {
             s.later(move |s| s.switch_app(win, group, &name));
         }
     };
-    for (title, kind) in [("Umodo", umodo_sdk::AppKind::Core), ("Apps", umodo_sdk::AppKind::Main), ("Yours", umodo_sdk::AppKind::User)] {
+    for (title, kind) in [("Umodo", umodo_host::AppKind::Core), ("Apps", umodo_host::AppKind::Main), ("Yours", umodo_host::AppKind::User)] {
         let mut all: Vec<&Manifest> = s.apps.known.values().map(|k| &k.manifest).filter(|m| m.kind == kind).collect();
         if all.is_empty() {
             continue;
@@ -175,13 +175,13 @@ pub fn areas(s: &Shell, ui: &mut Ui, win: Win, slot: Id) {
         menu_title(ui, &m.title);
         list(ui, m);
         match m.accepts {
-            umodo_sdk::Accepts::Any => {
+            umodo_host::Accepts::Any => {
                 menu_line(ui);
                 for k in s.apps.known.values().filter(|k| k.manifest.name != host && k.manifest.areas.iter().any(|a| !a.hidden)) {
                     submenu(ui, &k.manifest.icon, &k.manifest.title, |ui| list(ui, &k.manifest));
                 }
             }
-            umodo_sdk::Accepts::Own if host != "idex" => {
+            umodo_host::Accepts::Own if host != "idex" => {
                 if let Some(k) = s.apps.known.get("idex") {
                     menu_title(ui, &k.manifest.title);
                     list(ui, &k.manifest);
@@ -360,7 +360,7 @@ fn sides(e: Edge) -> (&'static str, &'static str) {
 #[allow(clippy::too_many_arguments)]
 pub fn hidden(s: &Shell, ui: &mut Ui, all: &Panels, m: &Manifest, win: Win, group: Id, slot: Option<Id>, edge: Edge, n: usize) {
     // Those that there can be many of come back as often as somebody wants.
-    let many: Vec<&umodo_sdk::Section> = m.sections.iter().filter(|a| a.many && all.find(&a.name).is_some()).collect();
+    let many: Vec<&umodo_host::Section> = m.sections.iter().filter(|a| a.many && all.find(&a.name).is_some()).collect();
     for a in &many {
         if menu_item(ui, &a.icon, &a.title, "").clicked() {
             let name = a.name.clone();
