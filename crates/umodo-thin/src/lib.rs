@@ -281,11 +281,13 @@ impl App for Thin {
         }
         let key = (v.area, v.part.clone());
         let size = <[f32; 2]>::from(ui.available_size()).map(finite);
-        let now = Seen { kind: v.kind.into(), focus: v.focus, room: v.room, flat: v.flat, size };
+        let now = Seen { kind: v.kind.into(), focus: v.focus, room: v.room, flat: v.flat, size, eye: v.eye, still: v.still };
         let p = self.parts.entry(key.clone()).or_default();
         (p.drawn, p.window) = (true, cx.window);
         if p.seen.as_ref() != Some(&now) {
             let first = p.tree.is_none() || p.seen.is_none();
+            // What lies on a canvas moves with it, and not a picture later.
+            let moved = p.seen.as_ref().is_some_and(|s| s.eye != now.eye);
             p.seen = Some(now.clone());
             let n = self.say(To::Show { area: v.area, part: v.part.clone(), seen: now });
             if first || cx.hello.quiet {
@@ -294,6 +296,8 @@ impl App for Thin {
                 if let Some(n) = self.explored(cx) {
                     self.until(cx, n, self.wait[0]);
                 }
+            } else if moved {
+                self.until(cx, n, self.wait[1]);
             }
         }
         // What is done on a board is in the picture that is drawn now, not only in the next one.

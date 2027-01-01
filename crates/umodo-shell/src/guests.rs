@@ -26,6 +26,8 @@ pub struct Guest {
     pub rect: Rect,
     pub clip: Rect,
     pub scale: f32,
+    /// It lies on all of a canvas: where that looks.
+    pub eye: Option<[f64; 3]>,
     /// The host has shown it in the last picture.
     pub here: bool,
     /// It has gone just now.
@@ -97,6 +99,10 @@ impl Guest {
     pub fn has(&self, p: Pos2) -> bool {
         self.here && !self.still && self.rect.intersect(self.clip).contains(p)
     }
+    /// It lies on all of a canvas, and is drawn on.
+    pub fn is_drawn_on(&self) -> bool {
+        self.here && !self.still && self.eye.is_some()
+    }
     /// The name that it has where input is handed out: no app is called like that.
     pub fn name(&self) -> String {
         format!("\0{}", self.area)
@@ -110,7 +116,7 @@ impl Shell {
         if self.apps.running.get(host).and_then(|r| r.pictures.get(&win)).is_some_and(|x| x.over_at.iter().any(|o| o.contains(p))) {
             return None;
         }
-        self.guests.iter().filter(|(k, g)| k.0 == win && g.host == host && g.has(p)).max_by_key(|(_, g)| g.order).map(|(k, _)| k.clone())
+        self.guests.iter().filter(|(k, g)| k.0 == win && g.host == host && g.has(p)).max_by_key(|(_, g)| (g.eye.is_some(), g.order)).map(|(k, _)| k.clone())
     }
 
     /// The guest that has the keyboard.
@@ -170,7 +176,7 @@ impl Shell {
                 self.next_guest += 1;
                 let g = Guest {
                     left: false, title, icon, whole: serde_json::Value::Null, faint: e.faint, typed: false,
-                    area, app: e.app.clone(), kind: e.kind.clone(), section: e.section.clone(), host: host.clone(), win: self.next_guest, rect: e.rect, clip: e.clip, scale: e.scale, here: true, still: e.still, order, at: e.at,
+                    area, app: e.app.clone(), kind: e.kind.clone(), section: e.section.clone(), host: host.clone(), win: self.next_guest, rect: e.rect, clip: e.clip, scale: e.scale, eye: e.eye, here: true, still: e.still, order, at: e.at,
                     state: e.state.clone(), told: (e.kind.clone(), e.state.clone()), save: None, seen: time, events: vec![], shown: Default::default(), base: vec![], over: vec![],
                 };
                 if new {
@@ -180,7 +186,7 @@ impl Shell {
             }
             let g = self.guests.get_mut(&k).unwrap();
             (g.rect, g.clip, g.scale, g.here, g.still, g.order, g.at, g.seen) = (e.rect, e.clip, e.scale, true, e.still, order, e.at, time);
-            (g.faint, g.whole) = (e.faint, e.whole.clone());
+            (g.faint, g.whole, g.eye) = (e.faint, e.whole.clone(), e.eye);
             if let Some((r, c, s)) = self.fly.as_mut().and_then(|f| f.place(&k, e.rect, e.clip, e.scale)) {
                 (g.rect, g.clip, g.scale) = (r, c, s);
             }
@@ -225,7 +231,7 @@ impl Shell {
             let sharp = 2f32.powf((g.scale.max(0.05).log2() * 3.0).round() / 3.0);
             let size = (g.rect.size() / g.scale).round();
             let known = &self.apps.known[&g.app].manifest;
-            let bare = known.area(&g.kind).is_some_and(|a| a.bare);
+            let bare = g.eye.is_some() || known.area(&g.kind).is_some_and(|a| a.bare);
             let whole = Rect::from_min_size(Pos2::ZERO, size);
             let (part, rect, alone) = if g.section.is_empty() {
                 (Part::Main, if bare { whole } else { whole.shrink2(egui::vec2(6.0, 4.0)) }, false)
@@ -234,7 +240,7 @@ impl Shell {
             };
             let clip = Rect::from_min_max(g.inside(seen.min), g.inside(seen.max)).intersect(whole);
             let inside = has.as_ref() == Some(&k) && frame.focused;
-            let place = Place { area: g.area, since: g.area, kind: g.kind.clone(), part, rect, clip, focus: inside, room: [0.0; 2], alone, flat: false };
+            let place = Place { area: g.area, since: g.area, kind: g.kind.clone(), part, rect, clip, focus: inside, room: [0.0; 2], alone, flat: false, eye: g.eye, still: g.still };
             let one = Frame { window: g.win, size, ppp: frame.ppp * sharp, focused: inside, ..frame.clone() };
             let (app, events) = (g.app.clone(), std::mem::take(&mut g.events));
             said.extend(self.apps.draw(ctx, &one, BTreeMap::from([(app.clone(), (vec![place], events))])));

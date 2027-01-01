@@ -358,7 +358,8 @@ fn sides(e: Edge) -> (&'static str, &'static str) {
 
 /// Sections that are hidden, whichever panel had them last. A click brings one into this division.
 #[allow(clippy::too_many_arguments)]
-pub fn hidden(s: &Shell, ui: &mut Ui, all: &Panels, m: &Manifest, win: Win, group: Id, slot: Option<Id>, edge: Edge, n: usize) {
+pub fn hidden(s: &Shell, ui: &mut Ui, geo: &Geo, all: &Panels, m: &Manifest, group: Id, slot: Option<Id>, edge: Edge, n: usize) {
+    let win = geo.win;
     // Those that there can be many of come back as often as somebody wants.
     let many: Vec<&umodo_host::Section> = m.sections.iter().filter(|a| a.many && all.find(&a.name).is_some()).collect();
     for a in &many {
@@ -373,7 +374,7 @@ pub fn hidden(s: &Shell, ui: &mut Ui, all: &Panels, m: &Manifest, win: Win, grou
         }
     }
     for x in all.hidden() {
-        let Some(a) = m.section(&x.name).filter(|a| !a.many) else { continue };
+        let Some(a) = s.section_of(geo, slot, group, &x.name).filter(|a| !a.many) else { continue };
         if menu_item(ui, &a.icon, &a.title, "").clicked() {
             let name = x.name.clone();
             s.later(move |s| {
@@ -460,8 +461,10 @@ pub fn division(s: &Shell, ui: &mut Ui, geo: &Geo, group: Id, slot: Option<Id>, 
     let app = s.about(geo, slot, group).map(|a| a.0).unwrap_or_default();
     let m = s.apps.known.get(&app).map(|k| k.manifest.clone()).unwrap_or_default();
     if panels.hidden().next().is_some() {
-        submenu(ui, "plus", "Bring back a hidden section", |ui| hidden(s, ui, panels, &m, win, group, slot, edge, n));
+        submenu(ui, "plus", "Bring back a hidden section", |ui| hidden(s, ui, geo, panels, &m, group, slot, edge, n));
     }
+    // What is lent stays with the area that it is lent to.
+    let lent = crate::lent::is_in(&d);
     submenu(ui, "move-up-right", &format!("Give a section to the {other}"), |ui| {
         for name in &active {
             let Some(a) = m.section(name) else { continue };
@@ -471,10 +474,10 @@ pub fn division(s: &Shell, ui: &mut Ui, geo: &Geo, group: Id, slot: Option<Id>, 
             }
         }
     });
-    if menu_item(ui, "move-up-right", &format!("Give this division to the {other}"), "").clicked() {
+    if !lent && menu_item(ui, "move-up-right", &format!("Give this division to the {other}"), "").clicked() {
         s.later(move |s| s.give(win, group, slot, edge, Some((n, None))));
     }
-    if menu_item(ui, "move-up-right", &format!("Give the whole panel to the {other}"), "").clicked() {
+    if !side.divisions.iter().any(crate::lent::is_in) && menu_item(ui, "move-up-right", &format!("Give the whole panel to the {other}"), "").clicked() {
         s.later(move |s| s.give(win, group, slot, edge, None));
     }
     menu_line(ui);
@@ -492,6 +495,9 @@ pub fn division(s: &Shell, ui: &mut Ui, geo: &Geo, group: Id, slot: Option<Id>, 
     if toggle::radios(ui, &mut hover, &[(false, "Pushes the area aside"), (true, "Lies over the area")]) {
         // Everything nearer to the middle than one that lies over the area does so too.
         change(Box::new(move |side| side.divisions.iter_mut().enumerate().filter(|(i, _)| if hover { *i >= n } else { *i <= n }).for_each(|(_, d)| d.hover = hover)));
+    }
+    if lent {
+        return;
     }
     menu_line(ui);
     if menu_item(ui, "maximize-2", "Maximize", "Ctrl+F11").clicked() {
@@ -573,12 +579,14 @@ pub fn section(s: &Shell, ui: &mut Ui, geo: &Geo, group: Id, slot: Option<Id>, e
     go(ui, if up { "arrow-down" } else { "arrow-right" }, if up { "Move down" } else { "Move right" }, |s, n, i| if i + 1 < s.divisions[n].active().count() { s.divisions[n].sections.swap(i, i + 1) });
     menu_line(ui);
     go(ui, "eye-off", "Put away", |s, n, i| { let name = s.divisions[n].sections[i].name.clone(); s.divisions[n].set(&name, State::Inactive) });
-    if menu_item(ui, "maximize-2", "Maximize", "").clicked() {
-        let name = name.clone();
-        s.later(move |s| s.fly_panel(win, group, slot, edge, n, Some((name, true))));
-    }
-    if menu_item(ui, "external-link", "Send flying", "").clicked() {
-        s.later(move |s| s.fly_panel(win, group, slot, edge, n, Some((name, false))));
+    if crate::lent::from(&name).is_none() {
+        if menu_item(ui, "maximize-2", "Maximize", "").clicked() {
+            let name = name.clone();
+            s.later(move |s| s.fly_panel(win, group, slot, edge, n, Some((name, true))));
+        }
+        if menu_item(ui, "external-link", "Send flying", "").clicked() {
+            s.later(move |s| s.fly_panel(win, group, slot, edge, n, Some((name, false))));
+        }
     }
     menu_line(ui);
     submenu(ui, "settings-2", "This part of the panel", |ui| division(s, ui, geo, group, slot, edge, n));

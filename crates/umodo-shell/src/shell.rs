@@ -278,6 +278,8 @@ pub struct Shell {
     pub first: Option<std::time::Duration>,
     /// Parts of apps in boxes of others.
     pub guests: BTreeMap<crate::guests::Key, crate::guests::Guest>,
+    /// How the sections of an area lay in the panels of another one last, by the app and the kind of area.
+    pub(crate) lending: BTreeMap<String, Panels>,
     pub(crate) next_guest: Win,
     /// An area on its way into a box, or out of it.
     pub fly: Option<crate::fly::Fly>,
@@ -342,6 +344,7 @@ impl Shell {
             monitors: vec![],
             wants: Default::default(),
             first: None,
+            lending: Default::default(),
             guests: Default::default(),
             next_guest: Win::MAX / 2,
             fly: None,
@@ -1322,6 +1325,11 @@ impl Shell {
                 }
                 self.open(&other, &kind, how, from, state);
             }
+            Say::Close(a) if let Some((k, g)) = self.guest_of(a) => {
+                // Whoever shows it decides what becomes of it.
+                let (with, host) = (json!({ "area": k.1, "key": k.2 }), g.host.clone());
+                self.apps.say(&host, ToApp::Event { name: "embed-close".into(), with });
+            }
             Say::Close(a) => {
                 if let Some((w, k, s, n)) = self.find(a) {
                     if let Some(x) = self.window_mut(w) {
@@ -1345,7 +1353,7 @@ impl Shell {
                         let t = &mut x.works[k].inner.get_mut(&s).unwrap().tabs[n];
                         (new.since, new.before, new.link) = (t.since, std::mem::take(&mut t.before), t.link.take());
                         if t.app == new.app && t.part.is_empty() && new.part.is_empty() {
-                            new.before.insert(t.kind.clone(), std::mem::take(&mut t.panels));
+                            new.before.insert(t.kind.clone(), t.own());
                             new.panels = new.before.remove(&new.kind).unwrap_or(new.panels);
                         }
                         let now = new.area;
@@ -1400,7 +1408,7 @@ impl Shell {
 
     /// Shows or hides a section, in the panels of the area or in those of its app.
     pub fn section(&mut self, area: Area, name: &str, show: Option<bool>) {
-        let Some((w, k, s, n)) = self.find(area) else { return };
+        let Some((w, k, s, n)) = self.find(area) else { return self.section_lent(area, name, show) };
         let Some(x) = self.window_mut(w) else { return };
         let work = &mut x.works[k];
         let its = work.surface.group_of(s).and_then(|g| work.apps.get_mut(&g)).map(|a| &mut a.now_mut().panels).filter(|p| p.find(name).is_some());
@@ -1417,6 +1425,8 @@ impl Shell {
         if !app.is_empty() && app != "umodo" {
             return self.apps.say(app, ToApp::Run(Run { command: command.into(), args, area }));
         }
+        // The windows know a part of an app in a box by the area that it lies in.
+        let area = area.map(|a| self.guest_of(a).map_or(a, |(k, _)| k.1));
         if !self.does(command, &args, area) {
             match self.desk.run(command, &args.0, area) {
                 Ok(v) => {
@@ -1496,6 +1506,7 @@ impl Shell {
         if first && self.fly.as_ref().is_some_and(|f| f.win == win) {
             self.fly_on(ui, area);
         }
+        self.lend(win);
         let plan = Plan { ui, t: &t, apps: &self.apps, desk: &*self.desk, bare, popup, over: over.then(|| self.over[&win].tips.is_some()), touch: self.touch };
         let (groups, inner, placed) = plan.work(self.windows[at].now_mut(), area);
         let geo = Geo { win, all: Rect2(all), head: Rect2(head), work: Rect2(area), groups, inner, placed };
@@ -1530,6 +1541,13 @@ impl Shell {
         };
         let mut said = self.apps.draw(&ctx, &frame, asks);
         said.extend(self.guests(&ctx, &geo, &frame));
+        if self.lends_anew(win) {
+            // In this frame already, if it hasn't been drawn twice.
+            ctx.request_discard("the panels get other sections");
+            if !ctx.will_discard() {
+                ctx.request_repaint();
+            }
+        }
         // Sections that turned out higher or lower than they were taken for: once more, with the right sizes.
         if self.heights(&geo) != was {
             ctx.request_discard("the sections of panels have other heights");
@@ -1559,8 +1577,8 @@ impl Shell {
 
     fn heights(&self, geo: &Geo) -> Vec<Option<Vec2>> {
         geo.sections().map(|(_, _, x, slot, group)| {
-            let (app, area) = self.about(geo, slot, group)?;
-            self.apps.running.get(&app)?.used.get(&(area, Part::Section(x.name.clone()))).map(|v| v.round())
+            let (app, area, name) = self.about_section(geo, slot, group, &x.name)?;
+            self.apps.running.get(&app)?.used.get(&(area, Part::Section(name))).map(|v| v.round())
         }).collect()
     }
 
@@ -1678,7 +1696,8 @@ impl Shell {
 
     /// A part of an app in a box had no use for so much of a drag with the right button. If that is all of it, its host moves.
     fn unmoved(&mut self, win: Win, guest: Win, by: Vec2) {
-        let Some(scale) = self.guests.iter().find(|(k, g)| k.0 == win && g.win == guest).map(|(_, g)| (g.name(), g.scale)) else { return };
+        let Some((app, scale)) = self.guests.iter().find(|(k, g)| k.0 == win && g.win == guest).map(|(_, g)| (g.app.clone(), (g.name(), g.scale))) else { return };
+        let lets = self.apps.running.get(&app).and_then(|r| r.pictures.get(&guest)).is_some_and(|p| p.lets);
         let Some(l) = self.live.get_mut(&win) else { return };
         let Some(Slide::Box { name, host, from, left }) = &mut l.slide else { return };
         if *name != scale.0 {
@@ -1686,7 +1705,7 @@ impl Shell {
         }
         *left += by * scale.1;
         let Some(at) = l.at else { return };
-        if (at - *from).length() < 14.0 || (at - *from - *left).length() > 1.5 {
+        if !lets && (at - *from).length() < 14.0 || (at - *from - *left).length() > 1.5 {
             return;
         }
         let button = |pos, pressed, modifiers| Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers };
@@ -1740,14 +1759,11 @@ impl Shell {
 
     /// Runs the hotkey that a key is, if there is one that holds.
     fn key(&mut self, win: Win, key: Key, physical: Option<Key>, m: Modifiers, leads: Leads) -> bool {
-        let Some(w) = self.window(win) else { return false };
-        let k = w.now();
-        let slot = k.focus.filter(|s| k.inner.contains_key(s));
-        let (app, kind, area) = slot.map_or(Default::default(), |s| {
-            let t = k.inner[&s].now();
-            (t.app.clone(), t.kind.clone(), Some(t.area))
-        });
-        let (app, kind, area) = self.guest(win).map_or((app, kind, area), |g| (g.app.clone(), g.kind.clone(), Some(g.area)));
+        if self.window(win).is_none() {
+            return false;
+        }
+        let who = self.keeps(win, self.live.get(&win).and_then(|l| l.guest.as_ref()));
+        let (app, kind, area) = who.map_or(Default::default(), |w| (w.app, w.kind, Some(w.area)));
         let held = self.contexts(win);
         let again = self.pressed.take().is_some_and(|p| (p.0, p.1, p.2, p.3) == (win, key, m, leads) && p.4.elapsed() < TWICE);
         let repeats = self.repeats == Some(key);
@@ -1778,8 +1794,8 @@ impl Shell {
         let mut area = String::new();
         let Some(w) = self.window(win) else { return (area, out) };
         let k = w.now();
-        let on = self.guest(win).map(|g| (g.app.clone(), g.kind.clone(), g.win)).or_else(|| k.focus.and_then(|s| k.inner.get(&s)).map(|i| (i.now().app.clone(), i.now().kind.clone(), win)));
-        if let Some((app, kind, w)) = on {
+        let on = self.keeps(win, self.live.get(&win).and_then(|l| l.guest.as_ref()));
+        if let Some(crate::lent::Keeps { app, kind, win: w, .. }) = on {
             if let Some(p) = self.apps.running.get(&app).and_then(|r| r.pictures.get(&w)) {
                 out.extend(p.contexts.iter().cloned());
                 if p.typing {
@@ -1821,32 +1837,34 @@ impl Shell {
             let rect = if bare { i.main } else { i.main.shrink2(egui::vec2(8.0, 6.0)) };
             let (area, part) = if i.part.is_empty() { (i.area, Part::Main) } else { (i.leads, Part::Section(i.part.clone())) };
             let alone = !i.part.is_empty() && !self.apps.known[&i.app].manifest.section(&i.part).is_some_and(|s| s.fills);
-            let p = Place { area, since: self.since(area), kind: i.kind.clone(), part, rect, clip: i.clear, focus: front && focus == Some(i.slot), room: i.room, alone, flat: false };
+            let p = Place { area, since: self.since(area), kind: i.kind.clone(), part, rect, clip: i.clear, focus: front && focus == Some(i.slot), room: i.room, alone, flat: false, eye: None, still: false };
             out.entry(i.app.clone()).or_default().0.push(p);
         }
         for (side, d, x, slot, group) in geo.sections() {
-            let Some((app, area)) = self.about(geo, slot, group) else { continue };
+            let Some((app, area, name)) = self.about_section(geo, slot, group, &x.name) else { continue };
             let Some(known) = self.apps.known.get(&app) else { continue };
-            let kind = slot.and_then(|s| geo.slot(s)).map_or(String::new(), |i| i.kind.clone());
-            let about = known.manifest.section(&x.name);
+            let lent = crate::lent::from(&x.name).is_some();
+            let kind = slot.and_then(|s| geo.slot(s)).map_or(String::new(), |i| i.lent.as_ref().filter(|_| lent).map_or(&i.kind, |l| &l.1).clone());
+            let about = known.manifest.section(&name);
             let first = side.edge == Edge::Top && side.divisions.first().is_some_and(|f| f.n == d.n) && d.strip.is_none();
             let room = if first { slot.and_then(|s| geo.slot(s)).map_or([0.0; 2], |i| i.room) } else { [0.0; 2] };
             let focus = front && slot.is_none_or(|s| focus == Some(s));
             if let (Some(h), Some(w)) = (x.head, about.map(|a| a.head).filter(|w| *w > 0.0)) {
                 if !x.upright {
                     let r = Rect::from_min_max(pos2(h.max.x - w - 24.0, h.min.y), pos2(h.max.x - 24.0, h.max.y));
-                    out.entry(app.clone()).or_default().0.push(Place { area, since: self.since(area), kind: kind.clone(), part: Part::Head(x.name.clone()), rect: r, clip: r.intersect(d.body), focus, room: [0.0; 2], alone: false, flat: false });
+                    out.entry(app.clone()).or_default().0.push(Place { area, since: self.since(area), kind: kind.clone(), part: Part::Head(name.clone()), rect: r, clip: r.intersect(d.body), focus, room: [0.0; 2], alone: false, flat: false, eye: None, still: false });
                 }
             }
             // The windows draw the cheat sheet themselves.
             if x.folded || !x.clip.is_positive() || x.name == crate::sheet::SHEET {
                 continue;
             }
-            out.entry(app).or_default().0.push(Place { area, since: self.since(area), kind, part: Part::Section(x.name.clone()), rect: x.body, clip: x.clip, focus, room, alone: false, flat: !side.edge.upright() });
+            out.entry(app).or_default().0.push(Place { area, since: self.since(area), kind, part: Part::Section(name), rect: x.body, clip: x.clip, focus, room, alone: false, flat: !side.edge.upright(), eye: None, still: false });
         }
         if first {
             let guests: Vec<(crate::guests::Key, String)> = self.guests.iter().filter(|(k, g)| k.0 == win && g.here).map(|(k, g)| (k.clone(), g.name())).collect();
             guests.iter().for_each(|(_, n)| drop(out.insert(n.clone(), Default::default())));
+            self.keys_to_drawn(ctx, win);
             self.input(ui, geo, &mut out);
             for (k, n) in guests {
                 if let (Some((_, l)), Some(g)) = (out.remove(&n), self.guests.get_mut(&k)) {
@@ -1880,12 +1898,12 @@ impl Shell {
         }
         for (_, _, x, slot, group) in geo.sections() {
             if x.clip.contains(at) && !x.folded {
-                return self.about(geo, slot, group).map(|a| a.0).unwrap_or_default();
+                return self.about_section(geo, slot, group, &x.name).map(|a| a.0).unwrap_or_default();
             }
             // What the app has in the header of its section.
             if let Some(h) = x.head.filter(|h| h.contains(at) && !x.upright) {
-                let app = self.about(geo, slot, group).map(|a| a.0).unwrap_or_default();
-                let w = self.apps.known.get(&app).and_then(|k| k.manifest.section(&x.name)).map_or(0.0, |s| s.head);
+                let app = self.about_section(geo, slot, group, &x.name).map(|a| a.0).unwrap_or_default();
+                let w = self.section_of(geo, slot, group, &x.name).map_or(0.0, |s| s.head);
                 return if w > 0.0 && at.x > h.max.x - w - 24.0 && at.x < h.max.x - 24.0 { app } else { String::new() };
             }
         }
@@ -1949,14 +1967,11 @@ impl Shell {
                 }
             };
             let in_box = live.guest.as_ref().and_then(|k| self.guests.get(k)).filter(|g| g.here).map(|g| (g.name(), g.app.clone(), g.win));
-            let boxed = in_box.clone();
             let typing = move |s: &Shell, app: &str| {
-                let (app, win) = boxed.as_ref().filter(|b| b.0 == app).map_or((app, win), |b| (b.1.as_str(), b.2));
+                let (app, win) = in_box.as_ref().filter(|b| b.0 == app).map_or((app, win), |b| (b.1.as_str(), b.2));
                 s.apps.running.get(app).and_then(|r| r.pictures.get(&win)).is_some_and(|p| p.typing)
             };
-            let focus_app = self.window(win).and_then(|w| w.now().focus.and_then(|s| w.now().inner.get(&s))).map(|i| i.now().app.clone()).unwrap_or_default();
-            // Whoever is in a box has the keyboard.
-            let focus_app = in_box.map_or(focus_app, |b| b.0);
+            let focus_app = self.keeps(win, live.guest.as_ref()).map_or(String::new(), |k| k.name);
             match e {
                 Event::PointerMoved(p) if live.pull.is_some() => {
                     live.at = Some(p);
@@ -2090,7 +2105,9 @@ impl Shell {
                             live.slide = live.guest_grab.clone().map(|name| Slide::Box { name, host: owner.clone(), from: pos, left: Vec2::ZERO });
                         }
                         // The one that was left closes what it has popped up.
-                        if let Some(old) = live.guest.take().filter(|k| under.as_ref() != Some(k)).and_then(|k| self.guests.get(&k)).map(|g| g.name()) {
+                        if let Some((old, over)) = live.guest.take().filter(|k| under.as_ref() != Some(k)).and_then(|k| self.guests.get(&k)).map(|g| (g.name(), g.has(pos))) {
+                            // If something lies over it here, this isn't a click on it.
+                            let pos = if over { pos2(crate::guests::FAR, crate::guests::FAR) } else { pos };
                             for pressed in [true, false] {
                                 give(&old, Event::PointerButton { pos, button, pressed, modifiers });
                             }
@@ -2149,7 +2166,9 @@ impl Shell {
                         }
                     } else {
                         // It scrolls in a box only after a click into it, so that a page or a canvas never gets stuck there.
-                        let k = live.at.and_then(|p| self.guest_at(win, &owner, p)).filter(|k| live.guest.as_ref() == Some(k));
+                        // What is drawn on all of a canvas leaves it to that, unless it has a use for it.
+                        let lets = |k: &crate::guests::Key| self.guests.get(k).and_then(|g| self.apps.running.get(&g.app)?.pictures.get(&g.win)).is_some_and(|p| p.lets);
+                        let k = live.at.and_then(|p| self.guest_at(win, &owner, p)).filter(|k| live.guest.as_ref() == Some(k) && !lets(k));
                         give(&k.map_or(owner, |k| self.guests[&k].name()), e);
                     }
                 }
@@ -2293,7 +2312,11 @@ impl Shell {
 
     /// Esc by itself: out of whatever is open.
     fn escape(&mut self, win: Win) {
-        if let Some(l) = self.live.get_mut(&win) && l.guest.take().is_some() {
+        if let Some(k) = self.live.get_mut(&win).and_then(|l| l.guest.take()) && let Some(g) = self.guests.get(&k).filter(|g| g.here) {
+            // What is drawn on ends by itself, once there is nothing else that Esc ends there.
+            if g.eye.is_some() && let Some(l) = self.live.get_mut(&win) {
+                l.guest = Some(k);
+            }
             return;
         }
         if let Some(k) = self.work(win) {

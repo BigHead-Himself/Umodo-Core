@@ -3,7 +3,7 @@
 use boxcore::page::{Block, Do, Kind, Spot};
 use boxcore::space::{Docs, Place, Sort, Space};
 use std::path::{Path, PathBuf};
-use umodo_formats::types::canvas::LineType;
+use umodo_formats::types::canvas::{LineType, Thing};
 
 struct Folder(PathBuf);
 
@@ -223,4 +223,32 @@ fn what_is_renamed_keeps_its_place() {
     p.page.borrow_mut().doc.page.does(Spot::new(p.key, 0).into(), Do::NewBox(Box::new(Block::new(Kind::Box, "Lamp"))));
     p.page.borrow_mut().doc.save().unwrap();
     assert_eq!(f.all(), ["Mara.stak", "a/two.md"]);
+}
+
+#[test]
+fn a_screen_goes_with_what_was_drawn_over_it() {
+    let f = Folder::new("screen");
+    f.write("Mara.boxy", &boxy("Mara", "Light keeper"));
+    f.write("Plan.draw", "{\"umodo\":\"draw/1\",\"space\":{\"on\":\"screen\"},\"objects\":[]}\n");
+    let mut s = Space::open(&f.0).unwrap();
+    let th = Thing { screen: Some("Plan.draw".into()), id: Some("s9k4".into()), at: Some([0.0, 0.0]), size: Some([1920.0, 1080.0]), placed: true, ..Default::default() };
+    s.change("Screen", |c| c.things.0.push(umodo_formats::types::common::Thing::Good(th)));
+    s.wire("Mara.boxy", "s9k4", LineType::Relation).unwrap();
+    s.save(true).unwrap();
+    let on = |s: &Space| s.canvas().things.good().filter_map(|t| t.screen.clone()).collect::<Vec<_>>();
+    std::fs::rename(f.0.join("Plan.draw"), f.0.join("Map.draw")).unwrap();
+    assert!(s.look(true));
+    assert_eq!(on(&s), ["Map.draw"]);
+    s.save(true).unwrap();
+    assert_eq!(on(&Space::open(&f.0).unwrap()), ["Map.draw"]);
+    // Deleted with its file, the wires to it go too. All of it comes back.
+    let mut docs = Docs::default();
+    let page = docs.get(&f.0.join("Map.draw")).unwrap();
+    let key = page.borrow().doc.page.blocks[0].key;
+    s.delete(&[Place { page, key }], &trash).unwrap();
+    assert!(on(&s).is_empty() && s.canvas().wires.good().count() == 0);
+    assert_eq!(f.all(), ["Mara.boxy"]);
+    s.go_back(false, &mut docs).unwrap();
+    assert!(on(&s) == ["Map.draw"] && s.canvas().wires.good().count() == 1);
+    assert_eq!(f.all(), ["Map.draw", "Mara.boxy"]);
 }

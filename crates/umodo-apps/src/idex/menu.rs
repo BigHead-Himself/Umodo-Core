@@ -155,7 +155,10 @@ impl Idex {
             }
             pop::menu_line(ui);
         }
-        if what == What::Frame {
+        if what == What::Screen {
+            row(ui, "pencil", "Draw on it", "", "dive");
+            row(ui, "scan", "Fit", "Shift+Z", "fit");
+        } else if what == What::Frame {
             row(ui, "pencil", "Rename", "F2", "rename");
             row(ui, "scan", "Fit", "Shift+Z", "fit");
         } else {
@@ -207,7 +210,7 @@ impl Idex {
         if canvas {
             row(ui, "pin", "Pin in place, or let go", "", "pin");
         }
-        if canvas && what != What::Frame {
+        if canvas && !matches!(what, What::Frame | What::Screen) {
             row(ui, "chevrons-up-down", "Fold away, or open", "", "fold");
         }
         if matches!(what, What::Box | What::File) {
@@ -384,11 +387,24 @@ impl Idex {
                 cx.open("canvas", How::Tab, r.area, Value::Null);
                 return true;
             }
+            "draw-on" => {
+                if let Some(p) = r.args.0["path"].as_str() {
+                    self.draw_on(cx, std::path::Path::new(p));
+                }
+                return true;
+            }
             _ => {}
         }
         let Some(area) = r.area.filter(|a| self.all.contains_key(a)).or(self.last).filter(|a| self.all.contains_key(a)) else { return false };
         match r.command.as_str() {
             "undo" | "redo" => self.back(cx, area, r.command == "redo"),
+            "draw" => {
+                if core().app("drawdoo").is_none() {
+                    cx.toast("pencil", "Drawdoo isn't here: it is what draws");
+                } else if let Some(b) = self.board(area) {
+                    b.view.draw();
+                }
+            }
             "search" => {
                 let words = self.edit(area, |e, p| p.copy(e.sel).first().filter(|_| !e.sel.is_empty()).map(|b| b.text.text().to_string())).flatten();
                 self.side.search(words);

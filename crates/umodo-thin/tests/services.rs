@@ -31,6 +31,8 @@ struct Try {
     manifest: Manifest,
     /// What the mouse carries.
     carry: Option<Load>,
+    /// It lies on a canvas, which looks here.
+    eye: Option<[f64; 3]>,
 }
 
 impl Try {
@@ -45,14 +47,14 @@ impl Try {
                 (p.clone(), Rect::from_min_size(pos2(x - w - 10.0, 10.0), vec2(*w, 560.0)))
             })
             .collect();
-        let mut t = Try { l, n: 0, parts, last: Default::default(), says: vec![], manifest: Default::default(), carry: None };
+        let mut t = Try { l, n: 0, parts, last: Default::default(), says: vec![], manifest: Default::default(), carry: None, eye: None };
         t.frames(3, vec![]);
         t
     }
     fn frames(&mut self, n: usize, mut events: Vec<Event>) {
         for _ in 0..n {
             self.n += 1;
-            let places = self.parts.iter().enumerate().map(|(n, (part, rect))| Place { area: 7, since: 7, kind: "explore".into(), part: part.clone(), rect: *rect, clip: *rect, focus: n == 0, room: [0.0; 2], alone: false, flat: false }).collect();
+            let places = self.parts.iter().enumerate().map(|(n, (part, rect))| Place { area: 7, since: 7, kind: "explore".into(), part: part.clone(), rect: *rect, clip: *rect, focus: n == 0, room: [0.0; 2], alone: false, flat: false, eye: self.eye, still: false }).collect();
             self.l.say(ToApp::Frame(Frame { window: 1, n: self.n, size: vec2(1400.0, 600.0), ppp: 1.0, time: self.n as f64 / 30.0, focused: true, max_texture: 4096, events: std::mem::take(&mut events), places, drag: self.carry.clone(), let_go: false, texts: true, vkc0: false }));
             loop {
                 match self.l.from.recv_timeout(Duration::from_secs(30)).expect("an answer") {
@@ -787,7 +789,7 @@ impl App for Paper {
                 i => format!("{i:?}"),
             });
         }
-        r.wants(Board::default().keys("A Ctrl+Z Escape Ctrl+C"));
+        r.wants(Board::default().keys("A Ctrl+Z Escape Ctrl+C").lets(v.eye.is_some()));
         r.fill(|ui| {
             let d = Drawing { middle: [0.0, 0.0], zoom: self.zoom, ground: Color::from_rgb(30, 30, 30), ..Default::default() };
             let square = json!({"object": "shape", "points": [[-20, -20], [20, -20], [20, 20], [-20, 20]], "closed": true, "curve": 0, "width": 2, "color": "#fa0000", "fill": "#fa0000"});
@@ -802,6 +804,9 @@ impl App for Paper {
             let c = Color::from_rgb(255, 255, 255);
             let font = umodo_sdk::color::theme().font();
             p.note(umodo_sdk::emath::pos2(10.0, 8.0), Align2::LEFT_TOP, format!("{:.0} {:.0}", self.at[0], self.at[1]), font.clone(), c, 300.0, back.clone());
+            if let Some([x, y, zoom]) = v.eye {
+                p.note(umodo_sdk::emath::pos2(10.0, 200.0), Align2::LEFT_TOP, format!("looks at {x} {y}, {zoom} times as large"), font.clone(), c, 300.0, back.clone());
+            }
             p.note(umodo_sdk::emath::pos2(10.0, 400.0), Align2::LEFT_TOP, self.heard.join(" / "), font, c, 300.0, back);
         });
     }
@@ -869,4 +874,17 @@ fn a_board_hears_what_is_done_on_it() {
     t.press(p, PointerButton::Secondary);
     t.frames(1, vec![key(egui::Key::A, true, Modifiers::NONE)]);
     assert!(heard(&mut t).ends_with("right true false / right false false / A true false"), "{:?}", t.texts());
+
+    // ----- on a canvas: where that looks is in the same picture, and the wheel is for the canvas
+    let before = heard(&mut t);
+    for eye in [[30.0, -20.0, 0.5], [31.0, -20.0, 0.5]] {
+        t.eye = Some(eye);
+        t.frames(1, vec![]);
+        assert!(t.sees(&format!("looks at {} -20, 0.5 times as large", eye[0])), "{:?}", t.texts());
+    }
+    t.frames(1, vec![Event::PointerMoved(p), Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, 20.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+    assert!(heard(&mut t) == before && t.last.lets && t.last.wheel.y > 0.0, "{} {} {:?}", heard(&mut t), t.last.lets, t.last.wheel);
+    t.eye = None;
+    t.frames(2, vec![]);
+    assert!(!t.last.lets && !t.sees("looks at"), "{:?}", t.texts());
 }

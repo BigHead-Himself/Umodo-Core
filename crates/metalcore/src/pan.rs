@@ -23,6 +23,8 @@ struct Now {
     /// Only what has popped up moves, and these places; the rest is somebody else's.
     above: bool,
     here: Vec<Rect>,
+    /// The picture in which something under the mouse left it all to others.
+    left: u64,
 }
 
 fn key() -> Id {
@@ -58,6 +60,18 @@ pub fn mine(ui: &Ui, r: Rect) {
 /// Here is a part of another app, which moves by itself. With Ctrl, what is around it moves.
 pub fn guest(ui: &Ui, r: Rect) {
     keep(ui, r, true);
+}
+
+/// What is under the mouse has no use for the wheel, nor for drags with the right button: they are for what it lies on, which
+/// another app may have drawn.
+pub fn leave(ui: &Ui) {
+    let pass = ui.ctx().cumulative_pass_nr();
+    with(ui.ctx(), |n| n.left = pass + 1);
+}
+
+/// Whether that is so in the picture that is made now.
+pub fn is_left(ctx: &Context) -> bool {
+    with(ctx, |n| n.left) == ctx.cumulative_pass_nr() + 1
 }
 
 fn keep(ui: &Ui, r: Rect, inner: bool) {

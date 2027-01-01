@@ -15,6 +15,10 @@ pub struct View<'a> {
     pub room: [f32; 2],
     /// A section of a panel at the top or at the bottom: it has width to spare, and little height.
     pub flat: bool,
+    /// It lies on a canvas: which place of its own is at its left upper corner, and how much larger than life it is.
+    pub eye: Option<[f64; 3]>,
+    /// It is only looked at: whoever shows it in a box has the mouse.
+    pub still: bool,
 }
 
 impl View<'_> {

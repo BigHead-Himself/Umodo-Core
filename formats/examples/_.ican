@@ -21,7 +21,8 @@
       "at": [0, 900],
       "size": [900, 500],
       "title": "All photos"
-    }
+    },
+    {"screen": "On the map.draw", "id": "s9k4", "at": [1300, -300], "size": [1920, 1080], "placed": true}
   ],
   "wires": [
     {"from": "packing.boxy", "to": "c7k2", "title": "then", "arrow": "end"},

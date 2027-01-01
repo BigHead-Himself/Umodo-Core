@@ -38,7 +38,7 @@ form! {
         width: Option<f64>,
     }
 
-    /// Something on the canvas. One of the first five keys says what it is.
+    /// Something on the canvas. One of the first six keys says what it is.
     Thing {
         ;
         /// A box: its file, from the folder of the space. "trip/_.stak" with an `id` is one box of that stak.
@@ -49,6 +49,9 @@ form! {
         draws: Vec<String>,
         /// A frame around other things. Its value is its title.
         frame: Option<String>,
+        /// The screen, as a frame with what was drawn over it, also beyond its edges: the file of that drawdoo, from the folder of
+        /// the space. A place in the drawdoo is as far from the corner of the main monitor as here from the corner of the frame.
+        screen: Option<String>,
         /// A box of another kind, that a plugin brings.
         other: Option<String>,
 
@@ -124,6 +127,7 @@ impl Thing {
             ("ui", self.ui.is_some()),
             ("draws", !self.draws.is_empty()),
             ("frame", self.frame.is_some()),
+            ("screen", self.screen.is_some()),
             ("other", self.other.is_some()),
         ]
         .into_iter()
@@ -148,7 +152,7 @@ impl Canvas {
                     grade: Grade::Wrong,
                     at: at.clone(),
                     say: format!(
-                        "needs one of box, ui, draws, frame, other{}",
+                        "needs one of box, ui, draws, frame, screen, other{}",
                         if kinds.is_empty() { String::new() } else { format!(", but has {}", kinds.join(" and ")) }
                     ),
                 });

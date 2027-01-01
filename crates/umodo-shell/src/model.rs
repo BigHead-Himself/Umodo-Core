@@ -288,7 +288,7 @@ impl Panels {
 
     /// In a narrow area, panels at its sides that nobody has opened by hand stay closed, the right one first.
     pub fn give_way(&mut self, wide: f32) {
-        let size = |s: &Side| if s.open && s.usual { s.divisions.iter().filter(|d| !d.stays && !d.hover).map(|d| if d.size > 0.0 { d.size } else { 240.0 }).sum() } else { 0.0 };
+        let size = |s: &Side| if s.open && s.usual { s.divisions.iter().filter(|d| !d.stays && !d.hover && !d.is_gone()).map(|d| if d.size > 0.0 { d.size } else { 240.0 }).sum() } else { 0.0 };
         let mut left = wide - size(self.side(Edge::Left)) - size(self.side(Edge::Right));
         for e in [Edge::Right, Edge::Left] {
             let s = self.side_mut(e);
@@ -329,6 +329,8 @@ pub struct InnerTab {
     pub since: Area,
     /// The panels that it had as other kinds of areas.
     pub before: BTreeMap<String, Panels>,
+    /// Whose sections are in its panels besides its own.
+    pub lent: Option<crate::lent::Lent>,
     /// Areas with the same word are linked. An empty one: with nothing, not even what it would follow by itself.
     pub link: Option<String>,
 }
@@ -481,6 +483,7 @@ impl Maker<'_> {
             opened: false,
             since: *self.next,
             before: BTreeMap::new(),
+            lent: None,
             link: None,
         }
     }
@@ -499,7 +502,7 @@ impl Maker<'_> {
         }
         // Without a Launcher, the windows list them by themselves.
         *self.next += 1;
-        InnerTab { area: *self.next, app: app.into(), kind: String::new(), part: String::new(), leads: *self.next, title: "Open…".into(), icon: "layout-grid".into(), state: Value::Null, panels: Panels::default(), look: TabLook::default(), opened: false, since: *self.next, before: BTreeMap::new(), link: None }
+        InnerTab { area: *self.next, app: app.into(), kind: String::new(), part: String::new(), leads: *self.next, title: "Open…".into(), icon: "layout-grid".into(), state: Value::Null, panels: Panels::default(), look: TabLook::default(), opened: false, since: *self.next, before: BTreeMap::new(), lent: None, link: None }
     }
 
     pub fn app(&mut self, app: &str) -> AppTab {
@@ -851,7 +854,7 @@ pub(crate) fn write_tab(t: &InnerTab, known: Known, app: &str) -> work::Area {
         area: Some(t.kind.clone()),
         app: (t.app != app).then(|| t.app.clone()),
         opens: opens.map(Link::At),
-        panels: if t.part.is_empty() { write_panels(&t.panels, &usual) } else { Default::default() },
+        panels: if t.part.is_empty() { write_panels(&t.own(), &usual) } else { Default::default() },
         part: (!t.part.is_empty()).then(|| t.part.clone()),
         link: t.link.clone(),
         state,

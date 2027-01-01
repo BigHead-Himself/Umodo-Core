@@ -221,6 +221,24 @@ impl Idex {
         }
     }
 
+    /// Draws on a drawdoo of the screen, on the canvas of this area.
+    fn screen_on(&mut self, cx: &mut Cx, area: Area, file: &Path) {
+        let Some(b) = self.board(area) else { return };
+        let name = b.space.borrow().called(file);
+        b.view.comes = Some((name, screen_of(file)));
+        cx.say(Say::Focus(area));
+    }
+
+    /// The same, on the canvas of its space, wherever that is.
+    pub(crate) fn draw_on(&mut self, cx: &mut Cx, file: &Path) {
+        let root = Space::of(file).or_else(|| file.parent().map(Path::to_path_buf)).unwrap_or_default();
+        let there = self.all.iter().find_map(|(a, s)| matches!(s, Surface::Canvas(b) if b.space.borrow().root == root).then_some(*a));
+        match there {
+            Some(a) => self.screen_on(cx, a, file),
+            None => cx.open("canvas", How::Best, None, json!({ "path": root, "screen": file })),
+        }
+    }
+
     /// What the tab of an area says.
     fn said(&mut self, cx: &mut Cx, area: Area) {
         let Some(s) = self.all.get_mut(&area) else { return };
@@ -598,6 +616,8 @@ impl App for Idex {
             c("tiling", "Tiling mode", "layout-dashboard", &[]).group("View").about("Bullets that add slots, panes and boxes, or divide them. A tap on Shift does the same"),
             c("fit", "Fit", "scan", &["Shift+Z"]).group("View").area("canvas").about("All of it, or what is selected"),
             c("frame", "Frame around the selection", "frame", &["G"]).group("Boxes").area("canvas"),
+            // Umodo's own hotkeys have CapsLock+F for it: assets/hotkeys/umodo.ukeys.
+            c("draw", "Draw on the canvas", "pencil", &["P"]).group("Boxes").area("canvas").about("As over the desktop, with Drawdoo. Esc: no more"),
             c("lock", "Lock in Place", "pin", &["L"]).group("View").area("canvas"),
             c("select-all", "Select all", "box-select", &["Ctrl+A"]).group("Edit").area("canvas"),
             c("tidy", "Tidy up", "network", &[]).group("Boxes").area("canvas"),
@@ -607,6 +627,7 @@ impl App for Idex {
             c("make-group", "Make doo group", "workflow", &[]).group("Nodes").when("boxcore:active/node").about("One doo out of all that are selected"),
             c("new-page", "New page", "file-plus-2", &["Ctrl+N"]).group("New"),
             c("new-canvas", "New canvas", "square-plus", &["Ctrl+Shift+N"]).group("New").about("A new space with nothing in it"),
+            c("draw-on", "Draw on a screen", "monitor", &[]).group("New").about("What was drawn over the screen goes on on a canvas").quiet(),
         ];
         m.commands.extend(STYLES.iter().map(|s| Command::new(s.0, s.2, s.1, &[s.3]).group("Text")));
         m.settings = vec![
@@ -650,6 +671,10 @@ impl App for Idex {
                 b.view.look_at(egui::pos2(x as f32, y as f32), z as f32);
             }
             self.guests_from_json(area, &state["guests"]);
+            // A drawdoo of the screen is drawn on here.
+            if let Some(f) = get("screen") {
+                self.screen_on(cx, area, &core().home.stuff().join(f));
+            }
             if slid {
                 self.begins(area);
             }
@@ -783,6 +808,8 @@ impl App for Idex {
         match name {
             "dived" => self.dived(area, of, with["into"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect()),
             "typed" => drop(self.keep_guest(None, cx, area, of)),
+            // Nobody draws there any more.
+            "embed-close" if of.starts_with("screen ") => if let Some(b) = self.board(area) { b.view.drawing = None },
             _ => {}
         }
         if name == "embed" {
@@ -792,4 +819,13 @@ impl App for Idex {
             self.part_is(cx, with["area"].as_u64().unwrap_or(0), &get("key"), parts::Shown { app: get("app"), kind, section, state: with["state"].clone() });
         }
     }
+}
+
+/// How large the screen of a drawdoo is, or the picture that it is on.
+fn screen_of(p: &Path) -> egui::Vec2 {
+    use umodo_formats::types::draw::Drawing;
+    let d = std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str::<Drawing>(&s).ok()).map(|d| d.space);
+    let main = d.as_ref().and_then(|s| s.monitors.iter().find(|m| m.main).or(s.monitors.first())).map(|m| [m.area[2], m.area[3]]);
+    let [w, h] = main.or(d.and_then(|s| s.size)).filter(|s| s[0] > 1.0 && s[1] > 1.0).unwrap_or([1920.0, 1080.0]);
+    egui::vec2(w as f32, h as f32)
 }

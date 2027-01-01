@@ -101,6 +101,12 @@ pub struct Seen {
     /// A section of a panel at the top or at the bottom: it has width to spare, and little height.
     pub flat: bool,
     pub size: [f32; 2],
+    /// It lies on a canvas: which place of its own is at its left upper corner, and how much larger than life it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eye: Option<[f64; 3]>,
+    /// It is only looked at: whoever shows it in a box has the mouse.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub still: bool,
 }
 
 /// The part of an area that is to be described.
@@ -113,6 +119,10 @@ pub struct View<'a> {
     pub room: [f32; 2],
     /// A section of a panel at the top or at the bottom: it has width to spare, and little height.
     pub flat: bool,
+    /// It lies on a canvas: which place of its own is at its left upper corner, and how much larger than life it is.
+    pub eye: Option<[f64; 3]>,
+    /// It is only looked at: whoever shows it in a box has the mouse. Nothing that only helps to change it needs to be seen.
+    pub still: bool,
 }
 
 impl View<'_> {
@@ -352,7 +362,7 @@ impl Runner {
         keep.again = None;
         let was = std::mem::take(&mut self.cx.contexts);
         let (app, cx, s) = (&mut self.app, &mut self.cx, &p.seen);
-        let v = View { area: at.0, kind: &s.kind, part: &at.1, focus: s.focus, room: s.room, flat: s.flat };
+        let v = View { area: at.0, kind: &s.kind, part: &at.1, focus: s.focus, room: s.room, flat: s.flat, eye: s.eye, still: s.still };
         let (node, mut keep) = Ctx::run(crate::ui::Id::new((at.0, &at.1)), keep, did, |ui| app.view(ui, cx, &v));
         self.data = std::mem::take(&mut keep.data);
         p.due = keep.again.map(after);

@@ -27,6 +27,7 @@ pub struct Picture {
     pub over_at: Vec<Rect>,
     pub cursor: egui::CursorIcon,
     pub drags: bool,
+    pub lets: bool,
     pub ime: Option<(Rect, Rect)>,
     pub typing: bool,
     pub wheel: Vec2,
@@ -79,7 +80,7 @@ const SOON: Duration = Duration::from_millis(24);
 /// The same for the first picture of an app.
 const FIRST: Duration = Duration::from_millis(120);
 /// The same when its places are others than before, as while an edge is dragged: a picture that was made for another size
-/// beside edges that have moved already looks torn. The mouse can't run ahead meanwhile, since the system only says where it
+/// beside edges that have moved already looks torn, and so does one on a canvas that looks elsewhere already. The mouse can't run ahead meanwhile, since the system only says where it
 /// is once somebody asks.
 const MOVED: Duration = Duration::from_millis(250);
 
@@ -199,7 +200,7 @@ impl Apps {
                 let p = r.pictures.entry(d.window).or_default();
                 p.n = d.n;
                 (p.base, p.over, p.over_at) = (base, over, d.over_at);
-                (p.cursor, p.drags, p.ime, p.typing, p.wheel) = (d.cursor, d.drags, d.ime, d.typing, d.wheel);
+                (p.cursor, p.drags, p.lets, p.ime, p.typing, p.wheel) = (d.cursor, d.drags, d.lets, d.ime, d.typing, d.wheel);
                 p.keys.extend(d.keys);
                 p.commands.extend(d.commands);
                 p.texts = d.texts;
@@ -273,7 +274,7 @@ impl Apps {
             let n = self.n;
             let Some(r) = self.running.get_mut(&app) else { continue };
             let p = r.pictures.entry(frame.window).or_default();
-            let moved = !p.places.iter().map(|p| (p.rect, p.clip)).eq(places.iter().map(|p| (p.rect, p.clip)));
+            let moved = !p.places.iter().map(|p| (p.rect, p.clip, p.eye)).eq(places.iter().map(|p| (p.rect, p.clip, p.eye)));
             let most = if p.n == 0 { FIRST } else if moved { MOVED } else { SOON };
             p.asked = n;
             p.places = places.clone();

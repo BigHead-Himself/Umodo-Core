@@ -47,6 +47,17 @@ pub trait Lend {
         missing(ui, r, "panels-top-left", id, "The app that this belongs to isn't here.");
         false
     }
+    /// What was drawn over the screen, which is `r` here, and beyond its edges: the file of a drawdoo. It is drawn all over the
+    /// canvas. Without an `id`, it is what is drawn on the canvas itself, which begins at the corner of `r`. Still: nobody draws
+    /// there now. True: the mouse is over it, and for it.
+    fn screen(&mut self, ui: &mut Ui, id: &str, _file: &std::path::Path, r: Rect, _z: f32, _still: bool) -> bool {
+        missing(ui, r, "pencil", id, "Drawdoo isn't here.");
+        false
+    }
+    /// Whether one can draw over the screen itself here.
+    fn over_screen(&self) -> bool {
+        false
+    }
 }
 
 /// What came of it that the page can't do itself.

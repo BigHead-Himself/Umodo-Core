@@ -119,6 +119,13 @@ pub fn run(q: &mut Quiet, app: &str, c: &str, with: serde_json::Value) {
     rest(q);
 }
 
+/// A picture of the window for whoever wants to see one: in the folder that UMODO_SHOTS names, if it names any.
+pub fn shot(q: &Quiet, name: &str) {
+    if let Ok(d) = std::env::var("UMODO_SHOTS") {
+        q.save(&format!("{d}/{name}.png"));
+    }
+}
+
 /// Waits for what other threads do.
 pub fn until(q: &mut Quiet, what: &str, f: impl Fn(&Quiet) -> bool) {
     let start = std::time::Instant::now();

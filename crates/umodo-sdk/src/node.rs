@@ -363,7 +363,8 @@ kinds! {
     Board { /// With spaces between them: "Escape A Shift+A Ctrl+C". "*" is all of them. Hotkeys get the others.
         keys s, /// What is typed comes as a text too.
         text b, /// It hears where the mouse goes beyond its edge too.
-        grabs b }
+        grabs b, /// The wheel, and drags with the right button, are for what is around it: the canvas that it lies on.
+        lets b }
     /// A drawdoo, drawn as everywhere, in all the room there is. Inside are its objects, the lowest first. Its place `middle` is in the
     /// middle of the room, and all of it is `zoom` times as large.
     Drawing { middle ([f64; 2]), zoom (f64), /// Only in this part of the room: left, top, right, bottom.

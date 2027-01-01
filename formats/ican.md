@@ -36,7 +36,8 @@ Where the boxes of a space lie on its canvas, and the lines between them. There 
       "at": [0, 900],
       "size": [900, 500],
       "title": "All photos"
-    }
+    },
+    {"screen": "On the map.draw", "id": "s9k4", "at": [1300, -300], "size": [1920, 1080], "placed": true}
   ],
   "wires": [
     {"from": "packing.boxy", "to": "c7k2", "title": "then", "arrow": "end"},
@@ -60,7 +61,7 @@ Where the boxes of a space lie on its canvas, and the lines between them. There 
 
 ### Thing
 
-Something on the canvas. One of the first five keys says what it is.
+Something on the canvas. One of the first six keys says what it is.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
@@ -68,6 +69,7 @@ Something on the canvas. One of the first five keys says what it is.
 | `ui` | [TilesOfUi](#tilesofui) | A box that only holds parts of apps, in its slots, and so has no file. |
 | `draws` | list of text | Objects of the space's drawdoo that lie at this height among the boxes, by their ids. |
 | `frame` | text | A frame around other things. Its value is its title. |
+| `screen` | text | The screen, as a frame with what was drawn over it, also beyond its edges: the file of that drawdoo, from the folder of the space. A place in the drawdoo is as far from the corner of the main monitor as here from the corner of the frame. |
 | `other` | text | A box of another kind, that a plugin brings. |
 | `id` | text | Its name in this file. For a box of a stak, its id in the stak. |
 | `at` | 2 × number | The left upper corner: how far to the right, and how far down, in points. |

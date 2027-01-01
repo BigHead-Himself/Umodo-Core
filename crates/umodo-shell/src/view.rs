@@ -206,8 +206,10 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
         if let Some(p) = r.pictures.get(&win) {
             let guests = |n: usize, last: bool| {
                 for g in s.guests_before(win, name, n, last).filter(|g| !g.base.is_empty()) {
-                    // What its host has there until it comes is under it.
-                    ui.painter().rect_filled(g.rect.intersect(g.clip), 0.0, t.c.main);
+                    // What its host has there until it comes is under it. What lies on a canvas leaves that to be seen.
+                    if g.eye.is_none() {
+                        ui.painter().rect_filled(g.rect.intersect(g.clip), 0.0, t.c.main);
+                    }
                     for (clip, mesh) in &g.base {
                         ui.painter().with_clip_rect(*clip).add(Shape::Mesh(mesh.clone()));
                     }
@@ -299,7 +301,7 @@ fn pass_on(s: &Shell, ui: &Ui, geo: &Geo) {
     s.drags.set(metalcore::fingers::drags(ctx));
     // Whoever the mouse is over says how it looks.
     if let Some(at) = l.at.filter(|p| !l.covers.iter().any(|c| c.contains(*p)) && !ctx.layer_id_at(*p).is_some_and(|l| l.order > Order::Middle)) {
-        let app = geo.sections().find(|(_, _, x, _, _)| x.clip.contains(at)).and_then(|(_, _, _, slot, g)| s.about(geo, slot, g)).map(|a| a.0).or_else(|| geo.inner.iter().find(|i| i.main.contains(at)).map(|i| i.app.clone()));
+        let app = geo.sections().find(|(_, _, x, _, _)| x.clip.contains(at)).and_then(|(_, _, x, slot, g)| s.about_section(geo, slot, g, &x.name)).map(|a| a.0).or_else(|| geo.inner.iter().find(|i| i.main.contains(at)).map(|i| i.app.clone()));
         let over = s.apps.running.iter().find(|(_, r)| r.pictures.get(&geo.win).is_some_and(|p| p.over_at.iter().any(|o| o.contains(at)))).map(|x| x.0.clone());
         let app = over.or(app).unwrap_or_default();
         let (app, win) = s.guest_at(geo.win, &app, at).map_or((app, geo.win), |k| (s.guests[&k].app.clone(), s.guests[&k].win));
@@ -760,10 +762,10 @@ fn sides(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, all: &[SideGeo], group: I
                 pop::panel(&gear, |ui| menus::division(s, ui, geo, group, slot, edge, n));
                 let x = ico(ui, two, id(("close", key)), "x", t.c.danger, false, "Close this part of the panel");
                 pop::menu(&x, |ui| menus::close(s, ui, geo, group, slot, edge, n));
-                strip_of(s, ui, t, StripOf { strip, tabs, h, model, panels, m: &m, key: (win, group, slot, edge, n), area });
+                strip_of(s, ui, t, StripOf { strip, tabs, h, model, panels, m: &m, key: (win, group, slot, edge, n), area, geo });
             }
             for x in &d.sections {
-                let Some(about) = m.section(&x.name) else { continue };
+                let Some(about) = s.section_of(geo, slot, group, &x.name) else { continue };
                 if let Some(r) = x.head {
                     section_head(s, ui, t, SectionOf { r, d, x, about, h, group, slot, edge: side.edge, geo });
                 }
@@ -781,6 +783,7 @@ struct StripOf<'a> {
     m: &'a umodo_host::Manifest,
     key: (Win, Id, Option<Id>, Edge, usize),
     area: umodo_host::Area,
+    geo: &'a Geo,
 }
 
 /// The buttons or tabs that say which sections a division has.
@@ -801,7 +804,7 @@ fn strip_of(s: &Shell, ui: &mut Ui, t: &Theme, v: StripOf) {
         r
     };
     for (i, sec) in shown.into_iter().enumerate() {
-        let Some(about) = v.m.section(&sec.name) else { continue };
+        let Some(about) = s.section_of(v.geo, slot, group, &sec.name) else { continue };
         let title = about.title_of(&sec.name);
         let on = sec.state == State::Active;
         let r = cell(ui, i, &title);
@@ -842,12 +845,13 @@ fn strip_of(s: &Shell, ui: &mut Ui, t: &Theme, v: StripOf) {
         } else if resp.drag_started_by(PointerButton::Primary) {
             s.later(move |s| s.carry = Some(Carry::Section { win, group, slot, name }));
         }
-        resp.tip_head(&about.icon, &title, format!("{}{}Alt+click {}", about.about, if about.about.is_empty() { "" } else { "\n\n" }, if on { "puts it away" } else { "hides its button" }));
+        let says = s.lender(&sec.name).map_or(title.clone(), |a| format!("{title} ({a})"));
+        resp.tip_head(&about.icon, &says, format!("{}{}Alt+click {}", about.about, if about.about.is_empty() { "" } else { "\n\n" }, if on { "puts it away" } else { "hides its button" }));
     }
     let more = if v.tabs { v.panels.hidden().next().map(|_| Rect::from_min_size(at, vec2(BAR, BAR))) } else { v.strip.plus };
     if let Some(r) = more {
         let plus = ico(ui, r, id(("more", win, group, slot, edge as u8, n)), "plus", v.h.main, false, "Sections that are hidden");
-        pop::menu(&plus, |ui| menus::hidden(s, ui, v.panels, v.m, win, group, slot, edge, n));
+        pop::menu(&plus, |ui| menus::hidden(s, ui, v.geo, v.panels, v.m, group, slot, edge, n));
     }
 }
 
@@ -894,7 +898,16 @@ fn section_head(s: &Shell, ui: &mut Ui, t: &Theme, v: SectionOf) {
         icons::paint(&p, pos2(v.r.min.x + 11.0, y), if v.x.folded { "chevron-right" } else { "chevron-down" }, 13.0, t.c.muted);
         icons::paint(&p, pos2(v.r.min.x + 28.0, y), &v.about.icon, 14.0, v.h.main);
         let g = draw::line(ui, &title, t.strong(), ink, (v.r.width() - 66.0 - v.about.head).max(10.0));
+        let end = v.r.min.x + 39.0 + g.size().x;
         p.galley(pos2(v.r.min.x + 39.0, y - g.size().y / 2.0), g, ink);
+        // Whose it is, if it isn't the area's own.
+        if let Some(app) = s.lender(name) {
+            let left = v.r.max.x - v.about.head - 26.0 - end - 8.0;
+            if left > 24.0 {
+                let g = draw::line(ui, app, t.small(), t.c.muted, left);
+                p.galley(pos2(end + 8.0, y - g.size().y / 2.0 + 0.5), g, t.c.muted);
+            }
+        }
     }
     let gear = if v.x.upright { Rect::from_center_size(pos2(v.r.center().x, v.r.min.y + 12.0), vec2(18.0, 18.0)) } else { Rect::from_center_size(pos2(v.r.max.x - 12.0, v.r.center().y), vec2(18.0, 18.0)) };
     let over = ui.rect_contains_pointer(clip);
@@ -1299,7 +1312,9 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     let win = geo.win;
     let Some(w) = s.window(win) else { return };
     let k = w.now();
-    let app = k.apps[&g.id].now().app.clone();
+    // Whoever works in a part of another app has the keys of that one.
+    let who = k.focus.filter(|f| k.group_of(*f) == Some(g.id)).and_then(|_| s.keeps(win, s.live.get(&win).and_then(|l| l.guest.as_ref())));
+    let app = who.as_ref().map_or_else(|| k.apps[&g.id].now().app.clone(), |w| w.app.clone());
     let Some(m) = s.apps.known.get(&app).map(|k| &k.manifest) else { return };
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, mix(t.c.panel, t.c.app_bar, 0.45));
@@ -1353,7 +1368,7 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     resp.tip("All that the keys do here");
     // The hotkeys that hold where the mouse is, as many as fit, and then what the app says.
     let held = s.contexts(win);
-    let kind = k.focus.and_then(|f| k.inner.get(&f)).filter(|i| i.now().app == app).map(|i| i.now().kind.clone()).unwrap_or_default();
+    let kind = who.map(|w| w.kind).unwrap_or_default();
     let tip = if s.tip.is_empty() { m.tips.first().cloned().unwrap_or_default() } else { s.tip.clone() };
     let mut hots: Vec<(&keys::Hot, &umodo_host::Command)> = s.hot.iter().filter(|h| h.app == app).filter_map(|h| m.commands.iter().find(|c| c.name == h.command).map(|c| (h, c))).filter(|(h, c)| !c.quiet && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|w| held.contains(&if w.contains(':') { w.clone() } else { format!("{app}:{w}") }))).collect();
     // The most specific ones are the ones worth telling: those of this place, and of what is under the mouse.
@@ -1654,7 +1669,7 @@ fn carried(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
             crate::links::dragged(s, ui, t, geo, *area, at);
             ("spline".into(), "Link".into())
         }
-        Carry::Section { group, slot, name, .. } => s.about(geo, *slot, *group).and_then(|(a, _)| s.apps.known.get(&a)).and_then(|k| k.manifest.section(name)).map(|x| (x.icon.clone(), x.title.clone())).unwrap_or_default(),
+        Carry::Section { group, slot, name, .. } => s.section_of(geo, *slot, *group, name).map(|x| (x.icon.clone(), x.title.clone())).unwrap_or_default(),
     };
     let mut says = String::new();
     match target(s, geo, c, at) {

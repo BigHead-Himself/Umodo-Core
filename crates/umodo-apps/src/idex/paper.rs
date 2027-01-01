@@ -220,7 +220,7 @@ impl Idex {
             Surface::Canvas(b) => {
                 let a = b.view.active.as_deref().and_then(|n| b.view.item(n)).map(|i| {
                     use boxcore::canvasview::What::*;
-                    match i.what { Box => "text", File | Other | Space => "file", Ui => "area", Frame => "nothing" }
+                    match i.what { Box => "text", File | Other | Space | Screen => "file", Ui => "area", Frame => "nothing" }
                 });
                 (b.view.text_has_focus(), b.view.selected.len() > 1, b.view.wire.is_some() || self.nodes.hand.picked.is_some(), a)
             }

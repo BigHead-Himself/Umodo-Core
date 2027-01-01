@@ -151,6 +151,8 @@ pub struct Space {
     pub entries: Vec<Entry>,
     /// Its ordinary folders, also those without anything in them: "Trip", "Trip/Pictures".
     pub folders: Vec<String>,
+    /// Something is drawn on its canvas itself.
+    pub drawn: bool,
     /// Another number after each change.
     pub version: u64,
     saved: u64,
@@ -259,7 +261,7 @@ impl Space {
         }
         let at = root.join("_space/idex/_.ican");
         let file = if at.exists() { File::<Canvas>::load(&at).map_err(|e| e.to_string())? } else { File::new(Canvas { head: Head { umodo: "ican/1".into(), ..Default::default() }, ..Default::default() }) };
-        let mut s = Space { root: root.into(), file, entries: vec![], folders: vec![], version: 1, saved: 1, changed: Instant::now(), scanned: None, read: Instant::now(), seen: None, undo: vec![], redo: vec![] };
+        let mut s = Space { root: root.into(), file, entries: vec![], folders: vec![], drawn: false, version: 1, saved: 1, changed: Instant::now(), scanned: None, read: Instant::now(), seen: None, undo: vec![], redo: vec![] };
         s.seen = std::fs::metadata(s.path()).ok().and_then(|m| m.modified().ok());
         Ok(s)
     }
@@ -327,6 +329,7 @@ impl Space {
         }
         self.scanned = Some(Instant::now());
         self.reread();
+        self.drawn = Space::drawing(&self.root).is_file();
         let (mut l, mut folders) = (vec![], vec![]);
         scan(&self.root, &self.root, 0, &mut l, &mut folders);
         let same = l.len() == self.entries.len() && l.iter().zip(&self.entries).all(|(a, b)| a.name == b.name && a.what == b.what) && folders == self.folders;
@@ -814,8 +817,9 @@ impl Space {
             }
         }
         let c = &mut self.file.data;
-        let dead: Vec<String> = names.iter().map(|(n, id)| id.clone().unwrap_or(n.clone())).collect();
-        retain(c, |t| !names.iter().any(|(n, id)| is(t, n, id.as_deref()) || id.is_none() && t.r#box.as_deref() == Some(n)));
+        let its = |t: &Thing| names.iter().any(|(n, id)| is(t, n, id.as_deref()) || id.is_none() && (t.r#box.as_deref() == Some(n) || t.screen.as_deref() == Some(n)));
+        let dead: Vec<String> = names.iter().map(|(n, id)| id.clone().unwrap_or(n.clone())).chain(c.things.good().filter(|t| t.screen.is_some() && its(t)).filter_map(|t| t.id.clone())).collect();
+        retain(c, |t| !its(t));
         unwire(c, &dead);
         self.done(s);
         self.look(true);
@@ -875,6 +879,7 @@ fn rename(c: &mut Canvas, was: &str, now: &str) {
         retain(c, |t| t.r#box.as_deref() != Some(now));
     }
     c.things.good_mut().filter(|t| t.r#box.as_deref() == Some(was)).for_each(|t| t.r#box = Some(now.into()));
+    c.things.good_mut().filter(|t| t.screen.as_deref() == Some(was)).for_each(|t| t.screen = Some(now.into()));
     c.things.good_mut().filter(|t| t.r#in.as_deref() == Some(was)).for_each(|t| t.r#in = Some(now.into()));
     c.wires.good_mut().for_each(|w| [&mut w.from, &mut w.to].into_iter().for_each(|e| end_at(e, was, now)));
 }

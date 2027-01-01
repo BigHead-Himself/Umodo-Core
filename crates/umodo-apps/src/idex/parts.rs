@@ -183,7 +183,7 @@ impl Lent<'_> {
             over |= !still && ui.rect_contains_pointer(r);
             let from = self.came.as_ref().filter(|c| c.0 == name).map_or(0, |c| c.1);
             let whole = if n == 0 { super::visit::whole(parts, &self.at) } else { Value::Null };
-            umodo_host::embed(ui, Embed { area: host, key: format!("{name}/{n}"), app: s.app, kind: s.kind, section: s.section, state: s.state, rect: r, clip: ui.clip_rect(), scale: z, still, faint: name.starts_with("guest "), from, whole, at: 0 });
+            umodo_host::embed(ui, Embed { area: host, key: format!("{name}/{n}"), app: s.app, kind: s.kind, section: s.section, state: s.state, rect: r, clip: ui.clip_rect(), scale: z, still, faint: name.starts_with("guest "), from, whole, at: 0, eye: None });
         }
         over
     }
@@ -193,7 +193,16 @@ impl Idex {
     /// A part of an app in one of the boxes shows something else now.
     pub(super) fn part_is(&mut self, cx: &mut Cx, area: u64, key: &str, s: Shown) {
         let Some((name, n)) = key.rsplit_once('/').and_then(|(k, n)| Some((k, n.parse::<usize>().ok()?))) else { return };
-        if name.starts_with("guest ") {
+        if let Some(id) = name.strip_prefix("screen ") {
+            // It is always the same drawdoo, but it can have another name now.
+            let Some(Surface::Canvas(b)) = self.all.get(&area) else { return };
+            let mut space = b.space.borrow_mut();
+            let Some(file) = s.state["path"].as_str().map(Path::new).filter(|p| p.starts_with(&space.root)).map(|p| space.called(p)) else { return };
+            if !space.canvas().things.good().any(|t| t.id.as_deref() == Some(id) && t.screen.as_ref().is_some_and(|s| *s != file)) {
+                return;
+            }
+            space.quietly(|c| c.things.good_mut().filter(|t| t.id.as_deref() == Some(id)).for_each(|t| t.screen = Some(file.clone())));
+        } else if name.starts_with("guest ") {
             self.guest_shows(area, name, n, &s);
         } else if let Some(k) = name.strip_prefix("line ").and_then(|k| k.parse::<u64>().ok()) {
             for l in self.docs.all() {

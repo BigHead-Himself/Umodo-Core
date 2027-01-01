@@ -117,7 +117,7 @@ impl Try {
         for _ in 0..n {
             self.n += 1;
             let rect = Rect::from_min_size(pos2(20.0, 10.0), vec2(self.wide, 400.0));
-            let place = Place { area: 7, since: 7, kind: "main".into(), part: Part::Main, rect, clip: rect, focus: true, room: [30.0, 30.0], alone: false, flat: false };
+            let place = Place { area: 7, since: 7, kind: "main".into(), part: Part::Main, rect, clip: rect, focus: true, room: [30.0, 30.0], alone: false, flat: false, eye: None, still: false };
             self.l.say(ToApp::Frame(Frame { window: 1, n: self.n, size: vec2(600.0, 500.0), ppp: 1.0, time: self.n as f64 / 30.0, focused: true, max_texture: 4096, events: std::mem::take(&mut events), places: vec![place], drag: None::<Load>, let_go: false, texts: true, vkc0: false }));
             loop {
                 match self.l.from.recv_timeout(Duration::from_secs(30)).expect("an answer") {

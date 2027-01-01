@@ -13,6 +13,7 @@
     {"hotkey": "CapsLock+R", "id": "go", "title": "Go", "does": {"menu": "Go"}},
     {"hotkey": "CapsLock+T", "id": "text", "title": "Text", "does": {"menu": "Text"}},
     {"hotkey": "CapsLock+M", "id": "media", "title": "Media", "does": {"menu": "Media"}},
+    {"hotkey": "CapsLock+F", "id": "draw-on-canvas", "title": "Draw on the canvas", "does": "idex:draw", "when": ["idex:canvas", "!drawdoo:on"]},
     {"hotkey": "CapsLock+S", "id": "excel-sheets", "title": "Excel's sheets", "does": {"menu": "Excel sheets"}, "when": [{"app": "excel.exe"}]}
   ]
 }

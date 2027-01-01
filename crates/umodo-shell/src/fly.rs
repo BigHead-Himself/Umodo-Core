@@ -329,7 +329,7 @@ impl Shell {
                 for (s, k) in l.into_iter().zip(&keys) {
                     let t = one(self, k);
                     if let Some(i) = new.inner.get_mut(&s) {
-                        let panels = std::mem::take(&mut i.now_mut().panels);
+                        let panels = i.now().own();
                         *i.now_mut() = InnerTab { panels, ..t };
                     }
                 }

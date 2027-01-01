@@ -4515,6 +4515,7 @@ dependencies = [
  "umodo-explore",
  "umodo-formats",
  "umodo-host",
+ "umodo-sdk",
  "umodo-shell",
  "umodo-try",
 ]

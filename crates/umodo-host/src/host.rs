@@ -218,13 +218,13 @@ impl Host {
         let mut used: BTreeMap<(Area, Part), Vec2> = Default::default();
         let (app, cx) = (&mut self.app, &mut self.cx);
         let between = LayerId::new(Order::Middle, Id::unique("between what is drawn and what pops up"));
-        let mut drags = false;
+        let (mut drags, mut lets) = (false, false);
         let mut out = self.ctx.run_ui(raw, |ui| {
             for p in &f.places {
                 let id = Id::unique(("view", if p.part == Part::Main || p.since == 0 { p.area } else { p.since }, &p.part));
                 let mut one = ui.new_child(UiBuilder::new().scope_id(id).max_rect(p.rect).layout(egui::Layout::top_down(egui::Align::Min)));
                 one.set_clip_rect(p.clip);
-                let v = crate::app::View { area: p.area, kind: &p.kind, part: &p.part, focus: p.focus, room: p.room, flat: p.flat };
+                let v = crate::app::View { area: p.area, kind: &p.kind, part: &p.part, focus: p.focus, room: p.room, flat: p.flat, eye: p.eye, still: p.still };
                 if p.alone {
                     egui::ScrollArea::vertical().id_salt("alone").auto_shrink([false, false]).show(&mut one, |ui| app.view(ui, cx, &v));
                 } else {
@@ -236,6 +236,7 @@ impl Host {
             }
             ui.ctx().layer_painter(between).with_clip_rect(Rect::NOTHING).add(Shape::Noop);
             drags = metalcore::fingers::drags(ui.ctx());
+            lets = metalcore::pan::is_left(ui.ctx());
         });
         self.app.drawn(&mut self.cx);
         let shapes = std::mem::take(&mut out.shapes);
@@ -277,7 +278,7 @@ impl Host {
         d.used = used.into_iter().map(|((a, p), s)| (a, p, s)).collect();
         d.next = out.viewport_output.get(&viewport).map_or(f64::MAX, |v| v.repaint_delay.as_secs_f64());
         d.cursor = out.platform_output.cursor_icon;
-        d.drags = drags;
+        (d.drags, d.lets) = (drags, lets);
         d.ime = out.platform_output.ime.as_ref().map(|i| (i.rect, i.cursor_rect));
         d.commands = std::mem::take(&mut out.platform_output.commands);
         let field = self.ctx.text_edit_focused();
@@ -313,7 +314,10 @@ struct Mark(Embed);
 
 /// Shows a part of an app here. The shell paints it over what was painted before, and under what comes after.
 pub fn embed(ui: &egui::Ui, e: Embed) {
-    metalcore::pan::guest(ui, e.rect);
+    // What lies on all of a canvas is moved by it.
+    if e.eye.is_none() || !e.still {
+        metalcore::pan::guest(ui, e.rect);
+    }
     ui.painter().add(Shape::Callback(epaint::PaintCallback { rect: e.rect, callback: Arc::new(Mark(e)) }));
 }
 

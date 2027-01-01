@@ -72,6 +72,7 @@ impl Idex {
                 Did::Guest(n, what) => asked = Some((n, what)),
                 Did::Wire(from, to) => wire = Some((from, to)),
                 Did::Changed => cx.changed(v.area),
+                Did::Free(p) => cx.say(Say::Run { app: "drawdoo".into(), command: "canvas".into(), args: Args(json!({ "path": p, "from": v.area })) }),
                 Did::Slide(n) => {
                     if let Some(n) = n { b.view.pick(&n) }
                     later.push((None, boxcore::edit::Out::Fill(0, "slide")));
@@ -122,6 +123,7 @@ impl Idex {
                 What::Box => self.slide(cx, area, true),
                 What::File | What::Other => cx.open_file(&i.path.to_string_lossy(), How::Best, Some(area)),
                 What::Ui => cx.say(Say::Run { app: String::new(), command: "dive-into".into(), args: Args(json!({ "area": area, "key": i.name })) }),
+                What::Screen => b.view.draw_on(&i.name),
                 What::Frame => {
                     b.view.go(i.r.center(), (b.view.room.width() / i.r.width()).min(b.view.room.height() / i.r.height()));
                     b.view.inside = Some(i.name);
@@ -155,9 +157,12 @@ impl Idex {
         let mut s = b.space.borrow_mut();
         flow::row(ui, |ui| {
             for (t, icon, tip) in [(Tool::Select, "mouse-pointer-2", "Select and move (Esc)"), (Tool::Box, "text-select", "New box, as large as it is dragged"), (Tool::Wire, "waypoints", "Wire boxes (V held)"), (Tool::Frame, "frame", "Frame around boxes (G)")] {
-                if ui.hbtn(v.tool == t, icon, "", tip).clicked() {
-                    v.tool = t;
+                if ui.hbtn(v.tool == t && v.drawing.is_none(), icon, "", tip).clicked() {
+                    (v.tool, v.drawing) = (t, None);
                 }
+            }
+            if core().app("drawdoo").is_some() && ui.hbtn(v.drawing.is_some(), "pencil", "", "Draw (CapsLock+F)").clicked() {
+                v.draw();
             }
             let l = v.chosen();
             // Where there isn't room for all names, what lays boxes out does without.
@@ -279,10 +284,10 @@ impl Idex {
             let was = z;
             ui.add(Slide::new(&mut z, 5.0, 400.0).step(1.0).log().long(110.0).tip("Zoom (wheel)"));
             if z != was {
-                v.zoom = z / 100.0;
+                v.look_at(v.middle, z / 100.0);
             }
             ui.faint(&format!("{:.0} %", v.zoom * 100.0));
-            let frames: Vec<(String, String)> = v.items.iter().filter(|i| i.what == What::Frame).map(|i| (i.name.clone(), if i.title.is_empty() { "Frame".into() } else { i.title.clone() })).collect();
+            let frames: Vec<(String, String)> = v.items.iter().filter(|i| i.is_around()).map(|i| (i.name.clone(), if i.title.is_empty() { "Frame".into() } else { i.title.clone() })).collect();
             let mut n = None;
             ui.only_if(!frames.is_empty(), |ui| {
                 if Drop::new(frames.iter().map(|f| Choice::new("frame", f.1.as_str())).collect::<Vec<Choice>>()).faint("Frames").tip(if frames.is_empty() { "There is no frame yet: select boxes and press G" } else { "Goes to a frame" }).wide(110.0).show(ui, &mut n).changed()

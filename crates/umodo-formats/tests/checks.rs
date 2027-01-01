@@ -276,7 +276,7 @@ fn drawings_and_canvases() {
     case("a.draw", inside("c3d4", "a1b2"), &[("/objects/0/in", "it is inside of itself"), ("/objects/1/in", "it is inside of itself")]);
 
     let canvas = |things: Value, wires: Value| json!({"umodo": "ican/1", "things": things, "wires": wires});
-    case("_.ican", canvas(json!([{"at": [0, 0], "id": "a1b2"}]), json!([])), &[("/things/0", "needs one of box, ui, draws, frame, other")]);
+    case("_.ican", canvas(json!([{"at": [0, 0], "id": "a1b2"}]), json!([])), &[("/things/0", "needs one of box, ui, draws, frame, screen, other")]);
     case("_.ican", canvas(json!([{"box": "a.boxy", "frame": "F", "at": [0, 0]}]), json!([])), &[("/things/0", "but has box and frame")]);
     case(
         "_.ican",
@@ -284,6 +284,8 @@ fn drawings_and_canvases() {
         &[("/things/1", "\"a.boxy\" is on the canvas twice")],
     );
     case("_.ican", canvas(json!([{"frame": "F", "at": [0, 0]}]), json!([])), &[("/things/0", "has no id; Umodo gives it one")]);
+    case("_.ican", canvas(json!([{"screen": "a.draw", "id": "a1b2", "at": [0, 0], "size": [1920, 1080]}]), json!([])), &[]);
+    case("_.ican", canvas(json!([{"screen": "a.draw", "box": "a.draw", "at": [0, 0]}]), json!([])), &[("/things/0", "but has box and screen")]);
     case(
         "_.ican",
         canvas(json!([{"box": "a.boxy", "at": [0, 0]}]), json!([{"from": "a.boxy", "to": "b.boxy"}, {"from": "a.boxy.out", "to": "a.boxy"}])),

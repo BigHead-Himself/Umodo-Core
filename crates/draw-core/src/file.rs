@@ -164,6 +164,12 @@ impl Open {
         Doc { on_disk: true, ..read(&self.now, name, last(&self.history), &mut names, &mut self.ids, &self.shown) }
     }
 
+    /// Whether another program has written the file since it was read or saved here. To have that, it is loaded again, or saved.
+    /// None: it can't be read now.
+    pub fn is_other(&self, path: &Path) -> Option<bool> {
+        self.file.is_other(path)
+    }
+
     /// Why it can't be saved: a newer version of Umodo wrote it. None: it can.
     pub fn only_look(&self) -> Option<&str> {
         match &self.file.access {

@@ -150,6 +150,8 @@ pub struct InnerGeo {
     pub links: bool,
     /// The sign for that is in its corner.
     pub spiral: bool,
+    /// Whose sections are in its panels besides its own: the app, the kind of its area, and its number.
+    pub lent: Option<(String, String, Area)>,
 }
 
 impl InnerGeo {
@@ -375,6 +377,8 @@ pub struct Panelled<'a> {
     pub app: &'a str,
     pub manifest: Option<&'a Manifest>,
     pub area: Area,
+    /// Another app that lends sections to it, and the area that they are about.
+    pub lent: Option<(&'a str, Area)>,
     /// The icons in the corners sit on the first row.
     pub blank: bool,
     /// All panels are put away.
@@ -389,11 +393,19 @@ pub struct Panelled<'a> {
 
 impl Panelled<'_> {
     fn used(&self, name: &str) -> Option<Vec2> {
-        self.apps.running.get(self.app)?.used.get(&(self.area, Part::Section(name.into()))).copied()
+        let (app, area, name) = match (crate::lent::from(name), self.lent) {
+            (Some((app, name)), Some(l)) if l.0 == app => (app, l.1, name),
+            (Some(_), _) => return None,
+            _ => (self.app, self.area, name),
+        };
+        self.apps.running.get(app)?.used.get(&(area, Part::Section(name.into()))).copied()
     }
 
     fn about(&self, s: &Sec) -> Option<&umodo_host::Section> {
-        self.manifest.and_then(|m| m.section(&s.name))
+        match crate::lent::from(&s.name) {
+            Some((app, name)) => self.apps.known.get(app)?.manifest.section(name),
+            None => self.manifest.and_then(|m| m.section(&s.name)),
+        }
     }
 
     /// Lays out the panels of an area, and leaves in `room` what is left for the rest.
@@ -605,7 +617,7 @@ impl Plan<'_> {
         let top = matches!(&bar, Some(b) if b.edge == Edge::Top);
         let n = if few { icons(true, true) } else { n };
         let free = if top || self.popup { [0.0; 2] } else { [plate(n[0]), plate(n[1])] };
-        let p = Panelled { apps: self.apps, app: &a.now().app, manifest: m, area, blank: !top, bare: self.bare, narrow: false, free, row: self.t.row() + self.t.gap() };
+        let p = Panelled { apps: self.apps, app: &a.now().app, manifest: m, area, lent: None, blank: !top, bare: self.bare, narrow: false, free, row: self.t.row() + self.t.gap() };
         let sides = p.sides(&a.now().panels, &mut room);
         GroupGeo { id, rect, bar, sides, tips, inside: room, few, more }
     }
@@ -636,7 +648,7 @@ impl Plan<'_> {
         if at_top {
             free = [0.0, 0.0];
         }
-        let p = Panelled { apps: self.apps, app: &now.app, manifest: m, area: now.area, blank: !at_top && !self.popup, bare: self.bare, narrow: self.touch && rect.width() < 520.0, free, row: self.t.row() + self.t.gap() };
+        let p = Panelled { apps: self.apps, app: &now.app, manifest: m, area: now.area, lent: now.lent.as_ref().map(|l| (l.app.as_str(), l.area)), blank: !at_top && !self.popup, bare: self.bare, narrow: self.touch && rect.width() < 520.0, free, row: self.t.row() + self.t.gap() };
         let sides = p.sides(&now.panels, &mut room);
         for s in &sides {
             // Panels at the sides have a blank row at their top, on which the icons are.
@@ -660,7 +672,7 @@ impl Plan<'_> {
                 Edge::Bottom => clear.max.y = clear.max.y.min(d.rect.min.y),
             }
         }
-        InnerGeo { slot, group: g.id, area: now.area, app: now.app.clone(), kind: now.kind.clone(), part: now.part.clone(), leads: now.leads, rect, bar, sides, main: room, clear, room: free, corner, few, outer, links, spiral }
+        InnerGeo { slot, group: g.id, area: now.area, app: now.app.clone(), kind: now.kind.clone(), part: now.part.clone(), leads: now.leads, rect, bar, sides, main: room, clear, room: free, corner, few, outer, links, spiral, lent: now.lent.as_ref().map(|l| (l.app.clone(), l.kind.clone(), l.area)) }
     }
 
     /// Lays out what the window shows.
@@ -696,7 +708,7 @@ impl Plan<'_> {
                     }
                 };
                 let m = self.apps.known.get(&app).map(|k| &k.manifest);
-                let p = Panelled { apps: self.apps, app: &app, manifest: m, area, blank: false, bare: false, narrow: false, free: [0.0; 2], row: self.t.row() + self.t.gap() };
+                let p = Panelled { apps: self.apps, app: &app, manifest: m, area, lent: None, blank: false, bare: false, narrow: false, free: [0.0; 2], row: self.t.row() + self.t.gap() };
                 if let Some(d) = panels.side(edge).divisions.get(n) {
                     // In a small window with a single section, the bar with the title says what it is.
                     let alone = self.popup && d.sections.len() == 1;
@@ -706,7 +718,7 @@ impl Plan<'_> {
                     let kind = slot.map_or(String::new(), |s| w.inner[&s].now().kind.clone());
                     let nothing = Rect::from_min_size(at.min, Vec2::ZERO);
                     if let Some(s) = slot {
-                        let i = InnerGeo { slot: s, group, area, app, kind, part: String::new(), leads: area, rect: at, bar: None, sides: vec![side], main: nothing, clear: nothing, room: [0.0; 2], corner: [false; 2], few: true, outer: [1; 2], links: false, spiral: false };
+                        let i = InnerGeo { slot: s, group, area, app, kind, part: String::new(), leads: area, rect: at, bar: None, sides: vec![side], main: nothing, clear: nothing, room: [0.0; 2], corner: [false; 2], few: true, outer: [1; 2], links: false, spiral: false, lent: None };
                         return (vec![], vec![i], Placed::default());
                     }
                     return (vec![GroupGeo { id: group, rect: at, bar: None, sides: vec![side], tips: None, inside: nothing, few: true, more: false }], vec![], Placed::default());

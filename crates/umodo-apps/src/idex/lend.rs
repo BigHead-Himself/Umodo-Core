@@ -201,6 +201,28 @@ impl Lend for Lent<'_> {
         self.shell(ui, id, parts, r, z, still)
     }
 
+    fn screen(&mut self, ui: &mut Ui, id: &str, file: &Path, r: Rect, z: f32, still: bool) -> bool {
+        let Some(area) = self.area.filter(|_| core().app("drawdoo").is_some()) else {
+            if !id.is_empty() {
+                missing(ui, r, "pencil", "Drawdoo", "This app isn't here. What was drawn comes back with it.");
+            }
+            return false;
+        };
+        // All over the canvas, which says where it looks.
+        let room = ui.clip_rect();
+        let at = (room.min - r.min) / z;
+        let mut state = serde_json::json!({ "path": file, "layer": true });
+        if id.is_empty() {
+            state["on"] = "canvas".into();
+        }
+        umodo_host::embed(ui, umodo_host::Embed { area, key: format!("screen {id}/0"), app: "drawdoo".into(), kind: "board".into(), section: String::new(), state, rect: room, clip: room, scale: 1.0, still, faint: false, from: 0, whole: serde_json::Value::Null, at: 0, eye: Some([at.x as f64, at.y as f64, z as f64]) });
+        !still && ui.rect_contains_pointer(room)
+    }
+
+    fn over_screen(&self) -> bool {
+        core().app("drawdoo").is_some_and(|m| m.commands.iter().any(|c| c.name == "canvas"))
+    }
+
     fn height(&mut self, ui: &mut Ui, b: &Block, wide: f32) -> f32 {
         let (at, canvas) = (&self.at, self.canvas);
         if let Some(h) = self.nodes.as_mut().and_then(|n| n.height(ui, b, at, wide, canvas)) {

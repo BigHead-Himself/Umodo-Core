@@ -30,6 +30,8 @@ pub enum What {
     /// Parts of apps, without a file.
     Ui,
     Frame,
+    /// The screen, with what was drawn over it.
+    Screen,
     Other,
 }
 
@@ -69,6 +71,10 @@ pub struct Item {
 }
 
 impl Item {
+    /// Other things lie in it, and a click between them isn't one on it.
+    pub fn is_around(&self) -> bool {
+        matches!(self.what, What::Frame | What::Screen)
+    }
     /// Its height was set, so it isn't as high as what is in it.
     pub fn is_fixed(&self) -> bool {
         self.fixed > 0.0
@@ -102,6 +108,8 @@ pub enum Did {
     /// Something can't be done: why.
     No(String),
     Changed,
+    /// A drawdoo of the screen is to be drawn on over the screen itself.
+    Free(PathBuf),
 }
 
 /// What dragging from a box makes.
@@ -210,6 +218,14 @@ pub struct CanvasView {
     pub cut: Vec<Pos2>,
     /// Which shapes belong to which item.
     drawn: HashMap<usize, Shapes>,
+    /// What is drawn on now: a screen, by its name, or the canvas itself: "".
+    pub drawing: Option<String>,
+    /// A drawdoo of the screen that is to be drawn on here, and how large that screen is.
+    pub comes: Option<(String, Vec2)>,
+    /// What fills the window, also when that gets another size, until somebody looks elsewhere.
+    holds: Option<String>,
+    /// The screen that was drawn on in the last picture.
+    drew: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -222,7 +238,7 @@ impl Default for CanvasView {
     fn default() -> Self {
         CanvasView {
             middle: Pos2::ZERO, zoom: 1.0, selected: vec![], active: None, wire: None, ties: None, tool: Tool::Select, kind: Wires::Tree, trees: true, links: true, flows: true, plain: true, numbers: true, snap: false, only_read: false, far: 0.3,
-            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(), guests: vec![], naming: None, cut: vec![], drawn: HashMap::new(),
+            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(), guests: vec![], naming: None, cut: vec![], drawn: HashMap::new(), drawing: None, comes: None, holds: None, drew: None,
         }
     }
 }
@@ -302,6 +318,7 @@ impl CanvasView {
 
     /// Goes somewhere, gently.
     pub fn go(&mut self, to: Pos2, zoom: f32) {
+        self.holds = None;
         self.goal = Some((to, zoom.clamp(0.04, 4.0)));
     }
 
@@ -380,11 +397,13 @@ impl CanvasView {
             (s.name, s.path) = (now, at.clone());
             space.look(true);
         }
-        let there = |s: &Sheet| s.new.is_some() || space.entries.iter().any(|e| e.name == s.name);
+        // What was drawn over the screen lies around its frame, and isn't a box besides.
+        let drawn: HashSet<String> = space.canvas().things.good().filter_map(|t| t.screen.clone()).collect();
+        let there = |s: &Sheet| s.new.is_some() || space.entries.iter().any(|e| e.name == s.name) && !drawn.contains(&s.name);
         self.sheets.retain(there);
         // An empty box that nobody writes in goes away again.
         self.sheets.retain(|s| s.new.is_none() || s.edit.focus || s.steps == usize::MAX || s.page.as_ref().is_some_and(|p| !p.borrow().doc.page.is_empty()));
-        for e in space.entries.iter().filter(|e| e.what == Sort::Page) {
+        for e in space.entries.iter().filter(|e| e.what == Sort::Page && !drawn.contains(&e.name)) {
             if !self.sheets.iter().any(|s| s.name == e.name) {
                 self.sheets.push(sheet(e, self.next));
                 self.next += 1;
@@ -437,9 +456,13 @@ impl CanvasView {
         for (n, t) in c.things.each().filter(|t| t.1.r#box.is_none()) {
             let id = t.id.clone().unwrap_or_else(|| format!("thing {n}"));
             let mut i = Item { name: id.clone(), wire: id.clone(), id: Some(id), title: t.title.clone().or(t.frame.clone()).or_else(|| t.ui.as_ref().map(shows)).unwrap_or_default(), order: n + 1, ..Default::default() };
-            i.what = if t.frame.is_some() { What::Frame } else if t.ui.is_some() { What::Ui } else { What::Other };
+            i.what = if t.frame.is_some() { What::Frame } else if t.screen.is_some() { What::Screen } else if t.ui.is_some() { What::Ui } else { What::Other };
             if !t.draws.is_empty() {
                 continue;
+            }
+            if let Some(f) = &t.screen {
+                i.path = space.root.join(f);
+                i.title = t.title.clone().unwrap_or_else(|| name_of(&i.path));
             }
             i.r = Rect::from_min_size(pos2(f32::NAN, 0.0), vec2(if i.what == What::Ui { 420.0 } else { 300.0 }, 0.0));
             put(&mut i, t);
@@ -727,6 +750,39 @@ impl CanvasView {
                 }
             }
         }
+        if self.room.width() > 10.0
+            && let Some((file, size)) = self.comes.take()
+        {
+            self.screen_comes(space, &file, size);
+            self.sync(space, docs);
+            self.list(ui, space, lend);
+            self.lay(space);
+            did.push(Did::Changed);
+        }
+        // Another tool is for boxes again.
+        if self.only_read || self.tool != Tool::Select || self.drawing.as_ref().is_some_and(|n| !n.is_empty() && !self.is_screen(n)) {
+            self.drawing = None;
+        }
+        if self.drew != self.drawing {
+            self.drew = self.drawing.clone();
+            if self.drawing.is_some() {
+                // What is drawn from now on lies over everything, and the keys are for it.
+                ui.memory_mut(|m| m.stop_text_input());
+                self.inside = None;
+            }
+            if let Some(i) = self.drawing.as_ref().and_then(|n| self.item(n)).cloned()
+                && i.order < space.canvas().things.0.len()
+            {
+                space.quietly(|c| raise(c, &i));
+                self.list(ui, space, lend);
+                self.lay(space);
+                did.push(Did::Changed);
+            }
+        }
+        if let Some(r) = self.holds.as_ref().and_then(|n| self.item(n)).map(|i| i.r) {
+            let (m, z) = self.filled(r);
+            if self.goal.is_some() { self.goal = Some((m, z)) } else { (self.middle, self.zoom) = (m, z) }
+        }
         self.travel(ui);
         self.wheel(ui, &mut did);
         self.dots(ui, &t, space);
@@ -735,18 +791,37 @@ impl CanvasView {
         self.over = None;
         let far = self.zoom < self.far;
         for n in 0..self.items.len() {
-            if self.items[n].what == What::Frame {
-                self.frame(ui, &t, n, space, &mut did);
+            match self.items[n].what {
+                What::Frame => self.frame(ui, &t, n, space, &mut did),
+                What::Screen => self.screen(ui, &t, n, lend, &mut did),
+                _ => (),
             }
         }
-        self.wires(ui, &t, space, &back, mouse, lend);
+        self.wires(ui, &t, space, &back, mouse.filter(|_| self.drawing.is_none()), lend);
         let mut all: Vec<usize> = (0..self.items.len()).filter(|i| self.items[*i].what != What::Frame && !self.is_hidden(*i)).collect();
-        all.sort_by_key(|i| self.items[*i].order);
+        let on = |s: &Self, i: usize| s.drawing.as_ref() == Some(&s.items[i].name);
+        all.sort_by_key(|i| (on(self, *i), self.items[*i].order));
         let mut taken = false;
-        for n in &all {
+        // What is drawn on the canvas itself lies over everything on it, but under a screen that is drawn on now.
+        let under = all.iter().position(|i| on(self, *i)).unwrap_or(all.len());
+        for (k, n) in all.iter().enumerate() {
+            if k == under {
+                self.own(ui, space, lend, &mut taken);
+            }
             self.one(ui, &t, *n, space, lend, far, &mut taken, &mut did);
         }
+        if under == all.len() {
+            self.own(ui, space, lend, &mut taken);
+        }
         self.guests(ui, lend, &mut taken, &mut did);
+        if self.drawing.is_some() {
+            // Whatever is done now is done on the drawing, which lies over all of this.
+            let over = ui.interact(self.room, id.with("drawn on"), Sense::click_and_drag());
+            if over.contains_pointer() && ui.input(|i| i.pointer.any_pressed()) {
+                ui.memory_mut(|m| m.stop_text_input());
+                self.inside = None;
+            }
+        }
         for s in &mut self.sheets {
             // Whoever has the keyboard says so in every picture.
             let me = Id::unique(("sheet", s.id));
@@ -783,11 +858,122 @@ impl CanvasView {
         did
     }
 
+    /// The screen: marks at its corners, and above it its name and what can be done with it.
+    fn screen(&mut self, ui: &mut Ui, t: &Theme, n: usize, lend: &mut dyn Lend, did: &mut Vec<Did>) {
+        let i = self.items[n].clone();
+        let r = self.on_screen(i.r);
+        let draws = self.drawing.as_deref() == Some(&i.name);
+        let on = draws || self.selected.contains(&i.name);
+        let c = t.hue(i.tint.unwrap_or(262.0)).gamma_multiply(if on { 1.0 } else { 0.65 });
+        let long = (r.size().min_elem() * 0.08).clamp(6.0, 46.0);
+        let line = Stroke::new(if on { 2.6 } else { 1.8 }, c);
+        // Around it, so that a picture that fills it doesn't cover them.
+        let out = r.expand(line.width);
+        for (at, x, y) in [(out.left_top(), 1.0, 1.0), (out.right_top(), -1.0, 1.0), (out.left_bottom(), 1.0, -1.0), (out.right_bottom(), -1.0, -1.0)] {
+            ui.painter().add(Shape::line(vec![at + vec2(0.0, y * long), at, at + vec2(x * long, 0.0)], line));
+        }
+        let clip = ui.clip_rect();
+        // Whoever draws finds the way out of it wherever they look.
+        if !draws && (r.width() < 90.0 || !r.expand(36.0).intersects(clip)) {
+            return;
+        }
+        let half = 150.0f32.min(clip.width() / 2.0);
+        let at = pos2(r.center().x.clamp(clip.min.x + half, clip.max.x - half), (r.min.y - 35.0).clamp(clip.min.y + 3.0, (clip.max.y - 34.0).max(clip.min.y + 3.0)));
+        egui::Area::new(Id::unique(("screen", &i.name))).order(egui::Order::Middle).pivot(egui::Align2::CENTER_TOP).fixed_pos(at).constrain(false).show(ui.ctx(), |ui| {
+            ui.set_clip_rect(clip);
+            ui.horizontal(|ui| {
+                let g = metalcore::draw::line(ui, &i.title, FontId::new(15.0, fonts::title()), c, (r.width() - 190.0).clamp(60.0, 320.0));
+                let (q, resp) = ui.allocate_exact_size(vec2(g.size().x + 10.0, 28.0), Sense::click_and_drag());
+                ui.painter().galley(pos2(q.min.x + 2.0, q.center().y - g.size().y / 2.0), g, c);
+                self.grabbed(ui, &resp, n, did);
+                resp.tip("The screen, and what was drawn over it. Drag its name to move both");
+                let (on, tip) = if draws { (true, "Stop drawing, to use the boxes again (Esc)") } else { (false, "Draw here, also beyond the edges of the screen") };
+                if !self.only_read && ui.add(Btn::new("Draw").icon("pencil").on(on).tip(tip)).clicked() {
+                    self.pick(&i.name);
+                    self.tool = Tool::Select;
+                    self.drawing = (!draws).then(|| i.name.clone());
+                }
+                if lend.over_screen() && ui.add(Btn::new("Free mode").icon("monitor").tip("Draw on over the screen itself. What lies beyond its edges stays here")).clicked() {
+                    self.drawing = None;
+                    did.push(Did::Free(i.path.clone()));
+                }
+            });
+        });
+    }
+
+    /// The screen of a drawdoo comes onto the canvas, if it isn't there yet. It fills the window, and is drawn on.
+    fn screen_comes(&mut self, space: &mut Space, file: &str, size: Vec2) {
+        let had = space.canvas().things.good().find(|t| t.screen.as_deref() == Some(file)).and_then(|t| Some((t.id.clone()?, t.size)));
+        let wide = Some([size.x as f64, size.y as f64]);
+        let id = match had {
+            Some((id, was)) => {
+                if was != wide {
+                    // The screen is another one now.
+                    space.quietly(|c| if let Some(t) = c.things.good_mut().find(|t| t.id.as_deref() == Some(&id)) { t.size = wide });
+                }
+                id
+            }
+            None => {
+                let (id, path) = (space.new_id(), space.root.join(file));
+                // Where nothing lies yet.
+                let all: Vec<Rect> = self.items.iter().filter(|i| i.path != path && i.what != What::Frame).map(|i| i.r).collect();
+                let r = Rect::from_min_size(Pos2::ZERO, size);
+                let at = match all.iter().copied().reduce(|a, b| a.union(b)) {
+                    Some(b) if all.iter().any(|i| i.intersects(r.expand(60.0))) => pos2(b.min.x, b.max.y + 160.0).round(),
+                    _ => r.min,
+                };
+                let th = Thing { screen: Some(file.into()), id: Some(id.clone()), at: Some([at.x as f64, at.y as f64]), size: wide, placed: true, ..Default::default() };
+                space.change("Screen", |c| c.things.0.push(umodo_formats::types::common::Thing::Good(th)));
+                id
+            }
+        };
+        self.pick(&id);
+        self.tool = Tool::Select;
+        (self.drawing, self.holds, self.fit, self.goal) = (Some(id.clone()), Some(id), None, None);
+    }
+
+    /// Where the canvas looks when this nearly fills the window. There is room for a name above it.
+    fn filled(&self, r: Rect) -> (Pos2, f32) {
+        let z = ((self.room.width() - 32.0) / r.width().max(1.0)).min((self.room.height() - 64.0) / r.height().max(1.0)).clamp(0.04, 4.0);
+        (r.center() - vec2(0.0, 12.0 / z), z)
+    }
+
+    fn is_screen(&self, name: &str) -> bool {
+        self.item(name).is_some_and(|i| i.what == What::Screen)
+    }
+
+    /// What is drawn on the canvas itself, in its own units.
+    fn own(&mut self, ui: &mut Ui, space: &Space, lend: &mut dyn Lend, taken: &mut bool) {
+        let here = self.drawing.as_deref() == Some("");
+        if here || space.drawn {
+            let r = self.on_screen(Rect::from_min_size(Pos2::ZERO, Vec2::ZERO));
+            *taken |= lend.screen(ui, "", &Space::drawing(&space.root), r, self.zoom, !here);
+        }
+    }
+
+    /// Draws on the screen that is chosen, else on the canvas itself. If that is done already: no more.
+    pub fn draw(&mut self) {
+        let on = self.active.clone().filter(|n| self.is_screen(n)).unwrap_or_default();
+        self.drawing = (self.drawing.is_none() && !self.only_read).then_some(on);
+        self.tool = Tool::Select;
+    }
+
+    /// Goes to a screen, and draws on it.
+    pub fn draw_on(&mut self, name: &str) {
+        let Some(r) = self.item(name).filter(|i| i.what == What::Screen).map(|i| i.r) else { return };
+        self.pick(name);
+        let (m, z) = self.filled(r);
+        self.go(m, z);
+        self.tool = Tool::Select;
+        (self.drawing, self.holds) = (Some(name.into()), Some(name.into()));
+    }
+
     /// What isn't part of the canvas lies over all that is.
     fn guests(&mut self, ui: &mut Ui, lend: &mut dyn Lend, taken: &mut bool, did: &mut Vec<Did>) {
         for mut g in std::mem::take(&mut self.guests) {
             if g.at.is_none() {
                 // As near to the middle as there is room, and all of it in sight.
+                self.holds = None;
                 // On a phone's page it is no wider than that, so that it can be read.
                 g.size = g.size.min(vec2(self.room.width() * 0.92, self.room.height() * 0.8).max(vec2(280.0, 220.0)));
                 let size = g.size;
@@ -800,7 +986,7 @@ impl CanvasView {
             }
             let r = self.on_screen(g.rect());
             let wires = self.held(ui).0 || self.tool == Tool::Wire;
-            let still = !matches!(self.act, Act::None) || self.tool != Tool::Select || self.held(ui) != (false, false);
+            let still = !matches!(self.act, Act::None) || self.tool != Tool::Select || self.held(ui) != (false, false) || self.drawing.is_some();
             if r.intersects(self.room)
                 && let Some(a) = crate::guest::show(ui, lend, &g, r, self.zoom, still, taken)
                 && !matches!(self.act, Act::Wire(_))
@@ -831,12 +1017,12 @@ impl CanvasView {
 
     /// Looks at a place, at once.
     pub fn look_at(&mut self, middle: Pos2, zoom: f32) {
-        (self.middle, self.zoom, self.fit, self.goal) = (middle, zoom.clamp(0.04, 4.0), None, None);
+        (self.middle, self.zoom, self.fit, self.goal, self.holds) = (middle, zoom.clamp(0.04, 4.0), None, None, None);
     }
 
     /// What lies at a place of the screen, the topmost.
     pub fn item_at(&self, at: Pos2) -> Option<String> {
-        self.items.iter().enumerate().filter(|(n, i)| i.what != What::Frame && !self.is_hidden(*n) && self.on_screen(i.r).contains(at)).max_by_key(|(_, i)| i.order).map(|(_, i)| i.name.clone())
+        self.items.iter().enumerate().filter(|(n, i)| !i.is_around() && !self.is_hidden(*n) && self.on_screen(i.r).contains(at)).max_by_key(|(_, i)| i.order).map(|(_, i)| i.name.clone())
     }
 
     /// Steps of the canvas and of its pages, in the order that they were done.
@@ -921,7 +1107,7 @@ impl CanvasView {
 
     /// The box that lies under the mouse.
     fn under(&self, m: Pos2) -> Option<String> {
-        self.items.iter().filter(|i| !matches!(i.what, What::Frame)).filter(|i| self.on_screen(i.r).contains(m)).max_by_key(|i| i.order).map(|i| i.name.clone())
+        self.items.iter().filter(|i| !i.is_around()).filter(|i| self.on_screen(i.r).contains(m)).max_by_key(|i| i.order).map(|i| i.name.clone())
     }
 
     /// What was entered scrolls inside, if there is more of it than is seen.
@@ -946,7 +1132,7 @@ impl CanvasView {
         let pull = metalcore::pan::take(ui, self.room);
         if pull != Vec2::ZERO {
             if ui.input(|i| i.modifiers.ctrl) || !self.scroll_inside(m, pull.y) {
-                self.goal = None;
+                (self.goal, self.holds) = (None, None);
                 self.middle -= pull / self.zoom;
             }
             return;
@@ -964,7 +1150,7 @@ impl CanvasView {
         if pinch == 1.0 && self.scroll_inside(m, by.y) {
             return;
         }
-        self.goal = None;
+        (self.goal, self.holds) = (None, None);
         if shift && pinch == 1.0 {
             self.middle -= vec2(by.x + by.y, 0.0) / self.zoom;
             return;
@@ -1137,7 +1323,7 @@ impl CanvasView {
         while k < l.len() {
             let me = &self.items[l[k]];
             for (i, x) in self.items.iter().enumerate() {
-                let inside = me.what == What::Frame && x.parent.is_none() && i != l[k] && me.r.contains(x.r.center()) && x.r.width() < me.r.width();
+                let inside = me.is_around() && x.parent.is_none() && i != l[k] && me.r.contains(x.r.center()) && x.r.width() < me.r.width();
                 if !l.contains(&i) && (x.parent == Some(l[k]) || inside) {
                     l.push(i);
                 }
@@ -1171,6 +1357,12 @@ impl CanvasView {
         let i = self.items[n].clone();
         let r = self.on_screen(i.r);
         let z = self.zoom;
+        if i.what == What::Screen {
+            // There may be something beyond its edges too.
+            let still = self.drawing.as_deref() != Some(&i.name);
+            *taken |= lend.screen(ui, &i.name, &i.path, r, z, still);
+            return;
+        }
         if !r.expand(30.0).intersects(self.room) {
             return;
         }
@@ -1201,7 +1393,7 @@ impl CanvasView {
             self.grabbed(ui, &whole, n, did);
             // Its edges and the strip above it belong to the canvas, and all of it while something is drawn or wired there.
             let q = Rect::from_min_max(r.min + vec2(5.0, 11.0) * z, r.max - vec2(5.0, 5.0) * z);
-            let still = !matches!(self.act, Act::None) || self.tool != Tool::Select || self.held(ui) != (false, false);
+            let still = !matches!(self.act, Act::None) || self.tool != Tool::Select || self.held(ui) != (false, false) || self.drawing.is_some();
             lend.from(&space.root);
             if let Some(u) = shown.filter(|_| q.is_positive()) {
                 if !still {
@@ -1218,7 +1410,7 @@ impl CanvasView {
             }
         } else {
             // While something is drawn or wired, the mouse isn't for what is in the box.
-            let moving = !matches!(self.act, Act::None) || self.held(ui) != (false, false) || self.tool == Tool::Wire;
+            let moving = !matches!(self.act, Act::None) || self.held(ui) != (false, false) || self.tool == Tool::Wire || self.drawing.is_some();
             self.grabbed(ui, &whole, n, did);
             let Some(page) = self.sheets[i.sheet].page.clone() else { return };
             let mut l = page.borrow_mut();
@@ -1424,6 +1616,7 @@ impl CanvasView {
             What::Space => "shapes",
             What::Ui => "panels-top-left",
             What::Frame => "frame",
+            What::Screen => "monitor",
             _ => match i.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default().as_str() {
                 "boxy" | "" => "square-pen",
                 "stak" => if i.parent.is_none() { "layers" } else { "square" },
@@ -1598,7 +1791,7 @@ impl CanvasView {
 
     /// The buttons above an item. Returns which item that is.
     fn tools(&mut self, ui: &Ui, t: &Theme, did: &mut Vec<Did>) -> Option<usize> {
-        if !matches!(self.act, Act::None) || self.zoom < self.far {
+        if !matches!(self.act, Act::None) || self.zoom < self.far || self.drawing.is_some() {
             return None;
         }
         // The one under the mouse, and as long as the mouse is on its buttons.
@@ -1609,7 +1802,7 @@ impl CanvasView {
         let name = still.or(self.over.clone()).or(self.active.clone().filter(|_| self.selected.len() == 1))?;
         let n = self.items.iter().position(|i| i.name == name)?;
         let i = self.items[n].clone();
-        if matches!(i.what, What::Frame) {
+        if i.is_around() {
             return None;
         }
         let r = self.on_screen(i.r);
@@ -1734,6 +1927,9 @@ impl CanvasView {
         let up = ui.input(|i| i.pointer.any_released() || !i.pointer.any_down());
         let at = self.to_canvas(m);
         let p = ui.painter().clone();
+        if !matches!(self.act, Act::None) {
+            self.holds = None;
+        }
         match std::mem::take(&mut self.act) {
             Act::None => return,
             Act::Pan => {
@@ -1752,7 +1948,7 @@ impl CanvasView {
                 self.selected = had.clone();
                 for n in 0..self.items.len() {
                     let i = &self.items[n];
-                    let hit = if i.what == What::Frame { r.contains_rect(i.r) } else { r.intersects(i.r) };
+                    let hit = if i.is_around() { r.contains_rect(i.r) } else { r.intersects(i.r) };
                     if hit && !self.selected.contains(&i.name) && !self.is_hidden(n) {
                         self.selected.push(i.name.clone());
                     }
@@ -1839,7 +2035,7 @@ impl CanvasView {
                 let guests: Vec<Item> = self.guests.iter().filter(|g| g.at.is_some()).map(guest).collect();
                 let Some(a) = self.item(&from).cloned().or(guests.iter().find(|g| g.name == from).cloned()) else { return };
                 let to = guests.iter().rev().find(|g| g.name != from && g.r.expand(6.0).contains(at)).cloned();
-                let to = to.or_else(|| self.items.iter().enumerate().filter(|(n, i)| i.name != from && i.what != What::Frame && i.r.expand(6.0).contains(at) && !self.is_hidden(*n)).max_by_key(|(_, i)| i.order).map(|(_, i)| i.clone()));
+                let to = to.or_else(|| self.items.iter().enumerate().filter(|(n, i)| i.name != from && !i.is_around() && i.r.expand(6.0).contains(at) && !self.is_hidden(*n)).max_by_key(|(_, i)| i.order).map(|(_, i)| i.clone()));
                 let c = match &to {
                     Some(b) => { p.rect_stroke(self.on_screen(b.r).expand(3.0), 6.0, Stroke::new(2.5, t.c.accent), StrokeKind::Outside); self.curve(a.r, b.r) }
                     None => self.curve(a.r, Rect::from_center_size(at, vec2(2.0, 2.0))),
@@ -2049,8 +2245,17 @@ impl CanvasView {
         }
         let l = self.chosen();
         let (files, things): (Vec<&String>, Vec<&String>) = l.iter().partition(|n| self.item(n).is_some_and(|i| !i.file.is_empty() && i.what != What::Space));
-        let places: Vec<Place> = files.iter().filter_map(|n| self.place(n)).collect();
-        let ids: Vec<String> = things.iter().filter(|n| self.item(n).is_some_and(|i| i.what != What::Space)).map(|n| n.to_string()).collect();
+        let mut places: Vec<Place> = files.iter().filter_map(|n| self.place(n)).collect();
+        // A screen goes with the file of what was drawn over it.
+        let mut screens: Vec<&String> = vec![];
+        for n in &things {
+            if let Some(i) = self.item(n).filter(|i| i.what == What::Screen) && let Ok(page) = docs.get(&i.path) {
+                let key = page.borrow().doc.page.blocks.first().map_or(0, |b| b.key);
+                places.push(Place { page, key });
+                screens.push(n);
+            }
+        }
+        let ids: Vec<String> = things.iter().filter(|n| !screens.contains(n) && self.item(n).is_some_and(|i| i.what != What::Space)).map(|n| n.to_string()).collect();
         if let Some(d) = things.iter().filter_map(|n| self.item(n)).find(|i| i.what == What::Space) {
             return Err(format!("\"{}\" is a space of its own. Delete it in Explorer.", d.title));
         }
@@ -2157,7 +2362,7 @@ impl CanvasView {
             let along = d.dot(dir);
             (along > 1.0).then(|| along + 2.2 * (d - dir * along).length())
         };
-        let best = (0..self.items.len()).filter(|i| Some(&self.items[*i].name) != me.as_ref() && self.items[*i].what != What::Frame && !self.is_hidden(*i)).filter_map(|i| Some((score(self.items[i].r)?, i))).min_by(|a, b| a.0.total_cmp(&b.0));
+        let best = (0..self.items.len()).filter(|i| Some(&self.items[*i].name) != me.as_ref() && !self.items[*i].is_around() && !self.is_hidden(*i)).filter_map(|i| Some((score(self.items[i].r)?, i))).min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, i)) = best {
             let (name, r) = (self.items[i].name.clone(), self.items[i].r);
             self.pick(&name);

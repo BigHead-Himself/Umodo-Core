@@ -51,6 +51,7 @@ fn all() -> Manifest {
         ("next-app", "Next app area", "square-arrow-right", &["Esc+E"], ""),
         ("previous-app", "Previous app area", "square-arrow-left", &["Esc+Q"], ""),
         ("full-screen", "Full screen", "maximize", &["F11", "Shift+Space"], "The window takes the whole screen"),
+        ("minimize", "Put the window away", "minus", &[], "It waits in the taskbar"),
         ("full-area", "Full window", "maximize-2", &["Ctrl+F11", "Ctrl+Space"], "What is under the mouse takes the whole window"),
         ("fly", "Send flying", "external-link", &[], "The area gets a window of its own"),
         ("link-area", "Link the area", "spline", &[], "It shows what is chosen in the one beside it that was used last, or the other way around. Also by dragging its spiral"),
@@ -214,6 +215,7 @@ impl Shell {
                     false => self.asks.push(Ask::Full(win)),
                 }
             }
+            "minimize" => self.asks.push(Ask::Minimize(win)),
             "full-area" => {
                 if let Some(k) = self.work(win) {
                     if k.full.take().is_some() {

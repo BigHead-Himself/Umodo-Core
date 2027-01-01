@@ -80,7 +80,7 @@ impl OnBoard {
                     }
                     out.push(Input::Button { at: at(*pos), button: button(*b).into(), down: *pressed, held: held(modifiers) });
                 }
-                Event::MouseWheel { unit, delta, modifiers, .. } if over => {
+                Event::MouseWheel { unit, delta, modifiers, .. } if over && !self.is.lets => {
                     let k = match unit {
                         MouseWheelUnit::Line => 40.0,
                         MouseWheelUnit::Page => 400.0,
@@ -124,7 +124,7 @@ impl OnBoard {
             self.held = now;
             out.push(Input::Held(now));
         }
-        if over {
+        if over && !self.is.lets {
             // The wheel belongs to the board.
             let pinch = ctx.input_mut(|i| {
                 i.smooth_scroll_delta = Vec2::ZERO;
@@ -133,7 +133,8 @@ impl OnBoard {
             if pinch != 1.0 {
                 out.push(Input::Pinch(finite(pinch)));
             }
-        } else if self.over && self.buttons.is_empty() {
+        }
+        if !over && self.over && self.buttons.is_empty() {
             out.push(Input::Gone);
         }
         self.over = over || !self.buttons.is_empty() && self.over;
@@ -195,8 +196,12 @@ impl Draw<'_> {
     pub(crate) fn board(&mut self, ui: &mut Ui, n: &Node, x: &node::Board) -> Response {
         let r = ui.available_rect_before_wrap();
         let place = ui.interact(r, Id::unique(("board", n.id)), Sense::click_and_drag());
-        // It moves by itself, if it does.
-        metalcore::pan::mine(ui, r);
+        if !x.lets {
+            // It moves by itself, if it does.
+            metalcore::pan::mine(ui, r);
+        } else if place.contains_pointer() {
+            metalcore::pan::leave(ui);
+        }
         let same = self.k.before.take().filter(|b| b.id == n.id);
         let new = || OnBoard { id: n.id, place: place.id, rect: r, is: x.clone(), keys: BTreeSet::new(), buttons: vec![], held: Held::default(), over: false };
         let mut b = same.unwrap_or_else(new);

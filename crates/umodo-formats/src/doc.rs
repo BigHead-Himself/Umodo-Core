@@ -380,6 +380,11 @@ impl<T: Format> File<T> {
         Self::read(&whole_json(path).map_err(NotRead::Disk)?)
     }
 
+    /// Whether somebody else has saved it since it was read or saved here. None: it can't be read now.
+    pub fn is_other(&self, path: &Path) -> Option<bool> {
+        if self.seen.is_empty() { Some(false) } else { whole_json(path).ok().map(|d| d != self.seen) }
+    }
+
     /// Reads what somebody else has saved since. None: nobody has, or it can't be read. Then the good one replaces it.
     fn theirs(&self, disk: Option<&str>) -> Result<Option<(Value, Option<u32>)>, String> {
         let Some(text) = disk.filter(|d| *d != self.seen && !self.seen.is_empty()) else { return Ok(None) };

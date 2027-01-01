@@ -51,6 +51,13 @@ pub struct Place {
     /// A section of a panel at the top or at the bottom: it has width to spare, and little height.
     #[serde(default)]
     pub flat: bool,
+    /// It lies on a canvas: which place of its own, from left to right and from top to bottom, is at its left upper corner, and how
+    /// much larger than life it is.
+    #[serde(default)]
+    pub eye: Option<[f64; 3]>,
+    /// It is only looked at: whoever shows it in a box has the mouse, as [`Embed::still`] says.
+    #[serde(default)]
+    pub still: bool,
 }
 
 /// One frame of one window.
@@ -112,6 +119,10 @@ pub struct Embed {
     pub whole: Value,
     /// Before which of the meshes it is painted.
     pub at: usize,
+    /// It is drawn on all of a canvas, which pans and zooms without it: where the canvas looks, as in [`Place::eye`]. It is never
+    /// painted larger or smaller then, and has the keyboard as long as it isn't still.
+    #[serde(default)]
+    pub eye: Option<[f64; 3]>,
 }
 
 /// What an app gives back for a frame.
@@ -133,6 +144,9 @@ pub struct Drawn {
     pub cursor: CursorIcon,
     /// What is under the pointer takes a finger's drag at once, instead of scrolling.
     pub drags: bool,
+    /// What is under the pointer leaves the wheel, and drags with the right button, to what is around it.
+    #[serde(default)]
+    pub lets: bool,
     pub ime: Option<(Rect, Rect)>,
     pub commands: Vec<OutputCommand>,
     /// In how many seconds the next frame is wanted, however little happens.
