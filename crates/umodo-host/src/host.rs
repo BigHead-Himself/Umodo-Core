@@ -210,7 +210,7 @@ impl Host {
         v.native_pixels_per_point = Some(f.ppp);
         v.focused = Some(f.focused);
         metalcore::set_vkc0(&self.ctx, f.vkc0);
-        self.cx.drag = f.drag;
+        (self.cx.drag, self.cx.let_go) = (f.drag, f.let_go);
         self.cx.contexts.clear();
         self.cx.window = f.window;
         self.cx.shown = f.places.iter().map(|p| p.area).collect();

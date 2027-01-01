@@ -212,6 +212,8 @@ pub struct Shell {
     pub live: HashMap<Win, Live>,
     pub toasts: Vec<Toast>,
     pub carry: Option<Carry>,
+    /// What is carried comes from another program: over which window it is, and whether it is let go now.
+    outside: Option<(Win, bool)>,
     pub asks: Vec<Ask>,
     pub tip: String,
     /// What the tips bars of apps show in place of the hotkeys.
@@ -305,6 +307,7 @@ impl Shell {
             live: Default::default(),
             toasts: vec![],
             carry: None,
+            outside: None,
             asks: vec![],
             tip: String::new(),
             tips: Default::default(),
@@ -1458,6 +1461,20 @@ impl Shell {
         self.apps.sweep(ctx);
     }
 
+    /// Files that another program carries over a window, or lets go there. They can go wherever files of Umodo's own can.
+    /// Without any, they have left it again.
+    pub fn files(&mut self, win: Win, paths: Vec<String>, let_go: bool) {
+        let Some(first) = paths.first() else {
+            if self.outside.is_some_and(|o| o.0 == win) {
+                (self.outside, self.carry) = (None, None);
+            }
+            return;
+        };
+        let text = first.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string();
+        self.carry = Some(Carry::Load(umodo_host::Load { kind: "files".into(), icon: "file".into(), text, items: paths, ..Default::default() }));
+        self.outside = Some((win, let_go));
+    }
+
     /// Draws a window, in a frame that has its size.
     pub fn show(&mut self, ui: &mut Ui, win: Win) {
         let ctx = ui.ctx().clone();
@@ -1507,6 +1524,7 @@ impl Shell {
             events: vec![],
             places: vec![],
             drag,
+            let_go: self.outside == Some((win, true)),
             texts: self.texts,
             vkc0: self.live.get(&win).is_some_and(|l| l.held.vkc0),
         };
@@ -1619,7 +1637,8 @@ impl Shell {
             }
         }
         // What the mouse carries is let go. The app under it was told in this frame.
-        if self.carry.is_some() && ctx.input(|i| !i.pointer.any_down()) {
+        if self.carry.is_some() && self.outside.map_or_else(|| ctx.input(|i| !i.pointer.any_down()), |o| o == (win, true)) {
+            self.outside = None;
             crate::view::drop_carried(self, ctx, win);
             again = true;
         }
@@ -2297,6 +2316,11 @@ impl Shell {
         if let Some(a) = k.group_of(slot).and_then(|g| k.apps.get_mut(&g)) {
             a.now_mut().last = Some(slot);
         }
+    }
+
+    /// What is carried comes from another program. The system shows it beside the mouse already.
+    pub(crate) fn from_outside(&self) -> bool {
+        self.outside.is_some()
     }
 
     /// Whether the mouse is held by an app, or over something that has popped up: then it has nothing to do with edges.

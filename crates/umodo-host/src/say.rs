@@ -67,6 +67,9 @@ pub struct Frame {
     pub places: Vec<Place>,
     /// What the mouse carries, from any app.
     pub drag: Option<Load>,
+    /// Another program has carried it here, and lets it go now.
+    #[serde(default)]
+    pub let_go: bool,
     /// Say where all texts are, for tests.
     pub texts: bool,
     /// Whether the key left of 1 is held.

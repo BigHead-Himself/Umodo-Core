@@ -229,7 +229,7 @@ mod tests {
 
     fn frame(n: u64, events: Vec<Event>) -> ToApp {
         let r = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 100.0));
-        ToApp::Frame(Frame { window: 1, n, size: vec2(400.0, 300.0), ppp: 1.0, time: n as f64 / 60.0, focused: true, max_texture: 4096, events, places: vec![Place { area: 7, since: 7, kind: "main".into(), part: Part::Main, rect: r, clip: r, focus: true, room: [0.0; 2], alone: false, flat: false }], drag: None, texts: true, vkc0: false })
+        ToApp::Frame(Frame { window: 1, n, size: vec2(400.0, 300.0), ppp: 1.0, time: n as f64 / 60.0, focused: true, max_texture: 4096, events, places: vec![Place { area: 7, since: 7, kind: "main".into(), part: Part::Main, rect: r, clip: r, focus: true, room: [0.0; 2], alone: false, flat: false }], drag: None, let_go: false, texts: true, vkc0: false })
     }
 
     #[test]

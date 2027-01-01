@@ -118,6 +118,6 @@ impl Carry for Cx {
 
     fn dropped(&self, r: &Response, kinds: &[&str]) -> Option<Load> {
         let l = self.over(r, kinds)?;
-        r.ctx.input(|i| i.pointer.primary_released()).then(|| l.clone())
+        (self.let_go || r.ctx.input(|i| i.pointer.primary_released())).then(|| l.clone())
     }
 }

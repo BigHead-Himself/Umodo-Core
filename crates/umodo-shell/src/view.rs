@@ -1640,7 +1640,7 @@ fn bar_mark(p: &Painter, b: &Bar_, at: usize, c: Color32) {
 /// What the mouse carries, beside it, and where it would go.
 fn carried(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
     let ctx = ui.ctx().clone();
-    let Some(c) = &s.carry else { return };
+    let Some(c) = s.carry.as_ref().filter(|_| !s.from_outside()) else { return };
     let Some(at) = ctx.input(|i| i.pointer.latest_pos()) else { return };
     let p = ctx.layer_painter(LayerId::new(Order::Tooltip, id("what is carried")));
     let Some(w) = s.window(geo.win) else { return };

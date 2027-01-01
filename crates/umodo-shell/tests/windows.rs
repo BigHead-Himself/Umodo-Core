@@ -67,6 +67,56 @@ fn app_tabs() {
     assert_eq!(areas(&q), ["*trees/explore"]);
 }
 
+/// Takes files, at its left half only.
+#[derive(Default)]
+struct Basket(Vec<String>);
+
+impl umodo_host::App for Basket {
+    fn manifest(&self) -> umodo_host::Manifest {
+        umodo_host::Manifest { areas: vec![umodo_host::AreaKind::new("main", "Basket", "box", "")], start: "main".into(), ..umodo_host::Manifest::new("basket", "Basket", "box", 90.0, "") }
+    }
+    fn view(&mut self, ui: &mut egui::Ui, cx: &mut umodo_host::Cx, _: &umodo_host::View) {
+        use umodo_host::Carry;
+        let size = egui::vec2(ui.available_width() / 2.0, 300.0);
+        let (_, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let over = cx.over(&r, &["files"]).map(|l| l.text.clone());
+        self.0.extend(cx.dropped(&r, &["files"]).into_iter().flat_map(|l| l.items));
+        ui.label(format!("over: {over:?}"));
+        ui.label(format!("has: {}", self.0.join(", ")));
+    }
+}
+
+#[test]
+fn files_from_other_programs() {
+    let mut q = Quiet::new(1100.0, 700.0, Hello::default(), Arc::new(NoDesk));
+    q.shell.add(Arc::new(NoServices), || Box::new(Basket::default()));
+    q.shell.open_window("basket");
+    q.settle();
+    let r = q.shell.live[&q.win].geo.inner[0].main;
+    let files = || vec!["C:/Pictures/Beech.png".to_string(), "C:/Pictures/Oak.png".to_string()];
+    let carried = |q: &mut Quiet, x: f32, let_go: bool| {
+        q.stage.mouse(x, r.min.y + 60.0);
+        q.shell.files(q.win, files(), let_go);
+        q.drawn();
+    };
+    carried(&mut q, r.min.x + 50.0, false);
+    assert!(q.says("over: Some(\"Beech.png\")") && q.says("has: "), "{:?}", q.stage.texts);
+    // They leave the window again.
+    q.shell.files(q.win, vec![], false);
+    q.settle();
+    assert!(q.says("over: None"));
+    // Let go where nothing takes them, and where something does.
+    carried(&mut q, r.max.x - 50.0, true);
+    q.settle();
+    assert!(!q.says("Beech"));
+    carried(&mut q, r.min.x + 50.0, false);
+    carried(&mut q, r.min.x + 50.0, true);
+    q.shell.files(q.win, vec![], false);
+    q.settle();
+    assert!(q.says("has: C:/Pictures/Beech.png, C:/Pictures/Oak.png") && q.says("over: None"), "{:?}", q.stage.texts);
+    assert!(q.shell.carry.is_none());
+}
+
 #[test]
 fn an_app_is_quit_wherever_it_is() {
     let mut q = open("trees");

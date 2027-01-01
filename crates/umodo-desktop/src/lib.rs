@@ -513,7 +513,23 @@ impl Desktop {
         if size.width == 0 || size.height == 0 || one.hidden {
             return;
         }
-        let raw = one.state.take_egui_input(&one.window);
+        let mut raw = one.state.take_egui_input(&one.window);
+        // The system doesn't say where files from another program are, but the mouse is where they are.
+        let text = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/");
+        let mut files: Vec<String> = raw.dropped_files.iter().map(|f| text(f.path())).filter(|p| !p.is_empty()).collect();
+        let let_go = !files.is_empty();
+        if !let_go {
+            files.extend(raw.hovered_files.iter().filter_map(|f| f.path.as_deref()).map(text));
+        }
+        if !files.is_empty() {
+            if let (Some((m, ..)), Ok(at)) = (self.shell.desk.mouse(), one.window.inner_position()) {
+                let k = egui_winit::pixels_per_point(&self.ctx, &one.window);
+                raw.events.push(egui::Event::PointerMoved(egui::pos2((m.0 - at.x) as f32 / k, (m.1 - at.y) as f32 / k)));
+            }
+            // Nobody says that they have moved.
+            one.next = Some(Instant::now() + Duration::from_millis(30));
+        }
+        self.shell.files(id, files, let_go);
         self.shell.before(&self.ctx);
         let shell = &mut self.shell;
         let out = self.ctx.run_ui(raw, |ui| shell.show(ui, id));
