@@ -461,17 +461,21 @@ mod tests {
     #[test]
     fn a_text_is_typed_as_the_layout_types_it() {
         let us = keyboard("us");
-        assert_eq!(us.strokes("aB\n").unwrap(), [(30, 1), (30, 0), (42, 1), (48, 1), (48, 0), (42, 0), (28, 1), (28, 0)]);
-        assert_eq!(us.strokes("a✓é").unwrap_err(), "✓é");
+        let (enter, shift) = (Code(0x0D), Code(0x10));
+        let line = [(enter, true), (enter, false)];
+        assert_eq!(us.strokes("aB\n", &line).unwrap(), [(30, 1), (30, 0), (42, 1), (48, 1), (48, 0), (42, 0), (28, 1), (28, 0)]);
+        // A chat doesn't send what is there so far.
+        assert_eq!(us.strokes("\n", &[(shift, true), (enter, true), (enter, false), (shift, false)]).unwrap(), [(42, 1), (28, 1), (28, 0), (42, 0)]);
+        assert_eq!(us.strokes("a✓é", &line).unwrap_err(), "✓é");
         let mut es = keyboard("us,es");
         es.layout = 1;
-        assert!(es.strokes("ñ {").is_ok());
+        assert!(es.strokes("ñ {", &line).is_ok());
         // Ctrl is let go meanwhile, and Caps Lock turns letters around.
         let mut held = keyboard("us");
         held.went(29, 1);
         held.caps_at_start = !held.caps_at_start;
         let caps = held.caps();
-        let l = held.strokes("a").unwrap();
+        let l = held.strokes("a", &line).unwrap();
         assert_eq!((l[0], *l.last().unwrap(), l.len()), ((29, 0), (29, 1), if caps { 6 } else { 4 }));
     }
 }

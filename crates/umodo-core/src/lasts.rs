@@ -39,10 +39,15 @@ impl Lasts {
     pub fn begin(&mut self, of: &Arc<Table>, n: usize, with: Map<String, Value>) {
         self.end(of, n);
         let Some(h) = of.all.get(n) else { return };
-        let does = h.hotkey.does.clone().unwrap_or_default();
-        let (core, d, w) = (self.core.clone(), does.clone(), with.clone());
-        let begin = move || core.begin(&d, &w).unwrap_or_else(|e| { core.went_wrong(&d, &e); vec![] });
-        let begun = if does.is_typed() { Begun::Done(begin()) } else { Begun::Runs(std::thread::spawn(begin)) };
+        let begun = match h.hotkey.does.clone() {
+            // Something only happens when it is let go.
+            None => Begun::Done(vec![]),
+            Some(does) => {
+                let (core, d, w) = (self.core.clone(), does.clone(), with.clone());
+                let begin = move || core.begin(&d, &w).unwrap_or_else(|e| { core.went_wrong(&d, &e); vec![] });
+                if does.is_typed() { Begun::Done(begin()) } else { Begun::Runs(std::thread::spawn(begin)) }
+            }
+        };
         self.all.push(Last { of: of.clone(), n, with, begun });
     }
 

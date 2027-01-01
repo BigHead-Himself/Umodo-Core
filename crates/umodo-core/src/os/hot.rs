@@ -328,7 +328,8 @@ mod drags {
         let keys = r#"{"umodo":"keys/1","keys":[
             {"hotkey":"MMouse","type":"drag","does":{"send":"H LMouse"},"does-after":{"send":"V"}},
             {"hotkey":"LAlt+LMouse","type":"drag","does":{"doo":"umodo:send","with":{"keys":"Ctrl+MMouse"}}},
-            {"hotkey":"F8","type":"drag","does":[{"doo":"umodo:wait","with":{"time":"150ms"}},{"send":"Space"}],"does-after":[{"send":"B"},{"send":"C"}]}]}"#;
+            {"hotkey":"F8","type":"drag","does":[{"doo":"umodo:wait","with":{"time":"150ms"}},{"send":"Space"}],"does-after":[{"send":"B"},{"send":"C"}]},
+            {"hotkey":"F9","type":"drag","does-after":{"send":"Z"}}]}"#;
         std::fs::write(root.join("your-stuff/assets/hotkeys/Own.ukeys"), keys).unwrap();
         let sys = Arc::new(Hands::default());
         let core = Core::open(Home::open(&root).unwrap(), sys.clone(), vec![]);
@@ -336,7 +337,7 @@ mod drags {
         let c = core.clone();
         let runs = std::thread::spawn(move || run(c, heard));
         let mut h = Hooked::new(&core, out, || false);
-        let (middle, left, alt, f8) = (Code(4), Code(1), Code(0xA4), Code(0x77));
+        let (middle, left, alt, f8, f9) = (Code(4), Code(1), Code(0xA4), Code(0x77), Code(0x78));
         let mut key = |c: Code, down: bool| {
             let v = h.verdict(c, None, down, (0, 0), None, false);
             h.give(&v);
@@ -361,6 +362,15 @@ mod drags {
         key(f8, true);
         key(f8, false);
         assert_eq!(sys.did(6), "Space↓ Space↑ B↓ B↑ C↓ C↑");
+
+        // One that only does something when it is let go: nothing is wrong with that.
+        let wrong = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let w = wrong.clone();
+        core.listen(move |_| {
+            w.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        assert!(!key(f9, true) && !key(f9, false));
+        assert_eq!((sys.did(2).as_str(), wrong.load(std::sync::atomic::Ordering::Relaxed)), ("Z↓ Z↑", 0));
 
         // Nobody listens any more, and nothing stays down.
         key(middle, true);
