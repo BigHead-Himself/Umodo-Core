@@ -113,6 +113,7 @@ Something that a doo takes or gives, or a setting. The values that it can have, 
 | `choices` | list of [Choice](#choice) | The only values that it can have. |
 | `files` | list of text | For files: which ones, like ["png", "jpg"]. "folder" stands for folders. |
 | `control` | text | The control that shows it, where another one than usual is meant: "dial", "radio", "padlock". |
+| `lines` | whole number | For a text of several lines: how many of them are in sight. |
 
 ### Kind
 
@@ -164,6 +165,7 @@ Something that a doo gives.
 | `choices` | list of [Choice](#choice) | The only values that it can have. |
 | `files` | list of text | For files: which ones, like ["png", "jpg"]. "folder" stands for folders. |
 | `control` | text | The control that shows it, where another one than usual is meant: "dial", "radio", "padlock". |
+| `lines` | whole number | For a text of several lines: how many of them are in sight. |
 
 ### Runs
 
@@ -329,6 +331,7 @@ A hotkey: keys, and what they run in which contexts. `hotkey` is pressed, `hotst
 | `type` | [HotkeyType](#hotkeytype) | "press" if left out. |
 | `does` | [Does](#does) | What it runs. |
 | `does-twice` | [Does](#does) | What it runs when pressed twice, for the type "twice". |
+| `does-after` | [Does](#does) | What it runs when it is let go, for the type "drag". |
 | `when` | list of [Context](#context) | Contexts that must all hold. For one or the other, there are two hotkeys. |
 | `within` | [Duration](#duration) | How long it waits for the second press ("twice"), or how quick the press must be ("quick"). |
 | `still` | number | For "quick": how far the mouse may move meanwhile, in points. |
@@ -345,7 +348,7 @@ A hotkey: keys, and what they run in which contexts. `hotkey` is pressed, `hotst
 ### HotkeyType
 
 - `press`: Runs once when the last key goes down.
-- `drag`: The same, for something that lasts as long as the key is held.
+- `drag`: It lasts as long as the key is held: the last key or button that it presses stays down until then.
 - `twice`: One thing when pressed once, another when pressed twice.
 - `loop`: Again and again while the key is held.
 - `release`: When the key goes up, whatever else it did.

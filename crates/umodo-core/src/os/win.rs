@@ -13,7 +13,7 @@ use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation as F;
 use windows_sys::Win32::Graphics::{Dwm, Gdi as G};
 use windows_sys::Win32::Media::Audio;
@@ -184,6 +184,18 @@ fn nothing() -> [K::INPUT; 2] {
     [key(0xE8, 0, 0), key(0xE8, 0, K::KEYEVENTF_KEYUP)]
 }
 
+/// Presses keys as if nothing was held by hand, which would change what they mean.
+fn by_itself(l: impl IntoIterator<Item = K::INPUT>) {
+    let held: Vec<u16> = [0xA0u16, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C].into_iter().filter(|v| unsafe { K::GetAsyncKeyState(*v as i32) } < 0).collect();
+    let mut all: Vec<K::INPUT> = held.iter().filter_map(|v| stroke(Code(*v), false)).collect();
+    all.extend(l);
+    all.extend(held.iter().filter_map(|v| stroke(Code(*v), true)));
+    if held.iter().any(|v| OPENS.contains(v)) {
+        all.extend(nothing());
+    }
+    send(&all);
+}
+
 fn key(vk: u16, scan: u16, flags: u32) -> K::INPUT {
     K::INPUT { r#type: K::INPUT_KEYBOARD, Anonymous: K::INPUT_0 { ki: K::KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: OURS } } }
 }
@@ -211,6 +223,48 @@ fn stroke(c: Code, down: bool) -> Option<K::INPUT> {
         }
         _ => return None,
     })
+}
+
+/// A text letter by letter, and these keys for each new line.
+fn typing(text: &str, line: &[(Code, bool)]) -> Vec<K::INPUT> {
+    let line: Vec<K::INPUT> = line.iter().filter_map(|(c, d)| stroke(*c, *d)).collect();
+    let mut l = vec![];
+    for u in text.replace("\r\n", "\n").encode_utf16() {
+        if u == 10 {
+            l.extend(&line);
+        } else {
+            l.extend([key(0, u, K::KEYEVENTF_UNICODE), key(0, u, K::KEYEVENTF_UNICODE | K::KEYEVENTF_KEYUP)]);
+        }
+    }
+    l
+}
+
+/// Forms of what is on the clipboard that mean nothing without the program that it was copied in.
+const TIED: [&str; 9] = ["DataObject", "Ole Private Data", "Link Source", "Link Source Descriptor", "ObjectLink", "OwnerLink", "Native", "Embed Source", "Object Descriptor"];
+/// What tells programs that watch the clipboard to leave it alone: Windows' history, its cloud, and everybody else.
+const SECRET: [&str; 3] = ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
+
+/// Every form in which it is there, apart from those that aren't simply bytes, and those that Windows makes of the others by itself.
+/// Programs make some of them only now, so there is an end to it.
+unsafe fn forms() -> Vec<(u32, Vec<u8>)> {
+    let (since, mut room) = (Instant::now(), 200usize << 20);
+    let mut l: Vec<(u32, Vec<u8>)> = vec![];
+    let mut f = unsafe { Cb::EnumClipboardFormats(0) };
+    while f != 0 && since.elapsed() < Duration::from_millis(400) {
+        let mut b = [0u16; 64];
+        let n = if f >= 0xC000 { unsafe { Cb::GetClipboardFormatNameW(f, b.as_mut_ptr(), 64) } } else { 0 };
+        let skip = match f {
+            1..=3 | 7 | 9 | 14 | 16 | 0x80..=0x8F | 0x200..=0x3FF => true,
+            DIB | DIB5 => l.iter().any(|x| matches!(x.0, DIB | DIB5)),
+            _ => TIED.contains(&String::from_utf16_lossy(&b[..n.max(0) as usize]).as_str()),
+        };
+        if !skip && let Some(v) = unsafe { taken(f) }.filter(|v| v.len() <= room) {
+            room -= v.len();
+            l.push((f, v));
+        }
+        f = unsafe { Cb::EnumClipboardFormats(f) };
+    }
+    l
 }
 
 /// Opens the clipboard, which another program may be using right now.
@@ -248,7 +302,7 @@ unsafe fn taken(f: u32) -> Option<Vec<u8>> {
 
 unsafe fn put(f: u32, data: &[u8]) {
     unsafe {
-        let h = M::GlobalAlloc(M::GMEM_MOVEABLE, data.len());
+        let h = M::GlobalAlloc(M::GMEM_MOVEABLE, data.len().max(1));
         if h.is_null() {
             return;
         }
@@ -476,24 +530,18 @@ impl Sys for Win {
     }
 
     fn keys(&self, l: &[(Code, bool)]) {
-        // What is held by hand would change what the keys mean.
-        let held: Vec<u16> = [0xA0u16, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C].into_iter().filter(|v| unsafe { K::GetAsyncKeyState(*v as i32) } < 0).collect();
-        let mut all: Vec<K::INPUT> = held.iter().filter_map(|v| stroke(Code(*v), false)).collect();
-        all.extend(l.iter().filter_map(|(c, d)| stroke(*c, *d)));
-        all.extend(held.iter().filter_map(|v| stroke(Code(*v), true)));
-        if held.iter().any(|v| OPENS.contains(v)) {
-            all.extend(nothing());
-        }
-        send(&all);
+        by_itself(l.iter().filter_map(|(c, d)| stroke(*c, *d)));
     }
 
     fn replay(&self, l: &[(Code, bool)]) {
-        send(&l.iter().filter_map(|(c, d)| stroke(*c, *d)).collect::<Vec<_>>());
+        let opens = l.iter().any(|(c, down)| !down && OPENS.contains(&c.0));
+        // Alt and Win that go up by themselves would open a menu.
+        let first = if opens { nothing().to_vec() } else { vec![] };
+        send(&first.into_iter().chain(l.iter().filter_map(|(c, d)| stroke(*c, *d))).collect::<Vec<_>>());
     }
 
-    fn types(&self, text: &str) {
-        let l: Vec<K::INPUT> = text.replace("\r\n", "\n").encode_utf16().flat_map(|u| if u == 10 { [key(0x0D, 0x1C, 0), key(0x0D, 0x1C, K::KEYEVENTF_KEYUP)] } else { [key(0, u, K::KEYEVENTF_UNICODE), key(0, u, K::KEYEVENTF_UNICODE | K::KEYEVENTF_KEYUP)] }).collect();
-        send(&l);
+    fn types(&self, text: &str, line: &[(Code, bool)]) {
+        by_itself(typing(text, line));
     }
 
     fn clip(&self) -> Option<Clip> {
@@ -519,9 +567,21 @@ impl Sys for Win {
         })
     }
 
+    fn whole_clip(&self) -> Option<Clip> {
+        let raw = clipboard(|| unsafe { forms() })?;
+        Some(Clip { raw, ..self.clip()? })
+    }
+
     fn copy(&self, c: &Clip) -> Result<(), String> {
         clipboard(|| unsafe {
             Cb::EmptyClipboard();
+            c.raw.iter().for_each(|(f, v)| put(*f, v));
+            if c.secret {
+                SECRET.iter().for_each(|f| put(format(f), &[0; 4]));
+            }
+            if !c.raw.is_empty() {
+                return;
+            }
             if let Some(t) = &c.text {
                 let v: Vec<u8> = wide(&t.replace("\r\n", "\n").replace('\n', "\r\n")).iter().flat_map(|u| u.to_le_bytes()).collect();
                 put(TEXT, &v);
@@ -1210,6 +1270,16 @@ pub fn cep_without_signature() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_lines_are_keys() {
+        let line = [(Code::SHIFT, true), (Code(0x0D), true), (Code(0x0D), false), (Code::SHIFT, false)];
+        // The key or the letter, and whether it goes down.
+        let l: Vec<(u16, bool)> = typing("é\r\n\nb", &line).iter().map(|i| unsafe { i.Anonymous.ki }).map(|k| (if k.wVk == 0 { k.wScan } else { k.wVk }, k.dwFlags & K::KEYEVENTF_KEYUP == 0)).collect();
+        let keys = [(0x10, true), (0x0D, true), (0x0D, false), (0x10, false)];
+        let (first, last) = ([(0xE9, true), (0xE9, false)], [(0x62, true), (0x62, false)]);
+        assert_eq!(l, [&first[..], &keys, &keys, &last].concat());
+    }
 
     /// An app asks which windows there are while it draws, and the thread of Umodo's own window waits for that picture.
     #[test]

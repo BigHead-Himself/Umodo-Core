@@ -333,8 +333,8 @@ impl Sys for Linux {
         keyboard::send(keys);
     }
 
-    fn types(&self, text: &str) {
-        let missing = keyboard::types(text);
+    fn types(&self, text: &str, line: &[(Code, bool)]) {
+        let missing = keyboard::types(text, line);
         if missing.is_empty() {
             return;
         }

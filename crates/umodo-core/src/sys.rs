@@ -29,14 +29,19 @@ pub struct Clip {
     pub html: Option<String>,
     /// A password: it isn't kept anywhere.
     pub secret: bool,
+    /// Every form in which the system had it, so that it can be put back as it was. Then the others aren't looked at.
+    pub raw: Vec<(u32, Vec<u8>)>,
 }
+
+/// The key that begins a new line, going down and up.
+pub const ENTER: [(Code, bool); 2] = [(Code(0x0D), true), (Code(0x0D), false)];
 
 impl Clip {
     pub fn text(s: impl Into<String>) -> Clip {
         Clip { text: Some(s.into()), ..Default::default() }
     }
     pub fn is_empty(&self) -> bool {
-        self.text.as_deref().unwrap_or("").is_empty() && self.files.is_empty() && self.picture.is_none()
+        self.text.as_deref().unwrap_or("").is_empty() && self.files.is_empty() && self.picture.is_none() && self.raw.is_empty()
     }
 }
 
@@ -101,9 +106,14 @@ pub trait Sys: Send + Sync {
     fn replay(&self, keys: &[(Code, bool)]) {
         self.keys(keys);
     }
-    fn types(&self, _text: &str) {}
+    /// Types a text, all of it at once: nothing that is typed by hand comes in between. `line`: the keys for each new line.
+    fn types(&self, _text: &str, _line: &[(Code, bool)]) {}
     fn clip(&self) -> Option<Clip> {
         None
+    }
+    /// The same to put it back later, with every form in which it is there.
+    fn whole_clip(&self) -> Option<Clip> {
+        self.clip()
     }
     fn copy(&self, _c: &Clip) -> Result<(), String> {
         Err("There is no clipboard here".into())
@@ -141,6 +151,13 @@ pub trait Sys: Send + Sync {
     fn still(&self) -> Option<bool> {
         None
     }
+}
+
+/// The same, but the last ones stay down: what is pressed now, and what goes up in the end.
+pub fn strokes_held(sys: &dyn Sys, text: &str) -> Result<[Vec<(Code, bool)>; 2], String> {
+    let mut now = strokes(sys, text)?;
+    let up = now.split_off(now.iter().rposition(|s| s.1).map_or(0, |n| n + 1));
+    Ok([now, up])
 }
 
 /// Arguments as they are written behind a program: `--new "My notes"`.

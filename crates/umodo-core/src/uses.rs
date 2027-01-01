@@ -27,7 +27,7 @@ pub type All = Arc<BTreeMap<String, Vec<Use>>>;
 pub struct Uses(Mutex<(Vec<u64>, All)>);
 
 /// The keys under which a file says what runs.
-const DOES: &[&str] = &["does", "does-twice", "runs", "program", "doo", "doos", "menu", "caller"];
+const DOES: &[&str] = &["does", "does-twice", "does-after", "runs", "program", "doo", "doos", "menu", "caller"];
 
 /// Everything that a part of a file calls: "resize.py", "Umodo.umenu", "umodo:send".
 pub fn calls(v: &Value, out: &mut Vec<String>) {
@@ -54,7 +54,7 @@ pub fn calls(v: &Value, out: &mut Vec<String>) {
         Value::Array(l) => l.iter().for_each(|x| calls(x, out)),
         Value::Object(m) => {
             for (k, x) in m {
-                if ["does", "does-twice", "runs", "program"].contains(&k.as_str()) { does(x, out) } else if k != "with" { calls(x, out) }
+                if ["does", "does-twice", "does-after", "runs", "program"].contains(&k.as_str()) { does(x, out) } else if k != "with" { calls(x, out) }
             }
         }
         _ => {}

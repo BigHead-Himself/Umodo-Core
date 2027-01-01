@@ -353,7 +353,7 @@ impl Menus {
                 };
                 let mut v = p.more.with.get(n).or(i.value.default.as_ref()).cloned().unwrap_or(Value::Null);
                 let wide = ui.available_width();
-                if kit::control(ui, &kit::set_by(i), &mut v, wide) {
+                if kit::input_control(ui, i, &mut v, wide) {
                     p.more.with.insert(n.clone(), v);
                 }
                 if let Some(a) = &i.value.about {
@@ -874,6 +874,10 @@ fn keys_list(ui: &mut Ui, id: &str, l: &mut Vec<Hotkey>, usual: &[(&str, &str)],
             if h.r#type == Some(HotkeyType::Twice) {
                 does_editor(ui, &format!("twice{id}{n}"), &mut h.does_twice);
             }
+            if h.r#type == Some(HotkeyType::Drag) {
+                ui.faint("When it is let go:");
+                does_editor(ui, &format!("after{id}{n}"), &mut h.does_after);
+            }
             Setv::new("pin", "The menu stays open").tip("After these keys").switch(ui, &mut h.stays, false);
         });
     }
@@ -896,25 +900,13 @@ fn keys_list(ui: &mut Ui, id: &str, l: &mut Vec<Hotkey>, usual: &[(&str, &str)],
 
 /// What an automenu asks for. True if something changed.
 fn auto_inputs(ui: &mut Ui, a: &umodo_core::autos::Auto, with: &mut Map<String, Value>) -> bool {
-    let w = ui.available_width();
     let mut changed = false;
     for i in &a.inputs {
         let mut v = with.get(&i.input).or(i.value.default.as_ref()).cloned().unwrap_or(Value::Null);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let t = th(ui);
-            let (r, l) = ui.allocate_exact_size(vec2((w * 0.36).min(110.0), t.row()), Sense::hover());
-            let text = i.value.title.clone().unwrap_or(theme::pretty(&i.input));
-            put(ui.painter(), r.with_min_x(r.min.x + 6.0), widgets::draw::line(ui, &text, t.font(), t.c.text_2, r.width() - 6.0), t.c.text_2);
-            if let Some(a) = &i.value.about {
-                l.tip(a);
-            }
-            let left = ui.available_width();
-            if kit::control(ui, &kit::set_by(i), &mut v, left) {
-                with.insert(i.input.clone(), v);
-                changed = true;
-            }
-        });
+        if kit::input_row(ui, i, &mut v, 6.0) {
+            with.insert(i.input.clone(), v);
+            changed = true;
+        }
     }
     changed
 }

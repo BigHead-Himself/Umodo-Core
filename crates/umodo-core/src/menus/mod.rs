@@ -72,7 +72,7 @@ pub enum Ask {
     /// A key that one of them takes.
     Key(bindcore::Code),
     /// A hotkey of theirs was pressed, with the mouse over a slot.
-    Hotkey { keys: Arc<MenuKeys>, n: usize, phase: bindcore::Phase, over: Option<Slot> },
+    Hotkey { keys: Arc<MenuKeys>, fire: bindcore::Fire, over: Option<Slot> },
     /// An automenu found something else, a setting changed.
     Again,
     End,

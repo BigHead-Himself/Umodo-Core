@@ -208,6 +208,7 @@ fn hotkeys() {
         (json!({"hotkey": "A", "does": "a.py", "still": 5}), "/still", "only counts for the type quick"),
         (json!({"hotkey": "A", "does": "a.py", "every": "1s"}), "/every", "only counts for the type loop"),
         (json!({"hotkey": "A", "does": "a.py", "times": 3}), "/times", "only counts for the type loop"),
+        (json!({"hotkey": "A", "does": "a.py", "does-after": "b.py"}), "/does-after", "only counts for the type drag"),
     ] {
         case("a.ukeys", keys(json!([k])), &[(&format!("/keys/0{at}"), say)]);
     }

@@ -1,15 +1,15 @@
 //! Hotkeys, as far as they are the same on all systems: what happens with a key, and what runs when one is pressed.
 
 use crate::core::Core;
+use crate::lasts::Lasts;
 use crate::menus::{Ask, MenuKeys};
-use crate::sys::{Sys, Window};
+use crate::sys::{ENTER, Sys, Window};
 use bindcore::{Bound, Code, Fire, Input, Matcher, Phase, Verdict};
 use serde_json::Map;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
-use umodo_formats::types::run::Does;
 
 pub struct Hooked {
     pub core: Arc<Core>,
@@ -47,7 +47,7 @@ fn in_own_windows(b: &Bound) -> bool {
 
 /// What is handed to the thread that runs things.
 pub enum Heard {
-    Fire(Fire, Arc<bindcore::Table>),
+    Fire(Fire),
     Send(Vec<(Code, bool)>),
 }
 
@@ -67,7 +67,10 @@ impl Hooked {
             let _ = self.out.send(Heard::Send(v.send.clone()));
         }
         for f in &v.fires {
-            let _ = self.out.send(Heard::Fire(f.clone(), self.core.keys.global()));
+            let _ = self.out.send(Heard::Fire(f.clone()));
+        }
+        if !v.then.is_empty() {
+            let _ = self.out.send(Heard::Send(v.then.clone()));
         }
     }
 
@@ -126,9 +129,9 @@ impl Hooked {
         let keys = self.menu_keys.clone();
         let mut v = self.menu.feed(i, |b| open && keys.takes(b.n, over.as_ref()));
         for f in std::mem::take(&mut v.fires) {
-            menus.ask(Ask::Hotkey { keys: keys.clone(), n: f.n, phase: f.phase, over: over.clone() });
+            menus.ask(Ask::Hotkey { keys: keys.clone(), fire: f, over: over.clone() });
         }
-        (!v.pass || !v.send.is_empty()).then_some(v)
+        (!v.pass || !v.send.is_empty() || !v.then.is_empty()).then_some(v)
     }
 
     /// What becomes of a key.
@@ -142,7 +145,8 @@ impl Hooked {
             (self.m.tap, self.menu.tap) = (tap, tap);
             let on = core.settings.is_on("umodo", "hotkeys-on");
             if self.on && !on {
-                self.m.reset();
+                let v = self.m.reset();
+                self.give(&v);
             }
             self.on = on;
         }
@@ -214,7 +218,7 @@ impl Hooked {
             let v = self.menu.tick(self.now() + 1.0);
             let keys = self.menu_keys.clone();
             for f in &v.fires {
-                self.core.menus.ask(Ask::Hotkey { keys: keys.clone(), n: f.n, phase: f.phase, over: self.core.menus.over.read().unwrap().clone() });
+                self.core.menus.ask(Ask::Hotkey { keys: keys.clone(), fire: f.clone(), over: self.core.menus.over.read().unwrap().clone() });
             }
             if !v.send.is_empty() {
                 let _ = self.out.send(Heard::Send(v.send));
@@ -259,37 +263,112 @@ pub fn front(core: &Arc<Core>, w: Window) {
 
 pub fn run(core: Arc<Core>, rx: Receiver<Heard>) {
     let sys: Arc<dyn Sys> = core.sys.clone();
+    let mut lasts = Lasts::new(&core);
     for h in rx {
         match h {
             Heard::Send(l) => sys.replay(&l),
-            Heard::Fire(f, t) => {
-                let Some(b) = t.all.get(f.n) else { continue };
+            Heard::Fire(f) => {
+                let b = f.bound();
+                if f.phase == Phase::End {
+                    lasts.end(&f.of, f.n);
+                    continue;
+                }
                 core.counts.add(&format!("hotkey/{}", b.id), core.now().at);
                 if f.erase > 0 {
                     sys.keys(&(0..f.erase).flat_map(|_| [(Code::BACKSPACE, true), (Code::BACKSPACE, false)]).collect::<Vec<_>>());
                 }
-                let does: Option<Does> = match f.phase { Phase::Twice => b.hotkey.does_twice.clone(), Phase::End => None, _ => b.hotkey.does.clone() };
                 let mut with = Map::new();
                 with.insert("round".into(), serde_json::json!(match f.phase { Phase::Again(n) => n, _ => 0 }));
-                if let Some(d) = does {
-                    match &d {
-                        // What is typed or shown goes in order with what is typed by hand.
-                        Does::With(c) if c.types.is_some() || c.menu.is_some() || c.send.is_some() => {
-                            if let Err(e) = core.run_now(&d, &with) {
-                                core.toast("circle-alert", e);
-                            }
-                        }
-                        Does::Doo(n) if n.ends_with(".umenu") => {
-                            let _ = core.run_now(&d, &with);
-                        }
-                        _ => core.run(&d, with),
-                    }
+                if f.phase == Phase::Start {
+                    lasts.begin(&f.of, f.n, with);
+                } else if let Some(d) = if f.phase == Phase::Twice { &b.hotkey.does_twice } else { &b.hotkey.does } {
+                    core.run_in_order(d, with);
                 }
                 if let Some(c) = f.after {
-                    sys.types(&c.to_string());
+                    sys.types(&c.to_string(), &ENTER);
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod drags {
+    use super::*;
+    use crate::Home;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    /// Writes down what is pressed.
+    #[derive(Default)]
+    struct Hands(Mutex<Vec<String>>);
+
+    impl Sys for Hands {
+        fn keys(&self, l: &[(Code, bool)]) {
+            self.0.lock().unwrap().extend(l.iter().map(|(c, down)| format!("{}{}", c.name(), if *down { "↓" } else { "↑" })));
+        }
+    }
+
+    impl Hands {
+        /// What was pressed since the last time. So many keys are waited for.
+        fn did(&self, n: usize) -> String {
+            let since = Instant::now();
+            while self.0.lock().unwrap().len() < n && since.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            std::mem::take(&mut *self.0.lock().unwrap()).join(" ")
+        }
+    }
+
+    #[test]
+    fn what_a_hotkey_presses_last_stays_down_until_it_is_let_go() {
+        let root = std::env::temp_dir().join(format!("umodo-drags-test-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("your-stuff/assets/hotkeys")).unwrap();
+        std::fs::write(root.join("umodo.json"), "{\"umodo\":\"main/1\"}").unwrap();
+        let keys = r#"{"umodo":"keys/1","keys":[
+            {"hotkey":"MMouse","type":"drag","does":{"send":"H LMouse"},"does-after":{"send":"V"}},
+            {"hotkey":"LAlt+LMouse","type":"drag","does":{"doo":"umodo:send","with":{"keys":"Ctrl+MMouse"}}},
+            {"hotkey":"F8","type":"drag","does":[{"doo":"umodo:wait","with":{"time":"150ms"}},{"send":"Space"}],"does-after":[{"send":"B"},{"send":"C"}]}]}"#;
+        std::fs::write(root.join("your-stuff/assets/hotkeys/Own.ukeys"), keys).unwrap();
+        let sys = Arc::new(Hands::default());
+        let core = Core::open(Home::open(&root).unwrap(), sys.clone(), vec![]);
+        let (out, heard) = std::sync::mpsc::channel();
+        let c = core.clone();
+        let runs = std::thread::spawn(move || run(c, heard));
+        let mut h = Hooked::new(&core, out, || false);
+        let (middle, left, alt, f8) = (Code(4), Code(1), Code(0xA4), Code(0x77));
+        let mut key = |c: Code, down: bool| {
+            let v = h.verdict(c, None, down, (0, 0), None, false);
+            h.give(&v);
+            v.pass
+        };
+
+        // The Hand tool of a program, on the middle button.
+        assert!(!key(middle, true));
+        assert_eq!(sys.did(3), "H↓ H↑ LMouse↓");
+        assert!(!key(middle, false));
+        assert_eq!(sys.did(3), "LMouse↑ V↓ V↑");
+        assert_eq!(core.counts.of("hotkey/Own/1").0, 1);
+
+        // The program doesn't hear of Alt meanwhile, and of the keys that the last one is pressed with until the end.
+        assert!(key(alt, true) && !key(left, true));
+        assert_eq!(sys.did(3), "LAlt↑ LCtrl↓ MMouse↓".replace("LCtrl", &Code::CTRL.name()));
+        key(left, false);
+        assert_eq!(sys.did(3), "MMouse↑ LCtrl↑ LAlt↓".replace("LCtrl", &Code::CTRL.name()));
+        assert!(key(alt, false));
+
+        // Let go before it has begun: everything happens all the same, one after the other.
+        key(f8, true);
+        key(f8, false);
+        assert_eq!(sys.did(6), "Space↓ Space↑ B↓ B↑ C↓ C↑");
+
+        // Nobody listens any more, and nothing stays down.
+        key(middle, true);
+        assert_eq!(sys.did(3), "H↓ H↑ LMouse↓");
+        drop(h);
+        runs.join().unwrap();
+        assert_eq!(sys.did(3), "LMouse↑ V↓ V↑");
+        let _ = std::fs::remove_dir_all(root);
     }
 }
 

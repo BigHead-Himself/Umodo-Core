@@ -4,8 +4,9 @@
 use super::draw::{self, Radial};
 use super::{Ask, Holds, MenuFile, MenuKeys, Slot as Over};
 use crate::core::Core;
+use crate::lasts::Lasts;
 use crate::pictures::Icons;
-use bindcore::Code;
+use bindcore::{Code, Fire, Phase};
 use egui::{Color32, ColorImage, Context, Event, PointerButton, Pos2, RawInput, Rect, TextureHandle, Ui, Vec2, pos2, vec2};
 use metalcore::files::{Behind, part_for, thing_map};
 use metalcore::render::Raster;
@@ -99,6 +100,7 @@ pub struct Front {
     values: BTreeMap<String, Value>,
     /// The hotkeys that the menus have now.
     keys: Vec<(Hotkey, Holds)>,
+    lasts: Lasts,
     since: Instant,
     /// How long the last menu took from being asked for until it was there.
     pub took: Duration,
@@ -415,7 +417,7 @@ fn fitted(img: &ColorImage, to: Vec2) -> ColorImage {
 impl Front {
     pub fn new(core: Arc<Core>, stand: Box<dyn Stand>) -> Front {
         let values = std::fs::read_to_string(core.home.local("settings").join("menu-values.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        let mut f = Front { core, stand, open: vec![], spare: vec![], values, keys: vec![], since: Instant::now(), took: Duration::ZERO };
+        let mut f = Front { lasts: Lasts::new(&core), core, stand, open: vec![], spare: vec![], values, keys: vec![], since: Instant::now(), took: Duration::ZERO };
         // The first one is ready before it is needed.
         if let Ok(w) = f.stand.overlay() {
             let (ctx, mut raster) = (Context::default(), Raster::default());
@@ -463,7 +465,7 @@ impl Front {
                 }
             }
             Ask::Key(c) => self.key(c),
-            Ask::Hotkey { keys, n, phase, over } => self.hotkey(&keys, n, phase, over),
+            Ask::Hotkey { keys, fire, over } => self.hotkey(&keys, fire, over),
             Ask::Again => {
                 for o in &mut self.open {
                     o.again = Some(Instant::now());
@@ -559,12 +561,15 @@ impl Front {
     }
 
     /// One of their hotkeys was pressed. It gets all that is known of the slot that the mouse was over.
-    fn hotkey(&mut self, keys: &MenuKeys, n: usize, phase: bindcore::Phase, over: Option<Over>) {
-        if !keys.holds(n, over.as_ref()) {
+    fn hotkey(&mut self, keys: &MenuKeys, fire: Fire, over: Option<Over>) {
+        if fire.phase == Phase::End {
+            return self.lasts.end(&fire.of, fire.n);
+        }
+        if !keys.holds(fire.n, over.as_ref()) {
             return;
         }
-        let Some(h) = keys.table.all.get(n).map(|b| b.hotkey.clone()) else { return };
-        let does = match phase { bindcore::Phase::Twice => h.does_twice, bindcore::Phase::End => None, _ => h.does };
+        let h = fire.bound().hotkey.clone();
+        let does = if fire.phase == Phase::Twice { h.does_twice } else { h.does };
         let Some(d) = does else { return };
         let slot = over.and_then(|(id, p)| self.open.iter().find(|o| o.window.id() == id).map(|o| (o, p)));
         let mut with = slot.as_ref().map(|s| s.0).or(self.open.first()).map(|o| o.with.clone()).unwrap_or_default();
@@ -573,7 +578,7 @@ impl Front {
             with.extend(s.part.more.with.clone());
         }
         if h.stays { self.watch() } else { self.close_all() }
-        self.go(&d, with);
+        if fire.phase == Phase::Start { self.lasts.begin(&fire.of, fire.n, with) } else { self.go(&d, with) }
     }
 
     /// Something was done that can change what automenus find, and the menus stay open.
@@ -879,7 +884,8 @@ impl Front {
                 if !down && c != 0 {
                     let (keys, over) = (self.core.menus.keys.read().unwrap().clone(), self.core.menus.over.read().unwrap().clone());
                     if let Some(n) = keys.table.all.iter().position(|k| k.key == Some(Code(c)) && k.held.is_empty() && !k.off && keys.holds(k.n, over.as_ref())) {
-                        return self.hotkey(&keys, n, bindcore::Phase::Once, over);
+                        let fire = Fire { n, of: keys.table.clone(), phase: Phase::Once, erase: 0, after: None };
+                        return self.hotkey(&keys, fire, over);
                     }
                 }
             }

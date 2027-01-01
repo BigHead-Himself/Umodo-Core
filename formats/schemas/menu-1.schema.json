@@ -491,6 +491,10 @@
           "description": "What it runs when pressed twice, for the type \"twice\".",
           "$ref": "#/$defs/Does"
         },
+        "does-after": {
+          "description": "What it runs when it is let go, for the type \"drag\".",
+          "$ref": "#/$defs/Does"
+        },
         "when": {
           "type": "array",
           "items": {"$ref": "#/$defs/Context"},
@@ -535,7 +539,7 @@
         {
           "type": "string",
           "const": "drag",
-          "description": "The same, for something that lasts as long as the key is held."
+          "description": "It lasts as long as the key is held: the last key or button that it presses stays down until then."
         },
         {
           "type": "string",

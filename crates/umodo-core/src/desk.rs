@@ -140,7 +140,7 @@ impl Desk for Of {
             }
             let does: Vec<String> = match &h.title {
                 Some(t) if command => vec![t.clone()],
-                _ => [&h.does, &h.does_twice].into_iter().flatten().map(|d| self.0.say_does(d)).collect(),
+                _ => [&h.does, &h.does_twice, &h.does_after].into_iter().flatten().map(|d| self.0.say_does(d)).collect(),
             };
             // A name that somebody gave it stands before what it is about.
             let about = [h.title.as_ref().filter(|t| !does.contains(t)), h.about.as_ref()].into_iter().flatten().cloned().collect::<Vec<_>>().join(": ");

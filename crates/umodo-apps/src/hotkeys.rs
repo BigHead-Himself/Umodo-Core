@@ -18,7 +18,7 @@ use umodo_host::*;
 
 pub(crate) const TYPES: &[(HotkeyType, &str, &str, &str)] = &[
     (HotkeyType::Press, "press", "Press", "Runs once when the last key goes down"),
-    (HotkeyType::Drag, "drag", "Drag", "The same, for what lasts as long as the key is held"),
+    (HotkeyType::Drag, "drag", "Drag", "Lasts as long as the key is held: the last key or button that it presses stays down until then"),
     (HotkeyType::Twice, "twice", "Twice", "One thing when pressed once, another when pressed twice"),
     (HotkeyType::Loop, "loop", "Loop", "Again and again while the key is held"),
     (HotkeyType::Release, "release", "Release", "Runs when the key goes up"),
@@ -50,7 +50,7 @@ pub fn items(t: &Table) -> Vec<Item> {
         let set = &t.sets[b.set].name;
         let (of, icon) = who(if b.user { "" } else { set.split('/').next().unwrap_or(set) });
         let (count, last) = c.counts.of(&format!("hotkey/{}", b.id));
-        let does = [b.hotkey.does.as_ref(), b.hotkey.does_twice.as_ref()].into_iter().flatten().map(|d| c.say_does(d)).collect::<Vec<_>>().join(", then ");
+        let does = [b.hotkey.does.as_ref(), b.hotkey.does_twice.as_ref(), b.hotkey.does_after.as_ref()].into_iter().flatten().map(|d| c.say_does(d)).collect::<Vec<_>>().join(", then ");
         let state = if wrong.contains_key(b.id.as_str()) { "wrong" } else if b.off { "off" } else if clash.contains(&n) { "clash" } else if !b.user && c.keys.is_changed(&b.id) { "changed" } else { "on" };
         let mut i = Item::new(if b.hotkey.hotstring.is_some() { "hotstring" } else { "hotkey" }, b.id.clone(), title(b), if b.hotkey.hotstring.is_some() { "text-cursor-input" } else { "keyboard" })
             .at(folder(b))
@@ -231,6 +231,9 @@ impl Hotkeys {
                         (h.hotkey, h.hotstring, h.r#type) = (None, Some("##".into()), None);
                     } else {
                         h.r#type = Some(TYPES[n].0.clone()).filter(|_| n > 0);
+                        // These only belong to one of the types.
+                        h.does_twice.take_if(|_| h.r#type != Some(HotkeyType::Twice));
+                        h.does_after.take_if(|_| h.r#type != Some(HotkeyType::Drag));
                         if hstring {
                             (h.hotkey, h.hotstring) = (Some("F13".into()), None);
                         }
@@ -289,17 +292,21 @@ impl Hotkeys {
                     h.when = l;
                 }
             });
-            let twice = b.kind == HotkeyType::Twice;
-            nest("play", if twice { "Once" } else { "Runs" }).tint(220.0).fixed().show_with(ui, |ui| {
+            let (first, then) = match b.kind {
+                HotkeyType::Twice => ("Once", Some(("copy", "Twice", &mut h.does_twice))),
+                HotkeyType::Drag => ("While it is held", Some(("flag", "When it is let go", &mut h.does_after))),
+                _ => ("Runs", None),
+            };
+            nest("play", first).tint(220.0).fixed().show_with(ui, |ui| {
                 if ui.add(Btn::new("").icon("play").small().flat().tip("Run it now").hot("Ctrl+Enter")).clicked() {
                     run(b);
                 }
             }, |ui| {
                 does_editor(ui, &format!("does{id}"), &mut h.does);
             });
-            if twice {
-                nest("copy", "Twice").tint(220.0).fixed().show(ui, |ui| {
-                    does_editor(ui, &format!("twice{id}"), &mut h.does_twice);
+            if let Some((icon, title, does)) = then {
+                nest(icon, title).tint(220.0).fixed().show(ui, |ui| {
+                    does_editor(ui, &format!("then{id}"), does);
                 });
             }
             let mut name = h.title.clone().unwrap_or_default();

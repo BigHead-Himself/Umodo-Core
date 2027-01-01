@@ -181,15 +181,20 @@ impl Keyboard {
         table
     }
 
-    /// The keys that type a text, or the characters that this layout has no keys for. Keys such as Ctrl that are held are
-    /// let go meanwhile.
-    fn strokes(&self, text: &str) -> Result<Vec<(u16, i32)>, String> {
+    /// The keys that type a text, with `line` for each new line, or the characters that this layout has no keys for. Keys such as Ctrl
+    /// that are held are let go meanwhile.
+    fn strokes(&self, text: &str, line: &[(Code, bool)]) -> Result<Vec<(u16, i32)>, String> {
         let table = self.characters(self.caps());
         let held: Vec<u16> = HELD.into_iter().filter(|k| self.down.contains(k)).collect();
         let mut out: Vec<(u16, i32)> = held.iter().map(|k| (*k, 0)).collect();
         let mut missing = String::new();
+        let line = raw(self, line);
         for c in text.chars().filter(|c| *c != '\r') {
-            let found = match c { '\n' => Some((28, 0)), '\t' => Some((15, 0)), _ => table.get(&c).copied() };
+            if c == '\n' {
+                out.extend(&line);
+                continue;
+            }
+            let found = if c == '\t' { Some((15, 0)) } else { table.get(&c).copied() };
             let Some((k, hold)) = found else {
                 missing.push(c);
                 continue;
@@ -246,7 +251,7 @@ pub fn send(keys: &[(Code, bool)]) {
 }
 
 /// Types a text. What comes back couldn't be typed: then nothing was.
-pub fn types(text: &str) -> String {
+pub fn types(text: &str, line: &[(Code, bool)]) -> String {
     let Some(h) = here() else { return String::new() };
     // The layout may be another one by now.
     h.lately();
@@ -254,7 +259,7 @@ pub fn types(text: &str) -> String {
     if text.chars().count() > 400 {
         return text.into();
     }
-    let l = h.keyboard.lock().unwrap().strokes(text);
+    let l = h.keyboard.lock().unwrap().strokes(text, line);
     match l {
         Ok(l) => {
             say(&To::Send(l));

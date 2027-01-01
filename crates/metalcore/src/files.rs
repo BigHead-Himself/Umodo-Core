@@ -960,7 +960,7 @@ pub fn part_for(i: &umodo_formats::types::run::Input) -> Part {
     p.more.name = Some(i.input.clone());
     p.more.title = Some(s.title.clone().unwrap_or_else(|| theme::pretty(&i.input)));
     p.more.tip = s.about.clone();
-    (p.more.min, p.more.max, p.more.step, p.more.unit) = (s.min, s.max, s.step, s.unit.clone());
+    (p.more.min, p.more.max, p.more.step, p.more.unit, p.more.lines) = (s.min, s.max, s.step, s.unit.clone(), s.lines);
     p.more.choices = s.choices.clone();
     p
 }

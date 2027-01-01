@@ -1,7 +1,7 @@
 //! Doos: every script and program that hotkeys, menus and triggers can run, with a place to try and to write them.
 
 use crate::code::{self, Mark};
-use crate::kit::{self, control, go_to, set_by, typed, used_by, who};
+use crate::kit::{self, go_to, input_row, typed, used_by, who};
 use egui::{Rect, Sense, Ui, vec2};
 use metalcore::widgets::draw::{line, put};
 use metalcore::*;
@@ -809,19 +809,7 @@ pub fn took(d: Duration) -> String {
 
 /// The name of an input and its control. True: changed.
 pub fn input(ui: &mut Ui, i: &Input, v: &mut Value) -> bool {
-    let t = th(ui);
-    let title = i.value.title.clone().unwrap_or(theme::pretty(&i.input));
-    let w = ui.available_width();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let (r, l) = ui.allocate_exact_size(vec2((w * 0.36).min(130.0), t.row()), Sense::hover());
-        put(ui.painter(), r, line(ui, &title, t.font(), t.c.text_2, r.width()), t.c.text_2);
-        if let Some(a) = &i.value.about {
-            l.tip(a);
-        }
-        let left = ui.available_width();
-        ui.push_id(&i.input, |ui| control(ui, &set_by(i), v, left)).inner
-    }).inner
+    input_row(ui, i, v, 0.0)
 }
 
 /// A value that came out: a picture as a picture, a color as a color.

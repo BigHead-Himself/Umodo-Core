@@ -10,7 +10,7 @@ use crate::log::Log;
 use crate::menus::Menus;
 use crate::packages::Packages;
 use crate::settings::Settings;
-use crate::sys::{Clip, Sys, strokes};
+use crate::sys::{Clip, ENTER, Sys, strokes};
 use crate::triggers::Triggers;
 use bindcore::World;
 use serde_json::{Map, Value, json};
@@ -126,6 +126,8 @@ pub const BUILT: &[Built] = &[
     Built { name: "arrange-window", title: "Arrange a window", icon: "maximize", about: "Minimizes, maximizes or restores a window, or keeps it on top.", inputs: &[("window", "Window", "text", ""), ("how", "How", "choice:minimize,maximize,restore,top,left,right,up,down,up-left,up-right,down-left,down-right,left-third,middle-third,right-third,left-two-thirds,right-two-thirds,middle", "maximize"), ("activate", "And goes to it", "yes-no", "")] },
     Built { name: "send", title: "Press keys", icon: "keyboard", about: "Presses keys, as if by hand: Ctrl+A Ctrl+C.", inputs: &[("keys", "Keys", "text", "")] },
     Built { name: "type", title: "Type a text", icon: "type", about: "Types a text where the caret is.", inputs: &[("text", "Text", "text", "")] },
+    Built { name: "send-text", title: "Send a text", icon: "message-square-text", about: "Types a text of one or several lines where the caret is, without the clipboard. In a chat, a new line doesn't send it.", inputs: &[("text", "Text", "lines", ""), ("new-line", "Keys for a new line", "text", "Shift+Enter")] },
+    Built { name: "paste", title: "Paste a text", icon: "clipboard-type", about: "Pastes a text of one or several lines where the caret is. What was copied before stays on the clipboard.", inputs: &[("text", "Text", "lines", "")] },
     Built { name: "copy", title: "Copy a text", icon: "copy", about: "Puts a text on the clipboard.", inputs: &[("text", "Text", "text", "")] },
     Built { name: "change-text", title: "Change a text", icon: "case-sensitive", about: "Rewrites a text, or what is selected: capitals, order of lines, spaces.", inputs: &[("how", "How", "choice:upper,lower,title,sentence,trim,sort,reverse,unique,join,number", "title"), ("text", "Text", "text", "")] },
     Built { name: "paste-clip", title: "Paste from the history", icon: "clipboard-paste", about: "Pastes something that was copied before.", inputs: &[("clip", "Which", "text", "")] },
@@ -147,7 +149,7 @@ pub const BUILT: &[Built] = &[
 
 pub fn built_input(i: &(&str, &str, &str, &str)) -> Input {
     let (kind, choices) = i.2.split_once(':').unwrap_or((i.2, ""));
-    let mut v = json!({"input": i.0, "title": i.1, "type": kind});
+    let mut v = if kind == "lines" { json!({"input": i.0, "title": i.1, "lines": 4}) } else { json!({"input": i.0, "title": i.1, "type": kind}) };
     if !i.3.is_empty() {
         v["default"] = json!(i.3);
     }
@@ -430,11 +432,26 @@ impl Core {
     pub fn run(self: &Arc<Self>, does: &Does, with: Map<String, Value>) {
         let (c, d) = (self.clone(), does.clone());
         std::thread::spawn(move || {
-            if let Err(e) = c.run_now(&d, &with) && e != "stopped" {
-                let first = e.lines().next().unwrap_or("").to_string();
-                c.toast("circle-alert", format!("{}: {first}", c.say_does(&d)));
+            if let Err(e) = c.run_now(&d, &with) {
+                c.went_wrong(&d, &e);
             }
         });
+    }
+
+    /// The same for what hotkeys do: what is typed or shown is done when this returns, so that it is in order with what is typed by
+    /// hand. Everything else may take its time.
+    pub fn run_in_order(self: &Arc<Self>, does: &Does, with: Map<String, Value>) {
+        if !does.is_typed() {
+            self.run(does, with);
+        } else if let Err(e) = self.run_now(does, &with) {
+            self.went_wrong(does, &e);
+        }
+    }
+
+    pub(crate) fn went_wrong(&self, does: &Does, e: &str) {
+        if e != "stopped" {
+            self.toast("circle-alert", format!("{}: {}", self.say_does(does), e.lines().next().unwrap_or("")));
+        }
     }
 
     pub fn stop_all(&self) {
@@ -489,28 +506,6 @@ impl Core {
         }
     }
 
-    /// The text that is selected in the program in front: copied, and the clipboard put back.
-    pub fn selection(&self) -> String {
-        let before = self.sys.clip();
-        let n = self.sys.copied();
-        let Ok(k) = strokes(&*self.sys, "Ctrl+C") else { return String::new() };
-        self.clips.rest();
-        self.sys.keys(&k);
-        let since = Instant::now();
-        while self.sys.copied() == n && since.elapsed() < Duration::from_millis(400) {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        if self.sys.copied() == n {
-            return String::new();
-        }
-        let s = self.sys.clip().and_then(|c| c.text).unwrap_or_default();
-        if let Some(b) = before.filter(|b| !b.is_empty()) {
-            self.clips.rest();
-            let _ = self.sys.copy(&b);
-        }
-        s
-    }
-
     pub fn formula(&self, f: &str, with: &Map<String, Value>) -> Result<Value, String> {
         let f = umodo_formats::formula::parse(f.trim_start_matches('=')).map_err(|e| format!("{e:?}"))?;
         let w = self.world.read().unwrap();
@@ -521,11 +516,14 @@ impl Core {
         Ok(f.run(&get, &self.now()).value().map_or(Value::Null, |v| v.write()))
     }
 
+    /// All that a call knows: what its own values say, and what was known before.
+    pub(crate) fn given(&self, c: &Call, with: &Map<String, Value>) -> Map<String, Value> {
+        let own = c.with.iter().map(|(k, v)| (k.clone(), self.filled(v, with)));
+        with.clone().into_iter().chain(own).collect()
+    }
+
     fn call(self: &Arc<Self>, c: &Call, with: &Map<String, Value>, depth: usize) -> Result<Map<String, Value>, String> {
-        let mut all = with.clone();
-        for (k, v) in &c.with {
-            all.insert(k.clone(), self.filled(v, with));
-        }
+        let all = self.given(c, with);
         let text = |s: &str| self.filled(&json!(s), &all).as_str().unwrap_or("").to_string();
         if let Some(n) = &c.doo {
             return self.doo(n, all, depth);
@@ -540,7 +538,7 @@ impl Core {
             self.sys.keys(&strokes(&*self.sys, &text(k))?);
         }
         if let Some(t) = &c.types {
-            self.sys.types(&text(t));
+            self.sys.types(&text(t), &ENTER);
         }
         if let Some(p) = &c.open {
             self.open_any(&text(p))?;
@@ -739,33 +737,27 @@ impl Core {
                 self.sys.arrange(w, &text("how"))?
             }
             "send" => self.sys.keys(&strokes(&*self.sys, &text("keys"))?),
-            "type" => self.sys.types(&text("text")),
+            "type" => self.sys.types(&text("text"), &ENTER),
+            "send-text" => {
+                let line = Some(text("new-line")).filter(|l| !l.is_empty()).unwrap_or("Shift+Enter".into());
+                self.sys.types(&text("text"), &strokes(&*self.sys, &line)?);
+            }
+            "paste" => self.paste(Clip::text(text("text")))?,
             "copy" => self.sys.copy(&Clip::text(text("text")))?,
             "change-text" => {
                 let (own, how) = (text("text"), text("how"));
                 let t = if own.is_empty() { self.selection() } else { own.clone() };
                 let new = changed_text(&t, if how.is_empty() { "title" } else { &how });
                 if own.is_empty() && !t.is_empty() {
-                    // It goes where the selection is, and what was on the clipboard comes back.
-                    let before = self.sys.clip();
-                    self.clips.rest();
-                    self.sys.copy(&Clip::text(new.clone()))?;
-                    std::thread::sleep(Duration::from_millis(40));
-                    self.sys.keys(&strokes(&*self.sys, "Ctrl+V")?);
-                    if let Some(b) = before {
-                        std::thread::sleep(Duration::from_millis(250));
-                        self.clips.rest();
-                        let _ = self.sys.copy(&b);
-                    }
+                    // It goes where the selection is.
+                    self.paste(Clip::text(new.clone()))?;
                 }
                 return Ok([("text".to_string(), json!(new))].into_iter().collect());
             }
             "paste-clip" => {
                 let c = self.clips.get(&text("clip")).ok_or("It isn't in the history any more")?;
-                self.clips.rest();
-                self.sys.copy(&c)?;
-                std::thread::sleep(Duration::from_millis(40));
-                self.sys.keys(&strokes(&*self.sys, "Ctrl+V")?);
+                self.copy_for_itself(&c)?;
+                self.press_paste()?;
             }
             "menu" => crate::menus::show(self, &text("menu"), with),
             "if" => {

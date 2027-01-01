@@ -285,16 +285,11 @@ impl Core {
         let c = Arc::downgrade(self);
         std::thread::spawn(move || {
             let mut n = 0u64;
-            let mut copied = None;
             loop {
                 std::thread::sleep(Duration::from_millis(250));
                 let Some(c) = c.upgrade() else { break };
                 n += 1;
-                let now = c.sys.copied();
-                if copied.replace(now).is_some_and(|b| b != now) && c.settings.get("umodo", "clipboard-history") != json!(false) && let Some(x) = c.sys.clip() {
-                    let from = c.sys.front().map_or(String::new(), |w| w.app);
-                    c.clips.add(&x, &from, c.now().at);
-                }
+                c.look_at_clipboard();
                 let until = c.quiet_until.load(Ordering::Relaxed);
                 if until != 0 && c.now().at >= until {
                     c.silence(false, None);

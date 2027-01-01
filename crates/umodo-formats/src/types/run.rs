@@ -101,6 +101,8 @@ form! {
         does: Option<Does>,
         /// What it runs when pressed twice, for the type "twice".
         does_twice: Option<Does>,
+        /// What it runs when it is let go, for the type "drag".
+        does_after: Option<Does>,
         /// Contexts that must all hold. For one or the other, there are two hotkeys.
         when: Vec<Context>,
         /// How long it waits for the second press ("twice"), or how quick the press must be ("quick").
@@ -173,6 +175,8 @@ form! {
         files: Vec<String>,
         /// The control that shows it, where another one than usual is meant: "dial", "radio", "padlock".
         control: Option<String>,
+        /// For a text of several lines: how many of them are in sight.
+        lines: Option<u32>,
     }
 }
 
@@ -181,7 +185,7 @@ words! {
     HotkeyType {
         /// Runs once when the last key goes down.
         Press,
-        /// The same, for something that lasts as long as the key is held.
+        /// It lasts as long as the key is held: the last key or button that it presses stays down until then.
         Drag,
         /// One thing when pressed once, another when pressed twice.
         Twice,
@@ -209,7 +213,27 @@ impl Default for Context {
     }
 }
 
+/// Built-in doos that only press keys.
+const TYPED: [&str; 5] = ["umodo:send", "umodo:type", "umodo:send-text", "umodo:paste", "umodo:paste-clip"];
+
+impl Does {
+    /// It presses keys or shows a menu, and is over at once. What is typed by hand meanwhile belongs after it.
+    pub fn is_typed(&self) -> bool {
+        match self {
+            Does::Doo(n) => n.ends_with(".umenu") || TYPED.contains(&n.as_str()),
+            Does::With(c) => c.send.is_some() || c.types.is_some() || c.menu.is_some() || c.doo.as_deref().is_some_and(|n| TYPED.contains(&n)),
+            Does::Several(l) => l.iter().all(Does::is_typed),
+        }
+    }
+}
+
 impl Call {
+    /// The keys that it presses, if that is what it does.
+    pub fn keys(&self) -> Option<&str> {
+        let by_doo = || self.with.get("keys").filter(|_| self.doo.as_deref() == Some("umodo:send")).and_then(Value::as_str);
+        self.send.as_deref().or_else(by_doo)
+    }
+
     pub fn kinds(&self) -> Vec<&'static str> {
         [
             ("doo", &self.doo),
@@ -303,12 +327,13 @@ pub fn check_hotkey(k: &Hotkey, at: &str, out: &mut Vec<Problem>) {
         (k.still.is_some(), "still", "quick"),
         (k.every.is_some(), "every", "loop"),
         (k.times.is_some(), "times", "loop"),
+        (k.does_after.is_some(), "does-after", "drag"),
     ] {
         if there && !kinds.split(' ').any(|w| serde_json::to_value(kind).is_ok_and(|v| v == w)) {
             say(Grade::Odd, word, format!("only counts for the type {}", kinds.replace(' ', " or ")));
         }
     }
-    for (d, word) in [(&k.does, "does"), (&k.does_twice, "does-twice")] {
+    for (d, word) in [(&k.does, "does"), (&k.does_twice, "does-twice"), (&k.does_after, "does-after")] {
         if let Some(d) = d {
             check_does(d, &format!("{at}/{word}"), out);
         }

@@ -15,6 +15,7 @@ pub mod files;
 pub mod home;
 pub mod index;
 pub mod keys;
+pub mod lasts;
 pub mod launch;
 pub mod launcher;
 pub mod log;

@@ -35,13 +35,15 @@ impl Try {
             self.out.push(format!("send {}{}", c.name(), if d { "↓" } else { "↑" }));
         }
         for f in v.fires {
-            let id = self.m.table().all[f.n].id.clone();
-            let id = id.split_once('/').unwrap().1;
+            let id = f.bound().id.split_once('/').unwrap().1;
             self.out.push(match f.phase {
                 Phase::Once if f.erase > 0 => format!("{id} -{}{}", f.erase, f.after.map_or(String::new(), |c| format!(" {c:?}"))),
                 Phase::Once => id.into(),
                 p => format!("{id} {p:?}"),
             });
+        }
+        for (c, d) in v.then {
+            self.out.push(format!("then {}{}", c.name(), if d { "↓" } else { "↑" }));
         }
         if v.pass {
             self.out.push(what.into());
@@ -156,6 +158,33 @@ fn buttons_of_the_mouse_can_lead() {
     assert_eq!(t.m.moved(30.0, 0.0).send, [(Code(2), true)]);
     t.key("RMouse", false);
     assert_eq!(t.out, ["RMouse↑"]);
+}
+
+/// What a hotkey has begun lasts until its key is let go, whatever happens meanwhile.
+#[test]
+fn drags() {
+    let keys = json!([{ "hotkey": "MMouse", "id": "hand", "type": "drag", "does": "x" }, { "hotkey": "Ctrl+Alt+LMouse", "id": "turn", "type": "drag", "does": "x" }]);
+    let mut t = Try::one(keys.clone());
+    assert_eq!(t.go("MMouse↓ 900 A MMouse↑"), "hand Start, A↓, A↑, hand End");
+    // Programs hear that the keys which lead it are up, until it is over. Those that were let go before stay up.
+    assert_eq!(t.go("LCtrl↓ LAlt↓ LMouse↓ LAlt↓ 200 LAlt↑ LMouse↑ LCtrl↑"), "LCtrl↓, LAlt↓, send LCtrl↑, send LAlt↑, turn Start, turn End, then LCtrl↓, LCtrl↑");
+    // Another key that is pressed meanwhile is for the program.
+    assert_eq!(t.go("MMouse↓ LShift↓ LShift↑ MMouse↑"), "hand Start, LShift↓, LShift↑, hand End");
+
+    // Other hotkeys hold meanwhile.
+    t.go("MMouse↓");
+    t.m.set(Arc::new(Table::new(vec![set("b", false, json!({ "keys": [{ "hotkey": "A", "id": "a", "does": "x" }] }))], &|_| None)));
+    assert_eq!(t.go("A MMouse↑ MMouse"), "a, hand End, MMouse↓, MMouse↑");
+    // Hotkeys are switched off, and nobody listens any more.
+    let mut t = Try::one(keys);
+    t.go("MMouse↓");
+    let v = t.m.reset();
+    t.out.clear();
+    t.say("", v);
+    assert_eq!(t.out, ["hand End"]);
+    assert_eq!(t.go("MMouse↑"), "MMouse↑");
+    // It was let go while the screen was locked.
+    assert_eq!(t.go("MMouse↓ 5000 MMouse↓ MMouse↑"), "hand Start, hand End, hand Start, hand End");
 }
 
 #[test]

@@ -34,10 +34,11 @@ pub enum Phase {
     Again(u32),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Fire {
-    /// Its number in the table.
+    /// Its number in the table that it is from. What lasts can be from one that isn't used any more.
     pub n: usize,
+    pub of: Arc<Table>,
     pub phase: Phase,
     /// So many letters that were typed have to go: a hotstring takes their place.
     pub erase: usize,
@@ -45,8 +46,15 @@ pub struct Fire {
     pub after: Option<char>,
 }
 
+impl Fire {
+    /// The hotkey that runs.
+    pub fn bound(&self) -> &Bound {
+        &self.of.all[self.n]
+    }
+}
+
 /// What becomes of a key.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Verdict {
     /// It goes to the program that has the keyboard.
     pub pass: bool,
@@ -55,6 +63,8 @@ pub struct Verdict {
     /// What is sent and what runs belongs before the key itself.
     pub first: bool,
     pub fires: Vec<Fire>,
+    /// To be sent after that: keys that led something which has ended, and that are still held by hand.
+    pub then: Vec<(Code, bool)>,
 }
 
 /// How long a key that leads others may be held and still do its own job when it is let go.
@@ -77,15 +87,23 @@ struct Held {
     back: bool,
     /// It has led something, so its own job is not wanted any more.
     led: bool,
+    /// Programs were told that it is up, as long as something lasts that it leads: it would change what the keys of that mean.
+    lifted: bool,
     /// What it runs while it is held, and at its end.
     runs: Option<usize>,
     releases: Option<usize>,
+    /// The hotkeys when it went down.
+    of: Arc<Table>,
 }
 
 impl Held {
     /// It is held back, and might still do its own job.
     fn waits(&self) -> bool {
         self.back && !self.led && self.runs.is_none()
+    }
+
+    fn fire(&self, n: usize, phase: Phase) -> Fire {
+        fire(&self.of, n, phase)
     }
 }
 
@@ -139,16 +157,19 @@ impl Matcher {
         &self.table
     }
 
-    /// Other hotkeys from now on. Keys that are down stay known.
+    /// Other hotkeys from now on. Keys that are down stay known, and what they have begun lasts until they are let go.
     pub fn set(&mut self, table: Arc<Table>) {
         self.table = table;
         (self.quick, self.twice, self.loops) = (None, None, None);
-        self.held.iter_mut().for_each(|h| (h.runs, h.releases) = (None, None));
+        self.held.iter_mut().filter(|h| h.runs.is_none()).for_each(|h| h.releases = None);
     }
 
-    /// Forgets which keys are down: after the screen was locked, or another desktop was shown.
-    pub fn reset(&mut self) {
+    /// Forgets which keys are down: after the screen was locked, or another desktop was shown. Everything that lasts ends.
+    #[must_use]
+    pub fn reset(&mut self) -> Verdict {
+        let fires = self.held.iter().filter_map(|h| Some(h.fire(h.runs?, Phase::End))).collect();
         *self = Matcher { beside: self.beside, tap: self.tap, ..Matcher::new(self.table.clone()) };
+        Verdict { fires, ..Default::default() }
     }
 
     /// Whether nothing is held.
@@ -159,11 +180,16 @@ impl Matcher {
     /// Takes over which of Ctrl, Shift, Alt and Win are down.
     pub fn know(&mut self, other: &Matcher) {
         self.held.retain(|h| !h.code.is_modifier());
-        self.held.extend(other.held.iter().filter(|h| h.code.is_modifier()).map(|h| Held { back: false, led: true, runs: None, releases: None, ..h.clone() }));
+        self.held.extend(other.held.iter().filter(|h| h.code.is_modifier()).map(|h| Held { back: false, led: true, lifted: false, runs: None, releases: None, ..h.clone() }));
     }
 
     pub fn is_down(&self, c: Code) -> bool {
         self.held.iter().any(|h| h.code.is(c, h.place))
+    }
+
+    /// Whether a key has begun something that lasts until it is let go.
+    fn is_lasting(&self, c: Code) -> bool {
+        self.held.iter().any(|h| h.code == c && h.runs.is_some())
     }
 
     /// When `tick` has something to do.
@@ -196,12 +222,12 @@ impl Matcher {
         }
         if let Some(t) = self.twice.filter(|t| now >= t.until) {
             self.twice = None;
-            v.fires.push(once(t.n, Phase::Once));
+            v.fires.push(fire(&self.table, t.n, Phase::Once));
         }
         if let Some(l) = self.loops.as_mut().filter(|l| now >= l.next) {
             l.times += 1;
             l.next = (l.next + l.every).max(now);
-            v.fires.push(once(l.n, Phase::Again(l.times)));
+            v.fires.push(fire(&self.table, l.n, Phase::Again(l.times)));
             if let Some(left) = &mut l.left {
                 *left -= 1;
                 if *left == 0 {
@@ -229,8 +255,8 @@ impl Matcher {
             match h.releases {
                 // Two keys that are typed quickly after each other: the first one is still down.
                 Some(n) => {
-                    if !h.code.is_mouse() && !code.is_mouse() && self.table.all[n].kind != HotkeyType::Release {
-                        v.fires.push(once(n, Phase::Once));
+                    if !h.code.is_mouse() && !code.is_mouse() && h.of.all[n].kind != HotkeyType::Release {
+                        v.fires.push(h.fire(n, Phase::Once));
                         v.first = true;
                         h.led = true;
                     }
@@ -298,6 +324,10 @@ impl Matcher {
 
     fn down(&mut self, code: Code, i: Input, holds: &mut dyn FnMut(&Bound) -> bool, v: &mut Verdict) {
         let undecided = self.quick.is_some_and(|q| q.code == code);
+        if code.is_mouse() && self.is_lasting(code) {
+            // Nobody heard that it was let go: the screen was locked meanwhile.
+            self.up(code, i, v);
+        }
         if let Some(h) = self.held.iter_mut().find(|h| h.code == code) {
             // The keyboard repeats a key that is held. Enter and the like are held for that, also if they lead others.
             if code.repeats() && h.waits() && h.releases.is_none() && !undecided {
@@ -320,7 +350,7 @@ impl Matcher {
         }
         if let Some(t) = self.twice.filter(|t| t.code != code) {
             self.twice = None;
-            v.fires.push(once(t.n, Phase::Once));
+            v.fires.push(fire(&self.table, t.n, Phase::Once));
         }
         let fits = self.fitting(&i, false, holds);
         let first = fits.iter().copied().find(|n| self.table.all[*n].kind != HotkeyType::Release);
@@ -329,7 +359,7 @@ impl Matcher {
         if fits.is_empty() {
             self.give_back(code, v);
         }
-        let mut h = Held { code, place: i.place, since: i.time, at: i.mouse, back: leads, led: false, runs: None, releases: release };
+        let mut h = Held { code, place: i.place, since: i.time, at: i.mouse, back: leads, led: false, lifted: false, runs: None, releases: release, of: self.table.clone() };
         if first.is_some() || release.is_some() {
             // Whoever is held has led something now.
             for x in &mut self.held {
@@ -340,7 +370,8 @@ impl Matcher {
         let passes = |n: Option<usize>| n.is_none_or(|n| self.table.all[n].hotkey.passes);
         h.back |= !(passes(first) && passes(release));
         if let Some(n) = first {
-            let b = &self.table.all[n];
+            let table = self.table.clone();
+            let b = &table.all[n];
             let within = |or: f64| b.hotkey.within.as_ref().and_then(|d| d.micros()).map_or(or, |m| m as f64 / 1000.0);
             match b.kind {
                 HotkeyType::Press if leads && b.held.is_empty() => {
@@ -351,17 +382,21 @@ impl Matcher {
                     v.pass = false;
                     return;
                 }
-                HotkeyType::Press | HotkeyType::Release => v.fires.push(once(n, Phase::Once)),
+                HotkeyType::Press | HotkeyType::Release => v.fires.push(fire(&table, n, Phase::Once)),
                 HotkeyType::Drag => {
-                    v.fires.push(once(n, Phase::Start));
+                    for x in self.held.iter_mut().filter(|x| x.code.is_modifier() && !x.back) {
+                        v.send.push((x.code, false));
+                        (x.back, x.lifted) = (true, true);
+                    }
+                    v.fires.push(fire(&table, n, Phase::Start));
                     h.runs = Some(n);
                 }
                 HotkeyType::Twice => match self.twice.take() {
-                    Some(t) if t.n == n => v.fires.push(once(n, Phase::Twice)),
+                    Some(t) if t.n == n => v.fires.push(fire(&table, n, Phase::Twice)),
                     _ => self.twice = Some(Twice { n, code, until: i.time + within(TWICE) }),
                 },
                 HotkeyType::Loop => {
-                    v.fires.push(once(n, Phase::Again(1)));
+                    v.fires.push(fire(&table, n, Phase::Again(1)));
                     let left = b.hotkey.times.map(|t| t.saturating_sub(1));
                     if left != Some(0) {
                         let every = b.hotkey.every.as_ref().and_then(|d| d.micros()).map_or(LOOP, |m| (m as f64 / 1000.0).max(5.0));
@@ -403,12 +438,18 @@ impl Matcher {
             self.loops = None;
         }
         if let Some(n) = h.runs {
-            v.fires.push(once(n, Phase::End));
+            v.fires.push(h.fire(n, Phase::End));
+            if self.held.iter().all(|h| h.runs.is_none()) {
+                for x in self.held.iter_mut().filter(|x| x.lifted) {
+                    v.then.push((x.code, true));
+                    (x.back, x.lifted) = (false, false);
+                }
+            }
         }
         if let Some(q) = self.quick.filter(|q| q.code == code) {
             self.quick = None;
             if i.time <= q.until && (q.at.0 - i.mouse.0).hypot(q.at.1 - i.mouse.1) <= q.still {
-                v.fires.push(once(q.n, Phase::Once));
+                v.fires.push(h.fire(q.n, Phase::Once));
             } else {
                 v.send.extend([(code, true), (code, false)]);
             }
@@ -416,8 +457,8 @@ impl Matcher {
         }
         if let Some(n) = h.releases {
             // One that leads others runs only if it led nothing.
-            if self.table.all[n].kind == HotkeyType::Release || !h.led {
-                v.fires.push(once(n, Phase::Once));
+            if h.of.all[n].kind == HotkeyType::Release || !h.led {
+                v.fires.push(h.fire(n, Phase::Once));
             }
             return;
         }
@@ -475,11 +516,11 @@ impl Matcher {
             v.pass = false;
             self.typed.clear();
             let at_once = self.table.all[n].hotkey.then.as_deref() == Some("nothing");
-            v.fires.push(Fire { n, phase: Phase::Once, erase: if at_once { long - 1 } else { long }, after: (!at_once).then_some(c) });
+            v.fires.push(Fire { erase: if at_once { long - 1 } else { long }, after: (!at_once).then_some(c), ..fire(&self.table, n, Phase::Once) });
         }
     }
 }
 
-fn once(n: usize, phase: Phase) -> Fire {
-    Fire { n, phase, erase: 0, after: None }
+fn fire(of: &Arc<Table>, n: usize, phase: Phase) -> Fire {
+    Fire { n, of: of.clone(), phase, erase: 0, after: None }
 }

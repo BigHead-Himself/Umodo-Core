@@ -152,12 +152,7 @@ fn sized(ui: &mut Ui, by: &SetBy, v: &mut Value, wide: f32, large: bool) -> bool
                 }
             }
         }
-        SetBy::Text => {
-            let mut s = v.as_str().map_or_else(|| if v.is_null() { String::new() } else { v.to_string() }, str::to_string);
-            if typed(ui, "text", &mut s, "", 1, wide) {
-                *v = json!(s);
-            }
-        }
+        SetBy::Text => text_control(ui, v, 1, wide),
         SetBy::Color => {
             let mut c = v.as_str().and_then(theme::parse).unwrap_or(th(ui).c.accent);
             let b = c;
@@ -174,6 +169,49 @@ fn sized(ui: &mut Ui, by: &SetBy, v: &mut Value, wide: f32, large: bool) -> bool
         }
     }
     *v != was
+}
+
+fn text_control(ui: &mut Ui, v: &mut Value, lines: usize, wide: f32) {
+    let mut s = v.as_str().map_or_else(|| if v.is_null() { String::new() } else { v.to_string() }, str::to_string);
+    if typed(ui, "text", &mut s, "", lines, wide) {
+        *v = json!(s);
+    }
+}
+
+/// The control of an input. True: changed.
+pub fn input_control(ui: &mut Ui, i: &Input, v: &mut Value, wide: f32) -> bool {
+    let was = v.clone();
+    match (set_by(i), i.value.lines) {
+        (SetBy::Text, Some(n)) => text_control(ui, v, n as usize, wide),
+        (by, _) => _ = control(ui, &by, v, wide),
+    }
+    was != *v
+}
+
+/// The name of an input and its control: beside it, or below it if it takes several lines. `inset`: so far in is the name. True: changed.
+pub fn input_row(ui: &mut Ui, i: &Input, v: &mut Value, inset: f32) -> bool {
+    let t = th(ui);
+    let w = ui.available_width();
+    let name = |ui: &mut Ui, wide: f32| {
+        let (r, l) = ui.allocate_exact_size(vec2(wide, t.row()), Sense::hover());
+        let title = i.value.title.clone().unwrap_or(theme::pretty(&i.input));
+        put(ui.painter(), r.with_min_x(r.min.x + inset), line(ui, &title, t.font(), t.c.text_2, wide - inset), t.c.text_2);
+        if let Some(a) = &i.value.about {
+            l.tip(a);
+        }
+    };
+    ui.push_id(("input", &i.input), |ui| {
+        if i.value.lines.is_some_and(|n| n > 1) {
+            name(ui, w);
+            return input_control(ui, i, v, w);
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            name(ui, (w * 0.36).min(if inset > 0.0 { 110.0 } else { 130.0 }));
+            let left = ui.available_width();
+            input_control(ui, i, v, left)
+        }).inner
+    }).inner
 }
 
 /// How an input of a doo is set.
@@ -310,22 +348,10 @@ pub fn does_editor(ui: &mut Ui, id: &str, d: &mut Option<Does>) -> bool {
         let mut new = false;
         for i in core().inputs(&name) {
             let mut v = with.get(&i.input).or(i.value.default.as_ref()).cloned().unwrap_or(Value::Null);
-            let title = i.value.title.clone().unwrap_or(theme::pretty(&i.input));
-            let w = ui.available_width();
-            ui.push_id((id, n, &i.input), |ui| ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let t = th(ui);
-                let (r, l) = ui.allocate_exact_size(vec2((w * 0.36).min(110.0), t.row()), Sense::hover());
-                put(ui.painter(), r.with_min_x(r.min.x + 6.0), line(ui, &title, t.font(), t.c.text_2, r.width() - 6.0), t.c.text_2);
-                if let Some(a) = &i.value.about {
-                    l.tip(a);
-                }
-                let left = ui.available_width();
-                if control(ui, &set_by(&i), &mut v, left) {
-                    with.insert(i.input.clone(), v);
-                    new = true;
-                }
-            }));
+            if ui.push_id((id, n), |ui| input_row(ui, &i, &mut v, 6.0)).inner {
+                with.insert(i.input.clone(), v);
+                new = true;
+            }
         }
         if new {
             *x = does_of(&name, with);
