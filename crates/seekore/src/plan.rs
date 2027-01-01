@@ -164,6 +164,11 @@ impl NameTest {
         if self.on_folded() { self.test.folded(names.folded_str(i)) } else { self.test.matches(&names.say(i)) }
     }
 
+    /// The name that it asks for, if only one whole name can fit: folded.
+    pub fn whole(&self) -> Option<&[u8]> {
+        self.find.as_ref()?.0.needle().strip_prefix(&[0])?.strip_suffix(&[0]).filter(|n| !n.is_empty())
+    }
+
     /// A part of a path that is empty or `*`.
     pub fn test_is_all(&self) -> bool {
         self.sure && self.find.is_none()
@@ -180,6 +185,8 @@ pub struct PathTest {
     pub(crate) steps: Vec<Step>,
     /// It starts at the root, and not at any folder.
     pub(crate) rooted: bool,
+    /// It starts with a disk, as in `C:/Work`.
+    pub(crate) drive: bool,
     /// Everything below what fits does too.
     pub(crate) below: bool,
     /// The same for a path as one text.
@@ -289,7 +296,7 @@ impl PathTest {
             }
             TextMatcher::new(&q)
         };
-        PathTest { steps, rooted, below: plain, whole, slow }
+        PathTest { steps, rooted, drive, below: plain, whole, slow }
     }
 
     /// For the path of an entry as one text, without a `/` at the end.
@@ -495,6 +502,16 @@ fn of_key(key: &str, t: &Test, now: &Now) -> Node {
             Some(k) => Node::Key(k, Matcher::new(t, now)),
             None => Node::Nothing,
         },
+    }
+}
+
+/// Does it ask for connections between entries?
+pub(crate) fn connects(n: &Node) -> bool {
+    match n {
+        Node::Near(..) => true,
+        Node::And(l) | Node::Or(l) => l.iter().any(connects),
+        Node::Not(n) => connects(n),
+        _ => false,
     }
 }
 

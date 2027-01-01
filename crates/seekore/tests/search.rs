@@ -2,6 +2,8 @@
 
 use seekore::build::{Batch, Numbers, build};
 use seekore::disk::{About, Disk, Meta, NONE, attr};
+use seekore::find::OnlyFiles;
+use seekore::found::{Sort, search};
 use seekore::live::Changed;
 use seekore::plan::{Key, Plan};
 use std::collections::HashMap;
@@ -297,6 +299,13 @@ fn term(rng: &mut fastrand::Rng, deep: usize) -> String {
                 "w*/u*",
                 "work/**",
                 "a**b",
+                "C:/Work/Umodo/src",
+                "C:/work/umodo/a",
+                "C:/w*/umodo",
+                "C:\\Work\\um",
+                "D:/Work",
+                "/home/me/work",
+                "/home/me/w*",
                 "/home/**/x",
                 "**/x",
             ])
@@ -310,7 +319,13 @@ fn term(rng: &mut fastrand::Rng, deep: usize) -> String {
         14 => format!("name-length:{count}"),
         15 => format!("children:{count}"),
         16 => format!("is:{}", rng.choice(&["hidden", "system", "empty", "folder", "read-only", "hidden;system"]).unwrap()),
-        17 => format!("in:{}", rng.choice(&["work", "C:/Work", "/home/me", "C:\\", "umodo/src", "w*", "/", "/home", "work/", "a", "c:/work/**/src"]).unwrap()),
+        17 => {
+            let at = ["work", "C:/Work", "/home/me", "C:\\", "umodo/src", "w*", "/", "/home", "work/", "a", "c:/work/**/src"];
+            let whole = ["C:/Work/Umodo", "C:/work/umodo/src", "/home/me/work", "C:/*/umodo", "/home/m*", "D:/", "D:/Work"];
+            // What is right in a folder, as lists of files ask for it.
+            let deep = if rng.bool() { format!(" depth:{count}") } else { String::new() };
+            format!("<in:{}{deep}>", if rng.bool() { rng.choice(at).unwrap() } else { rng.choice(whole).unwrap() })
+        }
         18 => format!("path:{}", rng.choice(&["work", "work/umodo", "ome/m", "*/src/*", "umodo\\"]).unwrap()),
         19 => format!("{}:{word}", rng.choice(&["word", "start", "end", "whole", "case", "accents", "name", "stem", "parent-name"]).unwrap()),
         20 => format!("{}:{name}", rng.choice(&["word", "whole", "case", "stem", "name", "start"]).unwrap()),
@@ -358,6 +373,14 @@ fn every_way_to_search_says_the_same() {
                             v.sort();
                             v
                         };
+                        // As a search does it: from the lists of a few folders, where these can tell.
+                        let quick: Vec<String> = {
+                            let f = search(&[&d], &plan, Sort::default(), &OnlyFiles, None);
+                            let mut v: Vec<String> = f.on[0].iter().map(|e| d.path(e)).collect();
+                            assert_eq!(v.len(), f.total);
+                            v.sort();
+                            v
+                        };
                         let want: Vec<String> = {
                             let mut v: Vec<String> = files
                                 .iter()
@@ -370,6 +393,7 @@ fn every_way_to_search_says_the_same() {
                         let show = || format!("world {k}/{w}: {text}\n{:?}\nroot {}", s.query, d.about.root);
                         assert_eq!(single, want, "one by one, {}", show());
                         assert_eq!(found, want, "all at once, {}", show());
+                        assert_eq!(quick, want, "the quickest way, {}", show());
                         tried += 1;
                         some += usize::from(!want.is_empty() && want.len() < files.len());
                     }
@@ -382,11 +406,66 @@ fn every_way_to_search_says_the_same() {
     assert!(b * 3 > a, "only {b} of {a} searches told anything apart");
 }
 
+/// A disk with 100,000 folders in 300, and two files in each.
+fn large(root: &str) -> Disk {
+    let mut b = Batch::default();
+    let file = |size: u64| Meta { size, time: 1_798_000_000, made: 1_798_000_000, attr: 0, id: 7 };
+    let folder = Meta { attr: attr::FOLDER, ..file(0) };
+    for a in 0..300u32 {
+        b.push(1, 10 + a, format!("part {a}").as_bytes(), folder);
+    }
+    for n in 0..100_000u32 {
+        b.push(10 + n % 300, 1000 + n, format!("folder {n}").as_bytes(), folder);
+        b.push(1000 + n, NONE, format!("notes {n}.txt").as_bytes(), file(n as u64));
+        b.push(1000 + n, NONE, b"picture.png", file(5000));
+    }
+    build(About { root: root.into(), ..Default::default() }, 1, Meta { attr: attr::FOLDER, ..Default::default() }, Numbers::Any, vec![b])
+}
+
+/// Programs keep many searches open. Each takes the memory of what it has found, and only looks where that can be.
+#[test]
+fn a_small_result_takes_little() {
+    let (c, t) = (large("C:/"), large("T:/"));
+    let disks = [&c, &t];
+    let now = Now::fixed("2026-12-26T12:00:00Z");
+    let seek = |text: &str| {
+        let f = search(&disks, &Plan::read(text, &now), Sort { folders_first: true, ..Sort::default() }, &OnlyFiles, None);
+        let rows: Vec<String> = f.rows(&disks, 0..50).unwrap().iter().map(|h| disks[h.disk].path(h.entry)).collect();
+        (f, rows)
+    };
+    let (none, _) = seek("nothing is called that");
+    assert!(none.total == 0 && none.memory() < 1000, "{}", none.memory());
+    let (few, rows) = seek("\"folder 7777\" T:/");
+    assert_eq!(rows[0], "T:/part 277/folder 7777");
+    assert!(few.total == 11 && few.memory() < 1000, "{} {}", few.total, few.memory());
+    let (many, _) = seek("png");
+    assert!(many.total == 200_000 && many.memory() < 600_000, "{}", many.memory());
+    // A folder is read from its own list, and a disk that isn't asked about isn't looked at.
+    let start = std::time::Instant::now();
+    for n in 0..2000 {
+        let (f, rows) = seek(&format!("in:\"C:/part {}/folder {n}\" depth:3", n % 300));
+        assert!(f.total == 2 && f.memory() < 1000, "{} {}", f.total, f.memory());
+        assert_eq!(rows, [format!("C:/part {}/folder {n}/notes {n}.txt", n % 300), format!("C:/part {}/folder {n}/picture.png", n % 300)]);
+    }
+    let quick = start.elapsed() / 2000;
+    let start = std::time::Instant::now();
+    (0..20).for_each(|n| assert_eq!(c.find(&Plan::read(&format!("in:\"C:/part {n}/folder {n}\" depth:3"), &now)).count(), 2));
+    let all = start.elapsed() / 20;
+    println!("a folder: {quick:?}, going past all files: {all:?}");
+    assert!(quick * 10 < all, "{quick:?} {all:?}");
+    // Folders with too much in them are found by going past all files, and it is the same.
+    for (text, total) in [("in:\"C:/part 7\"", Some(334 * 3)), ("in:C:/", Some(300_300)), ("\"C:/part 7\"", None), ("in:D:/", Some(0)), ("in:case:\"C:/part 7\"", Some(334 * 3)), ("in:case:\"C:/Part 7\"", Some(0))] {
+        let f = seek(text).0;
+        let want: usize = disks.iter().map(|d| d.find(&Plan::read(text, &now)).count()).sum();
+        assert_eq!(f.total, want, "{text}");
+        assert!(total.is_none_or(|t| t == want), "{text}: {want}");
+    }
+}
+
 /// The rows of a list, any stretch of them, over several disks.
 #[test]
 fn rows_in_every_order() {
-    use seekore::find::OnlyFiles;
-    use seekore::found::{By, Hit, Sort, search};
+    use seekore::found::{By, Hit};
     let now = Now::fixed("2026-12-26T12:00:00Z");
     for seed in 0..60 {
         let mut rng = fastrand::Rng::with_seed(seed);

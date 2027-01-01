@@ -7,7 +7,7 @@
 //! What changes on the disk later stands behind the others, in `new`, until [`Disk::tidy`] sorts it in.
 
 use crate::bits::{Bits, Ranks};
-use crate::names::{Names, order};
+use crate::names::{Names, natural, order};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -464,6 +464,15 @@ impl Disk {
             Some(b) => &self.kids[self.kids_at[d as usize] as usize..*b as usize],
             None => &[],
         }
+    }
+
+    /// What in a folder has this name, which is folded: capitals don't count.
+    pub(crate) fn called(&self, d: u32, name: &[u8]) -> Vec<u32> {
+        // These lie in the order of their names.
+        let l = self.base_kids(d);
+        let from = l.partition_point(|e| natural(self.folded(*e), name).is_lt());
+        let old = l[from..].iter().take_while(|e| natural(self.folded(**e), name).is_eq());
+        old.chain(self.new_kids.get(&d).into_iter().flatten()).copied().filter(|e| self.is_there(*e) && self.folded(*e) == name).collect()
     }
 
     /// The entry with exactly this name in a folder.

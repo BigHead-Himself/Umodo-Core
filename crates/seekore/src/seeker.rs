@@ -95,6 +95,7 @@ struct Shared {
     setup: Setup,
     disks: RwLock<Vec<Arc<Kept>>>,
     lives: Mutex<Vec<Weak<Live>>>,
+    watches: Mutex<Vec<Weak<Watch>>>,
     /// Something has to be done by the worker: look for disks, or search again.
     work: Mutex<bool>,
     wake: Condvar,
@@ -140,6 +141,7 @@ impl Seeker {
             setup,
             disks: Default::default(),
             lives: Default::default(),
+            watches: Default::default(),
             work: Default::default(),
             wake: Default::default(),
             stop: Default::default(),
@@ -243,6 +245,15 @@ impl Seeker {
         // Something may have changed between the search and now.
         l.refresh();
         l
+    }
+
+    /// Tells when something right in one of these folders comes, goes or changes, as long as what comes back is held. For whoever reads
+    /// folders from the index itself, and should read them after this: what happens before it isn't told.
+    pub fn watch(&self, folders: Vec<String>, tell: impl Fn() + Send + Sync + 'static) -> Arc<Watch> {
+        let w = Arc::new(Watch { folders, on: Default::default(), tell: Box::new(tell) });
+        self.with(|l| l.iter().enumerate().for_each(|(at, d)| _ = w.sees(at, d, &Changed::default())));
+        self.shared.watches.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&w));
+        w
     }
 
     /// Asks the disk what these are like now, for a list that somebody looks at: a file that is still being written, for
@@ -365,6 +376,12 @@ impl Shared {
         l.iter().filter_map(Weak::upgrade).collect()
     }
 
+    fn watches(&self) -> Vec<Arc<Watch>> {
+        let mut l = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+        l.retain(|w| w.strong_count() > 0);
+        l.iter().filter_map(Weak::upgrade).collect()
+    }
+
     fn wake(&self) {
         *self.work.lock().unwrap_or_else(|e| e.into_inner()) = true;
         self.wake.notify_all();
@@ -377,6 +394,7 @@ impl Shared {
             News::Again => {
                 (self.tell)(&Event::Again(at), View(self));
                 self.lives().iter().for_each(|l| l.dirty.store(true, Relaxed));
+                self.watches().iter().for_each(|w| (w.tell)());
                 self.wake();
             }
             News::Changed(c) => {
@@ -394,8 +412,10 @@ impl Shared {
                         }
                     }
                 }
+                let seen: Vec<_> = self.watches().into_iter().filter(|w| w.sees(at, &d, c)).collect();
                 drop(d);
                 told.iter().for_each(|l| (l.tell)(l));
+                seen.iter().for_each(|w| (w.tell)());
                 if some {
                     self.wake();
                 }
@@ -432,6 +452,36 @@ impl Shared {
                 }
             }
         }
+    }
+}
+
+/// Folders that somebody looks at: see [`Seeker::watch`].
+pub struct Watch {
+    folders: Vec<String>,
+    /// Their entries on each disk, and the stamp of the disk that these belong to.
+    on: Mutex<Vec<(u64, FxHashSet<u32>)>>,
+    tell: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Watch {
+    /// Has one of these folders changed, or something right in it?
+    fn sees(&self, at: usize, d: &Disk, c: &Changed) -> bool {
+        let mut on = self.on.lock().unwrap_or_else(|e| e.into_inner());
+        if on.len() <= at {
+            on.resize(at + 1, Default::default());
+        }
+        let (stamp, l) = &mut on[at];
+        let in_one = |l: &FxHashSet<u32>| {
+            let mut all = [&c.came, &c.went, &c.other].into_iter().flatten();
+            !l.is_empty() && all.any(|e| l.contains(e) || d.parent(*e).is_some_and(|p| l.contains(&p)))
+        };
+        let seen = *stamp == d.stamp && in_one(l);
+        // One of them can come back, or only come now.
+        if *stamp != d.stamp || c.came.iter().any(|e| d.is_there(*e) && d.is_folder(*e)) {
+            (*stamp, *l) = (d.stamp, self.folders.iter().filter_map(|f| d.at_path(f)).collect());
+            return seen || in_one(l);
+        }
+        seen
     }
 }
 
@@ -566,13 +616,16 @@ impl Live {
         if self.dirty.load(Relaxed) || self.needs == Needs::All {
             return None;
         }
+        let plan = self.plan();
+        let l = d.look(&plan, &*self.others, None);
+        if l.elsewhere(&plan.node) {
+            return self.state().found.has(at, d).then_some(false);
+        }
         // If a folder has moved, all that is in it has another path.
         if self.needs == Needs::Path && c.came.iter().any(|e| d.is_there(*e) && d.is_folder(*e) && !d.kids(*e).is_empty()) {
             return None;
         }
-        let plan = self.plan();
         let mut s = self.state();
-        let l = d.look(&plan, &*self.others, None);
         let mut asked: FxHashSet<u32> = Default::default();
         let (mut other, mut left) = (false, vec![]);
         for (list, new) in [(&c.went, false), (&c.came, false), (&c.other, true)] {

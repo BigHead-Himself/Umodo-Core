@@ -2,11 +2,14 @@
 //!
 //! Both ways say the same. All at once is for a search; one by one is for the few that a quicker term has left over, and
 //! for searches that stay open while files change.
+//!
+//! What lies in a folder that was named is read from the folder's own list: nobody should have to go past millions of files for it.
+//! Disks that a search isn't about aren't looked at.
 
-use crate::bits::{Bits, Ones, set_run};
+use crate::bits::{Bits, Ones, Set, set_run};
 use crate::disk::{Disk, NONE, Part, attr};
 use crate::names::Names;
-use crate::plan::{Key, NameTest, Node, PathTest, Plan, Step, cost, stretch};
+use crate::plan::{Key, NameTest, Node, PathTest, Plan, Step, connects, cost, stretch};
 use rayon::prelude::*;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -176,6 +179,153 @@ impl Look<'_> {
     fn stopped(&self) -> bool {
         self.stop.load(Relaxed)
     }
+
+    /// The same as [`Look::all`], and no larger than what was found.
+    pub(crate) fn set(&self, n: &Node) -> Set {
+        match self.quick(n, u64::MAX) {
+            Some(l) => Set::of(l, self.disk.len()),
+            None => self.all(n).into(),
+        }
+    }
+
+    // ---- From the lists of a few folders.
+
+    /// So many entries are looked at one by one before it is quicker to go past all of them.
+    fn most(&self) -> usize {
+        (self.disk.len() / 300).max(1000)
+    }
+
+    /// The entries that fit, in their order, if the lists of a few folders can tell. None: all entries have to be looked at.
+    /// `deepest`: nothing that lies deeper matters.
+    fn quick(&self, n: &Node, deepest: u64) -> Option<Vec<u32>> {
+        if self.elsewhere(n) {
+            return Some(vec![]);
+        }
+        let mut out = match n {
+            Node::In(t) => self.walk(&self.ends(t)?, t.steps.len() as u64, deepest)?,
+            Node::Path(t) => {
+                let ends = self.ends(t)?;
+                let mut out = if t.below { self.walk(&ends, t.steps.len() as u64, deepest)? } else { vec![] };
+                out.extend(ends.into_iter().filter(|e| self.disk.is_there(*e)));
+                out
+            }
+            Node::Or(l) => {
+                let mut out = vec![];
+                for n in l {
+                    out.extend(self.quick(n, deepest)?);
+                }
+                out
+            }
+            // What something is connected with is worked out for all entries at once.
+            Node::And(l) if !l.iter().any(connects) => {
+                let depth = |n: &Node| if let Node::Key(Key::Depth, m) = n { stretch(Key::Depth, m) } else { None };
+                let deepest = l.iter().filter_map(depth).map(|r| r.end.saturating_sub(1)).fold(deepest, u64::min);
+                let (k, mut out) = l.iter().enumerate().find_map(|(k, n)| Some((k, self.quick(n, deepest)?)))?;
+                // What lies in a folder isn't higher than that, and nobody went deeper.
+                let sure = |n: &Node| matches!((&l[k], depth(n)), (Node::In(t), Some(r)) if r.start <= t.steps.len() as u64);
+                let mut rest: Vec<&Node> = l.iter().enumerate().filter(|(i, n)| *i != k && !sure(n)).map(|x| x.1).collect();
+                rest.sort_by_key(|n| cost(n, self.disk));
+                let fits = |e: &u32| !self.stopped() && rest.iter().all(|n| self.one(n, *e));
+                if rest.last().is_some_and(|n| cost(n, self.disk) >= 100) {
+                    out = out.into_par_iter().with_min_len(4).filter(fits).collect();
+                } else {
+                    out.retain(fits);
+                }
+                out
+            }
+            _ => return None,
+        };
+        out.sort_unstable();
+        out.dedup();
+        Some(out)
+    }
+
+    /// Is it about other disks than this one? Then nothing here fits, whatever comes.
+    pub(crate) fn elsewhere(&self, n: &Node) -> bool {
+        match n {
+            Node::Nothing => true,
+            Node::In(t) | Node::Path(t) if self.is_rooted(t) => {
+                let names = t.steps.iter().map_while(|s| if let Step::Name(n) = s { Some(n) } else { None });
+                names.zip(self.way()).any(|(n, e)| !self.named(n, e))
+            }
+            Node::And(l) => l.iter().any(|n| self.elsewhere(n)),
+            Node::Or(l) => l.iter().all(|n| self.elsewhere(n)),
+            _ => false,
+        }
+    }
+
+    /// Can this path only begin at the top of the disk?
+    fn is_rooted(&self, t: &PathTest) -> bool {
+        // Where disks are called `C:`, nothing else has such a name.
+        !t.slow && (t.rooted || t.drive && self.disk.about.root.as_bytes().get(1) == Some(&b':'))
+    }
+
+    /// The topmost folder of the index, behind those that it is in itself.
+    fn way(&self) -> Vec<u32> {
+        let mut l = vec![self.disk.root()];
+        while let Some(p) = l.last().and_then(|e| self.disk.parent(*e)) {
+            l.push(p);
+        }
+        l.reverse();
+        l
+    }
+
+    /// The entries at which a path ends: each of its steps leads from a folder to something in it. None: it can begin anywhere, or
+    /// these folders are too full.
+    fn ends(&self, t: &PathTest) -> Option<Vec<u32>> {
+        if !self.is_rooted(t) {
+            return None;
+        }
+        let (d, way) = (self.disk, self.way());
+        let (mut at, mut looked) = (vec![], 0);
+        for (i, s) in t.steps.iter().enumerate() {
+            let Step::Name(name) = s else { return None };
+            let fits = |e: &u32| self.named(name, *e);
+            if let Some(e) = way.get(i) {
+                at = Some(*e).filter(|e| (i == 0 || !at.is_empty()) && fits(e)).into_iter().collect();
+                continue;
+            }
+            let mut next = vec![];
+            for f in at.iter().filter_map(|e| d.folder(*e)) {
+                if let Some(n) = name.whole() {
+                    next.extend(d.called(f, n).into_iter().filter(fits));
+                    continue;
+                }
+                looked += d.below[f as usize].kids as usize;
+                if looked > self.most() {
+                    return None;
+                }
+                next.extend(d.kids_of(f).filter(fits));
+            }
+            at = next;
+        }
+        Some(at)
+    }
+
+    /// All that lies below these folders; `depth` is how deep what is right in them lies. None: it is too much.
+    fn walk(&self, folders: &[u32], depth: u64, deepest: u64) -> Option<Vec<u32>> {
+        let d = self.disk;
+        // Above the topmost folder, there are no lists.
+        if folders.iter().any(|e| !d.is_there(*e)) {
+            return None;
+        }
+        let mut out = vec![];
+        let mut open: Vec<(u32, u64)> = folders.iter().filter_map(|e| Some((d.folder(*e)?, depth))).filter(|x| x.1 <= deepest).collect();
+        while let Some((f, depth)) = open.pop() {
+            if out.len() + d.below[f as usize].kids as usize > self.most() {
+                return None;
+            }
+            for e in d.kids_of(f) {
+                out.push(e);
+                if depth < deepest {
+                    open.extend(d.folder(e).map(|f| (f, depth + 1)));
+                }
+            }
+        }
+        Some(out)
+    }
+
+    // ---- All at once.
 
     /// All entries that fit, without those that are gone.
     pub(crate) fn all(&self, n: &Node) -> Bits {
@@ -641,15 +791,7 @@ impl Look<'_> {
             Node::And(l) => l.iter().all(|n| self.one(n, e)),
             Node::Or(l) => l.iter().any(|n| self.one(n, e)),
             Node::Not(n) => !self.one(n, e),
-            Node::Name(t) => {
-                let (p, i) = d.part(e);
-                let (names, k) = (&p.names, p.name(i));
-                match &t.find {
-                    // With the 0 bytes around the name, as in the whole text.
-                    Some((f, _)) => f.find(&names.text[names.at[k] as usize - 1..names.at[k + 1] as usize]).is_some() && t.fits(names, k),
-                    None => t.fits(names, k),
-                }
-            }
+            Node::Name(t) => self.named(t, e),
             Node::Path(t) => t.fits(&d.plain_path(e)),
             Node::In(t) => {
                 let mut at = d.parent(e);
@@ -676,6 +818,16 @@ impl Look<'_> {
             Node::Formula(f) => f.run(&Own(d, e), self.now).is_true(),
             Node::Content(t) => !d.is_folder(e) && self.content(e, t),
             Node::Other(q) => self.others.one(d, e, q),
+        }
+    }
+
+    fn named(&self, t: &NameTest, e: u32) -> bool {
+        let (p, i) = self.disk.part(e);
+        let (names, k) = (&p.names, p.name(i));
+        match &t.find {
+            // With the 0 bytes around the name, as in the whole text.
+            Some((f, _)) => f.find(&names.text[names.at[k] as usize - 1..names.at[k + 1] as usize]).is_some() && t.fits(names, k),
+            None => t.fits(names, k),
         }
     }
 

@@ -1,4 +1,7 @@
-//! Sets of entries: one bit for each.
+//! Sets of entries: one bit for each, or a list of a few.
+
+use rayon::iter::Either;
+use rayon::prelude::*;
 
 /// A set of numbers below `len`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -129,6 +132,138 @@ impl Iterator for Ones {
     }
 }
 
+/// A set of entries that takes no more room than what is in it needs: a list while these are few, and one bit for each entry that
+/// there is once they are many.
+#[derive(Clone, Debug)]
+pub enum Set {
+    /// In their order, each once.
+    Few(Vec<u32>),
+    Many(Bits),
+}
+
+/// So many of `len` entries are still few: as a list, they take at most an eighth of the room of the bits.
+fn few(len: usize) -> usize {
+    (len / 256).max(64)
+}
+
+impl Set {
+    /// `l`: in their order, each once. `len`: how many entries there are.
+    pub fn of(mut l: Vec<u32>, len: usize) -> Set {
+        if l.len() > 2 * few(len) {
+            let mut b = Bits::none(len);
+            l.iter().for_each(|i| b.set(*i));
+            return Set::Many(b);
+        }
+        l.shrink_to_fit();
+        Set::Few(l)
+    }
+
+    pub fn count(&self) -> usize {
+        match self {
+            Set::Few(l) => l.len(),
+            Set::Many(b) => b.count(),
+        }
+    }
+
+    /// Also asked for entries that came after it was made.
+    #[inline]
+    pub fn get(&self, i: u32) -> bool {
+        match self {
+            Set::Few(l) => l.binary_search(&i).is_ok(),
+            Set::Many(b) => b.get(i),
+        }
+    }
+
+    /// Puts one in, or takes it out. `len`: how many entries there are by now. Is that new?
+    pub fn put(&mut self, i: u32, on: bool, len: usize) -> bool {
+        match self {
+            Set::Few(l) => match (l.binary_search(&i), on) {
+                (Ok(k), false) => {
+                    l.remove(k);
+                    true
+                }
+                (Err(k), true) => {
+                    l.insert(k, i);
+                    if l.len() > 2 * few(len) {
+                        *self = Set::of(std::mem::take(l), len);
+                    }
+                    true
+                }
+                _ => false,
+            },
+            Set::Many(b) => {
+                if b.len() < len {
+                    b.resize(len);
+                }
+                let new = b.get(i) != on;
+                if new {
+                    b.put(i, on);
+                }
+                new
+            }
+        }
+    }
+
+    pub fn clear(&mut self, i: u32) {
+        self.put(i, false, 0);
+    }
+
+    /// All of them, in their order.
+    pub fn iter(&self) -> impl Iterator<Item = u32> + '_ {
+        let (l, b) = match self {
+            Set::Few(l) => (&l[..], None),
+            Set::Many(b) => (&[][..], Some(b)),
+        };
+        l.iter().copied().chain(b.into_iter().flat_map(|b| b.iter()))
+    }
+
+    /// The same for all processors together.
+    pub fn par(&self) -> impl ParallelIterator<Item = u32> + '_ {
+        match self {
+            Set::Few(l) => Either::Left(l.par_iter().copied().with_min_len(1024)),
+            Set::Many(b) => {
+                let words = b.words().par_iter().enumerate().with_min_len(512);
+                Either::Right(words.flat_map_iter(|(i, w)| Ones(*w).map(move |x| i as u32 * 64 + x)))
+            }
+        }
+    }
+
+    /// Bytes of memory behind it.
+    pub fn bytes(&self) -> usize {
+        match self {
+            Set::Few(l) => l.capacity() * 4,
+            Set::Many(b) => b.words.capacity() * 8,
+        }
+    }
+}
+
+impl From<Bits> for Set {
+    fn from(b: Bits) -> Set {
+        let n = b.count();
+        if n > few(b.len()) {
+            return Set::Many(b);
+        }
+        let mut l = Vec::with_capacity(n);
+        l.extend(b.iter());
+        Set::Few(l)
+    }
+}
+
+/// The same entries, however they are kept.
+impl PartialEq for Set {
+    fn eq(&self, o: &Set) -> bool {
+        match (self, o) {
+            (Set::Few(a), Set::Few(b)) => a == b,
+            (Set::Many(a), Set::Many(b)) => {
+                let (a, b) = (a.words(), b.words());
+                let n = a.len().min(b.len());
+                a[..n] == b[..n] && a[n..].iter().chain(&b[n..]).all(|w| *w == 0)
+            }
+            _ => self.count() == o.count() && self.iter().eq(o.iter()),
+        }
+    }
+}
+
 /// Sets the bits `from..to` in words of which the first one stands for the numbers from `base` on.
 #[inline]
 pub fn set_run(words: &mut [u64], base: usize, from: usize, to: usize) {
@@ -232,6 +367,31 @@ mod tests {
                 assert_eq!(f, Bits::all(len));
             }
         }
+        // A set that is a list at times, and bits at others.
+        for len in [10usize, 700, 30_000] {
+            let mut want = std::collections::BTreeSet::new();
+            let mut s = Set::of(vec![], len);
+            let mut was = s.clone();
+            let (mut lists, mut many) = (0, 0);
+            for n in 0..4000 {
+                let (i, on) = (rng.u32(..len as u32), rng.usize(..4000) > n / 2);
+                let new = if on { want.insert(i) } else { want.remove(&i) };
+                assert_eq!(s.put(i, on, len), new);
+                assert!(s.get(i) == on && s.count() == want.len());
+                if matches!(s, Set::Few(_)) { lists += 1 } else { many += 1 }
+                if n % 100 == 0 {
+                    assert!(s.iter().eq(want.iter().copied()) && s.par().collect::<Vec<_>>().into_iter().eq(want.iter().copied()));
+                    let mut b = Bits::none(len);
+                    want.iter().for_each(|i| b.set(*i));
+                    let other = Set::from(b);
+                    assert!(s == other && other == s && other.bytes() <= (len / 8).max(260) + 8);
+                    assert_eq!(s == was, s.iter().eq(was.iter()));
+                    was = other;
+                }
+            }
+            assert!(lists > 0 && (len < 700 || many > 0), "{len}: {lists} {many}");
+        }
+        assert_eq!(Set::from(Bits::none(5_000_000)).bytes(), 0);
         for _ in 0..500 {
             let (a, n) = (rng.usize(..300), rng.usize(..200));
             let mut b = Bits::none(600);

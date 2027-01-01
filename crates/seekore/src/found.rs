@@ -3,8 +3,11 @@
 //! A search can find millions of files, but a list on a screen shows fifty of them. So nothing is sorted that isn't
 //! looked at: by name everything lies in order already, and for other orders only the rows up to the asked ones are
 //! picked out first.
+//!
+//! A result takes as much memory as what is in it, not as much as there are files: programs keep many searches open, and most of
+//! them find little.
 
-use crate::bits::{Bits, Ranks};
+use crate::bits::{Bits, Ranks, Set};
 use crate::disk::{Disk, NONE, attr};
 use crate::find::Others;
 use crate::names::order;
@@ -52,7 +55,7 @@ pub struct Hit {
 
 pub struct Found {
     /// For each disk, the entries that fit.
-    pub on: Vec<Bits>,
+    pub on: Vec<Set>,
     pub total: usize,
     pub sort: Sort,
     stamps: Vec<u64>,
@@ -93,11 +96,11 @@ impl Codes {
 
 /// Looks through all disks.
 pub fn search(disks: &[&Disk], plan: &Plan, sort: Sort, others: &dyn Others, stop: Option<&AtomicBool>) -> Found {
-    let mut on: Vec<Bits> = disks.iter().map(|d| d.look(plan, others, stop).all(&plan.node)).collect();
+    let mut on: Vec<Set> = disks.iter().map(|d| d.look(plan, others, stop).set(&plan.node)).collect();
     if let Some((t, keys)) = &plan.twins {
         twins(disks, &mut on, *t, keys);
     }
-    let all: usize = on.iter().map(Bits::count).sum();
+    let all: usize = on.iter().map(Set::count).sum();
     Found { total: plan.count.map_or(all, |c| c.min(all)), on, sort, stamps: disks.iter().map(|d| d.stamp).collect(), order: Mutex::new(Order::Unknown) }
 }
 
@@ -105,21 +108,17 @@ pub fn search(disks: &[&Disk], plan: &Plan, sort: Sort, others: &dyn Others, sto
 impl Found {
     /// Says whether this entry fits now. Is that new? None: the disk was sorted anew, so search again.
     pub fn put(&mut self, disk: usize, d: &Disk, e: u32, fits: bool) -> Option<bool> {
-        if self.stamps.get(disk) != Some(&d.stamp) {
-            return None;
-        }
-        let b = &mut self.on[disk];
-        if b.len() < d.len() {
-            b.resize(d.len());
-        }
-        let new = b.get(e) != fits;
-        b.put(e, fits);
-        Some(new)
+        self.has(disk, d).then(|| self.on[disk].put(e, fits, d.len()))
+    }
+
+    /// Are the numbers of the entries still those of this disk?
+    pub(crate) fn has(&self, disk: usize, d: &Disk) -> bool {
+        self.stamps.get(disk) == Some(&d.stamp)
     }
 
     /// Entries came or went, or are different: they have to be counted and put in order again.
     pub fn changed(&mut self, count: Option<usize>) {
-        let all = self.on.iter().map(Bits::count).sum();
+        let all = self.on.iter().map(Set::count).sum();
         self.total = count.map_or(all, |c| c.min(all));
         *self.order.get_mut().unwrap_or_else(|e| e.into_inner()) = Order::Unknown;
     }
@@ -143,6 +142,16 @@ impl Found {
     /// The same entries of the same disks?
     pub fn same(&self, o: &Found) -> bool {
         self.stamps == o.stamps && self.total == o.total && self.on == o.on
+    }
+
+    /// Bytes of memory that it takes.
+    pub fn memory(&self) -> usize {
+        let order = match &*self.order.lock().unwrap_or_else(|e| e.into_inner()) {
+            Order::Unknown => 0,
+            Order::Names(g) => g.iter().flatten().map(Row::bytes).sum(),
+            Order::Codes(g, _, late) => g.iter().map(|c| c.all.capacity() * 8).sum::<usize>() + late.iter().map(|l| l.new.len() * 20).sum::<usize>(),
+        };
+        size_of::<Found>() + self.on.iter().map(|s| size_of::<Set>() + s.bytes() + 8).sum::<usize>() + order
     }
 }
 
@@ -215,26 +224,32 @@ impl Found {
     }
 
     /// The hits, per disk; or first the folders and then the files.
-    fn groups(&self, disks: &[&Disk]) -> Vec<Vec<Bits>> {
+    fn groups(&self, disks: &[&Disk]) -> Vec<Vec<Set>> {
         if !self.sort.folders_first {
             return vec![self.on.clone()];
         }
-        let folders: Vec<Bits> = disks
+        let (folders, files) = disks
             .iter()
             .zip(&self.on)
-            .map(|(d, b)| {
-                let mut f = Bits::none(b.len());
-                d.dirs.iter().filter(|e| b.get(**e)).for_each(|e| f.set(*e));
-                f
+            .map(|(d, s)| match s {
+                Set::Few(l) => {
+                    let (a, b) = l.iter().partition(|e| d.is_folder(**e));
+                    (Set::Few(a), Set::Few(b))
+                }
+                Set::Many(b) => {
+                    let mut f = Bits::none(b.len());
+                    d.dirs.iter().filter(|e| b.get(**e)).for_each(|e| f.set(*e));
+                    let mut files = b.clone();
+                    files.without(&f);
+                    (f.into(), files.into())
+                }
             })
-            .collect();
-        let mut files = self.on.clone();
-        files.iter_mut().zip(&folders).for_each(|(a, f)| a.without(f));
+            .unzip();
         vec![folders, files]
     }
 
     fn names(&self, disks: &[&Disk]) -> Order {
-        Order::Names(self.groups(disks).into_iter().map(|g| g.into_iter().zip(disks).map(|(b, d)| Row::new(d, b)).collect()).collect())
+        Order::Names(self.groups(disks).into_iter().map(|g| g.into_iter().zip(disks).map(|(s, d)| Row::new(d, s)).collect()).collect())
     }
 
     /// One number for each hit: what it is sorted by, and behind that its place by name, so that hits that are the same
@@ -245,17 +260,13 @@ impl Found {
         let down = self.sort.down;
         let groups = self.groups(disks);
         let make = |code: &(dyn Fn(usize, u32) -> u32 + Sync)| -> Vec<Codes> {
-            let one = |g: &Vec<Bits>| {
+            let one = |g: &Vec<Set>| {
                 let mut all: Vec<u64> = vec![];
-                for (k, b) in g.iter().enumerate() {
-                    all.par_extend(
-                        b.words().par_iter().enumerate().with_min_len(512).flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x)).map(
-                            |e| {
-                                let c = code(k, e);
-                                ((if down { !c } else { c }) as u64) << 32 | (at[k] + names[k].place(e)) as u64
-                            },
-                        ),
-                    );
+                for (k, s) in g.iter().enumerate() {
+                    all.par_extend(s.par().map(|e| {
+                        let c = code(k, e);
+                        ((if down { !c } else { c }) as u64) << 32 | (at[k] + names[k].place(e)) as u64
+                    }));
                 }
                 Codes { all, ready: 0 }
             };
@@ -282,16 +293,7 @@ impl Found {
                 let mut l: Vec<u64> = disks
                     .iter()
                     .zip(&self.on)
-                    .flat_map(|(d, b)| {
-                        b.words()
-                            .par_iter()
-                            .enumerate()
-                            .with_min_len(512)
-                            .flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x))
-                            .map(|e| d.size(e))
-                            .filter(|s| *s >= SMALL)
-                            .collect::<Vec<_>>()
-                    })
+                    .flat_map(|(d, s)| s.par().map(|e| d.size(e)).filter(|s| *s >= SMALL).collect::<Vec<_>>())
                     .collect();
                 l.par_sort_unstable();
                 l.dedup();
@@ -310,35 +312,22 @@ impl Found {
                 before
             }),
             _ => {
-                let set: FxHashMap<Box<[u8]>, u32> = disks
-                    .iter()
-                    .zip(&self.on)
-                    .map(|(d, b)| {
-                        b.words()
-                            .par_chunks(1024)
-                            .enumerate()
-                            .map(|(c, l)| {
-                                let mut s: FxHashMap<Box<[u8]>, u32> = Default::default();
-                                for (i, w) in l.iter().enumerate() {
-                                    for x in crate::bits::Ones(*w) {
-                                        let ext = ext_of(d, (c * 1024 + i) as u32 * 64 + x);
-                                        if !s.contains_key(ext) {
-                                            s.insert(ext.into(), 0);
-                                        }
-                                    }
-                                }
-                                s
-                            })
-                            .reduce(Default::default, |mut a, b| {
-                                a.extend(b);
-                                a
-                            })
-                    })
-                    .reduce(|mut a, b| {
-                        a.extend(b);
-                        a
-                    })
-                    .unwrap_or_default();
+                type Known = FxHashMap<Box<[u8]>, u32>;
+                let both = |mut a: Known, b: Known| {
+                    a.extend(b);
+                    a
+                };
+                let of = |d: &Disk, s: &Set| {
+                    let add = |mut l: Known, e: u32| {
+                        let ext = ext_of(d, e);
+                        if !l.contains_key(ext) {
+                            l.insert(ext.into(), 0);
+                        }
+                        l
+                    };
+                    s.par().fold(Known::default, add).reduce(Known::default, both)
+                };
+                let set: Known = disks.iter().zip(&self.on).map(|(d, s)| of(d, s)).reduce(both).unwrap_or_default();
                 let mut l: Vec<Box<[u8]>> = set.into_keys().collect();
                 l.sort_by(|a, b| crate::names::natural(a, b));
                 Places::Exts(l.into_iter().enumerate().map(|(i, e)| (e, i as u32)).collect())
@@ -409,9 +398,12 @@ fn by_name(d: &Disk, a: u32, o: &Disk, b: u32) -> Ordering {
 }
 
 /// The hits that came after the disk was sorted, by their names; each with how many of the sorted ones come before it.
-fn late(d: &Disk, bits: &Bits) -> Vec<(u32, u32)> {
+fn late(d: &Disk, hits: &Set) -> Vec<(u32, u32)> {
     let (n, names) = (d.base.len(), &d.base.names);
-    let mut new: Vec<u32> = (n as u32..d.len() as u32).filter(|e| bits.get(*e)).collect();
+    let mut new: Vec<u32> = match hits {
+        Set::Few(l) => l[l.partition_point(|e| (*e as usize) < n)..].to_vec(),
+        Set::Many(b) => (n as u32..d.len() as u32).filter(|e| b.get(*e)).collect(),
+    };
     new.par_sort_by(|a, b| by_name(d, *a, d, *b));
     let before = |e: u32| {
         let name = (d.folded(e), &*d.name_bytes(e));
@@ -438,8 +430,8 @@ struct Late {
 }
 
 impl Late {
-    fn new(d: &Disk, bits: &Bits) -> Late {
-        let l = late(d, bits);
+    fn new(d: &Disk, hits: &Set) -> Late {
+        let l = late(d, hits);
         let new: Vec<(u32, u32)> = l.iter().zip(0..).map(|((b, e), i)| (b + i, *e)).collect();
         let mut places: Vec<(u32, u32)> = new.iter().map(|(p, e)| (*e, *p)).collect();
         places.sort_unstable();
@@ -465,34 +457,80 @@ impl Late {
 
 /// The hits of one disk by their names: those of the sorted part, with the new ones in between.
 struct Row {
-    bits: Bits,
-    ranks: Ranks,
+    old: Old,
     /// The new ones in their order, each with the place that it has among all.
     new: Vec<(usize, u32)>,
 }
 
+/// Hits of the sorted part: their numbers go by their names.
+enum Old {
+    Few(Vec<u32>),
+    Many(Bits, Ranks),
+}
+
+impl Old {
+    fn len(&self) -> usize {
+        match self {
+            Old::Few(l) => l.len(),
+            Old::Many(_, r) => r.total(),
+        }
+    }
+
+    /// How many of them come before this entry.
+    fn before(&self, e: u32) -> usize {
+        match self {
+            Old::Few(l) => l.partition_point(|x| *x < e),
+            Old::Many(b, r) if (e as usize) < b.len() => r.before(b, e),
+            Old::Many(_, r) => r.total(),
+        }
+    }
+
+    fn nth(&self, n: usize) -> Option<u32> {
+        match self {
+            Old::Few(l) => l.get(n).copied(),
+            Old::Many(b, r) => r.nth(b, n),
+        }
+    }
+}
+
 impl Row {
-    fn new(d: &Disk, bits: Bits) -> Row {
+    fn new(d: &Disk, hits: Set) -> Row {
         let n = d.base.len();
-        let new = late(d, &bits);
-        let mut bits = bits;
-        bits.resize(n);
-        let ranks = Ranks::new(&bits);
-        let before = |b: u32| if b as usize >= n { ranks.total() } else { ranks.before(&bits, b) };
-        let new = new.into_iter().enumerate().map(|(i, (b, e))| (before(b) + i, e)).collect();
-        Row { bits, ranks, new }
+        let new = late(d, &hits);
+        let old = match hits {
+            Set::Few(mut l) => {
+                l.truncate(l.len() - new.len());
+                Old::Few(l)
+            }
+            Set::Many(mut b) => {
+                b.resize(n);
+                let ranks = Ranks::new(&b);
+                Old::Many(b, ranks)
+            }
+        };
+        let new = new.into_iter().enumerate().map(|(i, (b, e))| (old.before(b) + i, e)).collect();
+        Row { old, new }
     }
 
     fn len(&self) -> usize {
-        self.ranks.total() + self.new.len()
+        self.old.len() + self.new.len()
     }
 
     fn nth(&self, i: usize) -> u32 {
         let k = self.new.partition_point(|x| x.0 < i);
         match self.new.get(k) {
             Some((at, e)) if *at == i => *e,
-            _ => self.ranks.nth(&self.bits, i - k).expect("a hit"),
+            _ => self.old.nth(i - k).expect("a hit"),
         }
+    }
+
+    fn bytes(&self) -> usize {
+        size_of::<Row>()
+            + self.new.capacity() * 16
+            + match &self.old {
+                Old::Few(l) => l.capacity() * 4,
+                Old::Many(b, _) => b.words().len() * 9,
+            }
     }
 }
 
@@ -565,7 +603,7 @@ impl Hasher for Same {
 }
 
 /// Keeps only hits that share these things with another one, or only those that don't, or one of each.
-fn twins(disks: &[&Disk], on: &mut [Bits], t: Twins, keys: &[Key]) {
+fn twins(disks: &[&Disk], on: &mut [Set], t: Twins, keys: &[Key]) {
     let at = offsets(disks);
     let code = |d: &Disk, e: u32| {
         let mut h = Same(0);
@@ -582,20 +620,12 @@ fn twins(disks: &[&Disk], on: &mut [Bits], t: Twins, keys: &[Key]) {
         h.finish()
     };
     let mut all: Vec<(u64, u32)> = vec![];
-    for (k, (d, b)) in disks.iter().zip(on.iter()).enumerate() {
+    for (k, (d, s)) in disks.iter().zip(on.iter()).enumerate() {
         // Folders are no copies of each other.
-        all.par_extend(
-            b.words()
-                .par_iter()
-                .enumerate()
-                .with_min_len(512)
-                .flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x))
-                .filter(|e| t == Twins::Distinct || d.attr(*e) & attr::FOLDER == 0)
-                .map(|e| (code(d, e), at[k] + e)),
-        );
+        all.par_extend(s.par().filter(|e| t == Twins::Distinct || d.attr(*e) & attr::FOLDER == 0).map(|e| (code(d, e), at[k] + e)));
     }
     all.par_sort_unstable();
-    on.iter_mut().for_each(|b| *b = Bits::none(b.len()));
+    let mut kept: Vec<Vec<u32>> = vec![vec![]; disks.len()];
     for run in all.chunk_by(|a, b| a.0 == b.0) {
         let keep = match t {
             Twins::Dupe if run.len() > 1 => run,
@@ -605,24 +635,16 @@ fn twins(disks: &[&Disk], on: &mut [Bits], t: Twins, keys: &[Key]) {
         };
         for (_, n) in keep {
             let h = hit(&at, *n);
-            on[h.disk].set(h.entry);
+            kept[h.disk].push(h.entry);
         }
+    }
+    for ((s, mut l), d) in on.iter_mut().zip(kept).zip(disks) {
+        l.par_sort_unstable();
+        *s = Set::of(l, d.len());
     }
 }
 
 /// How many bytes all hits have together. What is below a folder that was found counts once more if it was found too.
-pub fn bytes(disks: &[&Disk], on: &[Bits]) -> u64 {
-    disks
-        .iter()
-        .zip(on)
-        .map(|(d, b)| {
-            b.words()
-                .par_iter()
-                .enumerate()
-                .with_min_len(512)
-                .flat_map_iter(|(i, w)| crate::bits::Ones(*w).map(move |x| i as u32 * 64 + x))
-                .map(|e| d.size(e))
-                .sum::<u64>()
-        })
-        .sum()
+pub fn bytes(disks: &[&Disk], on: &[Set]) -> u64 {
+    disks.iter().zip(on).map(|(d, s)| s.par().map(|e| d.size(e)).sum::<u64>()).sum()
 }
