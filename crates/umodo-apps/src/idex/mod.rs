@@ -6,6 +6,7 @@ mod board;
 mod group;
 mod look;
 mod menu;
+mod moving;
 mod nodes;
 mod overview;
 mod paper;
@@ -101,6 +102,8 @@ pub struct Idex {
     count: usize,
     /// Doos and controls in boxes, and what flows between them.
     pub(crate) nodes: nodes::Nodes,
+    /// Pages and canvases on their way to each other.
+    moving: moving::Moving,
 }
 
 pub(crate) const STYLES: [(&str, &str, &str, &str, Style); 6] = [
@@ -384,9 +387,7 @@ impl Idex {
             (a.view.to, a.view.active) = (Some(k), l.doc.page.box_of(k));
             return;
         }
-        let b = &l.doc.page.blocks;
-        let key = part.strip_prefix("box=").and_then(|id| b.iter().find(|b| b.line.id.as_deref() == Some(id))).or_else(|| part.strip_prefix("title=").and_then(|t| b.iter().find(|b| matches!(b.kind, Kind::Box | Kind::Title) && b.text.text().trim() == t.trim()))).map(|b| b.key);
-        match key.and_then(|k| l.doc.page.box_of(k)) {
+        match moving::box_in(&l.doc.page, part) {
             Some(k) => (a.view.to, a.view.active) = (Some(k), Some(k)),
             None => cx.toast("link-2-off", "What it points to isn't there any more"),
         }
@@ -405,14 +406,19 @@ impl Idex {
                     return cx.toast("file-text", "This has no page: it is only on the canvas");
                 }
                 let part = i.id.as_ref().map_or(String::new(), |id| format!("box={id}"));
-                cx.say(Say::Become { area, kind: "page".into(), state: json!({ "path": i.path, "part": part, "only": only, "slid": true }) });
+                let state = json!({ "path": i.path, "part": part, "only": only, "slid": true });
+                let about = b.view.place(&i.name).map(|p| (p.page, p.key));
+                self.sets(cx, area, "page", state, about);
             }
             Some(Surface::Page(p)) => {
                 let l = p.page.borrow();
                 let Some(at) = l.doc.path.clone() else { return cx.toast("shapes", "An empty page has no canvas yet") };
                 let root = Space::of(&at).unwrap_or_else(|| l.doc.home.clone());
-                let id = p.view.active.and_then(|k| l.doc.page.get(k)).and_then(|b| b.line.id.clone());
-                cx.say(Say::Become { area, kind: "canvas".into(), state: json!({ "path": root, "show": at, "box": id, "slid": true }) });
+                let key = p.view.active.unwrap_or(l.doc.page.blocks[0].key);
+                let id = l.doc.page.get(key).and_then(|b| b.line.id.clone());
+                let about = Some((p.page.clone(), key));
+                drop(l);
+                self.sets(cx, area, "canvas", json!({ "path": root, "show": at, "box": id, "slid": true }), about);
             }
             None => {}
         }
@@ -618,8 +624,12 @@ impl App for Idex {
         let p = ["path", "file", "opens"].iter().find_map(|k| get(k)).map(|p| core().home.stuff().join(p));
         self.last = Some(area);
         self.over.load(&state["overview"]);
-        if state["slid"] == json!(true) {
+        let slid = state["slid"] == json!(true);
+        if slid {
             self.slid(kind == "canvas");
+            if self.comes(cx, area) {
+                return;
+            }
         }
         if state["jump"].is_object() {
             return self.jumped(cx, area, kind == "canvas", &state["jump"]);
@@ -633,7 +643,11 @@ impl App for Idex {
             if let (Some(x), Some(y), Some(z), Some(b)) = (at["middle"][0].as_f64(), at["middle"][1].as_f64(), at["zoom"].as_f64(), self.board(area)) {
                 b.view.look_at(egui::pos2(x as f32, y as f32), z as f32);
             }
-            return self.guests_from_json(area, &state["guests"]);
+            self.guests_from_json(area, &state["guests"]);
+            if slid {
+                self.begins(area);
+            }
+            return;
         }
         match p {
             Some(p) => {
@@ -642,6 +656,9 @@ impl App for Idex {
                     if state["only"] == json!(true) && let Some(a) = self.paper(area) {
                         a.view.only = a.view.active;
                     }
+                }
+                if slid {
+                    self.begins(area);
                 }
             }
             None => {
@@ -655,7 +672,8 @@ impl App for Idex {
     fn close(&mut self, cx: &mut Cx, area: Area) {
         self.keep(cx, true);
         self.used(area, false);
-        if let Some(Surface::Canvas(b)) = self.all.remove(&area)
+        if !self.leaves(area)
+            && let Some(Surface::Canvas(b)) = self.all.remove(&area)
             && b.fresh
         {
             // Nothing came of it.
@@ -696,6 +714,7 @@ impl App for Idex {
     fn tick(&mut self, cx: &mut Cx) {
         self.keep(cx, false);
         self.nodes_tick(cx);
+        self.sets_unseen(cx);
     }
 
     fn view(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {
@@ -712,14 +731,16 @@ impl App for Idex {
         }
         if v.is_main() {
             self.used(v.area, v.focus);
-            if self.in_full(ui, cx, v) {
+            if self.in_full(ui, cx, v) || self.moves(ui, cx, v) {
                 return;
             }
+            let from = boxcore::slide::drawn(ui);
             match self.all.get(&v.area) {
                 Some(Surface::Page(_)) => self.paper_view(ui, cx, v),
                 Some(Surface::Canvas(_)) => self.board_view(ui, cx, v),
                 None => {}
             }
+            self.sets_out(ui, cx, v.area, from);
             self.item_menu(ui, cx, v.area);
             return;
         }

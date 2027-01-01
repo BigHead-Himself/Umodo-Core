@@ -532,7 +532,7 @@ impl Theme {
         s.interaction.selectable_labels = false;
         s.interaction.interact_radius = 3.0;
         s.explanation_tooltips = false;
-        s.animation_time = 0.08;
+        s.animation_time = MOVES;
         let gap = self.gap();
         s.spacing.item_spacing = vec2(gap, gap);
         s.spacing.button_padding = vec2(8.0, 3.0);
@@ -583,6 +583,19 @@ impl Theme {
         }
     }
 }
+
+/// Nothing moves by itself: everything is at once where it goes to.
+pub fn is_still(ctx: &Context) -> bool {
+    ctx.global_style().animation_time <= 0.0
+}
+
+/// Turns movements off, or on again. Has to come after a theme was applied, which turns them on.
+pub fn keep_still(ctx: &Context, still: bool) {
+    ctx.all_styles_mut(|s| s.animation_time = if still { 0.0 } else { MOVES });
+}
+
+/// How long small movements take, such as those of a switch.
+const MOVES: f32 = 0.08;
 
 /// The theme that a `Ui` is drawn with.
 pub fn th(ui: &Ui) -> Arc<Theme> {

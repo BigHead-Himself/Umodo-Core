@@ -36,6 +36,8 @@ pub struct Guest {
     /// Before which of its host's meshes it is painted.
     at: usize,
     pub(crate) state: Value,
+    /// The kind and the state that its host said last.
+    told: (String, Value),
     /// What its tab says, once it has one.
     pub(crate) title: String,
     pub(crate) icon: String,
@@ -53,6 +55,20 @@ pub struct Guest {
     shown: Shown,
     pub(crate) base: Vec<(Rect, Arc<Mesh>)>,
     pub(crate) over: Vec<(Rect, Arc<Mesh>)>,
+}
+
+/// Whether two states show the same thing. An app may say where a file is from the folder "your-stuff" on, and its host from
+/// the root of the disk.
+fn is_same(a: &Value, b: &Value) -> bool {
+    let (Some(x), Some(y)) = (a.as_object(), b.as_object()) else { return a == b };
+    let same = |k: &str, v: &Value, w: &Value| {
+        v == w || k == "path" && v.as_str().zip(w.as_str()).is_some_and(|(v, w)| {
+            let (v, w) = (v.replace('\\', "/"), w.replace('\\', "/"));
+            let (long, short) = if v.len() > w.len() { (v, w) } else { (w, v) };
+            !short.is_empty() && long.strip_suffix(&short).is_some_and(|l| l.is_empty() || l.ends_with('/'))
+        })
+    };
+    x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(k, v, w)))
 }
 
 /// Which picture it was, and where.
@@ -139,7 +155,7 @@ impl Shell {
                 // It has another name now, because it was kept: it is still the same one.
                 let same = self.guests.iter().find(|(o, g)| o.0 == win && o.1 == e.area && g.left && g.app == e.app && g.kind == e.kind && g.section == e.section).map(|x| x.0.clone());
                 if let Some(mut g) = same.and_then(|o| self.guests.remove(&o)) {
-                    (g.left, g.save, g.state) = (false, None, e.state.clone());
+                    (g.left, g.save, g.state, g.told) = (false, None, e.state.clone(), (e.kind.clone(), e.state.clone()));
                     self.guests.insert(k.clone(), g);
                 }
             }
@@ -155,7 +171,7 @@ impl Shell {
                 let g = Guest {
                     left: false, title, icon, whole: serde_json::Value::Null, faint: e.faint, typed: false,
                     area, app: e.app.clone(), kind: e.kind.clone(), section: e.section.clone(), host: host.clone(), win: self.next_guest, rect: e.rect, clip: e.clip, scale: e.scale, here: true, still: e.still, order, at: e.at,
-                    state: e.state.clone(), save: None, seen: time, events: vec![], shown: Default::default(), base: vec![], over: vec![],
+                    state: e.state.clone(), told: (e.kind.clone(), e.state.clone()), save: None, seen: time, events: vec![], shown: Default::default(), base: vec![], over: vec![],
                 };
                 if new {
                     self.apps.say(&e.app, ToApp::Open(Opened { area: g.area, kind: e.kind.clone(), state: e.state.clone() }));
@@ -168,9 +184,16 @@ impl Shell {
             if let Some((r, c, s)) = self.fly.as_mut().and_then(|f| f.place(&k, e.rect, e.clip, e.scale)) {
                 (g.rect, g.clip, g.scale) = (r, c, s);
             }
-            if g.kind != e.kind || g.state != e.state && g.save.is_none() {
+            if (&g.told.0, &g.told.1) == (&e.kind, &e.state) {
+                continue;
+            }
+            if g.kind == e.kind && is_same(&g.state, &e.state) {
+                // It is what the area itself has said.
+                g.told = (e.kind, e.state);
+            } else if g.kind != e.kind || g.save.is_none() {
                 // The host shows something else in it: another folder, or what undo brought back.
-                (g.kind, g.state) = (e.kind.clone(), e.state.clone());
+                g.told = (e.kind.clone(), e.state.clone());
+                (g.kind, g.state) = g.told.clone();
                 let open = ToApp::Open(Opened { area: g.area, kind: e.kind, state: e.state });
                 let app = g.app.clone();
                 self.apps.say(&app, open);
@@ -211,7 +234,7 @@ impl Shell {
             };
             let clip = Rect::from_min_max(g.inside(seen.min), g.inside(seen.max)).intersect(whole);
             let inside = has.as_ref() == Some(&k) && frame.focused;
-            let place = Place { area: g.area, kind: g.kind.clone(), part, rect, clip, focus: inside, room: [0.0; 2], alone, flat: false };
+            let place = Place { area: g.area, since: g.area, kind: g.kind.clone(), part, rect, clip, focus: inside, room: [0.0; 2], alone, flat: false };
             let one = Frame { window: g.win, size, ppp: frame.ppp * sharp, focused: inside, ..frame.clone() };
             let (app, events) = (g.app.clone(), std::mem::take(&mut g.events));
             said.extend(self.apps.draw(ctx, &one, BTreeMap::from([(app.clone(), (vec![place], events))])));
@@ -299,6 +322,11 @@ impl Shell {
         g.typed = true;
         let host = g.host.clone();
         self.apps.say(&host, ToApp::Event { name: "typed".into(), with: json!({ "area": k.1, "key": k.2 }) });
+    }
+
+    /// What kind of area a guest is now. Empty: there is no such guest.
+    pub fn guest_kind(&self, area: Area) -> String {
+        self.guest_of(area).map_or(String::new(), |g| g.1.kind.clone())
     }
 
     /// What its tab would say.

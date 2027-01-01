@@ -137,6 +137,10 @@ pub trait Sys: Send + Sync {
     fn light(&self) -> Option<bool> {
         None
     }
+    /// Whether the system wants nothing to move by itself. None: it doesn't say.
+    fn still(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// Arguments as they are written behind a program: `--new "My notes"`.

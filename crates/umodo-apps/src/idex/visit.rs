@@ -110,6 +110,11 @@ impl Idex {
         self.was.truncate(12);
     }
 
+    /// How a canvas was looked at last.
+    pub(super) fn looked_at(&self, root: &Path) -> Option<(Pos2, f32)> {
+        self.was.iter().find(|w| matches!(&w.at, Place::Canvas(r) if r == root)).map(|w| (w.middle, w.zoom))
+    }
+
     fn guests(&mut self, a: Area) -> Option<&mut Vec<Guest>> {
         match self.all.get_mut(&a)? {
             Surface::Page(p) => Some(&mut p.view.guests),

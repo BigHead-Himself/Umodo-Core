@@ -4,6 +4,7 @@ use crate::draw;
 use crate::guest::{self, Asked, Guest};
 use crate::edit::{Editor, Lend, Out};
 use crate::page::{Boxed, Do, Kind, Page, Spot};
+use crate::slide::{self, Pose, Shapes};
 use crate::tile::Tiler;
 use egui::{Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use metalcore::theme::{Theme, mix, th};
@@ -76,6 +77,9 @@ pub struct PageView {
     pub to: Option<u64>,
     /// Which box is where, on the screen.
     pub at: Vec<(u64, Rect)>,
+    /// The same with all that it takes to move them to a canvas, and how high the whole page is.
+    pub poses: Vec<Pose>,
+    pub high: f32,
     drag: Option<u64>,
     drop: Option<(u64, Where)>,
     pub scroll: f32,
@@ -119,11 +123,13 @@ impl PageView {
         self.edit.only_read |= p.locked.is_some();
         self.edit.keys(ui, p);
         self.edit.begin();
+        self.edit.wanted = self.to;
         let boxes = p.boxes();
         if self.active.is_none_or(|a| !boxes.iter().any(|b| b.key == a)) {
             self.active = boxes.first().map(|b| b.key);
         }
         self.at.clear();
+        self.poses.clear();
         let look = worn(&p.head, &self.usual);
         let style = Style::of(look.theme.as_deref());
         self.edit.wear(look.fonts.as_ref().map(|f| fonts::faces(ui.ctx(), f)).unwrap_or_default());
@@ -167,8 +173,10 @@ impl PageView {
             }
             let mid = room.center();
             self.near = self.at.iter().filter(|a| a.0 != root.key).min_by(|a, b| (a.1.center().y - mid.y).abs().total_cmp(&(b.1.center().y - mid.y).abs())).map(|a| a.0);
+            // A box, or a title in one. If that is folded away, its box.
+            let at = |k: u64| self.at.iter().find(|a| a.0 == k).map(|a| a.1);
             if let Some(k) = self.to.take()
-                && let Some((_, r)) = self.at.iter().find(|a| a.0 == k)
+                && let Some(r) = at(k).or_else(|| self.edit.place(k)).or_else(|| at(p.box_of(k)?))
             {
                 ui.scroll_to_rect(Rect::from_min_size(r.min - vec2(0.0, 12.0), vec2(1.0, room.height() * 0.8)), Some(egui::Align::Min));
             }
@@ -209,6 +217,7 @@ impl PageView {
             }
         });
         self.scroll = o.state.clamped_offset().y;
+        self.high = o.content_size.y;
         if self.edit.focus && let Some(b) = p.box_of(self.edit.sel.to.block) && self.active != Some(b) {
             self.active = Some(b);
             did.push(BoxDid::Active(b));
@@ -238,6 +247,7 @@ impl PageView {
     #[allow(clippy::too_many_arguments)]
     fn root(&mut self, ui: &mut Ui, t: &Theme, p: &Page, b: &Boxed, whole: bool, at: Pos2, wide: f32, lend: &mut dyn Lend, taken: &mut bool, out: &mut Vec<Out>) -> f32 {
         let mut y = at.y;
+        let from = slide::drawn(ui);
         let x = &p.blocks[b.own.start];
         // A page without a title only shows the room for one while there is nothing else.
         if !x.text.is_empty() || !whole || p.blocks.len() < 3 || self.edit.sel.to.block == b.key {
@@ -249,9 +259,31 @@ impl PageView {
             y += h + 10.0;
         }
         self.at.push((b.key, Rect::from_min_size(at, vec2(wide, y - at.y))));
+        let head = y;
         if b.own.len() > 1 {
             y += self.edit.body(ui, p, b, pos2(at.x, y), wide, 1.0, lend, taken, out) + GAP;
         }
+        let none = egui::Color32::TRANSPARENT;
+        self.poses.push(Pose {
+            key: b.key,
+            r: Rect::from_min_max(at, pos2(at.x + wide, y)),
+            z: 1.0,
+            title: egui::Vec2::ZERO,
+            gap: 10.0,
+            side: 0.0,
+            top: 0.0,
+            size: self.edit.title_size(t, x.level()),
+            file: (b.own.len() == 2).then(|| Rect::from_min_max(pos2(at.x, head), pos2(at.x + wide, y - GAP))),
+            down: 0.0,
+            open: true,
+            there: true,
+            ground: none,
+            edge: none,
+            head: none,
+            round: 0.0,
+            shadow: false,
+            shapes: Shapes { all: from..slide::drawn(ui), ..Default::default() },
+        });
         y - at.y
     }
 
@@ -389,6 +421,7 @@ impl PageView {
         let folded = self.is_folded(p, b.key);
         let panels = cx.style == Style::Panels;
         let id = Id::unique(("box", b.key));
+        let first = slide::drawn(ui);
         let spot = ui.painter().add(egui::Shape::Noop);
         let head = ui.painter().add(egui::Shape::Noop);
         let was = ui.ctx().data(|d| d.get_temp::<Rect>(id));
@@ -402,12 +435,14 @@ impl PageView {
         let tools = 118.0f32.min(inner * 0.5);
         let number = if self.numbers { b.number.iter().map(usize::to_string).collect::<Vec<_>>().join(".") } else { String::new() };
         let mut from = left;
+        let counted = slide::drawn(ui);
         if named && !number.is_empty() {
             let r = metalcore::draw::line(ui, &number, t.small(), t.c.faint, 80.0);
             let w = r.size().x + 8.0;
             ui.painter().galley(pos2(left, y + 6.0), r, t.c.faint);
             from += w;
         }
+        let counted = counted..slide::drawn(ui);
         if named {
             let h = self.edit.title(ui, p, b, pos2(from, y), inner - (from - left) - if over { tools } else { 0.0 }, 1.0);
             y += h + 4.0;
@@ -421,9 +456,11 @@ impl PageView {
             y += if panels { 8.0 } else { 2.0 };
         }
         let body = y;
+        let mut more = slide::drawn(ui);
         if !folded && b.own.len() > 1 {
             inner = inner.max(60.0);
             y += self.edit.body(ui, p, b, pos2(left, y), inner, 1.0, cx.lend, cx.taken, cx.out);
+            more = slide::drawn(ui);
         } else if folded {
             let n = p.blocks[b.own.start + 1..b.end].iter().map(|b| b.text.text().split_whitespace().count()).sum::<usize>();
             let g = metalcore::draw::line(ui, &format!("{n} words folded away"), t.small(), t.c.faint, inner);
@@ -447,6 +484,28 @@ impl PageView {
         ui.ctx().data_mut(|d| d.insert_temp(id, r));
         self.at.push((b.key, r));
         self.tools(ui, cx, p, b, r, top, over, folded);
+        let head = if panels && named { t.c.raised } else { egui::Color32::TRANSPARENT };
+        let end = slide::drawn(ui);
+        self.poses.push(Pose {
+            key: b.key,
+            r,
+            z: 1.0,
+            title: vec2(from - at.x, 7.0),
+            gap: 4.0 + if panels { 8.0 } else { 2.0 },
+            side: PAD,
+            top: PAD,
+            size: self.edit.title_size(t, x.level()),
+            file: (b.own.len() == 2 && !folded).then(|| Rect::from_min_max(pos2(left, body), pos2(left + inner, y))),
+            down: 0.0,
+            open: !folded,
+            there: true,
+            ground,
+            edge,
+            head,
+            round: t.round().nw as f32,
+            shadow: false,
+            shapes: Shapes { all: first..end, sign: 0..0, more: [counted, more..end] },
+        });
         real
     }
 

@@ -408,22 +408,49 @@ impl Sys for Linux {
     }
 
     fn light(&self) -> Option<bool> {
-        let m = session().ok()?.call_method(Some("org.freedesktop.portal.Desktop"), "/org/freedesktop/portal/desktop", Some("org.freedesktop.portal.Settings"), "Read", &("org.freedesktop.appearance", "color-scheme")).ok()?;
-        let v: zbus::zvariant::OwnedValue = m.body().deserialize().ok()?;
-        // It is wrapped twice.
-        fn number(v: &zbus::zvariant::Value) -> Option<u32> {
-            match v {
-                zbus::zvariant::Value::U32(n) => Some(*n),
-                zbus::zvariant::Value::Value(v) => number(v),
-                _ => None,
-            }
-        }
-        match number(&v)? {
+        match portal("org.freedesktop.appearance", "color-scheme")? {
             1 => Some(false),
             2 => Some(true),
             _ => None,
         }
     }
+
+    fn still(&self) -> Option<bool> {
+        // KDE has its own file for it, in which 0 is no time at all for a movement.
+        let kde = dirs_config().and_then(|d| std::fs::read_to_string(d.join("kdeglobals")).ok()).and_then(|t| {
+            let all = t.split("[KDE]").nth(1)?.split("\n[").next()?.to_string();
+            all.lines().find_map(|l| l.strip_prefix("AnimationDurationFactor=")?.trim().parse::<f32>().ok())
+        });
+        if let Some(n) = kde.filter(|_| std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("KDE"))) {
+            return Some(n <= 0.0);
+        }
+        // Those that know a wish for less movement, and GNOME's own.
+        match portal("org.freedesktop.appearance", "reduced-motion") {
+            Some(1) => Some(true),
+            _ => portal("org.gnome.desktop.interface", "enable-animations").map(|n| n == 0),
+        }
+    }
+}
+
+/// Where somebody's settings are.
+fn dirs_config() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))
+}
+
+/// A setting of the desktop, as its portal tells it to all programs. Yes is 1, and no is 0.
+fn portal(space: &str, name: &str) -> Option<u32> {
+    let m = session().ok()?.call_method(Some("org.freedesktop.portal.Desktop"), "/org/freedesktop/portal/desktop", Some("org.freedesktop.portal.Settings"), "Read", &(space, name)).ok()?;
+    let v: zbus::zvariant::OwnedValue = m.body().deserialize().ok()?;
+    // It is wrapped twice.
+    fn number(v: &zbus::zvariant::Value) -> Option<u32> {
+        match v {
+            zbus::zvariant::Value::U32(n) => Some(*n),
+            zbus::zvariant::Value::Bool(b) => Some(u32::from(*b)),
+            zbus::zvariant::Value::Value(v) => number(v),
+            _ => None,
+        }
+    }
+    number(&v)
 }
 
 /// Puts a file into the trash, as the desktops agreed on (Trash specification 1.0).

@@ -4,6 +4,8 @@
 use crate::flat::{Flat, Look, OBJECT, Thing};
 use crate::page::{Block, Kind};
 use egui::text::{CCursor, LayoutJob};
+use egui::emath::TSTransform;
+use egui::epaint::TextShape;
 use egui::{Align, Color32, FontFamily, FontId, Galley, Painter, Pos2, Rect, Stroke, TextFormat, Ui, pos2, vec2};
 use metalcore::fonts::{self, Faces};
 use metalcore::theme::{Theme, mix};
@@ -175,9 +177,30 @@ pub fn lay(ui: &Ui, job: LayoutJob) -> Arc<Galley> {
 /// Paints a text that was laid out at its real size. At another scale, every line is laid out by itself, so that the lines
 /// break where they broke.
 pub fn paint(ui: &Ui, p: &Painter, at: Pos2, z: f32, g: &Arc<Galley>) {
-    if (z - 1.0).abs() < 0.001 {
-        p.galley(at, g.clone(), Color32::PLACEHOLDER);
-        return;
+    rows(ui, p, at, z, z, g);
+}
+
+/// The same while the scale changes with every picture. Letters are made in a few sizes then, and stretched to the one that is
+/// needed: to make them anew each time takes longer than a picture may.
+pub fn paint_soon(ui: &Ui, p: &Painter, at: Pos2, z: f32, g: &Arc<Galley>) {
+    const STEP: f32 = 1.19;
+    rows(ui, p, at, z, STEP.powf((z.max(0.01).ln() / STEP.ln()).round()), g);
+}
+
+/// Letters are made at the scale `q`, and shown at the scale `z`.
+fn rows(ui: &Ui, p: &Painter, at: Pos2, z: f32, q: f32, g: &Arc<Galley>) {
+    let put = |at: Pos2, g: Arc<Galley>| {
+        if (z / q - 1.0).abs() < 0.001 {
+            p.galley(at, g, Color32::PLACEHOLDER);
+            return;
+        }
+        let mut s = TextShape::new(Pos2::ZERO, g, Color32::PLACEHOLDER);
+        s.transform(TSTransform::from_scaling(z / q));
+        s.pos = at;
+        p.add(s);
+    };
+    if (q - 1.0).abs() < 0.001 {
+        return put(at, g.clone());
     }
     let clip = p.clip_rect();
     let text = &g.job.text;
@@ -198,12 +221,12 @@ pub fn paint(ui: &Ui, p: &Painter, at: Pos2, z: f32, g: &Arc<Galley>) {
                     continue;
                 }
                 let mut f = sec.format.clone();
-                f.font_id.size *= z;
-                f.line_height = f.line_height.map(|h| h * z);
-                f.underline.width *= z.max(0.7);
-                j.append(&text[a..b], if a == sec.byte_range.start.0 { sec.leading_space * z } else { 0.0 }, f);
+                f.font_id.size *= q;
+                f.line_height = f.line_height.map(|h| h * q);
+                f.underline.width *= q.max(0.7);
+                j.append(&text[a..b], if a == sec.byte_range.start.0 { sec.leading_space * q } else { 0.0 }, f);
             }
-            p.galley(pos2(at.x + r.pos.x * z, y), lay(ui, j), Color32::PLACEHOLDER);
+            put(pos2(at.x + r.pos.x * z, y), lay(ui, j));
         }
         from = to + usize::from(r.ends_with_newline);
     }

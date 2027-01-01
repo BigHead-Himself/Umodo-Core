@@ -366,11 +366,15 @@ impl Idex {
         }
         match how {
             How::Beside if there => {
+                let about = self.docs.get(&t.path).ok().map(|p| {
+                    let key = { let l = p.borrow(); super::moving::box_in(&l.doc.page, &part).unwrap_or(l.doc.page.blocks[0].key) };
+                    (p, key)
+                });
                 if self.board(area).is_some() {
-                    cx.say(Say::Become { area, kind: "page".into(), state: json!({ "path": t.path, "part": part, "slid": true }) });
+                    self.sets(cx, area, "page", json!({ "path": t.path, "part": part, "slid": true }), about);
                 } else {
                     let id = t.id.clone().filter(|_| t.what != What::Page);
-                    cx.say(Say::Become { area, kind: "canvas".into(), state: json!({ "path": Space::of(&t.path).unwrap_or(t.root.clone()), "show": t.path, "box": id, "slid": true }) });
+                    self.sets(cx, area, "canvas", json!({ "path": Space::of(&t.path).unwrap_or(t.root.clone()), "show": t.path, "box": id, "slid": true }), about);
                 }
             }
             _ if there => {

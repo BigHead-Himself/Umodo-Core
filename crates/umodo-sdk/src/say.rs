@@ -63,18 +63,22 @@ pub struct Look {
     /// How much tooltips say: "full", "short" or "off".
     #[serde(default)]
     pub tips: String,
+    /// Nothing moves by itself: it is at once where it goes to.
+    #[serde(default)]
+    pub still: bool,
 }
 
 impl Look {
-    /// Sets how tooltips and buttons are in a program. `many`: it is used with many hotkeys.
+    /// Sets how tooltips, buttons and movements are in a program, after its theme. `many`: it is used with many hotkeys.
     pub fn set(&self, ctx: &egui::Context, many: bool) {
+        metalcore::theme::keep_still(ctx, self.still);
         metalcore::button::show_keys(ctx, self.keys && many);
         metalcore::tip::say(ctx, match self.tips.as_str() { "short" => metalcore::tip::Say::Short, "off" => metalcore::tip::Say::Off, _ => metalcore::tip::Say::Full });
     }
 
     /// What one app is drawn with.
     pub fn of(&self, app: &str) -> Look {
-        Look { files: self.own.get(app).unwrap_or(&self.files).clone(), light: self.light, own: BTreeMap::new(), keys: self.keys, tips: self.tips.clone() }
+        Look { files: self.own.get(app).unwrap_or(&self.files).clone(), light: self.light, own: BTreeMap::new(), keys: self.keys, tips: self.tips.clone(), still: self.still }
     }
 }
 
@@ -99,6 +103,9 @@ pub enum Part {
 pub struct Place {
     /// For a section of a panel of the app as a whole, the area that was used last.
     pub area: Area,
+    /// The area that was there first, if this one took its place. The panels beside it go on with what they remember of it.
+    #[serde(default)]
+    pub since: Area,
     pub kind: String,
     pub part: Part,
     pub rect: Rect,

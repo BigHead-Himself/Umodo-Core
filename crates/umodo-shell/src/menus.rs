@@ -596,7 +596,7 @@ impl Shell {
                 let Some(t) = self.window(win).and_then(|w| w.now().inner.get(&x)).and_then(|i| i.tabs.get(n)).cloned() else { return };
                 let new = self.make(|m| m.tab(&t.app, &t.kind, t.state.clone()));
                 if let Some(i) = self.work(win).and_then(|k| k.inner.get_mut(&x)) {
-                    i.tabs.insert(n + 1, InnerTab { area: new.area, opened: false, ..t });
+                    i.tabs.insert(n + 1, InnerTab { area: new.area, since: new.area, opened: false, ..t });
                     i.active = n + 1;
                 }
             }

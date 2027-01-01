@@ -92,7 +92,10 @@ impl Idex {
         }
         for (p, o) in later {
             match (p, o) {
-                (None, boxcore::edit::Out::Fill(0, "slide")) => return self.slide(cx, v.area, false),
+                (None, boxcore::edit::Out::Fill(0, "slide")) => {
+                    self.wheeled(true);
+                    return self.slide(cx, v.area, false);
+                }
                 (None, boxcore::edit::Out::Fill(0, "dive")) => return self.dive(cx, v.area),
                 (Some(p), o) => self.outs(ui, cx, v.area, &p.page, vec![o]),
                 _ => {}

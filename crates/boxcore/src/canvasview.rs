@@ -5,6 +5,7 @@ use crate::draw;
 use crate::edit::{Editor, Lend, Out};
 use crate::file::{Doc, Form, name_of};
 use crate::page::{Block, Boxed, Do, Kind, Page, Sel, Spot};
+use crate::slide::{self, Pose, Shapes};
 use crate::space::{Docs, Entry, Place, Shared, Sort, Space};
 use egui::epaint::{CubicBezierShape, RectShape};
 use egui::{Color32, CursorIcon, FontId, Id, Key, Painter, PointerButton, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
@@ -207,6 +208,8 @@ pub struct CanvasView {
     naming: Option<(String, String, bool)>,
     /// The line on the screen that wires were cut along just now, for those that aren't the canvas's own.
     pub cut: Vec<Pos2>,
+    /// Which shapes belong to which item.
+    drawn: HashMap<usize, Shapes>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -219,7 +222,7 @@ impl Default for CanvasView {
     fn default() -> Self {
         CanvasView {
             middle: Pos2::ZERO, zoom: 1.0, selected: vec![], active: None, wire: None, ties: None, tool: Tool::Select, kind: Wires::Tree, trees: true, links: true, flows: true, plain: true, numbers: true, snap: false, only_read: false, far: 0.3,
-            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(), guests: vec![], naming: None, cut: vec![],
+            items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(), guests: vec![], naming: None, cut: vec![], drawn: HashMap::new(),
         }
     }
 }
@@ -685,6 +688,7 @@ impl CanvasView {
         ui.allocate_rect(self.room, Sense::hover());
         space.look(false);
         self.sync(space, docs);
+        self.drawn.clear();
         // Letters go in before anything is drawn.
         for s in self.sheets.iter_mut() {
             s.edit.small = true;
@@ -769,7 +773,10 @@ impl CanvasView {
                 self.inside = Some(name);
             }
         }
-        self.tools(ui, &t, &mut did);
+        let from = slide::drawn(ui);
+        if let Some(s) = self.tools(ui, &t, &mut did).and_then(|n| self.drawn.get_mut(&n)) {
+            s.more[0] = from..slide::drawn(ui);
+        }
         self.back(ui, &back, space, docs, &mut did);
         self.acts(ui, &t, space, docs, mouse, &mut did);
         self.note(space);
@@ -902,7 +909,7 @@ impl CanvasView {
 
     fn travel(&mut self, ui: &Ui) {
         let Some((m, z)) = self.goal else { return };
-        let k = 1.0 - (-ui.input(|i| i.stable_dt).min(0.05) * 14.0).exp();
+        let k = if metalcore::theme::is_still(ui.ctx()) { 1.0 } else { 1.0 - (-ui.input(|i| i.stable_dt).min(0.05) * 14.0).exp() };
         self.middle += (m - self.middle) * k;
         self.zoom *= (z / self.zoom).powf(k);
         if (m - self.middle).length() * self.zoom < 0.5 && (z / self.zoom).ln().abs() < 0.002 {
@@ -1167,6 +1174,7 @@ impl CanvasView {
         if !r.expand(30.0).intersects(self.room) {
             return;
         }
+        let first = slide::drawn(ui);
         let on = self.selected.contains(&i.name);
         let id = Id::unique(("on canvas", &i.name));
         let p = ui.painter().clone();
@@ -1182,8 +1190,11 @@ impl CanvasView {
         p.add(RectShape::new(r, round, ground, Stroke::new(if hot { 1.4 } else { 1.0 }, if hot { mix(edge, t.c.text, 0.35) } else { edge }), StrokeKind::Outside));
         let (icon, title) = self.said(&i);
         let mut ends = false;
+        let mut sign = 0..0;
         if far || matches!(i.what, What::Other | What::Space) {
+            let from = slide::drawn(ui);
             self.sign(ui, t, &p, &i, r, icon, &title, far);
+            sign = from..slide::drawn(ui);
             self.grabbed(ui, &whole, n, did);
         } else if i.what == What::Ui {
             let shown = space.canvas().things.good().find(|x| x.id == i.id).and_then(|x| x.ui.clone());
@@ -1243,6 +1254,8 @@ impl CanvasView {
             let full = s.high.get(&b.key).map_or(0.0, |h| h.2);
             let down = down.min((full - i.r.height()).max(0.0));
             s.edit.mark();
+            // All boxes of a page share their editor.
+            let before = s.edit.over.take();
             let inner = r.shrink(3.0 * z);
             let text = Rect::from_min_max(pos2(inner.min.x, inner.min.y + 5.0), inner.max);
             let ground = (!moving && !lone).then(|| Editor::ground(ui, id.with("text"), text.intersect(clip)));
@@ -1281,6 +1294,8 @@ impl CanvasView {
             }
             if s.edit.over.is_some() {
                 self.over = Some(i.name.clone());
+            } else {
+                s.edit.over = before;
             }
             }
             *taken |= used;
@@ -1297,6 +1312,7 @@ impl CanvasView {
                 }
             }
         }
+        let more = slide::drawn(ui);
         // The strip to take hold of it, above its text.
         let strip = Rect::from_min_size(r.min, vec2(r.width(), 8.0));
         if i.what != What::Other && !far {
@@ -1352,6 +1368,55 @@ impl CanvasView {
                 resp.tip("Drag it to another box to wire them, or to an empty place for a new one");
             }
         }
+        let end = slide::drawn(ui);
+        self.drawn.insert(n, Shapes { all: first..end, sign, more: [0..0, more..end] });
+    }
+
+    /// How the boxes of a page lie here, for their way to it or from it.
+    pub fn poses(&self, t: &Theme, page: &Shared) -> Vec<Pose> {
+        let Some(sheet) = self.sheets.iter().position(|s| s.page.as_ref().is_some_and(|p| Rc::ptr_eq(p, page))) else { return vec![] };
+        let (s, l, z) = (&self.sheets[sheet], page.borrow(), self.zoom);
+        let named = matches!(l.doc.form, Form::Markdown | Form::Code);
+        let mut out = vec![];
+        let mut all: Vec<(usize, &Item)> = self.items.iter().enumerate().filter(|(_, i)| i.sheet == sheet && matches!(i.what, What::Box | What::File)).collect();
+        all.sort_by_key(|(_, i)| i.order);
+        for (n, i) in all {
+            // What is folded away comes out of the box that it is in.
+            let mut up = n;
+            while self.is_hidden(up) && let Some(p) = self.items[up].parent {
+                up = p;
+            }
+            let Some(b) = s.boxes.1.get(i.nth) else { continue };
+            let Some(x) = l.doc.page.blocks.get(b.own.start) else { continue };
+            let full = s.high.get(&i.key).map_or(0.0, |h| h.2);
+            let r = self.on_screen(self.items[up].r);
+            out.push(Pose {
+                key: i.key,
+                r,
+                z,
+                title: if named { vec2(PAD + 17.0, 10.0) } else { vec2(PAD, 10.0) },
+                gap: if named { 6.0 } else { 5.0 },
+                side: PAD,
+                top: 10.0,
+                size: if named { t.small().size } else { s.edit.title_size(t, x.level()) },
+                file: (i.what == What::File && b.own.len() == 2 && !i.folded).then_some(r),
+                down: self.scroll.get(&i.name).copied().unwrap_or(0.0).min((full - i.r.height()).max(0.0)),
+                open: !i.folded,
+                there: up == n,
+                ground: i.tint.map_or(t.c.panel, |h| t.tinted(t.c.panel, h)),
+                edge: i.tint.map_or(t.c.border_strong, |h| mix(t.c.border_strong, t.hue(h), 0.6)),
+                head: Color32::TRANSPARENT,
+                round: (t.round().nw as f32 * z).clamp(1.0, 14.0),
+                shadow: t.dark,
+                shapes: self.drawn.get(&n).cloned().unwrap_or_default(),
+            });
+        }
+        out
+    }
+
+    /// Every page has been read, or can't be.
+    pub fn is_whole(&self) -> bool {
+        !self.items.is_empty() && self.sheets.iter().all(|s| s.page.is_some() || s.wrong.is_some())
     }
 
     fn said(&self, i: &Item) -> (&'static str, String) {
@@ -1531,19 +1596,21 @@ impl CanvasView {
 
     // ---- What the header offers.
 
-    fn tools(&mut self, ui: &Ui, t: &Theme, did: &mut Vec<Did>) {
+    /// The buttons above an item. Returns which item that is.
+    fn tools(&mut self, ui: &Ui, t: &Theme, did: &mut Vec<Did>) -> Option<usize> {
         if !matches!(self.act, Act::None) || self.zoom < self.far {
-            return;
+            return None;
         }
         // The one under the mouse, and as long as the mouse is on its buttons.
         let key = Id::unique(("canvas tools", self.room.min.x as i32));
         let kept: Option<(String, Rect)> = ui.data(|d| d.get_temp(key));
         let mouse = ui.input(|i| i.pointer.latest_pos());
         let still = kept.filter(|k| mouse.is_some_and(|m| k.1.contains(m))).map(|k| k.0);
-        let Some(name) = still.or(self.over.clone()).or(self.active.clone().filter(|_| self.selected.len() == 1)) else { return };
-        let Some(i) = self.item(&name).cloned() else { return };
+        let name = still.or(self.over.clone()).or(self.active.clone().filter(|_| self.selected.len() == 1))?;
+        let n = self.items.iter().position(|i| i.name == name)?;
+        let i = self.items[n].clone();
         if matches!(i.what, What::Frame) {
-            return;
+            return None;
         }
         let r = self.on_screen(i.r);
         let mut all: Vec<(&str, &str)> = vec![];
@@ -1580,6 +1647,7 @@ impl CanvasView {
             }
             resp.tip(tip);
         }
+        Some(n)
     }
 
     // ---- What the mouse does.

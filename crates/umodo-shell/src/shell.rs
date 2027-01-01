@@ -560,6 +560,12 @@ impl Shell {
         self.windows.iter_mut().flat_map(|w| w.works.iter_mut()).flat_map(|k| k.tabs_mut()).chain(self.fly.iter_mut().flat_map(|f| f.tabs_mut())).find(|t| t.area == area)
     }
 
+    /// The area that was where this one is now, before others took its place.
+    fn since(&self, area: Area) -> Area {
+        let mut all = self.windows.iter().flat_map(|w| w.works.iter()).flat_map(|k| k.tabs()).chain(self.fly.iter().flat_map(|f| f.tabs()));
+        all.find(|t| t.area == area).map_or(area, |t| t.since)
+    }
+
     /// Shows an area and gives it the keyboard.
     pub fn focus(&mut self, area: Area) {
         // It may be in an app tab that isn't shown.
@@ -1158,9 +1164,20 @@ impl Shell {
                     return;
                 }
                 if let Some((w, k, s, n)) = self.find(area) {
-                    let new = self.make(|m| m.tab(app, &kind, state));
+                    let mut new = self.make(|m| m.tab(app, &kind, state));
+                    if let Some(r) = self.apps.running.get_mut(app) {
+                        let high: Vec<_> = r.used.iter().filter(|((a, p), _)| *a == area && *p != Part::Main).map(|((_, p), s)| ((new.area, p.clone()), *s)).collect();
+                        r.used.extend(high);
+                    }
                     if let Some(x) = self.window_mut(w) {
-                        x.works[k].inner.get_mut(&s).unwrap().tabs[n] = new;
+                        // What lies beside it stays as it is, and its panels are as they were when it was of that kind last.
+                        let t = &mut x.works[k].inner.get_mut(&s).unwrap().tabs[n];
+                        (new.since, new.before) = (t.since, std::mem::take(&mut t.before));
+                        if t.app == new.app && t.part.is_empty() && new.part.is_empty() {
+                            new.before.insert(t.kind.clone(), std::mem::take(&mut t.panels));
+                            new.panels = new.before.remove(&new.kind).unwrap_or(new.panels);
+                        }
+                        *t = new;
                     }
                     self.changed();
                 }
@@ -1251,6 +1268,7 @@ impl Shell {
                 metalcore::fingers::expect(ctx);
             }
             Arc::new(host::theme(&self.look)).apply(ctx);
+            metalcore::theme::keep_still(ctx, self.look.still);
             self.dressed = true;
         }
         if ctx.zoom_factor() != self.zoom {
@@ -1277,6 +1295,10 @@ impl Shell {
         // Clear of what the system or a keyboard has on the page.
         let all = ui.max_rect().intersect(ctx.content_rect());
         let first = self.live.entry(win).or_default().frame != Some(ctx.cumulative_frame_nr());
+        if !first {
+            // What was opened in the first pass is there in the second.
+            self.tell();
+        }
         let Some(at) = self.windows.iter().position(|w| w.id == win) else { return };
         // Where things are. In a second pass of the same frame, with the sizes that the first one found.
         let popup = self.windows[at].popup;
@@ -1579,7 +1601,7 @@ impl Shell {
             let rect = if bare { i.main } else { i.main.shrink2(egui::vec2(8.0, 6.0)) };
             let (area, part) = if i.part.is_empty() { (i.area, Part::Main) } else { (i.leads, Part::Section(i.part.clone())) };
             let alone = !i.part.is_empty() && !self.apps.known[&i.app].manifest.section(&i.part).is_some_and(|s| s.fills);
-            let p = Place { area, kind: i.kind.clone(), part, rect, clip: i.clear, focus: front && focus == Some(i.slot), room: i.room, alone, flat: false };
+            let p = Place { area, since: self.since(area), kind: i.kind.clone(), part, rect, clip: i.clear, focus: front && focus == Some(i.slot), room: i.room, alone, flat: false };
             out.entry(i.app.clone()).or_default().0.push(p);
         }
         for (side, d, x, slot, group) in geo.sections() {
@@ -1593,14 +1615,14 @@ impl Shell {
             if let (Some(h), Some(w)) = (x.head, about.map(|a| a.head).filter(|w| *w > 0.0)) {
                 if !x.upright {
                     let r = Rect::from_min_max(pos2(h.max.x - w - 24.0, h.min.y), pos2(h.max.x - 24.0, h.max.y));
-                    out.entry(app.clone()).or_default().0.push(Place { area, kind: kind.clone(), part: Part::Head(x.name.clone()), rect: r, clip: r.intersect(d.body), focus, room: [0.0; 2], alone: false, flat: false });
+                    out.entry(app.clone()).or_default().0.push(Place { area, since: self.since(area), kind: kind.clone(), part: Part::Head(x.name.clone()), rect: r, clip: r.intersect(d.body), focus, room: [0.0; 2], alone: false, flat: false });
                 }
             }
             // The windows draw the cheat sheet themselves.
             if x.folded || !x.clip.is_positive() || x.name == crate::sheet::SHEET {
                 continue;
             }
-            out.entry(app).or_default().0.push(Place { area, kind, part: Part::Section(x.name.clone()), rect: x.body, clip: x.clip, focus, room, alone: false, flat: !side.edge.upright() });
+            out.entry(app).or_default().0.push(Place { area, since: self.since(area), kind, part: Part::Section(x.name.clone()), rect: x.body, clip: x.clip, focus, room, alone: false, flat: !side.edge.upright() });
         }
         if first {
             let guests: Vec<(crate::guests::Key, String)> = self.guests.iter().filter(|(k, g)| k.0 == win && g.here).map(|(k, g)| (k.clone(), g.name())).collect();
@@ -1663,10 +1685,12 @@ impl Shell {
             self.front = win;
         }
         // The mouse may be over something else without having moved: when a panel closes, or tiling mode begins.
-        if let Some((at, seen)) = self.live.get(&win).filter(|l| l.grab.is_none()).and_then(|l| Some((l.at?, l.seen.clone()))) {
+        if let Some((at, seen, held)) = self.live.get(&win).filter(|l| l.grab.is_none()).and_then(|l| Some((l.at?, l.seen.clone(), l.guest_grab.clone()))) {
             let owner = self.owner(&ctx, geo, at);
-            let same = if owner.is_empty() { seen.is_empty() } else { seen.len() == 1 && seen.contains(&owner) };
-            if !same && !events.iter().any(|e| matches!(e, Event::PointerMoved(_) | Event::PointerGone)) {
+            // The part of an app that lies in a box under it has it too.
+            let guest = held.or_else(|| self.guest_at(win, &owner, at).map(|k| self.guests[&k].name()));
+            let under = [owner].into_iter().filter(|o| !o.is_empty()).chain(guest).collect();
+            if seen != under && !events.iter().any(|e| matches!(e, Event::PointerMoved(_) | Event::PointerGone)) {
                 events.insert(0, Event::PointerMoved(at));
             }
         }

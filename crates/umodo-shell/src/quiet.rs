@@ -56,6 +56,12 @@ impl Quiet {
         self
     }
 
+    /// The same, and it can be saved as a picture.
+    pub fn drawn(&mut self) -> &mut Quiet {
+        self.pass(1.0 / 60.0, true);
+        self
+    }
+
     /// Goes on with the window that opened last, as large as said.
     pub fn newest(&mut self, w: f32, h: f32) -> &mut Quiet {
         self.win = self.shell.windows.last().expect("a window").id;

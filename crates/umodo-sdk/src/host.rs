@@ -204,7 +204,7 @@ impl Host {
         let mut drags = false;
         let mut out = self.ctx.run_ui(raw, |ui| {
             for p in &f.places {
-                let id = Id::unique(("view", p.area, &p.part));
+                let id = Id::unique(("view", if p.part == Part::Main || p.since == 0 { p.area } else { p.since }, &p.part));
                 let mut one = ui.new_child(UiBuilder::new().scope_id(id).max_rect(p.rect).layout(egui::Layout::top_down(egui::Align::Min)));
                 one.set_clip_rect(p.clip);
                 let v = crate::app::View { area: p.area, kind: &p.kind, part: &p.part, focus: p.focus, room: p.room, flat: p.flat };

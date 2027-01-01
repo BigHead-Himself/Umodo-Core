@@ -400,7 +400,8 @@ impl Shell {
             self.fly = Some(f);
             return false;
         }
-        let k = 1.0 - (-dt * if f.pull.is_some() { 34.0 } else { 13.0 }).exp();
+        // With the hand on it, it follows the hand, whatever is set.
+        let k = if f.pull.is_none() && metalcore::theme::is_still(ctx) { 1.0 } else { 1.0 - (-dt * if f.pull.is_some() { 34.0 } else { 13.0 }).exp() };
         f.shown += (f.want - f.shown) * k;
         if f.pull.is_none() && (f.want - f.shown).abs() < 0.004 {
             let up = f.want > 0.5;

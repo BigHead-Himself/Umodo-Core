@@ -12,4 +12,5 @@ pub mod guest;
 pub mod tile;
 pub mod pageview;
 pub mod space;
+pub mod slide;
 pub mod canvasview;

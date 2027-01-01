@@ -325,6 +325,10 @@ pub struct InnerTab {
     pub look: TabLook,
     /// Its app knows of it.
     pub opened: bool,
+    /// The area that was here first, if others took its place since. What lies beside them goes on as it was.
+    pub since: Area,
+    /// The panels that it had as other kinds of areas.
+    pub before: BTreeMap<String, Panels>,
 }
 
 impl InnerTab {
@@ -475,6 +479,8 @@ impl Maker<'_> {
             state,
             look: TabLook::default(),
             opened: false,
+            since: *self.next,
+            before: BTreeMap::new(),
         }
     }
 
@@ -492,7 +498,7 @@ impl Maker<'_> {
         }
         // Without a Launcher, the windows list them by themselves.
         *self.next += 1;
-        InnerTab { area: *self.next, app: app.into(), kind: String::new(), part: String::new(), leads: *self.next, title: "Open…".into(), icon: "layout-grid".into(), state: Value::Null, panels: Panels::default(), look: TabLook::default(), opened: false }
+        InnerTab { area: *self.next, app: app.into(), kind: String::new(), part: String::new(), leads: *self.next, title: "Open…".into(), icon: "layout-grid".into(), state: Value::Null, panels: Panels::default(), look: TabLook::default(), opened: false, since: *self.next, before: BTreeMap::new() }
     }
 
     pub fn app(&mut self, app: &str) -> AppTab {

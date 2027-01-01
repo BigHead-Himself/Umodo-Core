@@ -102,6 +102,14 @@ pub struct Editor {
     pub small: bool,
     /// By how many levels titles are larger than they are written: in a box that is shown by itself.
     pub lift: u32,
+    /// All of it changes its size with every picture: on the way from a canvas (0) to a page (1). Then titles do so too.
+    /// This is how large the title of the box is now, and how far it is.
+    pub moving: bool,
+    pub grown: Option<(f32, f32)>,
+    /// How high the title of the box was that was drawn last, at its real size.
+    pub headed: f32,
+    /// A line whose place is asked for: it is drawn although it is far from what is in sight.
+    pub wanted: Option<u64>,
     goal: Option<f32>,
     /// Where the box that is drawn now begins in `placed`.
     from: usize,
@@ -503,6 +511,11 @@ impl Editor {
         self.over = None;
     }
 
+    /// Where a line lies that was drawn since `begin`.
+    pub fn place(&self, block: u64) -> Option<Rect> {
+        self.placed.iter().find(|o| o.block == block).map(|o| o.rect)
+    }
+
     /// The caret, for the program that shows suggestions of Chinese and other scripts beside it, and for scrolling to it.
     pub fn end(&mut self, ui: &Ui) {
         let Some(o) = self.placed.iter().find(|o| o.block == self.sel.to.block && o.cell == self.sel.to.cell) else { return };
@@ -517,6 +530,12 @@ impl Editor {
 
     fn text(&mut self, ui: &mut Ui, t: &Theme, ty: &Type, p: &Page, i: usize, cell: usize, f: &Flat, at: Pos2, wide: f32, z: f32) -> f32 {
         let b = &p.blocks[i];
+        // On its way a title is written as at its end, and stretched.
+        let by = self.grown.filter(|_| matches!(b.kind, Kind::Box | Kind::Title)).map_or(1.0, |(size, k)| {
+            let full = ty.of(b.kind, self.level(b.kind, b.level())).size.max(1.0);
+            if b.kind == Kind::Box { size / full } else { egui::lerp(ty.of(b.kind, b.level()).size..=full, k) / full }
+        });
+        let (wide, z) = (wide / by, z * by);
         let job = if b.kind == Kind::Code { crate::code::colored(t, &ty.mono, f.text(), crate::code::lang(b.line.language.as_deref().unwrap_or("")), wide) } else { draw::job(t, ty, b.kind, self.level(b.kind, b.level()), f, wide) };
         let g = draw::lay(ui, job);
         let size = g.size() * z;
@@ -529,7 +548,7 @@ impl Editor {
             if let Some(s) = p.selected(self.sel, i, cell) {
                 draw::light(&painter, &g, at, z, s, t.c.accent.gamma_multiply(if self.focus { 0.45 } else { 0.25 }));
             }
-            draw::paint(ui, &painter, at, z, &g);
+            if self.moving { draw::paint_soon(ui, &painter, at, z, &g) } else { draw::paint(ui, &painter, at, z, &g) }
             let mouse = ui.input(|i| i.pointer.hover_pos());
             for (n, q) in draw::places(t, ty, f, &g, at, z) {
                 draw::thing(ui, &painter, t, ty, &f.things()[n], n, q, z, mouse.is_some_and(|m| q.contains(m)));
@@ -558,7 +577,7 @@ impl Editor {
             && (*a, *w) == k
         {
             let clip = ui.clip_rect().expand(200.0);
-            let near = b.key == self.sel.to.block;
+            let near = b.key == self.sel.to.block || self.wanted == Some(b.key);
             if !near && (at.y + h * z < clip.min.y || at.y > clip.max.y) {
                 return h * z;
             }
@@ -847,12 +866,18 @@ impl Editor {
         y - at.y
     }
 
+    /// How large the title of a box at this level is written.
+    pub fn title_size(&self, t: &Theme, level: u32) -> f32 {
+        self.ty(t).of(Kind::Box, self.level(Kind::Box, level)).size.max(1.0)
+    }
+
     /// The title of a box, as text.
     pub fn title(&mut self, ui: &mut Ui, p: &Page, b: &Boxed, at: Pos2, wide: f32, z: f32) -> f32 {
         let t = th(ui);
         let ty = self.ty(&t);
         let x = p.blocks[b.own.start].clone();
         let h = self.text(ui, &t, &ty, p, b.own.start, 0, &x.text, at, wide, z);
+        self.headed = h / z;
         if x.text.is_empty() && self.sel.to.block == x.key && self.focus {
             let g = draw::lay(ui, draw::job(&t, &ty, Kind::Box, self.level(Kind::Box, b.level), &"Title".into(), wide));
             draw::paint(ui, &ui.painter().clone().with_clip_rect(ui.clip_rect()), at, z, &faded(ui, &g, t.c.faint));

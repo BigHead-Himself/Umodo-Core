@@ -25,11 +25,18 @@ pub fn small_table() -> Block {
 impl Idex {
     pub(super) fn paper_view(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {
         let room = ui.available_rect_before_wrap();
-        // Alt and the wheel, down: to the canvas.
+        // Alt and the wheel, down: to the canvas, with the box under the mouse.
         let slide = ui.rect_contains_pointer(room) && ui.input(|i| i.modifiers.alt && i.smooth_scroll_delta.y < 0.0);
         if slide {
             ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
-            return self.slide(cx, v.area, false);
+            let mouse = ui.input(|i| i.pointer.hover_pos());
+            if let Some(a) = self.paper(v.area)
+                && let Some((k, _)) = a.view.at.iter().rev().find(|(_, r)| mouse.is_some_and(|m| r.contains(m)))
+            {
+                a.view.active = Some(*k);
+            }
+            self.wheeled(false);
+            self.slide(cx, v.area, false);
         }
         self.home_of(v.area);
         let usual = self.usual(v.area);

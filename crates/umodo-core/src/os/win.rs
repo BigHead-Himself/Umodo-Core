@@ -593,6 +593,11 @@ impl Sys for Win {
         let ok = unsafe { R::RegGetValueW(R::HKEY_CURRENT_USER, wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").as_ptr(), wide("AppsUseLightTheme").as_ptr(), R::RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut v as *mut u32 as *mut _, &mut n) };
         (ok == 0).then_some(v == 1)
     }
+    fn still(&self) -> Option<bool> {
+        let mut on = 1i32;
+        let ok = unsafe { W::SystemParametersInfoW(W::SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+        (ok != 0).then_some(on == 0)
+    }
     fn notify(&self, title: &str, text: &str) -> bool {
         message(title, text)
     }

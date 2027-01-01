@@ -16,6 +16,7 @@ pub fn settings() -> Vec<Setting> {
         Setting::new("Look", "theme", "Theme", "The theme that everything follows. The app Themes has more of them.", SetBy::Text, "Umodo"),
         Setting::new("Look", "zoom", "Size of everything", "Text, buttons and the space between them.", n(60.0, 200.0, 5.0, "%"), 100),
         Setting::new("Look", "tips", "Tips", "What a tooltip shows: only the name, or also what it is for and its hotkey.", c(&["full", "short", "off"]), "full"),
+        Setting::new("Look", "movements", "Movements", "Boxes, areas and switches move to where they go, so that one can follow them. Without it, they are there at once. \"system\": as it is set for all programs.", c(&["system", "on", "off"]), "system"),
         Setting::new("Look", "keys-in-buttons", "Hotkeys in buttons", "Apps that are used with many hotkeys, such as Drawdoo, show them in their buttons. The tooltips of all apps name them.", SetBy::Switch, true),
         Setting::new("Windows", "start-with-system", "Start with the computer", "Umodo is there as soon as somebody logs in.", SetBy::Switch, true),
         Setting::new("Windows", "in-programs", "In the menu of programs", "The Start menu on Windows. On Linux the icon of Umodo's windows comes from there too.", SetBy::Switch, true),
@@ -61,12 +62,22 @@ pub fn is_light(core: &Core) -> bool {
     }
 }
 
+/// Whether nothing moves by itself: as it is set, or as the system wants it.
+pub fn is_still(core: &Core) -> bool {
+    match core.settings.text("umodo", "movements").as_str() {
+        "on" => false,
+        "off" => true,
+        _ => core.sys.still().unwrap_or(false),
+    }
+}
+
 /// The theme that is chosen, as the files that it is made of, and those of apps that have one of their own.
 pub fn look(core: &Core) -> Look {
     let name = core.trying.read().unwrap().clone().unwrap_or_else(|| core.settings.text("umodo", "theme"));
     let mut l = look_of(core, &name);
     l.keys = core.settings.is_on("umodo", "keys-in-buttons");
     l.tips = core.settings.text("umodo", "tips");
+    l.still = is_still(core);
     if let Value::Object(m) = core.settings.get("umodo", "themes-for") {
         l.own = m.iter().filter_map(|(a, n)| Some((a.clone(), look_of(core, n.as_str()?).files))).collect();
     }

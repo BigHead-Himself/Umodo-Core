@@ -80,6 +80,7 @@ pub struct Core {
     pub versions: RwLock<BTreeMap<String, crate::versions::Versions>>,
     /// How everything was drawn last.
     light: AtomicBool,
+    still: AtomicBool,
     /// A theme that is tried on everything while it is being built.
     pub trying: RwLock<Option<String>>,
     /// What apps that somebody is making wrote: when, which one, whether it went wrong, text.
@@ -190,6 +191,7 @@ impl Core {
             next: Default::default(),
             versions: Default::default(),
             light: AtomicBool::new(false),
+            still: AtomicBool::new(false),
             apps_said: Default::default(),
             trying: Default::default(),
             home,
@@ -231,7 +233,7 @@ impl Core {
     /// A setting was changed, wherever that was: what depends on it changes at once.
     fn follow(self: &Arc<Core>, app: &str, name: &str) {
         match (app, name) {
-            ("umodo", "theme" | "themes-for" | "mode" | "light-hours" | "tips" | "keys-in-buttons") => self.look_again(),
+            ("umodo", "theme" | "themes-for" | "mode" | "light-hours" | "tips" | "keys-in-buttons" | "movements") => self.look_again(),
             ("umodo", "zoom") => {
                 let z = self.settings.get(app, name).as_f64().unwrap_or(100.0) as f32 / 100.0;
                 self.window(move |s| s.zoom = z);
@@ -822,12 +824,19 @@ impl Core {
         let l = crate::services::look(self);
         self.say("themes", if l.light { vec![] } else { vec!["themes:dark".into()] });
         self.light.store(l.light, Ordering::Relaxed);
+        self.still.store(l.still, Ordering::Relaxed);
         self.window(move |s| s.look(l));
+    }
+
+    /// Nothing moves by itself, as it was known last.
+    pub fn is_still(&self) -> bool {
+        self.still.load(Ordering::Relaxed)
     }
 
     /// It may have become evening, or the system changed its mind.
     pub fn mind_the_look(&self) {
-        if ["system", "time"].contains(&self.settings.text("umodo", "mode").as_str()) && crate::services::is_light(self) != self.light.load(Ordering::Relaxed) {
+        let light = ["system", "time"].contains(&self.settings.text("umodo", "mode").as_str()) && crate::services::is_light(self) != self.light.load(Ordering::Relaxed);
+        if light || crate::services::is_still(self) != self.still.load(Ordering::Relaxed) {
             self.look_again();
         }
     }

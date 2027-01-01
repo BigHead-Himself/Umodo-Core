@@ -435,6 +435,7 @@ impl Front {
 
     fn theme(&self, ctx: &Context, m: &Menu) {
         Arc::new(theme_for(&self.core, m)).apply(ctx);
+        metalcore::theme::keep_still(ctx, self.core.is_still());
     }
 
     pub fn ask(&mut self, a: Ask) {
