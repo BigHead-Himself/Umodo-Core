@@ -29,5 +29,5 @@ pub fn pack(folder: &Path, month: &str) -> Result<(), String> {
         return Err(format!("{}: it can't be packed", plain.display()));
     }
     let new = p.with_extension("new");
-    std::fs::write(&new, packed).and_then(|_| std::fs::rename(&new, &p)).and_then(|_| std::fs::remove_file(&plain)).map_err(say)
+    std::fs::write(&new, packed).and_then(|_| umodo_formats::disk::replace(&new, &p)).and_then(|_| std::fs::remove_file(&plain)).map_err(say)
 }

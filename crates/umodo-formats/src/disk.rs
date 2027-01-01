@@ -20,18 +20,7 @@ pub fn write(path: &Path, text: &str) -> Result<(), String> {
         if let Ok(m) = fs::metadata(path) {
             let _ = fs::set_permissions(&temp, m.permissions());
         }
-        // Another program can have one of the two open for a moment: an indexer, a virus scanner, an editor.
-        let mut tries = 0;
-        loop {
-            match fs::rename(&temp, path) {
-                Ok(()) => return Ok(()),
-                Err(e) if tries < 5 && (path.exists() || e.kind() == std::io::ErrorKind::PermissionDenied) => {
-                    tries += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(10 << tries));
-                }
-                Err(e) => return Err(e),
-            }
-        }
+        replace(&temp, path)
     })();
     if done.is_err() {
         let _ = fs::remove_file(&temp);
@@ -56,6 +45,22 @@ pub fn write(path: &Path, text: &str) -> Result<(), String> {
         }
     }
     done.map_err(say)
+}
+
+/// Puts a file that has just been written in the place of another one. Another program can have one of the two open for a
+/// moment (an indexer, a virus scanner, an editor): then it is tried again, for a bit more than half a second.
+pub fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match fs::rename(new, path) {
+            Ok(()) => return Ok(()),
+            Err(e) if tries < 5 && (path.exists() || e.kind() == std::io::ErrorKind::PermissionDenied) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10 << tries));
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Adds lines to a log. A last line that was cut short by a crash gets its end first, so that it loses only itself.
@@ -152,6 +157,19 @@ mod tests {
             write(&p, "three, which is longer\n").unwrap();
             write(&p, "4\n").unwrap();
             assert_eq!(read(&p).unwrap(), "4\n");
+            drop(_held);
+            // One that only looks into it for a moment, as a virus scanner does, is waited for.
+            let held = OpenOptions::new().read(true).share_mode(1 | 2).open(&p).unwrap();
+            let new = p.with_extension("new");
+            fs::write(&new, "five\n").unwrap();
+            assert!(fs::rename(&new, &p).is_err(), "it is held");
+            let lets_go = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(90));
+                drop(held);
+            });
+            replace(&new, &p).unwrap();
+            lets_go.join().unwrap();
+            assert_eq!(read(&p).unwrap(), "five\n");
         }
         fs::remove_dir_all(&d).unwrap();
     }

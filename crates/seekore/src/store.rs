@@ -203,7 +203,7 @@ impl Disk {
         f.sync_all().map_err(say)?;
         let len = f.metadata().map_err(say)?.len();
         drop(f);
-        std::fs::rename(&new, path).map_err(say)?;
+        umodo_formats::disk::replace(&new, path).map_err(say)?;
         Ok(len)
     }
 

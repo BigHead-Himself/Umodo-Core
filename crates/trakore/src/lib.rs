@@ -159,7 +159,7 @@ fn err(p: &Path) -> impl Fn(std::io::Error) -> String + '_ {
 /// Writes a file so that it is there as a whole or as it was.
 fn write_whole(p: &Path, data: &[u8]) -> Result<(), String> {
     let t = p.with_extension("new");
-    std::fs::write(&t, data).and_then(|_| std::fs::rename(&t, p)).map_err(err(p))
+    std::fs::write(&t, data).and_then(|_| umodo_formats::disk::replace(&t, p)).map_err(err(p))
 }
 
 impl Tracks {
