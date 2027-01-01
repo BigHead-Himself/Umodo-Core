@@ -5,16 +5,17 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use umodex::live::Live;
+use umodex::Umodex;
 use umodex::results::Row;
 use umodo_core::{core, index::split};
 use umodo_explore::*;
 use umodo_formats::arrange::{By, What};
-use umodo_formats::query::words::kind_of_ext;
+use umodo_formats::query::{natural, words::kind_of_ext};
 use umodo_formats::time::{Now, utc_text};
-use umodo_host::Waker;
+use umodo_host::{Waker, busy};
 
 /// Kinds of files: name, title, icon and hue.
 pub const FILES: &[(&str, &str, &str, f32)] = &[
@@ -145,6 +146,8 @@ pub fn text(a: &Ask, kind: &str) -> String {
             // So many folders are above what lies right in it.
             Tree::Folders if a.levels.is_some() => format!("in:{} depth:..{}", quoted(&whole(&a.at)), whole(&a.at).trim_end_matches('/').matches('/').count() + 1 + a.levels.unwrap_or(0) as usize),
             Tree::Folders => format!("in:{}", quoted(&whole(&a.at))),
+            // Otherwise, a tag holds those below it too.
+            Tree::Tags if a.levels == Some(0) => format!("whole:tag:{}", quoted(&a.at)),
             Tree::Tags => format!("#{}", quoted(&a.at)),
             Tree::Contexts => format!("contexts:{}", quoted(&a.at)),
         });
@@ -166,6 +169,15 @@ pub fn text(a: &Ask, kind: &str) -> String {
         }
     }
     l.join(" ")
+}
+
+/// What the results are in order of, as the index reads it.
+fn order(l: &[String], kind: &str) -> String {
+    let one = |s: &String| {
+        let (n, r) = s.split_once(' ').map_or((s.as_str(), String::new()), |x| (x.0, format!(" {}", x.1)));
+        format!("{}{r}", dividing(n, kind))
+    };
+    l.iter().map(one).collect::<Vec<_>>().join("; ")
 }
 
 type Values = Vec<(Value, usize)>;
@@ -283,8 +295,9 @@ struct Known {
 pub struct Everything {
     pub things: Things,
     waker: Option<Waker>,
-    /// The searches that are open, the last one at the end.
+    /// The searches that are open, the last one at the end, and the index that they are in.
     lives: Vec<(umodex::ask::Ask, Arc<Live>)>,
+    of: Weak<Umodex>,
     told: Arc<AtomicU64>,
     later: Arc<Later>,
     pub hidden: bool,
@@ -296,7 +309,11 @@ impl Everything {
         self.things.start(w);
     }
 
-    fn live(&mut self, u: &umodex::Umodex, ask: umodex::ask::Ask) -> Arc<Live> {
+    fn live(&mut self, u: &Arc<Umodex>, ask: umodex::ask::Ask) -> Arc<Live> {
+        if self.of.as_ptr() != Arc::as_ptr(u) {
+            self.lives.clear();
+            self.of = Arc::downgrade(u);
+        }
         if let Some(n) = self.lives.iter().position(|l| l.0 == ask) {
             let l = self.lives.remove(n);
             self.lives.push(l.clone());
@@ -309,12 +326,21 @@ impl Everything {
                 w.wake();
             }
         });
-        // Several areas can be open, and a tree asks for each of its folders.
-        if self.lives.len() > 60 {
-            self.lives.remove(0);
-        }
+        // Somebody may come back to the last ones.
+        self.end(6);
         self.lives.push((ask, l.clone()));
         l
+    }
+
+    /// Ends the searches that nobody shows any more, but for so many: each goes on with every change on the disks.
+    pub fn end(&mut self, but: usize) {
+        let is_spare = |l: &Arc<Live>| Arc::strong_count(l) == 1;
+        let mut over = self.lives.iter().filter(|l| is_spare(&l.1)).count().saturating_sub(but);
+        self.lives.retain(|l| {
+            let ends = over > 0 && is_spare(&l.1);
+            over -= usize::from(ends);
+            !ends
+        });
     }
 
     /// Hidden files aren't shown, unless somebody asks for them.
@@ -456,12 +482,11 @@ impl Source for Everything {
             return Arc::new(c);
         };
         let hide = self.hides(ask);
-        let by = |l: &[String]| l.iter().map(|s| { let (n, r) = s.split_once(' ').map_or((s.as_str(), String::new()), |x| (x.0, format!(" {}", x.1))); format!("{}{r}", dividing(n, &ask.kind)) }).collect::<Vec<_>>().join("; ");
         let mut trouble = None;
         let infos: Vec<(String, InfoKind)> = if ask.group.is_empty() { vec![] } else { self.infos(&ask.kind).into_iter().map(|k| (dividing(&k.name, &ask.kind).to_string(), k)).collect() };
         let mut open = |s: &mut Everything, find: String| {
             let mut a = umodex::ask::Ask { find, ..Default::default() };
-            for (l, sort) in [(by(&ask.sort), true), (by(&ask.group), false)] {
+            for (l, sort) in [(order(&ask.sort, &ask.kind), true), (order(&ask.group, &ask.kind), false)] {
                 if !l.is_empty() {
                     match if sort { a.clone().sort(&l) } else { a.clone().group(&l) } { Ok(x) => a = x, Err(e) => trouble = Some(e) }
                 }
@@ -537,10 +562,54 @@ impl Source for Everything {
                     }
                     let p = whole(path);
                     let Some((d, e)) = disks.iter().filter_map(|d| Some((*d, d.at_path(&p)?))).max_by_key(|x| x.0.about.root.len()) else { return vec![] };
-                    d.kids(e).into_iter().filter(|k| seen(d, *k)).map(|k| Fold { path: at_of(&d.path(k)), title: d.name(k).into_owned(), icon: "folder".into(), hue: None, count: None, deeper: deeper(d, k) }).collect()
+                    let mut l: Vec<(String, Fold)> = d.kids(e).into_iter().filter(|k| seen(d, *k)).map(|k| {
+                        let title = d.name(k).into_owned();
+                        (title.to_lowercase(), Fold { path: at_of(&d.path(k)), title, icon: "folder".into(), hue: None, count: None, deeper: deeper(d, k) })
+                    }).collect();
+                    // The index has those that came since the disk was read behind the others.
+                    l.sort_by(|a, b| natural(&a.0, &b.0));
+                    l.into_iter().map(|x| x.1).collect()
                 })
             }
         }
+    }
+
+    fn right_in(&mut self, ask: &Ask, most: usize, now: &Now) -> (Vec<Item>, usize) {
+        let a = Ask { levels: Some(0), group: vec![], ..ask.clone() };
+        if things::app_of(&a.kind).is_some() || a.kind.is_empty() && a.tree == Tree::Contexts {
+            return self.things.right_in(&a, most, now);
+        }
+        let (files, folders) = (a.kind.is_empty() || is_file_kind(&a.kind), a.tree == Tree::Folders);
+        // At the top there are disks, and no files beside them.
+        if files && a.at.is_empty() || folders && a.kind == "folder" {
+            return (vec![], 0);
+        }
+        let Some(u) = core().index() else { return (vec![], 0) };
+        // A search that is done once: the folder is read from its own list.
+        let find = text(&a, if folders && matches!(a.kind.as_str(), "" | "disk") { "file" } else { &a.kind }) + self.hides(&a);
+        let q = umodex::ask::Ask { find, ..Default::default() };
+        let p = u.search_until(q.clone().sort(&order(&a.sort, &a.kind)).unwrap_or(q), 0..most, &busy::mark());
+        let rest = p.total.saturating_sub(most);
+        // Albums and people can be in no folder, and then they are at the top.
+        (p.rows.into_iter().map(item).filter(|i| !a.at.is_empty() || !folders || i.at.is_empty()).collect(), rest)
+    }
+
+    fn follow(&mut self, tree: Tree, places: &[String]) -> Option<Box<dyn Fn() -> bool>> {
+        let l: Vec<String> = places.iter().filter(|p| !p.is_empty()).map(|p| whole(p)).collect();
+        if tree != Tree::Folders || l.is_empty() {
+            return None;
+        }
+        let u = core().index()?;
+        let (told, waker) = (self.told.clone(), self.waker.clone());
+        let w = u.files().watch(l, move || {
+            told.fetch_add(1, Relaxed);
+            if let Some(w) = &waker {
+                w.wake();
+            }
+        });
+        // It can be opened anew with other settings.
+        let of = Arc::downgrade(&u);
+        Some(Box::new(move || Arc::strong_count(&w) > 0 && of.strong_count() > 0))
     }
 
     fn values(&mut self, ask: &Ask, info: &str) -> Vec<(Value, usize)> {
@@ -631,6 +700,12 @@ impl Source for All {
     }
     fn below(&mut self, tree: Tree, path: &str) -> Vec<Fold> {
         self.0.borrow_mut().below(tree, path)
+    }
+    fn right_in(&mut self, ask: &Ask, most: usize, now: &Now) -> (Vec<Item>, usize) {
+        self.0.borrow_mut().right_in(ask, most, now)
+    }
+    fn follow(&mut self, tree: Tree, places: &[String]) -> Option<Box<dyn Fn() -> bool>> {
+        self.0.borrow_mut().follow(tree, places)
     }
     fn values(&mut self, ask: &Ask, info: &str) -> Vec<(Value, usize)> {
         self.0.borrow_mut().values(ask, info)

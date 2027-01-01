@@ -321,7 +321,7 @@ impl Explorer {
     }
 
     /// The rows without those that somebody has hidden with "S".
-    pub(crate) fn soloed(&mut self, mut rows: Vec<crate::branches::Row>) -> Vec<crate::branches::Row> {
+    pub(crate) fn soloed(&mut self, mut rows: Vec<crate::grow::Row>) -> Vec<crate::grow::Row> {
         let Some(m) = &mut self.mini else { return rows };
         let Some(k) = &m.solo else { return rows };
         let Some(n) = rows.iter().position(|r| r.key() == *k) else {

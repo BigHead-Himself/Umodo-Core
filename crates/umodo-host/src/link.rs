@@ -1,7 +1,7 @@
 //! The way between the shell and an app: a channel to a thread, or the standard streams of a process.
 
 use crate::app::App;
-use crate::host::Host;
+use crate::host::{Ends, Host};
 use crate::say::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -58,19 +58,24 @@ pub fn start(name: &str, make: impl FnOnce() -> Box<dyn App> + Send + 'static, s
         let _ = tell.lock().unwrap().send(m);
         bell();
     });
-    let itself = to.clone();
+    let (itself, ends) = (to.clone(), Ends::default());
+    let e = ends.clone();
     let thread = std::thread::Builder::new().name(format!("umodo-{name}")).stack_size(8 << 20);
     thread
         .spawn(move || {
             let gone = say.clone();
             let run = catch_unwind(AssertUnwindSafe(move || {
-                Host::new(make(), services, say).itself(itself).run(get);
+                Host::new(make(), services, say).itself(itself, e).run(get);
             }));
             let why = run.err().map(|e| e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or("It stopped".into()));
             gone(FromApp::Gone(why.unwrap_or_default()));
         })
         .expect("a thread");
-    Link { to: Box::new(move |m| to.send(m).is_ok()), from, child: None }
+    let to = move |m| {
+        ends.comes(&m);
+        to.send(m).is_ok()
+    };
+    Link { to: Box::new(to), from, child: None }
 }
 
 fn write<T: Serialize>(w: &mut impl Write, m: &T) -> io::Result<()> {
@@ -138,7 +143,8 @@ pub fn serve(make: impl FnOnce() -> Box<dyn App>) {
     let waits: Arc<Mutex<HashMap<u64, SyncSender<Answer>>>> = Default::default();
     let far = Far { say: say.clone(), next: AtomicU64::new(1), waits: waits.clone() };
     let (to, get): (Sender<ToApp>, _) = channel();
-    let itself = to.clone();
+    let (itself, ends) = (to.clone(), Ends::default());
+    let e = ends.clone();
     std::thread::spawn(move || {
         let mut r = io::BufReader::with_capacity(1 << 20, io::stdin());
         // An answer goes to the thread that waits for it, past everything else.
@@ -147,17 +153,21 @@ pub fn serve(make: impl FnOnce() -> Box<dyn App>) {
                 if let Some(w) = waits.lock().unwrap().remove(&call) {
                     let _ = w.send(error.map_or(Ok(with), Err));
                 }
-            } else if to.send(m).is_err() {
+                continue;
+            }
+            e.comes(&m);
+            if to.send(m).is_err() {
                 return;
             }
         }
         // Umodo is gone. The app gets a moment to save, and nothing that it waits for comes any more.
+        e.comes(&ToApp::Stop);
         let _ = to.send(ToApp::Stop);
         waits.lock().unwrap().clear();
         std::thread::sleep(Duration::from_secs(5));
         std::process::exit(0);
     });
-    Host::new(make(), Arc::new(far), say).itself(itself).run(get);
+    Host::new(make(), Arc::new(far), say).itself(itself, ends).run(get);
 }
 
 /// Starts an app that is a program of its own. `services` answers what it asks for.
@@ -284,6 +294,80 @@ mod tests {
         l.say(ToApp::Stop);
         while !matches!(l.from.recv_timeout(Duration::from_secs(20)), Ok(FromApp::Gone(_)) | Err(_)) {}
         assert_eq!(json!(*core.0.lock().unwrap()), json!([["clock:early"], ["clock:late"], []]));
+    }
+
+    /// It never finishes a picture, a command or what it does by itself, unless nobody waits for that any more.
+    #[test]
+    fn what_is_closed_ends() {
+        struct Endless;
+        impl Endless {
+            fn work(&self, cx: &mut Cx, what: &str) {
+                cx.toast("hourglass", format!("{what} begins"));
+                while !busy::is_over() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        impl App for Endless {
+            fn manifest(&self) -> Manifest {
+                Manifest::new("endless", "Endless", "clock", 0.0, "")
+            }
+            fn open(&mut self, cx: &mut Cx, area: Area, _: &str, _: &Value) {
+                if area == 8 {
+                    self.work(cx, "Opening");
+                }
+            }
+            fn close(&mut self, cx: &mut Cx, area: Area) {
+                cx.toast("x", format!("{area} closed"));
+            }
+            fn view(&mut self, _: &mut Ui, cx: &mut Cx, v: &View) {
+                if v.area == 7 {
+                    self.work(cx, "A picture");
+                }
+            }
+            fn run(&mut self, cx: &mut Cx, _: &Run) -> bool {
+                self.work(cx, "A command");
+                true
+            }
+        }
+        let l = start("endless", || Box::new(Endless), Arc::new(Double), Arc::new(|| ()));
+        let hears = |what: &str| loop {
+            match l.from.recv_timeout(Duration::from_secs(20)).unwrap() {
+                FromApp::Say(Say::Toast { text, .. }) if text == what => break,
+                FromApp::Drawn(d) if d.says.iter().any(|s| matches!(s, Say::Toast { text, .. } if text == what)) => break,
+                _ => (),
+            }
+        };
+        let quiet = |ms: u64| std::thread::sleep(Duration::from_millis(ms));
+        l.say(ToApp::Hello(Hello::default()));
+        let open = |area: Area| l.say(ToApp::Open(Opened { area, kind: "main".into(), state: Value::Null }));
+        open(7);
+        l.say(frame(1, vec![]));
+        quiet(60);
+        // Another one that is closed has nothing to do with it.
+        l.say(ToApp::Close(9));
+        assert!(l.from.try_iter().all(|m| !matches!(m, FromApp::Drawn(_))));
+        l.say(ToApp::Close(7));
+        hears("A picture begins");
+        hears("9 closed");
+        hears("7 closed");
+        // The same number again, also if it is closed before anybody has come to open it.
+        open(8);
+        quiet(30);
+        l.say(ToApp::Close(8));
+        open(8);
+        l.say(ToApp::Close(8));
+        for what in ["Opening begins", "8 closed", "Opening begins", "8 closed"] {
+            hears(what);
+        }
+        // A command goes on when something is closed, but not when the app is to stop.
+        l.say(ToApp::Run(Run { command: "work".into(), ..Default::default() }));
+        l.say(ToApp::Close(7));
+        quiet(60);
+        assert!(!l.from.try_iter().any(|m| matches!(m, FromApp::Say(_))));
+        l.say(ToApp::Stop);
+        hears("A command begins");
+        while !matches!(l.from.recv_timeout(Duration::from_secs(20)), Ok(FromApp::Gone(_)) | Err(_)) {}
     }
 
     #[test]

@@ -52,7 +52,7 @@ fn what_is_said_gets_into_the_prompt() {
     let mic = icon(&q, "mic").center();
     q.click_at(mic.x, mic.y);
     until(&mut q, "it hears", |_| w.call("explorer", "dictation", Value::Null)["phase"] == "records");
-    (0..8).for_each(|_| drop(q.frame()));
+    (0..8).for_each(|_| _ = q.frame());
     rest(&mut q);
     shot(&q, "ask-hears");
     assert_eq!(told(), ["start"]);

@@ -2,7 +2,7 @@
 
 use egui::{Event, PointerButton, Pos2, Rect, Ui};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use umodo_host::*;
 use umodo_shell::NoDesk;
 use umodo_shell::quiet::Quiet;
@@ -34,7 +34,10 @@ impl App for Slow {
             s.frames.push((r, events));
             s.takes
         };
-        std::thread::sleep(takes);
+        let start = Instant::now();
+        while start.elapsed() < takes && !busy::is_over() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }
 
@@ -106,6 +109,26 @@ fn what_was_done_is_not_worked_off_later() {
     assert_eq!(got, downs);
     let moves: Vec<f32> = all.iter().filter_map(|e| if let Event::PointerMoved(p) = e { Some(p.y) } else { None }).collect();
     assert!(moves.is_sorted(), "{moves:?}");
+}
+
+/// Nobody draws after the last window was closed, and the app is still busy with it then.
+#[test]
+fn what_is_drawn_for_a_window_ends_with_it() {
+    let (mut q, seen) = open(600_000);
+    q.stage.mouse(500.0, 300.0);
+    q.frame();
+    assert!(q.shell.busy());
+    let (w, start) = (q.win, Instant::now());
+    q.shell.close_window(w);
+    q.shell.tell();
+    seen.lock().unwrap().takes = Duration::ZERO;
+    q.shell.open_window("slow");
+    q.win = q.shell.windows[0].id;
+    finish(&mut q);
+    assert!(q.win != w && q.says("Slow"));
+    assert!(start.elapsed() < Duration::from_secs(10));
+    // What it had drawn for the other one came too late.
+    assert!(!q.shell.apps.running["slow"].pictures.contains_key(&w));
 }
 
 #[test]

@@ -130,6 +130,19 @@ pub trait Source {
     fn trees(&self) -> Vec<Tree>;
     /// The folders right below one, or the uppermost for "".
     fn below(&mut self, tree: Tree, path: &str) -> Vec<Fold>;
+    /// At most so many of the things right in the place that is asked about, not deeper, and how many more there are. In a tree of
+    /// folders, those aren't among them. This is asked for each folder that is open: it must not take longer if there are many others.
+    fn right_in(&mut self, ask: &Ask, most: usize, now: &Now) -> (Vec<Item>, usize) {
+        let f = self.find(&Ask { levels: Some(0), group: vec![], ..ask.clone() }, now);
+        let (mut l, rest) = (f.rows(0..most), f.total().saturating_sub(most));
+        l.retain(|i| !i.folder || ask.tree != Tree::Folders);
+        (l, rest)
+    }
+    /// Somebody looks at what is right in these places. As long as what comes back is held, [`Source::mark`] is another number when
+    /// something in them has changed; asked, it says whether it still hears of that. None: the mark tells of every change anyway.
+    fn follow(&mut self, _tree: Tree, _places: &[String]) -> Option<Box<dyn Fn() -> bool>> {
+        None
+    }
     /// The values that things of a kind have for an info, with how many of those that are asked for have each: 0 where there
     /// are such things, but not among them.
     fn values(&mut self, ask: &Ask, info: &str) -> Vec<(Json, usize)>;
@@ -388,7 +401,11 @@ impl Listed {
         let wants: Vec<_> = ask.wants.iter().map(|(k, w)| (k, w.ready(now), self.infos.iter().find(|x| x.name == *k))).collect();
         move |i: &Item, text: (&str, &str)| {
             (ask.kind.is_empty() || i.kind == ask.kind)
-                && (ask.at.is_empty() && ask.levels.is_none() || places(i, ask.tree).iter().any(|p| is_in(p, &ask.at, ask.levels)))
+                && (ask.at.is_empty() && ask.levels.is_none() || {
+                    // What is in no place at all is right at the top.
+                    let l = places(i, ask.tree);
+                    ask.at.is_empty() && l.is_empty() || l.iter().any(|p| is_in(p, &ask.at, ask.levels))
+                })
                 && (ask.tags.is_empty() || {
                     let yes = || ask.tags.iter().filter(|t| t.1);
                     ask.tags.iter().filter(|t| !t.1).all(|t| !has_tag(i, &t.0)) && (yes().next().is_none() || if ask.any { yes().any(|t| has_tag(i, &t.0)) } else { yes().all(|t| has_tag(i, &t.0)) })
@@ -438,7 +455,8 @@ pub fn places(i: &Item, tree: Tree) -> Vec<String> {
     }
 }
 
-fn is_in(at: &str, of: &str, levels: Option<u32>) -> bool {
+/// Whether a place is this one or in it, at most so many levels deeper.
+pub(crate) fn is_in(at: &str, of: &str, levels: Option<u32>) -> bool {
     if of.is_empty() {
         return levels.is_none_or(|l| at.split('/').filter(|p| !p.is_empty()).count() as u32 <= l);
     }

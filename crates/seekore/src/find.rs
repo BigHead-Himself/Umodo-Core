@@ -190,9 +190,9 @@ impl Look<'_> {
 
     // ---- From the lists of a few folders.
 
-    /// So many entries are looked at one by one before it is quicker to go past all of them.
+    /// So many entries are looked at one by one before it is quicker to go past all of them, which all processors do together.
     fn most(&self) -> usize {
-        (self.disk.len() / 300).max(1000)
+        (self.disk.len() / 60).max(1000)
     }
 
     /// The entries that fit, in their order, if the lists of a few folders can tell. None: all entries have to be looked at.

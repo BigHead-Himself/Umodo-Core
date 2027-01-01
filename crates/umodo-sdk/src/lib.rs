@@ -2,6 +2,7 @@
 //! draws it and does everything else.
 
 pub mod ai;
+pub mod busy;
 pub mod color;
 pub mod cx;
 pub mod explore;

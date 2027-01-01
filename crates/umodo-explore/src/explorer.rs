@@ -91,7 +91,6 @@ pub struct Explorer {
     pub(crate) edit: Option<Edit>,
     /// Groups and folders that are closed or open: the others are as they are at first.
     pub(crate) turned: HashSet<String>,
-    pub(crate) inside: HashMap<String, Arc<dyn Found>>,
     pub(crate) tab: usize,
     pub(crate) marquee: Option<(egui::Pos2, BTreeSet<String>)>,
     pub(crate) preview: bool,
@@ -106,7 +105,8 @@ pub struct Explorer {
     pub(crate) quick: crate::quick::Quick,
     pub(crate) chooser: crate::infos::Chooser,
     pub(crate) prompt: Option<crate::ask::Prompt>,
-    pub(crate) twigs: crate::branches::Twigs,
+    pub(crate) twigs: crate::grow::Twigs,
+    pub(crate) grown: crate::grow::Grown,
     /// The values of the infos that things are filtered by, until something else is asked for.
     pub(crate) facets: HashMap<String, Rc<Vec<(Json, usize)>>>,
     pub(crate) pop: Option<&'static str>,
@@ -115,7 +115,7 @@ pub struct Explorer {
     /// The lowest and the highest value of an info, for looks that depend on them.
     pub(crate) ranges: HashMap<String, (f64, f64)>,
     /// The rows of the tree, while the results are shown as one.
-    pub(crate) order: Option<Rc<Vec<crate::branches::Row>>>,
+    pub(crate) order: Option<Rc<Vec<crate::grow::Row>>>,
     pub(crate) totals: crate::table::Totals,
     /// Somebody wants to choose what is shown.
     pub(crate) wants_infos: bool,
@@ -149,7 +149,7 @@ pub struct Explorer {
     /// What can be done when nothing was found: name, icon, title and tooltip of a button. A click is [`Did::Act`].
     pub missed: Option<Action>,
     /// The rows of a tree that the source has made, as they were drawn last.
-    pub(crate) outlined: Option<crate::branches::Outlined>,
+    pub(crate) outlined: Option<crate::grow::Outlined>,
     /// When the infos to choose from were last in sight.
     pub(crate) infos_at: f64,
     pub(crate) results: Option<Rect>,
@@ -210,7 +210,6 @@ impl Explorer {
             reveal: false,
             edit: None,
             turned: HashSet::new(),
-            inside: HashMap::new(),
             tab: 0,
             marquee: None,
             preview: false,
@@ -225,6 +224,7 @@ impl Explorer {
             chooser: Default::default(),
             prompt: None,
             twigs: Default::default(),
+            grown: Default::default(),
             facets: HashMap::new(),
             pop: None,
             open_folds: HashSet::new(),
@@ -556,8 +556,11 @@ impl Explorer {
         let v = self.seek.view.clone().unwrap_or_default();
         a.sort = v.sort;
         a.group = v.group;
-        if v.r#as == Some(ViewKind::Board) && a.group.is_empty() {
-            a.group = vec!["kind".into()];
+        match v.r#as {
+            Some(ViewKind::Board) if a.group.is_empty() => a.group = vec!["kind".into()],
+            // Its folders are its groups.
+            Some(ViewKind::Tree) if self.source.packs().is_empty() => a.group.clear(),
+            _ => {}
         }
         a
     }
@@ -581,10 +584,10 @@ impl Explorer {
         self.finds += 1;
         self.ranges.clear();
         self.rows.clear();
-        self.inside.clear();
         self.facets.clear();
         if other {
             self.reveal = false;
+            self.grown.anew();
             self.note();
         }
         // How many things a saved search finds is shown beside it.
@@ -610,9 +613,7 @@ impl Explorer {
 
     /// Closes a branch of a tree that a source makes itself, or opens it again. `key`: as [`crate::mini::key_of`] says it.
     pub fn turn(&mut self, key: &str) {
-        if !self.open_folds.remove(key) {
-            self.open_folds.insert(key.into());
-        }
+        self.turn_fold(key.into());
         self.did.push(Did::Changed);
     }
 
@@ -1121,8 +1122,8 @@ impl Explorer {
                     if let Some(f) = &self.found {
                         go(&f.groups(), "", &mut self.turned);
                     }
-                    self.open_folds.clear();
                 }
+                self.turn_folds(open);
             }
             c => {
                 if let Some(n) = c.strip_prefix("rate-").and_then(|n| n.parse::<u32>().ok()) {

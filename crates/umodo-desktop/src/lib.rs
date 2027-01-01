@@ -116,6 +116,8 @@ struct Desktop {
     pub first: Option<Duration>,
     /// When what is open was last given to `saved`.
     kept: Instant,
+    /// The windows that the shell had the last time.
+    had: Vec<Win>,
 }
 
 /// Runs the windows of a shell until the last one is closed, or for good. `make` gets what rings when an app has something new.
@@ -162,7 +164,7 @@ pub fn run(options: Options, make: impl FnOnce(Teller) -> Shell) -> Result<(), S
         lines: HashMap::new(),
         #[cfg(windows)]
         spare: None,
-        shell, ctx, painter, windows: HashMap::new(), options, started, first: None, kept: Instant::now(),
+        shell, ctx, painter, windows: HashMap::new(), options, started, first: None, kept: Instant::now(), had: vec![],
     };
     desktop.shell.has_notes = cfg!(windows);
     events.run_app(&mut desktop).map_err(|e| e.to_string())
@@ -503,6 +505,12 @@ impl Desktop {
 
     /// Makes the windows that the shell has and the system hasn't, and the other way around.
     fn sync(&mut self, events: &ActiveEventLoop) {
+        let has: Vec<Win> = self.shell.windows.iter().map(|w| w.id).collect();
+        if self.had.iter().any(|w| !has.contains(w)) {
+            // There may be no frame after this one.
+            self.shell.tell();
+        }
+        self.had = has;
         #[cfg(windows)]
         {
             self.sync_panes(events);

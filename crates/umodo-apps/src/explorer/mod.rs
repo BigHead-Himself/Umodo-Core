@@ -561,6 +561,7 @@ impl App for ExplorerApp {
         self.ex.close(area);
         self.fixed.remove(&area);
         self.previews.remove(&area);
+        self.all.0.borrow_mut().end(0);
     }
 
     fn follow(&mut self, cx: &mut Cx, area: Area, what: &Follow) {

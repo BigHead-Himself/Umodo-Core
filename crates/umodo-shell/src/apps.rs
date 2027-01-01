@@ -197,7 +197,11 @@ impl Apps {
                         .collect()
                 };
                 let (base, over) = (say(d.base), say(d.over));
-                let p = r.pictures.entry(d.window).or_default();
+                // The window can be closed by now.
+                let Some(p) = r.pictures.get_mut(&d.window) else {
+                    out.extend(d.says.into_iter().filter(|s| !matches!(s, Say::Contexts(_))).map(|s| (app.into(), FromApp::Say(s))));
+                    return;
+                };
                 p.n = d.n;
                 (p.base, p.over, p.over_at) = (base, over, d.over_at);
                 (p.cursor, p.drags, p.lets, p.ime, p.typing, p.wheel) = (d.cursor, d.drags, d.lets, d.ime, d.typing, d.wheel);

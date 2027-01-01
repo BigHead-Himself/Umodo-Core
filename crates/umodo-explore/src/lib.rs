@@ -9,6 +9,7 @@ mod charts;
 mod chips;
 pub mod explorer;
 pub mod film;
+mod grow;
 pub mod host;
 pub mod infos;
 mod look;

@@ -243,12 +243,20 @@ impl Umodex {
 
     /// Searches once, and shows these rows.
     pub fn search(&self, ask: impl Into<Ask>, rows: Range<usize>) -> Page {
+        self.search_until(ask, rows, &AtomicBool::new(false))
+    }
+
+    /// The same. If somebody sets the mark meanwhile, it ends soon, and has found nothing, or not everything.
+    pub fn search_until(&self, ask: impl Into<Ask>, rows: Range<usize>, over: &AtomicBool) -> Page {
         let (ask, say, now) = (ask.into(), Say(self.core.state.clone()), Now::here());
         let s = umodo_formats::query::parse(&ask.find);
         let asked = self.core.read().infos_asked(&s.query);
         let plan = results::plan(&s, asked.as_ref(), &now);
         self.seeker.with(|d| {
-            let found = seekore::found::search(d, &plan, results::index_sort(&ask), &say, None);
+            let found = seekore::found::search(d, &plan, results::index_sort(&ask), &say, Some(over));
+            if over.load(Relaxed) {
+                return Page::default();
+            }
             let r = Results::make(&ask, &s, &say, d, &found, &now);
             r.page(&self.core.read(), d, Some(&found), rows).unwrap_or_default()
         })

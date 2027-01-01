@@ -722,8 +722,9 @@ impl Shell {
         self.changed = true;
     }
 
-    /// Tells the apps which of their areas are open now.
-    fn tell(&mut self) {
+    /// Tells the apps which of their areas are open now. With each frame, and when a window has closed: there may be none left that is
+    /// drawn, and what an app is still busy with for that one ends with this.
+    pub fn tell(&mut self) {
         let mut now: BTreeMap<Area, (String, String, Value)> = BTreeMap::new();
         for w in &self.windows {
             for t in w.works.iter().flat_map(|k| k.tabs()).filter(|t| !t.kind.is_empty()) {

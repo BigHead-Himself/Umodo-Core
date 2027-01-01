@@ -6,13 +6,13 @@ use egui::{Color32, Context, Event, Id, Key, LayerId, Modifiers, Order, RawInput
 use metalcore::Theme;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use umodo_formats::doc::File;
 use umodo_formats::types::look;
-use umodo_sdk::{Area, Cx, Look, Part, Say, Services, Teller, Waker, Win};
+use umodo_sdk::{Area, Cx, Look, Part, Say, Services, Teller, Waker, Win, busy};
 
 pub struct Host {
     app: Box<dyn App>,
@@ -29,6 +29,63 @@ pub struct Host {
     /// Windows in which something had the keyboard after the last frame, and whether it was a text field.
     wrote: BTreeMap<Win, bool>,
     drawn: bool,
+    ends: Ends,
+}
+
+/// What an app is busy with, and what was closed before it could hear of that: whoever brings its messages shows them here first.
+#[derive(Clone, Default)]
+pub(crate) struct Ends(Arc<Mutex<Closed>>);
+
+#[derive(Default)]
+struct Closed {
+    /// The app is to stop.
+    all: bool,
+    /// So many messages about the end of an area are still on their way.
+    areas: BTreeMap<Area, usize>,
+    /// The area that the app does something for now, if it is for one, and the mark that says that it is over.
+    now: (Option<Area>, Arc<AtomicBool>),
+}
+
+impl Closed {
+    fn is_over(&self, area: Option<Area>) -> bool {
+        self.all || area.is_some_and(|a| self.areas.contains_key(&a))
+    }
+}
+
+impl Ends {
+    /// A message is on its way to the app.
+    pub fn comes(&self, m: &ToApp) {
+        let mut c = self.0.lock().unwrap();
+        match m {
+            ToApp::Stop => c.all = true,
+            ToApp::Close(a) => *c.areas.entry(*a).or_default() += 1,
+            _ => return,
+        }
+        if c.is_over(c.now.0) {
+            c.now.1.store(true, SeqCst);
+        }
+    }
+
+    /// The app has heard that an area is closed. Another one can have its number from now on.
+    fn heard(&self, area: Area) {
+        let mut c = self.0.lock().unwrap();
+        if let Some(n) = c.areas.get_mut(&area) {
+            *n -= 1;
+            if *n == 0 {
+                c.areas.remove(&area);
+            }
+        }
+    }
+
+    /// Does something for an area, or for none of them: that is only over when the app stops.
+    fn busy<T>(&self, area: Option<Area>, f: impl FnOnce() -> T) -> T {
+        let mark = {
+            let mut c = self.0.lock().unwrap();
+            c.now = (area, Arc::new(AtomicBool::new(c.is_over(area))));
+            c.now.1.clone()
+        };
+        busy::until(mark, f)
+    }
 }
 
 /// The theme that the files of a look make, each on top of the one before.
@@ -73,11 +130,12 @@ impl Host {
         let s = say.clone();
         let cx = Cx::new(&m.name, services, Waker(Arc::new(move || s(FromApp::Wake))));
         let many_keys = m.many_keys;
-        Host { many_keys, app, cx, ctx, say, busy, held: Default::default(), known: Default::default(), wrote: Default::default(), drawn: false }
+        Host { many_keys, app, cx, ctx, say, busy, held: Default::default(), known: Default::default(), wrote: Default::default(), drawn: false, ends: Default::default() }
     }
 
     /// The way that its messages come. The app can send itself some too, and has to be told when the last one has come.
-    pub(crate) fn itself(mut self, to: Sender<ToApp>) -> Host {
+    pub(crate) fn itself(mut self, to: Sender<ToApp>, ends: Ends) -> Host {
+        self.ends = ends;
         self.cx.teller = Teller(Some(Arc::new(move |name, with| drop(to.send(ToApp::Event { name: name.into(), with })))));
         self
     }
@@ -114,7 +172,7 @@ impl Host {
     fn beat(&mut self) -> Option<Instant> {
         self.cx.contexts.clear();
         self.cx.due = false;
-        let next = self.app.beat(&mut self.cx);
+        let next = self.ends.busy(None, || self.app.beat(&mut self.cx));
         if self.cx.contexts != self.known {
             self.known = std::mem::take(&mut self.cx.contexts);
             let _ = self.cx.call("say-contexts", json!({ "contexts": self.known }));
@@ -139,31 +197,35 @@ impl Host {
                 }
                 self.look(&h.look);
                 self.cx.greet(h);
-                self.app.start(&mut self.cx);
+                self.ends.busy(None, || self.app.start(&mut self.cx));
                 (self.say)(FromApp::Ready(Box::new(self.app.manifest())));
             }
             ToApp::Look(l) => {
                 self.look(&l);
                 self.cx.hello.look = l;
             }
-            ToApp::Open(o) => self.app.open(&mut self.cx, o.area, &o.kind, &o.state),
-            ToApp::Close(a) => self.app.close(&mut self.cx, a),
+            ToApp::Open(o) => self.ends.busy(Some(o.area), || self.app.open(&mut self.cx, o.area, &o.kind, &o.state)),
+            ToApp::Close(a) => {
+                self.ends.heard(a);
+                self.app.close(&mut self.cx, a)
+            }
             ToApp::Frame(f) => {
                 let d = self.frame(f);
                 (self.say)(FromApp::Drawn(Box::new(d)));
                 return true;
             }
             ToApp::Run(r) => {
-                self.app.run(&mut self.cx, &r);
+                // What somebody has told it to do is done, whatever is closed meanwhile.
+                self.ends.busy(None, || self.app.run(&mut self.cx, &r));
                 (self.say)(FromApp::Wake);
             }
             ToApp::Event { name, with } => {
                 if name == "arrangement" && let Some(a) = with["area"].as_u64() {
                     self.cx.arranged.insert(a as Area, with["ui"].clone());
                 }
-                self.app.event(&mut self.cx, &name, &with)
+                self.ends.busy(None, || self.app.event(&mut self.cx, &name, &with))
             }
-            ToApp::Follow { area, what } => self.app.follow(&mut self.cx, area, &what),
+            ToApp::Follow { area, what } => self.ends.busy(Some(area), || self.app.follow(&mut self.cx, area, &what)),
             ToApp::Answer { .. } => (),
             ToApp::Save(area) => (self.say)(FromApp::Saved { area, state: self.app.save(area) }),
             ToApp::Stop => return false,
@@ -214,9 +276,9 @@ impl Host {
         self.cx.contexts.clear();
         self.cx.window = f.window;
         self.cx.shown = f.places.iter().map(|p| p.area).collect();
-        self.app.tick(&mut self.cx);
+        self.ends.busy(None, || self.app.tick(&mut self.cx));
         let mut used: BTreeMap<(Area, Part), Vec2> = Default::default();
-        let (app, cx) = (&mut self.app, &mut self.cx);
+        let (app, cx, ends) = (&mut self.app, &mut self.cx, &self.ends);
         let between = LayerId::new(Order::Middle, Id::unique("between what is drawn and what pops up"));
         let (mut drags, mut lets) = (false, false);
         let mut out = self.ctx.run_ui(raw, |ui| {
@@ -225,11 +287,13 @@ impl Host {
                 let mut one = ui.new_child(UiBuilder::new().scope_id(id).max_rect(p.rect).layout(egui::Layout::top_down(egui::Align::Min)));
                 one.set_clip_rect(p.clip);
                 let v = crate::app::View { area: p.area, kind: &p.kind, part: &p.part, focus: p.focus, room: p.room, flat: p.flat, eye: p.eye, still: p.still };
-                if p.alone {
-                    egui::ScrollArea::vertical().id_salt("alone").auto_shrink([false, false]).show(&mut one, |ui| app.view(ui, cx, &v));
-                } else {
-                    app.view(&mut one, cx, &v);
-                }
+                ends.busy(Some(p.area), || {
+                    if p.alone {
+                        egui::ScrollArea::vertical().id_salt("alone").auto_shrink([false, false]).show(&mut one, |ui| app.view(ui, cx, &v));
+                    } else {
+                        app.view(&mut one, cx, &v);
+                    }
+                });
                 let more = metalcore::flow::wanted(ui.ctx()).map_or(0.0, |y| y - p.rect.min.y);
                 let size = one.min_rect().size();
                 used.insert((p.area, p.part.clone()), Vec2::new(size.x, size.y.max(more)));

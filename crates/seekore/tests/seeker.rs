@@ -162,38 +162,39 @@ fn folders_that_somebody_looks_at() {
     let at = |f: &str| format!("{}/{f}", p.root().trim_end_matches('/'));
     let t = told.clone();
     let w = s.watch(vec![at("here"), at("empty"), at("later")], move || _ = t.fetch_add(1, Relaxed));
-    let knows = |f: &str, there: bool| {
+    // Once it is known that something is there, or that it is gone, the news of it go round right after, or not at all.
+    let heard = |f: &str, there: bool, news: bool| {
         let start = Instant::now();
-        while s.with(|d| d[0].at_path(&at(f)).is_some()) != there {
+        while s.with(|d| d[0].at_path(&at(f)).is_some()) != there || news && told.load(Relaxed) == 0 {
             assert!(start.elapsed() < Duration::from_secs(8), "{f}");
             std::thread::sleep(Duration::from_millis(5));
         }
-        // The news go round right after.
         std::thread::sleep(Duration::from_millis(50));
-        told.swap(0, Relaxed)
+        assert!((told.swap(0, Relaxed) > 0) == news, "{f}");
     };
     std::fs::write(p.root.join("there/a.txt"), "a").unwrap();
     std::fs::write(p.root.join("here/deeper/a.txt"), "a").unwrap();
-    assert_eq!((knows("there/a.txt", true), knows("here/deeper/a.txt", true)), (0, 0));
+    heard("there/a.txt", true, false);
+    heard("here/deeper/a.txt", true, false);
     std::fs::write(p.root.join("here/a.txt"), "a").unwrap();
-    assert!(knows("here/a.txt", true) > 0);
+    heard("here/a.txt", true, true);
     std::fs::remove_file(p.root.join("here/a.txt")).unwrap();
-    assert!(knows("here/a.txt", false) > 0);
+    heard("here/a.txt", false, true);
     // One that comes only now, and one that comes back.
     std::fs::create_dir(p.root.join("later")).unwrap();
-    assert!(knows("later", true) > 0);
+    heard("later", true, true);
     std::fs::write(p.root.join("later/b.txt"), "b").unwrap();
-    assert!(knows("later/b.txt", true) > 0);
+    heard("later/b.txt", true, true);
     std::fs::remove_dir(p.root.join("empty")).unwrap();
-    assert!(knows("empty", false) > 0);
+    heard("empty", false, true);
     std::fs::create_dir(p.root.join("empty")).unwrap();
-    assert!(knows("empty", true) > 0);
+    heard("empty", true, true);
     std::fs::write(p.root.join("empty/c.txt"), "c").unwrap();
-    assert!(knows("empty/c.txt", true) > 0);
+    heard("empty/c.txt", true, true);
     // Nobody looks any more.
     drop(w);
     std::fs::write(p.root.join("here/b.txt"), "b").unwrap();
-    assert_eq!(knows("here/b.txt", true), 0);
+    heard("here/b.txt", true, false);
 }
 
 /// A file that is still being written: nobody says how large it is by now, but a list that shows it can ask.

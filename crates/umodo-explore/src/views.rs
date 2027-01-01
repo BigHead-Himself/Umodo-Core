@@ -339,8 +339,8 @@ impl Explorer {
         if let Some(e) = self.found.as_ref().and_then(|f| f.trouble()) {
             flow::middle(ui, |ui| ui.colored(&e, t.c.danger_text));
         }
-        // A source that makes a tree of its own finds more than things: texts in them, too.
-        let n = if self.source.packs().is_empty() || self.kind_of_view() != ViewKind::Tree { self.total() } else { self.tree_rows(now).len() };
+        // A tree also has folders that nothing is right in, and a source that makes one of its own finds more than things: texts in them, too.
+        let n = if self.kind_of_view() == ViewKind::Tree { self.tree_rows(ui.ctx(), now).len() } else { self.total() };
         if n == 0 {
             let asked = !self.ask.find.trim().is_empty() || self.active_filters() > 0 || !self.ask.at.is_empty();
             if self.found.as_ref().is_some_and(|f| f.waits()) {
@@ -370,6 +370,9 @@ impl Explorer {
             return;
         }
         let kind = self.kind_of_view();
+        if kind != ViewKind::Tree {
+            self.grown = Default::default();
+        }
         let parts = self.parts();
         self.tab = self.tab.min(parts.max(1) - 1);
         if self.split_into() == Some(Split::Tabs) && parts > 0 {

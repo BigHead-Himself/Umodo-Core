@@ -2,73 +2,16 @@
 
 use crate::explorer::{Did, Explorer};
 use umodo_sdk::explore::{Fold, Item};
-use crate::source::{Ask, Tree, places};
+use crate::grow::{Leaf, Row, way_to};
+use crate::source::{Ask, Tree};
 use crate::views::hue_of;
 use egui::{Id, Sense, Stroke, StrokeKind, Ui};
 use metalcore::draw::line;
 use metalcore::{Btn, Col, Field, Metal, Node, Outline, Spot, Theme, Tips, Twig, outline, pop, th};
 use serde_json::{Value as Json, json};
-use std::collections::{BTreeMap, HashSet};
-use std::rc::Rc;
-use umodo_formats::query::natural;
 use umodo_formats::time::Now;
 use umodo_formats::types::info::ViewKind;
 use umodo_host::{Carry, Cx, Load};
-
-/// What a row of a tree stands for.
-#[derive(Clone, Debug)]
-pub(crate) enum Leaf {
-    Fold(Fold),
-    Item(Box<Item>),
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Row {
-    pub depth: usize,
-    pub leaf: Leaf,
-    pub open: bool,
-    /// Something is in it.
-    pub arrow: bool,
-}
-
-/// What a source made, which part of it alone is shown, and the rows of it.
-pub(crate) type Outlined = (Rc<Vec<crate::source::Branch>>, Option<String>, Rc<Vec<Row>>);
-
-impl Row {
-    pub fn item(&self) -> Option<&Item> {
-        match &self.leaf { Leaf::Item(i) => Some(i), _ => None }
-    }
-    /// What it is known by while rows come and go.
-    pub fn key(&self) -> String {
-        match &self.leaf { Leaf::Item(i) => crate::mini::key_of(i), Leaf::Fold(f) => f.path.clone() }
-    }
-}
-
-/// What the rows of a section depend on.
-type Key = (u64, u64, String, bool, bool);
-
-/// The state of the sections with trees.
-#[derive(Default)]
-pub(crate) struct Twigs {
-    find: [String; 3],
-    /// What is in the folders is shown too.
-    items: bool,
-    /// Only contexts where hotkeys conflict.
-    clash: bool,
-    open: HashSet<(Tree, String)>,
-    /// The place that the results were in the last time.
-    seen: [Option<String>; 3],
-    /// Another number when something was opened or closed.
-    turn: u64,
-    rows: [Option<(Key, Rc<Vec<Row>>)>; 3],
-}
-
-/// More folders than that aren't looked through for a word.
-const MOST: usize = 6000;
-
-fn up(path: &str) -> impl Iterator<Item = &str> {
-    path.char_indices().filter(|c| c.1 == '/' && c.0 > 0).map(|c| &path[..c.0])
-}
 
 impl Explorer {
     /// The place that is shown, if it is one of this tree.
@@ -119,11 +62,11 @@ impl Explorer {
         let at = self.place_in(tree);
         let went = w.seen[k].as_ref() != Some(&at);
         if went {
-            w.open.extend(up(&at).map(|p| (tree, p.to_string())));
+            w.open.extend(way_to(&at).into_iter().map(|p| (tree, p)));
             w.seen[k] = Some(at.clone());
             w.turn += 1;
         }
-        let rows = self.section_rows(&mut w, tree, &now);
+        let rows = self.section_rows(ui.ctx(), &mut w, tree, &now);
         if rows.is_empty() {
             let none = if !w.find[k].trim().is_empty() {
                 "Nothing is called so."
@@ -138,7 +81,7 @@ impl Explorer {
         let to = (went && !at.is_empty()).then(|| rows.iter().position(|r| matches!(&r.leaf, Leaf::Fold(f) if f.path == at))).flatten();
         let id = ui.scope_id().with(("branches", k));
         let cols = [Col::new("title", "", "", 10.0)];
-        let mut turned = None;
+        let (mut turned, mut more) = (None, false);
         let out = Outline::new(id, &cols).no_head().reveal(to).more(t.row()).show(ui, &twigs, |ui, s| match &rows[s.n].leaf {
             Leaf::Fold(f) => {
                 if self.fold(ui, cx, &t, s, tree, f, &rows[s.n], false) {
@@ -146,7 +89,12 @@ impl Explorer {
                 }
             }
             Leaf::Item(i) => self.leaf(ui, cx, &t, s, i),
+            Leaf::More(n) => more |= rest(ui, &t, s, *n),
         }, |_, _| {});
+        if more {
+            w.more[k] = w.more[k].max(1) * 4;
+            w.turn += 1;
+        }
         if let Some(p) = turned {
             let key = (tree, p);
             if !w.open.remove(&key) {
@@ -167,128 +115,6 @@ impl Explorer {
             }
         });
         self.twigs = w;
-    }
-
-    fn section_rows(&mut self, w: &mut Twigs, tree: Tree, now: &Now) -> Rc<Vec<Row>> {
-        let k = tree as usize;
-        let find = w.find[k].trim().to_string();
-        let items = tree == Tree::Contexts || w.items && tree == Tree::Folders;
-        let clash = w.clash && tree == Tree::Contexts;
-        let key: Key = (self.source.mark(), w.turn, find.clone(), items, clash);
-        if let Some((old, l)) = &w.rows[k] && *old == key {
-            return l.clone();
-        }
-        let mut out = vec![];
-        if find.is_empty() && !clash {
-            self.grow(tree, "", 0, items, &w.open, now, &mut out);
-        } else {
-            self.found_rows(tree, &find, items, clash, now, &mut out);
-        }
-        let l = Rc::new(out);
-        w.rows[k] = Some((key, l.clone()));
-        l
-    }
-
-    /// What is in a place of a tree, and in what is open there: folders first.
-    #[allow(clippy::too_many_arguments)]
-    fn grow(&mut self, tree: Tree, at: &str, depth: usize, items: bool, open: &HashSet<(Tree, String)>, now: &Now, out: &mut Vec<Row>) {
-        if depth > 40 || out.len() > 20000 {
-            return;
-        }
-        for f in self.source.below(tree, at) {
-            let on = open.contains(&(tree, f.path.clone()));
-            let path = f.path.clone();
-            let arrow = f.deeper || items && f.count != Some(0);
-            out.push(Row { depth, open: on && arrow, arrow, leaf: Leaf::Fold(f) });
-            if on && arrow {
-                self.grow(tree, &path, depth + 1, items, open, now, out);
-            }
-        }
-        // Things that are in no folder stand at the top level, but not beside disks: there, everything else that there is isn't a file.
-        if items && (!at.is_empty() || tree == Tree::Folders && !self.on_disk()) {
-            out.extend(self.right_in(tree, at, now).into_iter().map(|i| Row { depth, open: false, arrow: false, leaf: Leaf::Item(Box::new(i)) }));
-        }
-    }
-
-    /// The type of things that hotkeys are here, if there are any: their info "state" says which have the same keys as another.
-    fn hotkeys(&self) -> Option<&'static str> {
-        if self.source.infos("").iter().any(|i| i.name == "state") { Some("") } else { self.source.kinds().iter().any(|k| k.name == "hotkey").then_some("hotkey") }
-    }
-
-    /// Whether the folders are those of the disks: files have an index, and don't have to be looked through folder by folder.
-    fn on_disk(&self) -> bool {
-        self.source.kinds().iter().any(|k| k.name == "folder")
-    }
-
-    /// The things that are right in a place, not deeper.
-    fn right_in(&mut self, tree: Tree, at: &str, now: &Now) -> Vec<Item> {
-        let a = Ask { tree, at: at.into(), levels: Some(0), sort: vec!["title".into()], ..Default::default() };
-        let f = self.source.find(&a, now);
-        f.rows(0..1000).into_iter().filter(|i| !i.folder).collect()
-    }
-
-    /// Only what has a word in its name, below all that it is in.
-    fn found_rows(&mut self, tree: Tree, find: &str, items: bool, clash: bool, now: &Now, out: &mut Vec<Row>) {
-        let word = find.to_lowercase();
-        let mut folds: BTreeMap<String, Fold> = Default::default();
-        let mut inside: BTreeMap<String, Vec<Item>> = Default::default();
-        if tree == Tree::Folders && self.on_disk() {
-            let f = self.source.find(&Ask { find: find.into(), kind: "folder".into(), ..Default::default() }, now);
-            for i in f.rows(0..300) {
-                let path = if i.at.is_empty() { i.title.clone() } else { format!("{}/{}", i.at, i.title) };
-                folds.insert(path.clone(), Fold { path, title: i.title, icon: i.icon, hue: i.hue, count: None, deeper: true });
-            }
-        } else {
-            let mut l: Vec<Fold> = self.source.below(tree, "");
-            let mut looked = 0;
-            while let Some(f) = l.pop() {
-                looked += 1;
-                if f.deeper && looked < MOST {
-                    l.extend(self.source.below(tree, &f.path));
-                }
-                if !clash && f.title.to_lowercase().contains(&word) {
-                    folds.insert(f.path.clone(), f);
-                }
-            }
-        }
-        if items || clash {
-            let (text, kind) = if clash { (format!("state:clash {find}"), self.hotkeys().unwrap_or("")) } else { (find.to_string(), "") };
-            let f = self.source.find(&Ask { find: text, kind: kind.into(), ..Default::default() }, now);
-            for i in f.rows(0..500).into_iter().filter(|i| !i.folder) {
-                for p in places(&i, tree) {
-                    inside.entry(p).or_default().push(i.clone());
-                }
-            }
-        }
-        // Everything above what was found is there too, from the nearest of the places that the tree begins with.
-        let tops = self.source.below(tree, "");
-        let is_in = |p: &str, at: &str| p.strip_prefix(at).is_some_and(|r| r.is_empty() || r.starts_with('/'));
-        let mut all: HashSet<String> = folds.keys().cloned().chain(inside.keys().filter(|p| !p.is_empty()).cloned()).collect();
-        for p in all.clone() {
-            let top = tops.iter().filter(|t| is_in(&p, &t.path)).map(|t| t.path.len()).max().unwrap_or(0);
-            all.extend(up(&p).filter(|u| u.len() >= top).map(String::from));
-        }
-        let mut below: BTreeMap<String, Vec<Fold>> = Default::default();
-        for p in &all {
-            if let Some(t) = tops.iter().find(|t| t.path == *p) {
-                below.entry(String::new()).or_default().push(t.clone());
-                continue;
-            }
-            let (parent, name) = p.rsplit_once('/').unwrap_or(("", p));
-            let f = folds.get(p).cloned().unwrap_or_else(|| Fold { path: p.clone(), title: name.into(), icon: tree.icon().into(), ..Default::default() });
-            below.entry(parent.into()).or_default().push(f);
-        }
-        let place = |f: &Fold| tops.iter().position(|t| t.path == f.path).unwrap_or(usize::MAX);
-        below.values_mut().for_each(|l| l.sort_by(|a, b| place(a).cmp(&place(b)).then_with(|| natural(&a.title.to_lowercase(), &b.title.to_lowercase()))));
-        fn go(at: &str, depth: usize, below: &BTreeMap<String, Vec<Fold>>, inside: &BTreeMap<String, Vec<Item>>, out: &mut Vec<Row>) {
-            for f in below.get(at).into_iter().flatten() {
-                let arrow = below.contains_key(&f.path) || inside.contains_key(&f.path);
-                out.push(Row { depth, open: arrow, arrow, leaf: Leaf::Fold(f.clone()) });
-                go(&f.path, depth + 1, below, inside, out);
-            }
-            out.extend(inside.get(at).into_iter().flatten().map(|i| Row { depth, open: false, arrow: false, leaf: Leaf::Item(Box::new(i.clone())) }));
-        }
-        go("", 0, &below, &inside, out);
     }
 
     /// A thing in one of the sections with trees.
@@ -459,74 +285,10 @@ impl Explorer {
 
     // ---- The view.
 
-    /// The rows of the view: the folders below the place that is shown, and the things in those that are open.
-    pub(crate) fn tree_rows(&mut self, now: &Now) -> Rc<Vec<Row>> {
-        let (ask, on) = (self.full_ask(), self.packs_on());
-        if let Some(l) = self.source.outline(&ask, &on, &self.open_folds, now) {
-            let solo = self.mini.as_ref().and_then(|m| m.solo.clone());
-            // As long as nothing changes, they aren't made again.
-            if let Some(o) = &self.outlined && Rc::ptr_eq(&o.0, &l) && o.1 == solo {
-                return o.2.clone();
-            }
-            let rows = l.iter().map(|b| Row { depth: b.depth, open: b.open == Some(true), arrow: b.open.is_some(), leaf: Leaf::Item(Box::new(b.item.clone())) }).collect();
-            let rows = Rc::new(self.soloed(rows));
-            self.outlined = Some((l, self.mini.as_ref().and_then(|m| m.solo.clone()), rows.clone()));
-            return rows;
-        }
-        let rows = self.grown_rows(now);
-        Rc::new(self.soloed(rows))
-    }
-
-    /// The rows of a tree that grows out of folders, tags or contexts.
-    fn grown_rows(&mut self, now: &Now) -> Vec<Row> {
-        let o = self.opts();
-        let (levels, first) = (o.num("open") as usize, o.is("single", "first"));
-        let levels = if levels >= 10 { usize::MAX } else { levels };
-        let searching = !self.ask.find.trim().is_empty() || self.active_filters() > 0;
-        let base = self.full_ask();
-        struct How { levels: usize, first: bool, searching: bool }
-        fn go(e: &mut Explorer, base: &Ask, at: &str, depth: usize, how: &How, now: &Now, out: &mut Vec<Row>) {
-            if depth > 24 || out.len() > 20000 {
-                return;
-            }
-            if !e.inside.contains_key(at) {
-                let a = Ask { at: at.into(), levels: Some(0), group: vec![], ..base.clone() };
-                let f = e.source.find(&a, now);
-                e.inside.insert(at.into(), f);
-            }
-            let f = e.inside[at].clone();
-            let things = f.rows(0..2000).into_iter().filter(|i| !i.folder).map(|i| Row { depth, open: false, arrow: false, leaf: Leaf::Item(Box::new(i)) });
-            if how.first {
-                out.extend(things.collect::<Vec<_>>());
-            }
-            for f in e.source.below(base.tree, at) {
-                let open = how.searching || (depth < how.levels) != e.open_folds.contains(&f.path);
-                let path = f.path.clone();
-                let mark = out.len();
-                out.push(Row { depth, open, arrow: true, leaf: Leaf::Fold(f) });
-                if open {
-                    go(e, base, &path, depth + 1, how, now, out);
-                }
-                // While searching, folders without a hit aren't there.
-                if how.searching && out.len() == mark + 1 {
-                    out.pop();
-                }
-            }
-            if !how.first {
-                let f = e.inside[at].clone();
-                out.extend(f.rows(0..2000).into_iter().filter(|i| !i.folder).map(|i| Row { depth, open: false, arrow: false, leaf: Leaf::Item(Box::new(i)) }));
-            }
-        }
-        let mut out = vec![];
-        let at = self.ask.at.clone();
-        go(self, &base, &at, 0, &How { levels, first, searching }, now, &mut out);
-        out
-    }
-
     pub(crate) fn tree(&mut self, ui: &mut Ui, cx: &mut Cx, t: &Theme, now: &Now) {
         let o = self.opts();
         let table = o.on("table");
-        let rows = self.tree_rows(now);
+        let rows = self.tree_rows(ui.ctx(), now);
         self.order = Some(rows.clone());
         self.lay = Default::default();
         let shown = self.columns();
@@ -537,7 +299,7 @@ impl Explorer {
         let (mut name, room) = (170.0, ui.available_width());
         if table && self.is_free(&columns) && columns.iter().map(|c| c.1).sum::<f32>() + name > room {
             let need = rows.iter().take(200).map(|r| {
-                let s = match &r.leaf { Leaf::Fold(f) => &f.title, Leaf::Item(i) => &i.title };
+                let s = match &r.leaf { Leaf::Fold(f) => &f.title, Leaf::Item(i) => &i.title, Leaf::More(_) => "" };
                 r.depth as f32 * outline::STEP + metalcore::draw::line(ui, s, t.font(), t.c.text, room).size().x
             }).fold(0.0, f32::max) + 62.0;
             name = crate::table::give_way(&mut columns, need, room);
@@ -561,7 +323,7 @@ impl Explorer {
             w = w.no_lines();
         }
         let mut later: Vec<Box<dyn FnOnce(&mut Explorer)>> = vec![];
-        let mut turned = None;
+        let (mut turned, mut more) = (None, false);
         let is_table = cols.len() > 1;
         let view = std::cell::RefCell::new(&mut *self);
         let out = w.show(ui, &twigs, |ui, s| {
@@ -577,14 +339,18 @@ impl Explorer {
                         turned = Some(rows[s.n].key());
                     }
                 }
+                Leaf::More(n) => more |= rest(ui, t, s, *n),
             }
         }, |r, n| {
             if is_table {
                 view.borrow().column_menu(r, &cols[n].name, &mut later);
             }
         });
-        if let Some(p) = turned && !self.open_folds.remove(&p) {
-            self.open_folds.insert(p);
+        if let Some(p) = turned {
+            self.turn_fold(p);
+        }
+        if more {
+            self.grow_on();
         }
         if let Some(d) = out.did {
             self.head_does(ui, &cols, d);
@@ -637,12 +403,12 @@ impl Explorer {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn all_that_a_place_is_in() {
-        assert_eq!(super::up("a/b/c").collect::<Vec<_>>(), ["a", "a/b"]);
-        assert_eq!(super::up("a").count(), 0);
-        assert_eq!(super::up("/home/x").collect::<Vec<_>>(), ["/home"]);
-    }
+/// The last row of a place that has more in it than is shown, `n` things if somebody has counted them. True: more is to be shown.
+fn rest(ui: &mut Ui, t: &Theme, s: &Spot, n: usize) -> bool {
+    let resp = ui.interact(s.open, Id::unique(("more", ui.scope_id(), s.n)), Sense::click());
+    outline::row_back(ui, t, s.all, false, resp.hovered());
+    let title = if n == 0 { "Show more".to_string() } else { format!("{n} more") };
+    Node { open: None, icon: "ellipsis", color: t.c.muted, title: &title, ink: t.c.text_2, font: t.font() }.paint(ui, s.name);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &title));
+    resp.clicked()
 }

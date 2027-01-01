@@ -134,6 +134,10 @@ impl Things {
         self.list.below(tree, path)
     }
 
+    pub fn right_in(&mut self, ask: &Ask, most: usize, now: &Now) -> (Vec<Item>, usize) {
+        self.list.right_in(&Self::asks(ask), most, now)
+    }
+
     pub fn values(&mut self, ask: &Ask, info: &str) -> Vec<(serde_json::Value, usize)> {
         self.list.values(&Self::asks(ask), info)
     }
