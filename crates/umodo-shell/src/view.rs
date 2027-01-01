@@ -26,12 +26,12 @@ pub fn hue(t: &Theme, app: bool) -> Hue {
     if app { Hue { main: t.c.app, line: t.c.app_line, bar: t.c.app_bar, back: t.c.app_panel } } else { Hue { main: t.c.inner, line: t.c.inner_line, bar: t.c.inner_bar, back: t.c.inner_panel } }
 }
 
-fn id(what: impl std::hash::Hash + std::fmt::Debug) -> Eid {
+pub(crate) fn id(what: impl std::hash::Hash + std::fmt::Debug) -> Eid {
     Eid::unique(("shell", what))
 }
 
 /// An icon that lights up under the mouse.
-fn ico(ui: &Ui, r: Rect, id: Eid, icon: &str, c: Color32, on: bool, tip: &str) -> Response {
+pub(crate) fn ico(ui: &Ui, r: Rect, id: Eid, icon: &str, c: Color32, on: bool, tip: &str) -> Response {
     let resp = ui.interact(r, id, Sense::click());
     let over = resp.hovered();
     let p = ui.painter();
@@ -1149,13 +1149,14 @@ fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
         }
         covers.extend([left, right]);
     }
+    let net = s.net(geo);
     for g in &geo.inner {
         let Some(i) = k.inner.get(&g.slot) else { continue };
         let (slot, group) = (g.slot, g.group);
         let now = i.now();
         let y = g.rect.min.y + GAP;
         let c = t.c.inner;
-        let n = icons(false, g.few);
+        let n = g.icons();
         let outer = g.outer;
         // Nearer to the middle than those of the app, if they share a corner.
         let shift = |at: usize| if g.corner[at] { outer[at] as f32 * CELL.x + 2.0 * GAP } else { 0.0 };
@@ -1173,25 +1174,15 @@ fn corners(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) -> Vec<Rect> {
                 s.later(move |s| s.fly(win, slot));
             }
         }
-        if n[1] > 1 {
-            let links = s.links(geo, slot);
-            let pkw = ico(ui, cell(right, 0), id(("ipkw", win, slot)), "spline", c, !links.is_empty(), if links.is_empty() { "It isn't connected to another area" } else { "The areas that this one is connected to" });
-            if pkw.hovered() {
-                // Straight lines to those that it follows, or that follow it.
-                for other in links {
-                    if let Some(o) = geo.slot(other) {
-                        let n = icons(false, o.few);
-                        let to = pos2(o.rect.max.x - GAP - if o.corner[1] { o.outer[1] as f32 * CELL.x + 2.0 * GAP } else { 0.0 } - (n[1] as f32 - 0.5) * CELL.x, o.rect.min.y + BAR / 2.0);
-                        let over = ui.ctx().layer_painter(LayerId::new(Order::Middle, id("wires")));
-                        over.line_segment([cell(right, 0).center(), to], Stroke::new(2.5, c));
-                        over.circle_filled(to, 4.0, c);
-                    }
-                }
-            }
-            let jump = ico(ui, cell(right, 1), id(("ijp", win, slot)), "waypoints", c, false, "Jump with this area to a page or a canvas");
+        if g.spiral {
+            crate::links::spiral(s, ui, t, geo, g, cell(right, 0), &net);
+        }
+        if !g.few {
+            let first = usize::from(g.spiral);
+            let jump = ico(ui, cell(right, first), id(("ijp", win, slot)), "waypoints", c, false, "Jump with this area to a page or a canvas");
             pop::menu(&jump, |ui| menus::jump(s, ui, geo, group, Some(slot)));
             let full = k.full == Some(Full::Inner(slot));
-            if ico(ui, cell(right, 2), id(("ifull", win, slot)), if full { "minimize-2" } else { "maximize-2" }, c, full, "This area takes the whole window").clicked() {
+            if ico(ui, cell(right, first + 1), id(("ifull", win, slot)), if full { "minimize-2" } else { "maximize-2" }, c, full, "This area takes the whole window").clicked() {
                 s.later(move |s| {
                     if let Some(k) = s.work(win) {
                         k.full = (k.full != Some(Full::Inner(slot))).then_some(Full::Inner(slot));
@@ -1380,7 +1371,10 @@ fn toasts(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
                         if ui.add(if i == 0 { b.main() } else { b }).clicked() {
                             s.later(move |s| {
                                 s.toasts.retain(|t| t.n != n);
-                                s.run(&app, &command, args, None);
+                                // One without a command only lets it go.
+                                if !command.is_empty() {
+                                    s.run(&app, &command, args, None);
+                                }
                             });
                         }
                     }
@@ -1476,6 +1470,8 @@ pub enum Drop {
     Into(Id),
     Section { group: Id, slot: Option<Id>, edge: Edge, n: usize, at: usize },
     Out,
+    /// It is linked with this area.
+    Link(umodo_sdk::Area),
     /// It can't go here, and why.
     No(&'static str),
 }
@@ -1545,6 +1541,10 @@ fn target(s: &Shell, geo: &Geo, c: &Carry, at: Pos2) -> Option<Drop> {
             }
             Some(Drop::Slot { slot: i.slot, side: nearest(i.rect, at) })
         }
+        Carry::Link { area, .. } => {
+            let i = geo.inner.iter().find(|i| i.rect.contains(at)).filter(|i| i.area != *area)?;
+            Some(if s.fit(*area, i.area) { Drop::Link(i.area) } else { Drop::No("These two can't be linked") })
+        }
         Carry::Section { group, slot, .. } => {
             // Only within the panels that it is from.
             let sides: &[SideGeo] = match slot { Some(x) => &geo.slot(*x)?.sides, None => &geo.group(*group)?.sides };
@@ -1599,6 +1599,10 @@ fn carried(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
         Carry::Load(l) => (l.icon.clone(), l.text.clone()),
         Carry::App { group, n, .. } => k.apps.get(group).and_then(|a| a.tabs.get(*n)).map(|x| known(&x.app)).unwrap_or_default(),
         Carry::Inner { slot, n, .. } => k.inner.get(slot).and_then(|i| i.tabs.get(*n)).map(|x| (x.icon.clone(), x.title.clone())).unwrap_or_default(),
+        Carry::Link { area, .. } => {
+            crate::links::dragged(s, ui, t, geo, *area, at);
+            ("spline".into(), "Link".into())
+        }
         Carry::Section { group, slot, name, .. } => s.about(geo, *slot, *group).and_then(|(a, _)| s.apps.known.get(&a)).and_then(|k| k.manifest.section(name)).map(|x| (x.icon.clone(), x.title.clone())).unwrap_or_default(),
     };
     let mut says = String::new();
@@ -1637,6 +1641,13 @@ fn carried(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
             }
         }
         Some(Drop::Out) => says = "A window of its own".into(),
+        Some(Drop::Link(area)) => {
+            if let Some(g) = geo.inner.iter().find(|i| i.area == area) {
+                p.rect(g.rect, 3.0, t.c.inner.gamma_multiply(0.1), Stroke::new(2.0, t.c.inner), StrokeKind::Inside);
+                let by = match &c { Carry::Link { area, .. } => *area, _ => area };
+                says = format!("With {}", s.name_for(area, by));
+            }
+        }
         Some(Drop::No(why)) => {
             says = why.into();
             ctx.set_cursor_icon(CursorIcon::NoDrop);
@@ -1663,6 +1674,8 @@ pub fn drop_carried(s: &mut Shell, ctx: &egui::Context, win: Win) {
     let Some(at) = ctx.input(|i| i.pointer.latest_pos()) else { return };
     let Some(geo) = s.live.get(&win).map(|l| l.geo.clone()) else { return };
     let Some(to) = target(s, &geo, &c, at) else { return };
+    // An area that is new where it is now.
+    let mut added = None;
     match (c, to) {
         (Carry::Load(l), to) => {
             let Some((app, kind)) = l.items.first().map(|x| x.split_once(':').unwrap_or((x, ""))) else { return };
@@ -1670,6 +1683,7 @@ pub fn drop_carried(s: &mut Shell, ctx: &egui::Context, win: Win) {
             match to {
                 Drop::Into(slot) => {
                     let new = area(s);
+                    added = Some(new.area);
                     if let Some(i) = s.work(win).and_then(|k| k.inner.get_mut(&slot)) {
                         *i.now_mut() = new;
                     }
@@ -1677,6 +1691,7 @@ pub fn drop_carried(s: &mut Shell, ctx: &egui::Context, win: Win) {
                 }
                 Drop::InnerBar { slot, at } => {
                     let new = area(s);
+                    added = Some(new.area);
                     if let Some(i) = s.work(win).and_then(|k| k.inner.get_mut(&slot)) {
                         i.tabs.insert(at.min(i.tabs.len()), new);
                         i.active = at.min(i.tabs.len() - 1);
@@ -1690,6 +1705,7 @@ pub fn drop_carried(s: &mut Shell, ctx: &egui::Context, win: Win) {
                     let Some((op, _)) = k.surface.cut(&placed, tmec::Target::Slot(slot), edge(side), None) else { return s.toast("circle-alert", "It is too small for another area", None) };
                     if s.tile(win, &op) && let Some(new) = s.work(win).unwrap().surface.slot.keys().copied().find(|x| !before.contains(x)) {
                         let tab = area(s);
+                        added = Some(tab.area);
                         s.work(win).unwrap().inner.insert(new, Inner { tabs: vec![tab], ..Default::default() });
                         s.used(win, new);
                     }
@@ -1757,7 +1773,9 @@ pub fn drop_carried(s: &mut Shell, ctx: &egui::Context, win: Win) {
             }
         }
         (Carry::Inner { slot, n, .. }, Drop::InnerBar { slot: to, at }) => {
+            let from = s.work(win).and_then(|k| k.group_of(slot));
             let Some(tab) = take_inner(s, win, slot, n) else { return };
+            added = Some(tab.area).filter(|_| from != s.work(win).and_then(|k| k.group_of(to)));
             if let Some(i) = s.work(win).and_then(|k| k.inner.get_mut(&to)) {
                 let at = at.min(i.tabs.len());
                 i.tabs.insert(at, tab);
@@ -1774,8 +1792,10 @@ pub fn drop_carried(s: &mut Shell, ctx: &egui::Context, win: Win) {
                 return;
             }
             let new = s.work(win).unwrap().surface.slot.keys().copied().find(|x| !before.contains(x));
+            let from = s.work(win).and_then(|k| k.group_of(slot));
             if let (Some(new), Some(tab)) = (new, take_inner(s, win, slot, n)) {
                 let k = s.work(win).unwrap();
+                added = Some(tab.area).filter(|_| from != k.group_of(new));
                 k.inner.insert(new, Inner { tabs: vec![tab], ..Default::default() });
                 s.used(win, new);
             }
@@ -1801,10 +1821,14 @@ pub fn drop_carried(s: &mut Shell, ctx: &egui::Context, win: Win) {
             let most = d.sections.iter().filter(|x| x.state == State::Active).count();
             d.sections.insert(at.min(most), x);
         }
+        (Carry::Link { area, .. }, Drop::Link(to)) => s.connect(area, Some(to)),
         (_, Drop::No(why)) => s.toast("ban", why, None),
         _ => (),
     }
     s.changed();
+    if let Some(a) = added {
+        s.offer(a);
+    }
 }
 
 /// The app tab that is carried gets a window of its own.

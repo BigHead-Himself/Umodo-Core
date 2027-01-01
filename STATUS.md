@@ -17,7 +17,7 @@ Umodo's Alpha: the core with its core apps (Settings, Bridges, Plugins, Moapps, 
 | `umodo-desktop` | Puts the shell's windows on the screen (winit, wgpu) | seen working on Windows, KDE and GNOME |
 | `bindcore` | What a key press means: contexts, sets of hotkeys, hotstrings | done, 9 tests |
 | `umodo-explore` | Results of anything in sixteen views, with filters, trees and saved searches | done, 3 tests |
-| `boxcore` | Boxes: text as it is edited (`flat.rs`), pages (`page.rs`, `pageview.rs`), canvases (`canvasview.rs`), Markdown there and back (`md.rs`), files (`file.rs`), drawing (`draw.rs`), caret, keys and mouse (`edit.rs`), slots and panes by the tiling mechanic | works, 14 tests of its own, more in `umodo-apps/tests`; boxes that hold a doo and metal blocks do nothing yet |
+| `boxcore` | Boxes: text as it is edited (`flat.rs`), pages (`page.rs`, `pageview.rs`), canvases (`canvasview.rs`), Markdown there and back (`md.rs`), files (`file.rs`), drawing (`draw.rs`), caret, keys and mouse (`edit.rs`), slots and panes by the tiling mechanic | works, 14 tests of its own, more in `umodo-apps/tests` |
 | `umodo-core` | The core: main folder, settings, doos, hotkeys, menus, automenus, triggers, bridges with their companions (`assets/bridges`), clipboard, catalogue of packages (`packages.rs`), index of files (`index.rs`), work on files with a way back (`files.rs`); `os/win.rs` and `os/linux/` are all it has of a system, and `os/entries.rs` is what it leaves there: the start at login and the entry in the menu of programs | works on Windows, KDE and GNOME |
 | `umodo-keys` | Linux only: the small program that the administrator lets have the keyboard. It decides nothing: it asks Umodo about each key, and passes it on after 250 ms if no answer came | works on KDE and GNOME; `umodo setup` installs it once, else the desktop asks for the password at every start |
 | `umodo-apps` | The core apps on threads of the core: Launcher, Settings, Hotkeys, Doos, Triggers, Menus, Moapps, Plugins, Themes, Bridges, Explorer, Omni, Idex | works; used with mouse and keys on KDE and GNOME; Idex has spaces, pages, canvases, tiling mode, and parts of other apps in boxes |
@@ -56,6 +56,7 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 ## Decisions made while building
 
 - The icons in the corners of areas are all there only if the area is wide or has several tabs; otherwise the switcher and the eye.
+- Areas say what can be chosen in them and what they can show of that (`AreaKind::gives`, `takes`). In an app by itself a preview follows the list beside it. Where areas of all apps lie side by side, nothing is linked until somebody does it: a toast offers it, and the spiral in the corner does it by hand. What is linked has the same word in the workspace file (`link`), and an empty one is linked with nothing (`umodo-shell/src/links.rs`).
 - Keyboard focus follows the mouse unless a text field has the caret.
 - Hotkeys inside windows are the commands of the apps' manifests; the core can change them. Hotkeys everywhere are bindcore's.
 - A section can have an area for itself (`Area.part`). It is about the area of the same kind beside it, which then doesn't show it a second time.
@@ -104,9 +105,5 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 - macOS and iOS: everything compiles, nothing was ever started there. What macOS needs of its own for hotkeys, windows and menus isn't written (there `sys::Nothing` stands in). GitHub runs the tests on macOS at every push (`.github/workflows/checks.yml`). There, nearly all pass; those of the index of files that wait for changes (`seekore --test live`, `umodex --test files`) and three that open the Explorer on a folder (`umodo-apps`: `demo`, `jump`, `parts`) don't yet.
 - Removing Umodo, and getting apps from a store are written in the plan and not here.
 - Main apps. Calendar: notes are plain text, invitations are missing, accounts are placeholders. Training: pictures and videos of exercises. Mofoods: a picture for recipes, steps are plain text, looking up barcodes on the web is a placeholder.
-- Idex: nodes and metal blocks in boxes, several boxes set at once in the panel, fonts and themes for a whole space, wires to a guest box before it is kept, boxes that move when sliding between page and canvas.
-- Settings: "only on this device", its key in the file, earlier values, "works after a restart". Launcher: its buttons as a menu of the Menus app, radial or in folders of one's own.
-- Explorer: keys for views and previous searches, time presets, a grid of small previews for several selected things, "show the items too" in the folder tree.
-- Omni: the toast that offers to link areas that fit each other.
-- Menus: in a radial menu, an automenu always grows in its own band, also when it is set to grow in its group, and `category-first` isn't drawn.
+- Idex: wires between parts of apps on a canvas are drawn and kept, but no part follows another through them yet, as areas that are linked do.
 - All six bridges were tried inside the real programs on Windows (Excel, Blender, Obsidian 1.16, Photoshop 2024, Premiere Pro 2024, After Effects 2025). A script that keeps its program busy for more than 15 seconds, such as one that makes a new project in Premiere Pro, is reported as not answered though it goes on.

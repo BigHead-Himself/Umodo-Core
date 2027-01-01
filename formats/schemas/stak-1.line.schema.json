@@ -1245,7 +1245,7 @@
         },
         "link": {
           "type": "string",
-          "description": "Areas and sections with the same word here follow each other: what is chosen in one shows in the others."
+          "description": "Areas and sections with the same word here follow each other: what is chosen in one shows in the others. An empty\none is linked with nothing, not even with what it would follow by itself."
         },
         "state": {
           "type": "object",

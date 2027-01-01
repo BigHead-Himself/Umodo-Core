@@ -149,6 +149,7 @@ impl Host {
                 }
                 self.app.event(&mut self.cx, &name, &with)
             }
+            ToApp::Follow { area, what } => self.app.follow(&mut self.cx, area, &what),
             ToApp::Answer { .. } => (),
             ToApp::Save(area) => (self.say)(FromApp::Saved { area, state: self.app.save(area) }),
             ToApp::Stop => return false,

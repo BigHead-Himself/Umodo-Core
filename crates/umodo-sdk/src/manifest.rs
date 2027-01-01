@@ -127,6 +127,13 @@ pub struct AreaKind {
     pub tiles: bool,
     /// How large its window is, when it opens in one of its own. Without it, as large as others.
     pub size: Option<[f32; 2]>,
+    /// What can be chosen in it, for areas that follow it: "item" for anything that Umodo knows, "file", "doo". The app says
+    /// what is chosen with `Cx::chosen`.
+    pub gives: Vec<String>,
+    /// What it can show of an area that it follows: one of the words that the other gives. The app is told with `App::follow`.
+    pub takes: Vec<String>,
+    /// It follows an area of its own app beside it without anybody linking the two.
+    pub follows: bool,
 }
 
 impl AreaKind {
@@ -156,6 +163,22 @@ impl AreaKind {
     pub fn sized(mut self, w: f32, h: f32) -> Self {
         self.size = Some([w, h]);
         self
+    }
+    pub fn gives(mut self, what: &[&str]) -> Self {
+        self.gives.extend(what.iter().map(|s| s.to_string()));
+        self
+    }
+    pub fn takes(mut self, what: &[&str]) -> Self {
+        self.takes.extend(what.iter().map(|s| s.to_string()));
+        self
+    }
+    pub fn follows(mut self) -> Self {
+        self.follows = true;
+        self
+    }
+    /// Whether it can be linked with other areas at all.
+    pub fn links(&self) -> bool {
+        !(self.gives.is_empty() && self.takes.is_empty())
     }
 }
 

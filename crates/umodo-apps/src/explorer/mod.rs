@@ -144,6 +144,8 @@ pub struct ExplorerApp {
     done: Arc<Mutex<Vec<Done>>>,
     /// The folder of an area, and whether nothing can be changed in it.
     fixed: HashMap<Area, (String, bool)>,
+    /// What the areas with nothing but a preview follow.
+    previews: HashMap<Area, Follow>,
 }
 
 struct Done {
@@ -186,7 +188,7 @@ impl Default for ExplorerApp {
             e.look = Some(Rc::new(move |ui, i| match &*w.borrow() { Some(w) => draw(ui, i, &s, w), None => false }));
             e
         });
-        ExplorerApp { all, ex, waker, cut: vec![], done: Default::default(), fixed: Default::default() }
+        ExplorerApp { all, ex, waker, cut: vec![], done: Default::default(), fixed: Default::default(), previews: Default::default() }
     }
 }
 
@@ -251,12 +253,12 @@ impl ExplorerApp {
         if let Some(d) = i.id.strip_prefix("value/") {
             // An info: everything that has this value.
             let (k, v) = d.split_once('/').unwrap_or((d, ""));
-            if let Some(e) = self.ex.get(area) {
-                e.ask = Ask { find: match k { "tag" => format!("#\"{}\"", v.trim_start_matches('#')), "kind" => format!("@{v}"), "info" => format!("{v}:*"), k => format!("{k}:=\"{v}\"") }, ..Default::default() };
-                e.view_mut().r#as = Some(ViewKind::Table);
-                e.view_mut().sort = vec![];
-                e.seek.show = vec![];
-            }
+            let find = match k { "tag" => format!("#\"{}\"", v.trim_start_matches('#')), "kind" => format!("@{v}"), "info" => format!("{v}:*"), k => format!("{k}:=\"{v}\"") };
+            let Some(e) = self.list(area) else { return cx.open("contents", how, Some(area), json!({ "seek": {}, "find": find })) };
+            e.ask = Ask { find, ..Default::default() };
+            e.view_mut().r#as = Some(ViewKind::Table);
+            e.view_mut().sort = vec![];
+            e.seek.show = vec![];
             cx.changed(area);
         } else if let Some(app) = of {
             let rest = i.id.split_once('/').map_or("", |x| x.1).to_string();
@@ -272,14 +274,12 @@ impl ExplorerApp {
             };
             cx.open_in(&app, &kind, how, Some(area), state);
         } else if i.folder {
-            if how == How::Best {
-                if let Some(e) = self.ex.get(area) {
-                    if matches!(e.ask.kind.as_str(), "" | "folder" | "disk") {
-                        e.any_kind();
-                    }
-                    e.ask.find.clear();
-                    e.go_in(Tree::Folders, &i.id);
+            if how == How::Best && let Some(e) = self.list(area) {
+                if matches!(e.ask.kind.as_str(), "" | "folder" | "disk") {
+                    e.any_kind();
                 }
+                e.ask.find.clear();
+                e.go_in(Tree::Folders, &i.id);
                 cx.changed(area);
             } else {
                 cx.open("contents", how, Some(area), json!({"path": i.id}));
@@ -339,12 +339,11 @@ impl ExplorerApp {
             "system" => for p in paths.iter().take(12) { let r = core().sys.open(&p.to_string_lossy()).map(|_| String::new()); self.say(cx, r) },
             "go" => {
                 let i = &l[0];
-                if let Some(e) = self.ex.get(area) {
-                    e.ask.find.clear();
-                    e.any_kind();
-                    e.go_in(Tree::Folders, &i.at);
-                    e.pick(&i.id);
-                }
+                let Some(e) = self.list(area) else { return cx.open("contents", How::Best, Some(area), json!({ "path": i.id })) };
+                e.ask.find.clear();
+                e.any_kind();
+                e.go_in(Tree::Folders, &i.at);
+                e.pick(&i.id);
                 cx.changed(area);
             }
             _ => {}
@@ -430,14 +429,42 @@ impl ExplorerApp {
         }
     }
 
+    /// The list in an area. A preview has none.
+    fn list(&mut self, area: Area) -> Option<&mut Explorer> {
+        self.ex.get(area).filter(|e| !e.alone)
+    }
+
+    /// Where what an area shows is chosen: in the area itself, or in the list that it follows.
+    fn from(&self, area: Area) -> Option<Area> {
+        if self.ex.areas.contains_key(&area) {
+            return Some(area);
+        }
+        match self.previews.get(&area) {
+            None | Some(Follow::Last) => self.ex.first(),
+            Some(Follow::Area { area, .. }) => Some(*area).filter(|a| self.ex.areas.contains_key(a)),
+            Some(Follow::Nothing) => None,
+        }
+    }
+
     /// The preview in an area of its own.
-    fn preview(&mut self, ui: &mut Ui, cx: &mut Cx) {
-        let Some(e) = self.ex.last.or(self.ex.areas.keys().next().copied()).and_then(|a| self.ex.get(a)) else {
-            show::nothing(ui, "eye", "Nothing to look at yet", "It shows what is selected in the Contents of the Explorer.");
-            return;
-        };
-        e.refresh(&cx.now());
-        e.preview(ui, cx);
+    fn preview(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {
+        let now = cx.now();
+        match self.from(area).and_then(|a| self.ex.get(a)) {
+            Some(e) if !e.alone || e.active.is_some() => {
+                e.refresh(&now);
+                e.preview(ui, cx);
+            }
+            Some(_) => show::nothing(ui, "eye", "Nothing is chosen", "It shows what is chosen in the list that it is linked with."),
+            None if self.previews.get(&area) == Some(&Follow::Nothing) => {
+                show::nothing(ui, "spline", "It isn't linked yet", "Linked with a list, of files or of anything else, it shows what is chosen there.");
+                ui.vertical_centered(|ui| {
+                    if ui.add(Btn::new("Link").icon("spline").main().tip("With the list beside it that was used last. Its spiral, in the corner, can be dragged onto any other")).clicked() {
+                        cx.run("", "link-area", json!({ "area": area }));
+                    }
+                });
+            }
+            None => show::nothing(ui, "eye", "Nothing to look at yet", "It shows what is chosen in the Contents of the Explorer."),
+        }
     }
 }
 
@@ -446,8 +473,8 @@ impl App for ExplorerApp {
         let when = "explorer:here";
         let mut m = Manifest {
             areas: vec![
-                area("contents", "Contents", "folder-search", "All files, and everything else that Umodo knows, with a search", &[Tree::Folders, Tree::Tags, Tree::Contexts], &["preview"]),
-                AreaKind::new("preview", "Preview", "eye", "What is selected in the Explorer, large"),
+                area("contents", "Contents", "folder-search", "All files, and everything else that Umodo knows, with a search", &[Tree::Folders, Tree::Tags, Tree::Contexts], &["preview"]).gives(&["file", "doo"]),
+                AreaKind::new("preview", "Preview", "eye", "What is chosen in the Explorer, or in the list that it is linked with, large").takes(&["item"]).follows(),
             ],
             sections: sections(),
             commands: commands(&["contents"]),
@@ -493,6 +520,11 @@ impl App for ExplorerApp {
     }
 
     fn open(&mut self, _: &mut Cx, area: Area, kind: &str, state: &Value) {
+        // A preview without a link still has what it showed.
+        if kind == "preview" && let Ok(l) = serde_json::from_value::<Vec<Chosen>>(state["shows"].clone()) {
+            self.previews.insert(area, Follow::Nothing);
+            self.ex.alone(area, "contents").choose(&l);
+        }
         let mut state = state.clone();
         // As it was saved: the folder, and how it is looked at.
         if state["seek"].is_object() && let Some(p) = state["path"].as_str() {
@@ -500,7 +532,7 @@ impl App for ExplorerApp {
             state.as_object_mut().unwrap().shift_remove("path");
         }
         self.ex.open(area, kind, &state);
-        let Some(e) = self.ex.get(area) else { return };
+        let Some(e) = self.list(area) else { return };
         if let Some(p) = state["path"].as_str() {
             let p = p.replace('\\', "/");
             e.any_kind();
@@ -528,9 +560,38 @@ impl App for ExplorerApp {
     fn close(&mut self, _: &mut Cx, area: Area) {
         self.ex.close(area);
         self.fixed.remove(&area);
+        self.previews.remove(&area);
+    }
+
+    fn follow(&mut self, cx: &mut Cx, area: Area, what: &Follow) {
+        let was = self.previews.insert(area, what.clone());
+        match what {
+            // A list of this app is looked at itself.
+            Follow::Last => self.ex.close(area),
+            Follow::Area { area: of, .. } if self.list(*of).is_some() => self.ex.close(area),
+            Follow::Area { what, .. } => self.ex.alone(area, "contents").choose(what),
+            // It goes on showing what it showed.
+            Follow::Nothing if !self.ex.areas.contains_key(&area) => {
+                let l = match was {
+                    Some(Follow::Area { what, .. }) => what,
+                    Some(Follow::Last) => self.ex.first().and_then(|a| self.ex.get(a)).map(|e| e.picked()).unwrap_or_default(),
+                    _ => vec![],
+                };
+                if !l.is_empty() {
+                    self.ex.alone(area, "contents").choose(&l);
+                }
+            }
+            Follow::Nothing => (),
+        }
+        cx.changed(area);
     }
 
     fn save(&self, area: Area) -> Value {
+        if let Some(f) = self.previews.get(&area) {
+            // What is chosen elsewhere isn't this area's.
+            let l = self.ex.areas.get(&area).filter(|_| *f == Follow::Nothing).map(|e| e.picked()).unwrap_or_default();
+            return if l.is_empty() { Value::Null } else { json!({ "shows": l }) };
+        }
         let mut v = self.ex.save(area);
         // A folder is a path, so that whoever keeps it can write it down as an address.
         if v.get("tree").is_none() && let Some(p) = v["at"].as_str().filter(|p| !p.is_empty()).map(str::to_string) {
@@ -542,7 +603,7 @@ impl App for ExplorerApp {
 
     fn tick(&mut self, cx: &mut Cx) {
         self.did(cx);
-        let l: Vec<(Area, String)> = self.ex.areas.iter().map(|(a, e)| (*a, e.title())).collect();
+        let l: Vec<(Area, String)> = self.ex.areas.iter().filter(|(_, e)| !e.alone).map(|(a, e)| (*a, e.title())).collect();
         for (a, t) in l {
             cx.title(a, t, "");
         }
@@ -555,7 +616,7 @@ impl App for ExplorerApp {
             s.hidden = core().settings.is_on("explorer", "hidden");
         }
         if v.kind == "preview" {
-            self.preview(ui, cx);
+            self.preview(ui, cx, v.area);
         } else {
             if let Some(e) = self.ex.areas.get_mut(&v.area) {
                 let at = if e.ask.tree == Tree::Folders { e.ask.at.as_str() } else { "" };
@@ -571,11 +632,18 @@ impl App for ExplorerApp {
     }
 
     fn run(&mut self, cx: &mut Cx, r: &Run) -> bool {
+        let from = match r.area { Some(a) => self.from(a), None => self.ex.first() };
         let ok = match r.command.as_str() {
-            "play" | "play-back" | "play-on" | "play-again" if r.area.is_none_or(|a| self.ex.get(a).is_none()) => self.ex.run(cx, &Run { area: self.ex.last, ..r.clone() }),
+            "play" | "play-back" | "play-on" | "play-again" => from.is_some() && self.ex.run(cx, &Run { area: from, ..r.clone() }),
             "next" | "previous" => {
-                let to = Run { command: if r.command == "next" { "item-next" } else { "item-before" }.into(), area: self.ex.last, ..r.clone() };
-                self.ex.run(cx, &to)
+                let command = if r.command == "next" { "item-next" } else { "item-before" };
+                match r.area.and_then(|a| self.previews.get(&a)) {
+                    // In a list of another app.
+                    Some(Follow::Area { area, app, .. }) if !self.ex.areas.contains_key(area) => cx.run(app, command, json!({ "from": area })),
+                    Some(Follow::Nothing) => (),
+                    _ => { self.ex.run(cx, &Run { command: command.into(), area: from, ..r.clone() }); }
+                }
+                true
             }
             "undo" | "redo" => {
                 match core().go_back(r.command == "redo") {

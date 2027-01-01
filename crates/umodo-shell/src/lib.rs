@@ -7,6 +7,7 @@
 //! - [`view`]: how it looks.
 //! - [`commands`], [`palette`], [`sheet`], [`keys`]: what can be done, how it is found, and with which keys.
 //! - [`guests`], [`fly`]: parts of apps in boxes, and the way into them and out of them.
+//! - [`links`]: areas that follow others.
 //! - [`apps`]: the apps that run, and their pictures.
 //! - [`quiet`]: all of it without a window, for tests and pictures.
 
@@ -16,6 +17,7 @@ pub mod fly;
 pub mod guests;
 pub mod keys;
 pub mod layout;
+pub mod links;
 pub mod menus;
 pub mod model;
 pub mod palette;

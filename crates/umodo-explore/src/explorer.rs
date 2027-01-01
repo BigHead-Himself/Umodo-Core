@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use umodo_formats::time::Now;
 use umodo_formats::types::info::{Filter, InfoLook, Place, Search, Seek, Show, ShowMore, View, ViewKind};
-use umodo_sdk::{Command, Context, Cx, How, Load, Run};
+use umodo_sdk::{Chosen, Command, Context, Cx, How, Load, Run};
 
 /// Something that the app can do with items.
 #[derive(Clone, Debug, Default)]
@@ -194,6 +194,10 @@ pub struct Explorer {
     /// Filters that somebody has added.
     pub(crate) added: Vec<String>,
     pub(crate) know: crate::look::Know,
+    /// It only shows what is chosen elsewhere, and has no results of its own.
+    pub alone: bool,
+    /// What was chosen when that was said last: the active thing, how many, and the first and the last of them.
+    said: (String, usize, String, String),
     /// It is a Mini-Expo.
     pub mini: Option<crate::mini::Mini>,
     pub(crate) minis: crate::mini::Minis,
@@ -298,6 +302,8 @@ impl Explorer {
             unpin: None,
             added: vec![],
             know: Default::default(),
+            alone: false,
+            said: Default::default(),
             mini: None,
             minis: Default::default(),
             locked: false,
@@ -624,6 +630,12 @@ impl Explorer {
         if self.asked.as_ref().is_some_and(|x| x.0 == a && x.1 == mark && x.2 == day) {
             return;
         }
+        if self.alone {
+            // Nothing is searched. What isn't known here stays as it was said.
+            self.active = self.active.take().map(|i| self.source.get(&i.id).unwrap_or(i));
+            self.asked = Some((a, mark, day));
+            return;
+        }
         let other = self.asked.as_ref().is_none_or(|x| x.0 != a);
         self.found = Some(self.source.find(&a, now));
         self.finds += 1;
@@ -944,6 +956,34 @@ impl Explorer {
             self.reveal = true;
             self.did.push(Did::Picked);
         }
+    }
+
+    /// What is chosen here, if that is something else than the last time.
+    pub(crate) fn news(&mut self) -> Option<Vec<Chosen>> {
+        let (on, l) = (self.active.as_ref().map_or("", |i| i.id.as_str()), &self.selected);
+        let now = (on, l.len(), l.first().map_or("", |s| s), l.last().map_or("", |s| s));
+        if now == (self.said.0.as_str(), self.said.1, self.said.2.as_str(), self.said.3.as_str()) {
+            return None;
+        }
+        self.said = (now.0.into(), now.1, now.2.into(), now.3.into());
+        Some(self.picked())
+    }
+
+    /// What is chosen here, as the preview shows it: the active thing first, and not more than a hundred.
+    pub fn picked(&self) -> Vec<Chosen> {
+        let many = self.selected.len() > 1;
+        let first = self.active.iter().filter(|i| !many || self.selected.contains(&i.id)).cloned();
+        let rest = self.selected.iter().filter(|id| many && self.active.as_ref().is_none_or(|a| a.id != **id)).take(99).filter_map(|id| self.source.get(id));
+        first.chain(rest).map(|i| Chosen { kind: i.kind, id: i.id, title: i.title }).collect()
+    }
+
+    /// Shows what is chosen somewhere else, in a list of whatever app. Things that aren't known here have a title and an icon.
+    pub fn choose(&mut self, l: &[Chosen]) {
+        let kinds = self.source.kinds();
+        self.active = l.first().map(|c| self.source.get(&c.id).unwrap_or_else(|| {
+            Item::new(&c.kind, &c.id, &c.title, kinds.iter().find(|k| k.name == c.kind).map_or("box", |k| &k.icon))
+        }));
+        self.selected = l.iter().map(|c| c.id.clone()).collect();
     }
 
     /// `at`: its row. Things in the trees at the side have none.

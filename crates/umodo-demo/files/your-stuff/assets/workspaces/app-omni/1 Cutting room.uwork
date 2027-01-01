@@ -5,10 +5,10 @@
     "app": "omni",
     "areas": {
       "beside": [
-        { "app": "explorer", "area": "contents", "state": { "seek": "Videos" } },
+        { "app": "explorer", "area": "contents", "link": "contents", "state": { "seek": "Videos" } },
         {
           "stacked": [
-            { "app": "explorer", "area": "preview" },
+            { "app": "explorer", "area": "preview", "link": "contents" },
             { "app": "triggers", "area": "explore" }
           ],
           "heights": [0.6, 0.4]

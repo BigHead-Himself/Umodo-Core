@@ -34,6 +34,7 @@ pub fn area(name: &str, title: &str, icon: &str, about: &str, trees: &[Tree], ri
     let r = Division::new(300.0, &l[..1]).inactive(&l[1..]).hidden(&["infos"]);
     let r = Panel::at(Edge::Right).with(r);
     AreaKind::new(name, title, icon, about)
+        .gives(&["item"])
         .panel(Panel::at(Edge::Top).with(Division::bar("select")).with(Division::new(0.0, &["seeks"])))
         .panel(Panel::at(Edge::Left).with(Division::new(210.0, &left[..1]).inactive(&left[1..])))
         .panel(if right.is_empty() { r.closed() } else { r })

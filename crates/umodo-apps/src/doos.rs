@@ -456,7 +456,7 @@ impl Doos {
 
     fn code(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {
         let Some(c) = self.codes.get_mut(&v.area) else {
-            show::nothing(ui, "code-xml", "There is no code", "The doo isn't there any more, or it is a program.");
+            show::nothing(ui, "code-xml", "There is no code", "The doo isn't there any more, or none was chosen: linked with a list of doos, this shows the one that is chosen there.");
             return;
         };
         let file = c.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -934,8 +934,8 @@ impl App for Doos {
         Manifest {
             kind: AppKind::Core,
             areas: vec![
-                umodo_explore::area("explore", "Doos", "play", "All scripts and programs that can be run", &[Tree::Folders, Tree::Tags], &["editor"]).up(),
-                AreaKind::new("code", "Code", "code-xml", "The code of a doo, and what it takes and gives")
+                umodo_explore::area("explore", "Doos", "play", "All scripts and programs that can be run", &[Tree::Folders, Tree::Tags], &["editor"]).up().gives(&["doo"]),
+                AreaKind::new("code", "Code", "code-xml", "The code of a doo, and what it takes and gives").takes(&["doo"])
                     .panel(Panel::at(Edge::Top).with(Division::bar("bar")))
                     .panel(Panel::at(Edge::Right).with(Division::new(260.0, &["io"])).closed())
                     .panel(Panel::at(Edge::Bottom).with(Division::new(150.0, &["messages"])).closed()),
@@ -975,6 +975,19 @@ impl App for Doos {
             Some(c) => json!({"doo": c.name}),
             None => self.ex.save(a),
         }
+    }
+
+    /// The code of the doo that is chosen in the list that this is linked with.
+    fn follow(&mut self, cx: &mut Cx, a: Area, what: &Follow) {
+        let Follow::Area { what, .. } = what else { return };
+        let Some(c) = what.first().filter(|c| core().doos.get(&c.id).is_some()) else { return };
+        match self.codes.get_mut(&a) {
+            Some(x) if x.name == c.id => return,
+            Some(x) => x.save(),
+            None => (),
+        }
+        self.load(a, &json!({ "doo": c.id }));
+        cx.changed(a);
     }
 
     fn tick(&mut self, cx: &mut Cx) {

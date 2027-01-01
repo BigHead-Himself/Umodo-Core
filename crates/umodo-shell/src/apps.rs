@@ -329,6 +329,15 @@ impl Apps {
         self.gone.remove(app);
     }
 
+    /// An app has something new to draw, in whatever window.
+    pub fn anew(&mut self, app: &str) {
+        if let Some(r) = self.running.get_mut(app) {
+            r.woken += 1;
+            self.news = true;
+            (self.bell)();
+        }
+    }
+
     /// All apps draw themselves again.
     pub fn nudge(&mut self) {
         self.running.values_mut().for_each(|r| r.woken += 1);

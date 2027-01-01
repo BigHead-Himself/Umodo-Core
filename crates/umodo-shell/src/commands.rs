@@ -53,6 +53,8 @@ fn all() -> Manifest {
         ("full-screen", "Full screen", "maximize", &["F11", "Shift+Space"], "The window takes the whole screen"),
         ("full-area", "Full window", "maximize-2", &["Ctrl+F11", "Ctrl+Space"], "What is under the mouse takes the whole window"),
         ("fly", "Send flying", "external-link", &[], "The area gets a window of its own"),
+        ("link-area", "Link the area", "spline", &[], "It shows what is chosen in the one beside it that was used last, or the other way around. Also by dragging its spiral"),
+        ("unlink-area", "Take the links of the area away", "unlink", &[], "It keeps what it shows, whatever is chosen elsewhere. Also with Ctrl+click on its spiral"),
     ]);
     add("Panels", &[
         ("inner-panels", "Hide or show all panels", "panels-top-left", &["vkc0+Tab"], ""),
@@ -134,6 +136,11 @@ impl Shell {
             "settings" => {
                 let app = self.work(win).map(|k| k.apps[&group].now().app.clone()).unwrap_or_default();
                 self.open("settings", "", How::PopUp, None, serde_json::json!({ "app": app }));
+            }
+            "link-area" | "unlink-area" => {
+                let given = |k: &str| args.0.get(k).and_then(serde_json::Value::as_u64);
+                let Some(area) = given("area").or_else(|| Some(self.work(win)?.inner.get(&slot)?.now().area)) else { return true };
+                if command == "link-area" { self.connect(area, given("to")) } else { self.disconnect(area) }
             }
             "new-app-tab" => self.new_app_tab(win, group),
             "close-app-tab" => {
@@ -351,6 +358,7 @@ impl Shell {
         let app = what.split('/').nth(1).unwrap_or("").to_string();
         if let (Some(a), true) = (&w.apps, what.starts_with("app/")) {
             let mut new = self.make(|m| m.read(a));
+            Self::own_words(&self.words(), new.tabs_mut());
             let g = *new.apps.keys().next().unwrap();
             if let Some((win, group, _)) = at {
                 // It takes the place of the app tab that is shown.
@@ -366,7 +374,8 @@ impl Shell {
                 self.add_window(new, false);
             }
         } else if let Some(umodo_formats::types::work::Areas::One(a)) = &w.areas {
-            let new = self.make(|m| m.read_inner(a, &app));
+            let mut new = self.make(|m| m.read_inner(a, &app));
+            Self::own_words(&self.words(), new.tabs.iter_mut());
             let here = at.and_then(|(win, group, _)| Some(self.work(win)?.apps[&group].now().app.clone())).unwrap_or_default();
             match at {
                 None => {

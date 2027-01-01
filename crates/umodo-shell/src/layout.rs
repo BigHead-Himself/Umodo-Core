@@ -146,6 +146,17 @@ pub struct InnerGeo {
     /// How many icons its app has there.
     pub outer: [usize; 2],
     pub few: bool,
+    /// It can be linked with other areas.
+    pub links: bool,
+    /// The sign for that is in its corner.
+    pub spiral: bool,
+}
+
+impl InnerGeo {
+    /// How many icons are at its left and at its right.
+    pub fn icons(&self) -> [usize; 2] {
+        own_icons(self.few, self.spiral)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -234,6 +245,12 @@ pub fn icons(app: bool, few: bool) -> [usize; 2] {
         (true, false) => [2, 3],
         (false, false) => [3, 4],
     }
+}
+
+/// Those of an inner area, with a spiral or without.
+fn own_icons(few: bool, spiral: bool) -> [usize; 2] {
+    let n = icons(false, few);
+    [n[0], if few { n[1] + usize::from(spiral) } else { n[1] - usize::from(!spiral) }]
 }
 
 fn plate(n: usize) -> f32 {
@@ -601,8 +618,11 @@ impl Plan<'_> {
         let app_bar = matches!(&g.bar, Some(b) if b.edge == Edge::Top);
         let top = !app_bar && rect.min.y < g.rect.min.y + 2.0 && !self.popup;
         let corner = [top && rect.min.x < g.rect.min.x + 2.0, top && rect.max.x > g.rect.max.x - 2.0];
-        let (own, mut outer) = (icons(false, few), icons(true, few));
-        outer[0] += usize::from(g.more && !few);
+        let links = !now.part.is_empty() || m.and_then(|m| m.area(&now.kind)).is_some_and(|a| a.links());
+        // Where areas of all apps lie side by side, nothing is linked by itself. So it is in the narrow ones there too.
+        let any = self.apps.known.get(&w.apps[&g.id].now().app).is_some_and(|k| k.manifest.accepts == umodo_sdk::Accepts::Any);
+        let spiral = links && (!few || any || now.link.is_some());
+        let (own, outer) = (own_icons(few, spiral), g.icons());
         let mut free = [plate(own[0]) + if corner[0] { plate(outer[0]) } else { 0.0 }, plate(own[1]) + if corner[1] { plate(outer[1]) } else { 0.0 }];
         if self.popup {
             free = [0.0, 0.0];
@@ -637,7 +657,7 @@ impl Plan<'_> {
                 Edge::Bottom => clear.max.y = clear.max.y.min(d.rect.min.y),
             }
         }
-        InnerGeo { slot, group: g.id, area: now.area, app: now.app.clone(), kind: now.kind.clone(), part: now.part.clone(), leads: now.leads, rect, bar, sides, main: room, clear, room: free, corner, few, outer }
+        InnerGeo { slot, group: g.id, area: now.area, app: now.app.clone(), kind: now.kind.clone(), part: now.part.clone(), leads: now.leads, rect, bar, sides, main: room, clear, room: free, corner, few, outer, links, spiral }
     }
 
     /// Lays out what the window shows.
@@ -683,7 +703,7 @@ impl Plan<'_> {
                     let kind = slot.map_or(String::new(), |s| w.inner[&s].now().kind.clone());
                     let nothing = Rect::from_min_size(at.min, Vec2::ZERO);
                     if let Some(s) = slot {
-                        let i = InnerGeo { slot: s, group, area, app, kind, part: String::new(), leads: area, rect: at, bar: None, sides: vec![side], main: nothing, clear: nothing, room: [0.0; 2], corner: [false; 2], few: true, outer: [1; 2] };
+                        let i = InnerGeo { slot: s, group, area, app, kind, part: String::new(), leads: area, rect: at, bar: None, sides: vec![side], main: nothing, clear: nothing, room: [0.0; 2], corner: [false; 2], few: true, outer: [1; 2], links: false, spiral: false };
                         return (vec![], vec![i], Placed::default());
                     }
                     return (vec![GroupGeo { id: group, rect: at, bar: None, sides: vec![side], tips: None, inside: nothing, few: true, more: false }], vec![], Placed::default());

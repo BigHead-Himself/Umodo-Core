@@ -329,6 +329,8 @@ pub struct InnerTab {
     pub since: Area,
     /// The panels that it had as other kinds of areas.
     pub before: BTreeMap<String, Panels>,
+    /// Areas with the same word are linked. An empty one: with nothing, not even what it would follow by itself.
+    pub link: Option<String>,
 }
 
 impl InnerTab {
@@ -422,8 +424,6 @@ pub struct Work {
     /// The inner area with the keyboard.
     pub focus: Option<Id>,
     pub full: Option<Full>,
-    /// Areas that aren't connected to others any more.
-    pub cut: std::collections::BTreeSet<Area>,
     /// How the areas lay before the last changes.
     pub before: Vec<(Surface, BTreeMap<Id, AppArea>, BTreeMap<Id, Inner>)>,
 }
@@ -481,6 +481,7 @@ impl Maker<'_> {
             opened: false,
             since: *self.next,
             before: BTreeMap::new(),
+            link: None,
         }
     }
 
@@ -498,7 +499,7 @@ impl Maker<'_> {
         }
         // Without a Launcher, the windows list them by themselves.
         *self.next += 1;
-        InnerTab { area: *self.next, app: app.into(), kind: String::new(), part: String::new(), leads: *self.next, title: "Open…".into(), icon: "layout-grid".into(), state: Value::Null, panels: Panels::default(), look: TabLook::default(), opened: false, since: *self.next, before: BTreeMap::new() }
+        InnerTab { area: *self.next, app: app.into(), kind: String::new(), part: String::new(), leads: *self.next, title: "Open…".into(), icon: "layout-grid".into(), state: Value::Null, panels: Panels::default(), look: TabLook::default(), opened: false, since: *self.next, before: BTreeMap::new(), link: None }
     }
 
     pub fn app(&mut self, app: &str) -> AppTab {
@@ -521,7 +522,6 @@ impl Maker<'_> {
             tap: Tap::default(),
             focus: Some(s),
             full: None,
-            cut: Default::default(),
             before: vec![],
         };
         w.apps.insert(g, AppArea { tabs: vec![AppTab { last: Some(s), ..self.app(app) }], ..Default::default() });
@@ -561,9 +561,8 @@ impl Work {
         }
     }
 
-    /// Every inner tab, also of apps that aren't shown.
     /// A section that has an area for itself is about an area of the same kind beside it, which doesn't show it a second
-    /// time in its panels then.
+    /// time in its panels then. Somebody can have linked it to another one.
     pub fn pair(&mut self) {
         let shown: Vec<(Id, Id)> = self.inner.keys().filter_map(|s| Some((*s, self.group_of(*s)?))).collect();
         let mut taken: Vec<(Area, String)> = vec![];
@@ -572,7 +571,12 @@ impl Work {
             if t.part.is_empty() {
                 continue;
             }
-            let fits: Vec<(Id, Area)> = shown.iter().filter(|x| x.1 == *group).map(|x| (x.0, self.inner[&x.0].now())).filter(|(_, x)| x.part.is_empty() && x.app == t.app && x.kind == t.kind).map(|(s, x)| (s, x.area)).collect();
+            let like: Vec<(Id, Id, &InnerTab)> = shown.iter().map(|x| (x.0, x.1, self.inner[&x.0].now())).filter(|(_, _, x)| x.part.is_empty() && x.app == t.app && x.kind == t.kind).collect();
+            let cut = |l: &Option<String>| l.as_deref() == Some("");
+            let mut fits: Vec<(Id, Area)> = like.iter().filter(|x| t.link.is_some() && !cut(&t.link) && x.2.link == t.link).map(|x| (x.0, x.2.area)).collect();
+            if fits.is_empty() && !cut(&t.link) {
+                fits = like.iter().filter(|x| x.1 == *group && !cut(&x.2.link)).map(|x| (x.0, x.2.area)).collect();
+            }
             let lead = fits.iter().find(|x| Some(x.0) == self.focus).or(fits.iter().find(|x| x.1 == t.leads)).or(fits.first()).map_or(t.area, |x| x.1);
             taken.push((lead, t.part.clone()));
             self.inner.get_mut(slot).unwrap().now_mut().leads = lead;
@@ -586,6 +590,7 @@ impl Work {
         }
     }
 
+    /// Every inner tab, also of apps that aren't shown.
     pub fn tabs(&self) -> impl Iterator<Item = &InnerTab> {
         let hidden = self.apps.values().flat_map(|a| a.tabs.iter()).filter_map(|t| t.stash.as_ref()).flat_map(|s| s.inner.values());
         self.inner.values().chain(hidden).flat_map(|i| i.tabs.iter())
@@ -594,6 +599,13 @@ impl Work {
     pub fn tabs_mut(&mut self) -> impl Iterator<Item = &mut InnerTab> {
         let hidden = self.apps.values_mut().flat_map(|a| a.tabs.iter_mut()).filter_map(|t| t.stash.as_mut()).flat_map(|s| s.inner.values_mut());
         self.inner.values_mut().chain(hidden).flat_map(|i| i.tabs.iter_mut())
+    }
+
+    /// Every inner tab, with the app area that it is in, which of the app tabs there, and its own place.
+    pub fn placed(&self) -> impl Iterator<Item = (Id, usize, Id, &InnerTab)> {
+        let shown = self.inner.iter().filter_map(|(s, i)| self.group_of(*s).map(|g| (g, self.apps.get(&g).map_or(0, |a| a.active), *s, i)));
+        let hidden = self.apps.iter().flat_map(|(g, a)| a.tabs.iter().enumerate().filter_map(move |(n, t)| Some((*g, n, t.stash.as_ref()?)))).flat_map(|(g, n, s)| s.inner.iter().map(move |(s, i)| (g, n, *s, i)));
+        shown.chain(hidden).flat_map(|(g, n, s, i)| i.tabs.iter().map(move |t| (g, n, s, t)))
     }
 
     /// Where an area is, if it is in this workspace and its app is shown: its slot and which tab it is.
@@ -841,6 +853,7 @@ pub(crate) fn write_tab(t: &InnerTab, known: Known, app: &str) -> work::Area {
         opens: opens.map(Link::At),
         panels: if t.part.is_empty() { write_panels(&t.panels, &usual) } else { Default::default() },
         part: (!t.part.is_empty()).then(|| t.part.clone()),
+        link: t.link.clone(),
         state,
         ..Default::default()
     }
@@ -925,6 +938,7 @@ impl Maker<'_> {
         if t.part.is_empty() {
             t.panels = read_panels(&a.panels, t.panels);
         }
+        t.link = a.link.clone();
         t
     }
 
@@ -942,6 +956,7 @@ impl Maker<'_> {
             let mut t = t.clone();
             t.area = t.area.or_else(|| a.area.clone());
             t.app = t.app.or_else(|| a.app.clone());
+            t.link = t.link.or_else(|| a.link.clone());
             if t.panels.is_empty() {
                 t.panels = a.panels.clone();
             }

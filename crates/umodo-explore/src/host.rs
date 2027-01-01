@@ -113,6 +113,21 @@ impl Explores {
         self.areas.get_mut(&area)
     }
 
+    /// For an area that only shows what is chosen elsewhere. `kind`: of which kind of areas it looks at things.
+    pub fn alone(&mut self, area: Area, kind: &str) -> &mut Explorer {
+        self.areas.entry(area).or_insert_with(|| {
+            let mut e = (self.make)(kind, self.shelf.clone(), self.pictures.clone());
+            e.alone = true;
+            e.area = area;
+            e
+        })
+    }
+
+    /// The area with results that was used last, or the first one.
+    pub fn first(&self) -> Option<Area> {
+        self.last.or_else(|| self.areas.iter().find(|(_, e)| !e.alone).map(|(a, _)| *a))
+    }
+
     /// Draws the results or one of the usual sections. False: this part is the app's own.
     pub fn view(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) -> bool {
         let mark = self.shelf.borrow().mark;
@@ -146,7 +161,7 @@ impl Explores {
     }
 
     pub fn run(&mut self, cx: &mut Cx, r: &Run) -> bool {
-        let area = r.area.filter(|a| self.areas.contains_key(a)).or(self.last).or(self.areas.keys().next().copied());
+        let area = r.area.filter(|a| self.areas.contains_key(a)).or(self.first());
         area.and_then(|a| self.areas.get_mut(&a)).is_some_and(|e| e.run(cx, r))
     }
 
@@ -154,6 +169,10 @@ impl Explores {
     pub fn did(&mut self, cx: &mut Cx) -> Vec<(Area, Did)> {
         let mut out = vec![];
         for (a, e) in &mut self.areas {
+            // Others can follow what is chosen here.
+            if !e.alone && let Some(l) = e.news() {
+                cx.chosen(*a, l);
+            }
             for d in e.did() {
                 match d {
                     Did::Changed => cx.changed(*a),
@@ -169,6 +188,6 @@ impl Explores {
 
     /// The thing that is selected in an area, or in the one used last.
     pub fn active(&self, area: Option<Area>) -> Option<&Item> {
-        area.or(self.last).and_then(|a| self.areas.get(&a)).or(self.areas.values().next()).and_then(|e| e.active.as_ref())
+        area.and_then(|a| self.areas.get(&a)).or_else(|| self.areas.get(&self.first()?)).and_then(|e| e.active.as_ref())
     }
 }

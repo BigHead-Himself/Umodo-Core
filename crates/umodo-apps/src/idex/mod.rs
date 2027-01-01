@@ -104,6 +104,8 @@ pub struct Idex {
     pub(crate) nodes: nodes::Nodes,
     /// Pages and canvases on their way to each other.
     moving: moving::Moving,
+    /// The files that pages went to last because they were chosen in a list.
+    follows: HashMap<Area, String>,
 }
 
 pub(crate) const STYLES: [(&str, &str, &str, &str, Style); 6] = [
@@ -531,6 +533,7 @@ impl App for Idex {
                 .panel(Panel::at(Edge::Left).with(Division::new(210.0, &["add"]).inactive(&["outline"])).closed())
                 .panel(Panel::at(Edge::Right).with(Division::new(230.0, &["box", "links"]).inactive(&["history"])).closed())
                 .panel(Panel::at(Edge::Bottom).with(Division::bar("page-view")))
+                .takes(&["file"])
                 .tiles(),
             AreaKind::new("canvas", "Canvas", "shapes", "Boxes spread out, with wires between them")
                 .bare()
@@ -623,6 +626,9 @@ impl App for Idex {
         // What a workspace names is told from your-stuff, so it is found on another device too.
         let p = ["path", "file", "opens"].iter().find_map(|k| get(k)).map(|p| core().home.stuff().join(p));
         self.last = Some(area);
+        if let Some(s) = get("follows") {
+            self.follows.insert(area, s.into());
+        }
         self.over.load(&state["overview"]);
         let slid = state["slid"] == json!(true);
         if slid {
@@ -686,6 +692,7 @@ impl App for Idex {
         if self.last == Some(area) {
             self.last = None;
         }
+        self.follows.remove(&area);
     }
 
     fn save(&self, area: Area) -> Value {
@@ -695,6 +702,9 @@ impl App for Idex {
             Some(Surface::Canvas(b)) => json!({ "path": short(&b.space.borrow().root) }),
             None => Value::Null,
         };
+        if let Some(s) = self.follows.get(&area).filter(|_| v.is_object()) {
+            v["follows"] = s.as_str().into();
+        }
         // Boxes that are only there for now are kept with the window.
         if let Some(l) = self.guests_as_json(area) {
             if !v.is_object() {
@@ -749,6 +759,22 @@ impl App for Idex {
 
     fn run(&mut self, cx: &mut Cx, r: &Run) -> bool {
         self.does(cx, r)
+    }
+
+    /// A page that is linked with a list goes to the file that is chosen there, if it can be read as a page.
+    fn follow(&mut self, cx: &mut Cx, area: Area, what: &Follow) {
+        let Follow::Area { what, .. } = what else {
+            self.follows.remove(&area);
+            return;
+        };
+        // After a restart, what was chosen before is nothing new: the page stays where somebody has gone since.
+        let Some(c) = what.first().filter(|c| self.follows.get(&area) != Some(&c.id)) else { return };
+        self.follows.insert(area, c.id.clone());
+        let Some(p) = Some(umodo_core::index::path(&c.id)).filter(|p| p.is_absolute() && p.is_file()) else { return };
+        if self.docs.get(&p).is_ok_and(|d| d.borrow().doc.form != boxcore::file::Form::Shown) {
+            self.go(cx, area, &p, "", false);
+            cx.changed(area);
+        }
     }
 
     fn event(&mut self, cx: &mut Cx, name: &str, with: &Value) {

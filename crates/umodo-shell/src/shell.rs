@@ -118,6 +118,8 @@ pub enum Carry {
     App { win: Win, work: usize, group: Id, n: usize },
     Inner { win: Win, work: usize, slot: Id, n: usize },
     Section { win: Win, group: Id, slot: Option<Id>, name: String },
+    /// The end of a link that goes out from an area.
+    Link { win: Win, area: Area },
 }
 
 /// What whoever runs the shell has to do to the windows of the system.
@@ -268,6 +270,7 @@ pub struct Shell {
     here: Option<(Win, String, BTreeSet<String>)>,
     /// Which folders of the cheat sheets somebody has folded away, or opened.
     pub(crate) folded: BTreeMap<String, bool>,
+    pub(crate) links: crate::links::Links,
 }
 
 /// How long a key may be held and still do its own job when it is let go.
@@ -284,6 +287,7 @@ impl Shell {
             apps: Apps::new(hello, bell),
             windows: vec![],
             folded: crate::sheet::folded(&*desk),
+            links: Default::default(),
             desk,
             live: Default::default(),
             toasts: vec![],
@@ -466,9 +470,11 @@ impl Shell {
     /// Opens what a workspace file has: its windows, or just apps in a tab.
     pub fn open_work(&mut self, w: &work::Work, into: Option<Win>) {
         let title = w.head.title.clone().unwrap_or_default();
+        let used = self.words();
         if let Some(a) = &w.apps {
             let mut k = self.make(|m| m.read(a));
             k.title = title;
+            Self::own_words(&used, k.tabs_mut());
             match into.and_then(|w| self.window_mut(w)) {
                 Some(w) => {
                     w.works.push(k);
@@ -479,10 +485,16 @@ impl Shell {
                 }
             }
         }
-        for x in w.windows.iter().filter(|x| !x.tabs.is_empty() || x.apps.is_some()) {
+        let all: Vec<&work::Window> = w.windows.iter().filter(|x| !x.tabs.is_empty() || x.apps.is_some()).collect();
+        let mut new: Vec<Window> = all.iter().map(|x| {
             self.next_win += 1;
             let id = self.next_win;
-            let new = self.make(|m| m.window(id, x));
+            self.make(|m| m.window(id, x))
+        }).collect();
+        // Links can go from one window to another.
+        Self::own_words(&used, new.iter_mut().flat_map(|w| w.works.iter_mut()).flat_map(|k| k.tabs_mut()));
+        for (x, new) in all.into_iter().zip(new) {
+            let id = new.id;
             if x.at.is_some() || x.size.is_some() {
                 let n = x.monitor.as_deref().and_then(|m| m.parse::<usize>().ok()).unwrap_or(1).max(1) - 1;
                 self.wants.insert(id, (n, x.at, x.size));
@@ -535,6 +547,7 @@ impl Shell {
         let gone: Vec<(Area, String)> = self.told.iter().filter(|(a, app)| now.get(a).is_none_or(|n| n.0 != **app)).map(|(a, s)| (*a, s.clone())).collect();
         for (a, app) in gone {
             self.told.remove(&a);
+            self.no_links(a);
             if self.apps.running.contains_key(&app) {
                 self.apps.say(&app, ToApp::Close(a));
             }
@@ -547,6 +560,7 @@ impl Shell {
                 self.told.insert(area, app);
             }
         }
+        self.tell_links();
     }
 
     // ----- what is opened, closed and moved ------------------------------------------------------------
@@ -789,6 +803,7 @@ impl Shell {
             }
         }
         self.changed();
+        self.offer(area);
         Some(area)
     }
 
@@ -995,6 +1010,7 @@ impl Shell {
     /// Turns an inner area into another kind.
     pub fn switch_inner(&mut self, win: Win, slot: Id, app: &str, kind: &str) {
         let new = self.make(|m| m.tab(app, kind, Value::Null));
+        let area = new.area;
         if let Some(i) = self.work(win).and_then(|k| k.inner.get_mut(&slot)) {
             let n = i.active.min(i.tabs.len() - 1);
             let old = std::mem::replace(&mut i.tabs[n], new);
@@ -1003,6 +1019,7 @@ impl Shell {
             }
         }
         self.changed();
+        self.offer(area);
     }
 
     /// Splits, joins, swaps or resizes areas.
@@ -1114,7 +1131,12 @@ impl Shell {
                 }
             }
             FromApp::Gone(why) => {
-                self.told.retain(|_, a| a != app);
+                self.told.retain(|a, x| {
+                    if x == app {
+                        self.links.told.remove(a);
+                    }
+                    x != app
+                });
                 self.desk.gone(app);
                 if !why.is_empty() {
                     let name = self.apps.known.get(app).map_or(app.to_string(), |k| k.manifest.title.clone());
@@ -1172,12 +1194,17 @@ impl Shell {
                     if let Some(x) = self.window_mut(w) {
                         // What lies beside it stays as it is, and its panels are as they were when it was of that kind last.
                         let t = &mut x.works[k].inner.get_mut(&s).unwrap().tabs[n];
-                        (new.since, new.before) = (t.since, std::mem::take(&mut t.before));
+                        (new.since, new.before, new.link) = (t.since, std::mem::take(&mut t.before), t.link.take());
                         if t.app == new.app && t.part.is_empty() && new.part.is_empty() {
                             new.before.insert(t.kind.clone(), std::mem::take(&mut t.panels));
                             new.panels = new.before.remove(&new.kind).unwrap_or(new.panels);
                         }
+                        let now = new.area;
                         *t = new;
+                        // What it followed has shown itself already.
+                        if let Some(f) = self.links.told.remove(&area) {
+                            self.links.told.insert(now, f);
+                        }
                     }
                     self.changed();
                 }
@@ -1214,14 +1241,7 @@ impl Shell {
             Say::Copy(s) => self.copied = Some(s),
             Say::Changed(a) if self.guest_changed(a) => (),
             Say::Changed(a) => self.apps.say(app, ToApp::Save(a)),
-            Say::Wire { area, name, value } => {
-                let Some((w, k, _, _)) = self.find(area) else { return };
-                let work = &self.window(w).unwrap().works[k];
-                let others: BTreeSet<String> = work.tabs().map(|t| t.app.clone()).filter(|a| a != app).collect();
-                for o in others {
-                    self.apps.say(&o, ToApp::Event { name: "wire".into(), with: json!({ "from": area, "app": app, "name": name, "value": value }) });
-                }
-            }
+            Say::Chosen { area, what } => self.chosen(area, what),
         }
     }
 
@@ -1349,6 +1369,10 @@ impl Shell {
         self.after(&ctx, win, first);
         for (app, m) in said {
             self.heard(&app, m);
+        }
+        // Those that follow an area show what is chosen there in the next picture.
+        if std::mem::take(&mut self.links.news) {
+            ctx.request_repaint();
         }
     }
 
@@ -2116,17 +2140,6 @@ impl Shell {
         let line = geo.placed.lines.iter().any(|l| l.rect.expand(2.0).contains(p.x, p.y));
         let control = !bullets && !line && (l.covers.iter().any(|c| c.contains(at)) || ctx.egui_is_using_pointer());
         control || !geo.work.contains(at) || ctx.layer_id_at(at).is_some_and(|l| l.order > egui::Order::Middle) || self.apps.running.values().any(|r| r.pictures.get(&geo.win).is_some_and(|p| p.over_at.iter().any(|o| o.contains(at))))
-    }
-
-    /// The inner areas that one is connected to: those of the same app area that belong to the same app.
-    pub fn links(&self, geo: &Geo, slot: Id) -> Vec<Id> {
-        let Some(me) = geo.slot(slot) else { return vec![] };
-        let Some(k) = self.window(geo.win).map(|w| w.now()) else { return vec![] };
-        let cut = |a: Area| k.cut.contains(&a);
-        if cut(me.area) {
-            return vec![];
-        }
-        geo.inner.iter().filter(|i| i.slot != slot && i.app == me.app && i.group == me.group && !i.kind.is_empty() && !cut(i.area)).map(|i| i.slot).collect()
     }
 
     /// A section that was just brought in or looked for is lit for a moment.

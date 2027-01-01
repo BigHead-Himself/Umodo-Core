@@ -320,6 +320,7 @@ impl Shell {
         match whole {
             Some(w) => {
                 let mut new = self.make(|m| m.read(&work::Areas::One(w)));
+                Self::own_words(&self.words(), new.tabs_mut());
                 let Some(g) = new.apps.keys().next().copied() else { return };
                 let l = slots(&new, g);
                 if l.len() != keys.len() {

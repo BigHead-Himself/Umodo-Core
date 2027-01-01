@@ -80,6 +80,9 @@ fn the_apps_do_what_they_say() {
     let mut q = w.window("omni", "empty", serde_json::Value::Null);
     q.click("1 Cutting room");
     until(&mut q, "three areas", |q| q.says("B001 rain.mp4") && q.says("Back up the book"));
+    // Two of them are linked in it.
+    q.click("B001 rain.mp4");
+    until(&mut q, "the preview follows", |q| q.stage.texts.iter().filter(|t| t.0 == "B001 rain.mp4").count() > 1);
     q.click("3 Files and folders");
     until(&mut q, "a section and two areas", |q| q.says("iris.png") && q.says("plants.csv") && q.says("studio"));
     q.shell.run("", "save-workspace", Args(serde_json::json!({"what": "app", "name": "Again", "bare": true})), None);

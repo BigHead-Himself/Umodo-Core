@@ -104,7 +104,8 @@ pub fn work(s: &Shell, ui: &mut Ui, win: Win, n: usize, title: &str) {
         s.later(move |s| {
             let known = |n: &str| s.apps.manifest(n);
             let Some(a) = s.window(win).and_then(|w| w.works.get(n)).map(|k| write(k, &known)) else { return };
-            let k = s.make(|m| m.read(&a));
+            let mut k = s.make(|m| m.read(&a));
+            Shell::own_words(&s.words(), k.tabs_mut());
             if let Some(w) = s.window_mut(win) {
                 w.works.insert(n + 1, k);
                 w.active = n + 1;
@@ -187,6 +188,30 @@ pub fn areas(s: &Shell, ui: &mut Ui, win: Win, slot: Id) {
                 }
             }
             _ => (),
+        }
+    }
+    // A narrow area has no spiral in its corner.
+    let area = now.area;
+    if s.live.get(&win).and_then(|l| l.geo.slot(slot)).is_some_and(|g| g.links && !g.spiral) && !s.partners(area).is_empty() {
+        menu_line(ui);
+        submenu(ui, "spline", "Links", |ui| links(s, ui, area));
+    }
+}
+
+/// What an area is linked with, and what else it could be.
+pub fn links(s: &Shell, ui: &mut Ui, area: Area) {
+    let all = s.partners(area);
+    menu_title(ui, if all.is_empty() { "There is nothing here that it could be linked with" } else { "Linked with" });
+    for p in &all {
+        if menu_check(ui, p.linked.is_some(), &p.title, "").clicked() {
+            let (other, on) = (p.area, p.linked.is_some());
+            s.later(move |s| if on { s.part(area, other) } else { s.connect(area, Some(other)) });
+        }
+    }
+    if all.iter().any(|p| p.linked.is_some()) {
+        menu_line(ui);
+        if menu_item(ui, "unlink", "Take its links away", "Ctrl+click").clicked() {
+            s.later(move |s| s.disconnect(area));
         }
     }
 }
@@ -315,6 +340,9 @@ pub fn tab(s: &Shell, ui: &mut Ui, win: Win, group: Id, slot: Option<Id>, n: usi
             }
             None => s.move_out(win, group, n),
         });
+    }
+    if let Some(a) = slot.and_then(|x| Some(k.inner.get(&x)?.tabs.get(n)?.area)).filter(|a| !s.partners(*a).is_empty()) {
+        submenu(ui, "spline", "Links", |ui| links(s, ui, a));
     }
     menu_line(ui);
     if menu_item(ui, "x", "Close", if slot.is_some() { "Right-click+W" } else { "Ctrl+W" }).clicked() {
@@ -605,6 +633,7 @@ impl Shell {
                 let Some(k) = self.window(win).map(|w| w.now()) else { return };
                 let a = umodo_formats::types::work::Areas::One(write_app_n(k, group, n, &known));
                 let mut new = self.make(|m| m.read(&a));
+                Self::own_words(&self.words(), new.tabs_mut());
                 let g = *new.apps.keys().next().unwrap();
                 if let (Some(t), Some(k)) = (new.take_app(g, 0), self.work(win)) {
                     k.put_app(group, t);

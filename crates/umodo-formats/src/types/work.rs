@@ -163,7 +163,8 @@ form! {
         /// Only this part of it is shown, and the rest is hidden: "main", a panel ("left"), a division of it ("left/1"), or a
         /// section ("left/Info Selector").
         part: Option<String>,
-        /// Areas and sections with the same word here follow each other: what is chosen in one shows in the others.
+        /// Areas and sections with the same word here follow each other: what is chosen in one shows in the others. An empty
+        /// one is linked with nothing, not even with what it would follow by itself.
         link: Option<String>,
         /// What else the app needs to open it as it was: the search that was typed, the zoom, the scroll.
         state: Map<String, Value>,

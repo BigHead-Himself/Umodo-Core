@@ -26,6 +26,8 @@ pub enum ToApp {
     Run(crate::app::Run),
     /// Something changed that apps can follow: "settings", "umodex", "file".
     Event { name: String, #[serde(with = "crate::json_text")] with: Value },
+    /// What an area follows from now on, or what is chosen there now.
+    Follow { area: Area, what: Follow },
     /// The answer to a call.
     Answer { call: u64, #[serde(with = "crate::json_text")] with: Value, error: Option<String> },
     /// Say what the area has to be saved with.
@@ -80,6 +82,28 @@ impl Look {
     pub fn of(&self, app: &str) -> Look {
         Look { files: self.own.get(app).unwrap_or(&self.files).clone(), light: self.light, own: BTreeMap::new(), keys: self.keys, tips: self.tips.clone(), still: self.still }
     }
+}
+
+/// Something that is chosen in an area.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chosen {
+    /// What it is: "image", "note", "doo"…
+    pub kind: String,
+    /// What Umodo knows it by. For a file, its path.
+    pub id: String,
+    pub title: String,
+}
+
+/// What an area shows that can follow others.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Follow {
+    /// What is chosen in the area of its app that was used last, wherever that is.
+    #[default]
+    Last,
+    /// What it shows already, whatever is chosen elsewhere: nobody has linked it, or somebody has taken its links away.
+    Nothing,
+    /// What is chosen in this area, of this app. If it is linked to several, it is the one that was used last.
+    Area { area: Area, app: String, what: Vec<Chosen> },
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -295,7 +319,7 @@ pub enum Say {
     Changed(Area),
     /// Puts a text on the clipboard.
     Copy(String),
-    /// Other areas can follow this: "selection", "ask".
-    Wire { area: Area, name: String, #[serde(with = "crate::json_text")] value: Value },
+    /// What is chosen in the area now, for those that follow it.
+    Chosen { area: Area, what: Vec<Chosen> },
 }
 

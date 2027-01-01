@@ -115,6 +115,9 @@ pub trait App {
         false
     }
     fn event(&mut self, _cx: &mut Cx, _name: &str, _with: &Value) {}
+    /// An area follows another one from now on, or something else is chosen in that one. Only for kinds of areas that say what
+    /// they take (`AreaKind::takes`).
+    fn follow(&mut self, _cx: &mut Cx, _area: Area, _what: &Follow) {}
     /// What it does while nobody looks: reminders, and the contexts that hold wherever somebody is (`cx.context`), which
     /// the core then knows. It is called when the app has started, after an event or a command, after `cx.beat()`, and once
     /// the seconds have passed that it gave the last time.
@@ -181,6 +184,11 @@ impl Cx {
 
     pub fn say(&mut self, s: Say) {
         self.says.push(s);
+    }
+
+    /// What is chosen in an area now, for those that follow it, the active thing first: to be said whenever it changes.
+    pub fn chosen(&mut self, area: Area, what: Vec<Chosen>) {
+        self.say(Say::Chosen { area, what });
     }
 
     /// The main folder.
