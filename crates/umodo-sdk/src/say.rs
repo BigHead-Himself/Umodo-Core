@@ -1,6 +1,7 @@
 //! What Umodo and an app say to each other, whoever draws.
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -171,7 +172,7 @@ pub enum Say {
     Over(Option<Over>),
     /// Keys, and the mouse beside what is shown there, in pixels of the desktop: for an app that catches them while it draws
     /// over the screen.
-    OverInput(Vec<Input>),
+    OverInput(#[serde(deserialize_with = "known")] Vec<Input>),
 }
 
 /// A window over the screen, for an app that draws there. It has the panels of one of its areas, closed at first and later as
@@ -227,17 +228,32 @@ pub struct Reading {
     pub about: String,
 }
 
-/// A key or the mouse, for an app that catches them itself and hands on what isn't its own. Places are pixels of the desktop.
+/// Those of a list that this version knows. The others are left out.
+pub(crate) fn known<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
+    Ok(Vec::<Value>::deserialize(d)?.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
+}
+
+/// Something that was done with the keys or the mouse. On a board, places are measured from its corner. An app that catches them
+/// itself and hands on what isn't its own says pixels of the desktop.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Input {
     Move([f32; 2]),
-    /// The button: "left", "right", "middle".
+    /// The button: "left", "right", "middle", "back", "forward".
     Button { at: [f32; 2], button: String, down: bool, held: Held },
     /// A key by its name, as in hotkeys: "A", "Enter", "ArrowLeft".
     Key { key: String, down: bool, held: Held },
     Text(String),
+    /// How far what is there would scroll: one notch of the wheel is 40.
     Wheel([f32; 2], Held),
+    /// Two fingers on a touchpad or a screen: what is there is to be so many times as large.
+    Pinch(f32),
+    /// Others of these are held than before.
+    Held(Held),
+    Copy,
+    Cut,
+    Paste(String),
     /// The mouse is somewhere else now.
     Gone,
 }

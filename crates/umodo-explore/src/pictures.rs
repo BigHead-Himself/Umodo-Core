@@ -49,8 +49,16 @@ impl Default for Pictures {
     }
 }
 
+/// Between a file and how its colors are shifted.
+const SHIFT: char = '\u{1}';
+
 /// A picture file or a drawdoo, made no larger than `size` in both directions.
 pub fn read(path: &str, size: u32) -> Option<ColorImage> {
+    if let Some((path, by)) = path.split_once(SHIFT) {
+        let mut by = by.split(',').map(|x| x.parse().unwrap_or(1.0));
+        let by = std::array::from_fn(|_| by.next().unwrap_or(1.0));
+        return read(path, size).map(|i| draw_core::paint::shifted(i, by));
+    }
     if path.ends_with(draw_core::file::ENDING) {
         let (w, h, p) = draw_core::raster::of_file(path.as_ref(), size, &|f| load(f, size).map(|i| (i.width(), i.height(), i.into_raw())))?;
         return Some(ColorImage::from_rgba_premultiplied([w as usize, h as usize], &p));
@@ -112,7 +120,7 @@ impl Pictures {
 
     /// The texture of a picture file, as soon as it is there. `size`: 64, 256, 1024…
     pub fn get(&mut self, ctx: &Context, path: &str, size: f32) -> Option<TextureHandle> {
-        let want = [64u32, 160, 320, 800, 2000].into_iter().find(|s| *s as f32 >= size * ctx.pixels_per_point()).unwrap_or(2000);
+        let want = [64u32, 160, 320, 800, 2000, 4096].into_iter().find(|s| *s as f32 >= size * ctx.pixels_per_point()).unwrap_or(4096);
         self.hear(ctx);
         self.frame += 1;
         let n = self.frame;
@@ -138,9 +146,14 @@ impl Pictures {
         self.all.iter().find_map(|((p, _), s)| if let (true, State::Here(t, _)) = (p == path, s) { Some(t.clone()) } else { None })
     }
 
+    /// One with its colors shifted, as drawdoos have them: hue 0 to 1 (0.5 as it is), saturation and value 0 to 2 (1 as it is).
+    pub fn shifted(&mut self, ctx: &Context, path: &str, [h, s, v]: [f64; 3], size: f32) -> Option<TextureHandle> {
+        if [h, s, v] == [0.5, 1.0, 1.0] { self.get(ctx, path, size) } else { self.get(ctx, &format!("{path}{SHIFT}{h:.3},{s:.3},{v:.3}"), size) }
+    }
+
     /// The file was changed.
     pub fn forget(&mut self, path: &str) {
-        self.all.retain(|k, _| k.0 != path);
+        self.all.retain(|k, _| k.0.split(SHIFT).next() != Some(path));
         self.shapes.remove(path);
     }
 

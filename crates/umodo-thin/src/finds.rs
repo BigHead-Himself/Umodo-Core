@@ -84,7 +84,12 @@ impl Finds {
                     let mut e = Explorer::new(Box::new(list), self.ex.shelf.clone(), self.ex.pictures.clone());
                     e.area(area);
                     set(&mut e, *setup);
-                    e.load(&self.states.remove(&area).unwrap_or_default());
+                    let state = self.states.remove(&area).unwrap_or_default();
+                    e.load(&state);
+                    // One of the saved searches, by its name.
+                    if let Some(s) = state["seek"].as_str().and_then(|n| self.ex.shelf.borrow().seeks.iter().find(|s| s.name == n).cloned()) {
+                        e.take(&s);
+                    }
                     e.did();
                     self.ex.areas.insert(area, e);
                 } else if let Some(e) = self.ex.areas.get_mut(&area) {

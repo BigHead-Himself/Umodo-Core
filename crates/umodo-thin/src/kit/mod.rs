@@ -1,5 +1,6 @@
 //! What is seen of things that have a time, a goal, an order or a line of text that says them.
 
+mod board;
 mod goals;
 mod period;
 mod play;
@@ -8,6 +9,7 @@ mod rows;
 mod stack;
 
 use crate::draw::{Draw, color, held};
+pub(crate) use board::{Drawn, OnBoard};
 pub(crate) use play::{Heard, Now};
 use egui::{Color32, Response, Ui};
 use metalcore::graph::{self, Form};

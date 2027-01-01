@@ -1,5 +1,14 @@
 # draw-core changes
 
+## 0.6.0 (2027-01-01)
+
+Everything that a drawdoo looks like is here now, so that Umodo's core draws it the same way wherever it is seen.
+
+- New: `look::Art` with its two looks, `glitch` and `scribble`, which were Drawdoo's; `paint::object_in` draws an object in one of
+  them, and `paint::dots` the dots on the ground below.
+- `place::Place` instead of `paint::Place`, without egui: its `to`, `pos`, `back`, `rect` and `fit` are plain numbers.
+  `paint::rect` gives the rectangle on the screen.
+
 ## 0.4.0 (2026-12-28)
 
 What was called an idek is a space now, in the files too: `_space/id.json` (`space/1`) instead of `_idek/id.json`

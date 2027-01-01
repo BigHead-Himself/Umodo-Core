@@ -1,38 +1,24 @@
 //! Drawdoos drawn with egui: in Drawdoo's board, on Idex's canvas, as small pictures of files. Every app draws them the
 //! same with it.
 
-use crate::form;
 use crate::geom::{Sample, V, v};
+use crate::look::Art;
 use crate::model::{Doc, Object, PicMode, Picture};
+pub use crate::place::Place;
 use crate::shape::{Geo, triangles};
+use crate::{form, glitch, scribble};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{Color32, Painter, Pos2, Rect, Shape, TextureId, Vec2, pos2, vec2};
 
-/// Where a drawdoo lies on the screen: its place `at` is at `to`, and all of it is `zoom` times as large.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Place {
-    pub at: V,
-    pub to: Pos2,
-    pub zoom: f64,
+fn pos(to: &Place, p: V) -> Pos2 {
+    let q = to.pos(p);
+    pos2(q.x as f32, q.y as f32)
 }
 
-impl Place {
-    pub fn pos(&self, p: V) -> Pos2 {
-        self.to + vec2(((p.x - self.at.x) * self.zoom) as f32, ((p.y - self.at.y) * self.zoom) as f32)
-    }
-    pub fn back(&self, p: Pos2) -> V {
-        let d = p - self.to;
-        self.at + v(d.x as f64, d.y as f64) * (1.0 / self.zoom)
-    }
-    pub fn rect(&self, b: [f64; 4]) -> Rect {
-        Rect::from_min_max(self.pos(v(b[0], b[1])), self.pos(v(b[2], b[3])))
-    }
-    /// All of `b` in the middle of `room`, not enlarged beyond `most`.
-    pub fn fit(b: [f64; 4], room: Rect, most: f64) -> Place {
-        let (w, h) = ((b[2] - b[0]).max(1.0), (b[3] - b[1]).max(1.0));
-        let zoom = (room.width() as f64 / w).min(room.height() as f64 / h).min(most);
-        Place { at: v((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0), to: room.center(), zoom }
-    }
+/// Where this part of a drawdoo is.
+pub fn rect(to: &Place, b: [f64; 4]) -> Rect {
+    let [l, t, r, b] = to.rect(b).map(|x| x as f32);
+    Rect::from_min_max(pos2(l, t), pos2(r, b))
 }
 
 pub fn color(c: [f64; 4]) -> Color32 {
@@ -155,7 +141,7 @@ pub fn fill(m: &mut Mesh, poly: &[V], to: &Place, c: Color32) {
     let from = m.vertices.len() as u32;
     let t = triangles(poly);
     for p in poly {
-        put(m, to.pos(*p), c);
+        put(m, pos(to, *p), c);
     }
     for [a, b, d] in t {
         m.add_triangle(from + a as u32, from + b as u32, from + d as u32);
@@ -163,7 +149,7 @@ pub fn fill(m: &mut Mesh, poly: &[V], to: &Place, c: Color32) {
 }
 
 fn on(to: &Place, l: &[Sample]) -> Vec<(Pos2, f32)> {
-    l.iter().map(|s| (to.pos(s.p), (s.w * to.zoom) as f32)).collect()
+    l.iter().map(|s| (pos(to, s.p), (s.w * to.zoom) as f32)).collect()
 }
 
 /// The line of an object, `grow` points wider on each side: under it, that is its outline.
@@ -179,14 +165,14 @@ pub fn stroke(m: &mut Mesh, to: &Place, o: &Object, g: &Geo, grow: f32, c: Color
         });
         let poly: Vec<V> = std::iter::once(h.tip).chain(base).collect();
         fill(m, &poly, to, c);
-        let edge: Vec<(Pos2, f32)> = poly.iter().map(|p| (to.pos(*p), 0.8 + 2.0 * grow)).collect();
+        let edge: Vec<(Pos2, f32)> = poly.iter().map(|p| (pos(to, *p), 0.8 + 2.0 * grow)).collect();
         line(m, &edge, true, c);
     }
 }
 
 /// An object as it is without any special look. `picture`: its image, if it is one and it is there already.
 pub fn object(p: &Painter, to: &Place, o: &Object, g: &Geo, picture: Option<TextureId>) {
-    if !p.clip_rect().intersects(to.rect(g.bbox).expand(4.0)) {
+    if !p.clip_rect().intersects(rect(to, g.bbox).expand(4.0)) {
         return;
     }
     if o.picture.is_some() {
@@ -198,6 +184,62 @@ pub fn object(p: &Painter, to: &Place, o: &Object, g: &Geo, picture: Option<Text
         fill(&mut m, &poly, to, color(f));
     }
     stroke(&mut m, to, o, g, 0.0, color(o.color));
+    p.add(Shape::mesh(m));
+}
+
+/// An object in a look: as it is, as pixels with glitches, or drawn with a pencil. Pictures stay as they are.
+pub fn object_in(p: &Painter, to: &Place, o: &Object, g: &Geo, art: Art, picture: Option<TextureId>) {
+    if art == Art::None || o.picture.is_some() || !p.clip_rect().intersects(rect(to, g.bbox).expand(90.0 * to.zoom as f32)) {
+        return object(p, to, o, g, picture);
+    }
+    let mut m = Mesh::default();
+    if let Some(f) = o.fill.filter(|f| f[3] > 0.0 && o.is_closed_shape()) {
+        let poly: Vec<V> = g.samples.iter().map(|s| s.p).collect();
+        fill(&mut m, &poly, to, color(f));
+    }
+    if art == Art::Glitch {
+        for x in glitch::pixels(o, g, 1.0) {
+            quad(&mut m, pos(to, v(x.x, x.y)), (x.w * to.zoom) as f32, (x.h * to.zoom) as f32, x.angle as f32, color(x.color));
+        }
+    } else {
+        for s in scribble::strokes(o, g, 1.0) {
+            let l: Vec<(Pos2, f32)> = s.pts.iter().zip(&s.w).map(|(p, w)| (pos(to, *p), (w * to.zoom) as f32)).collect();
+            line(&mut m, &l, false, color([o.color[0], o.color[1], o.color[2], o.color[3] * s.alpha]));
+        }
+    }
+    p.add(Shape::mesh(m));
+}
+
+fn quad(m: &mut Mesh, at: Pos2, w: f32, h: f32, turn: f32, c: Color32) {
+    let (x, y) = (Vec2::angled(turn) * w / 2.0, Vec2::angled(turn + std::f32::consts::FRAC_PI_2) * h / 2.0);
+    let n = m.vertices.len() as u32;
+    m.vertices.extend([at - x - y, at + x - y, at + x + y, at - x + y].map(|pos| Vertex { pos, uv: WHITE_UV, color: c }));
+    m.add_triangle(n, n + 1, n + 2);
+    m.add_triangle(n, n + 2, n + 3);
+}
+
+/// Dots on the ground that a drawdoo is drawn on, as far from each other as can be seen well, however near it is.
+pub fn dots(p: &Painter, r: Rect, to: &Place, c: Color32) {
+    let z = to.zoom.clamp(1e-6, 1e6);
+    let mut step = 24.0;
+    while step * z < 15.0 {
+        step *= 2.0;
+    }
+    while step * z > 60.0 {
+        step /= 2.0;
+    }
+    let of = |p: Pos2| to.back(v(p.x as f64, p.y as f64));
+    let (a, b) = (of(r.min), of(r.max));
+    let mut m = Mesh::default();
+    let mut y = (a.y / step).ceil() * step;
+    while y < b.y {
+        let mut x = (a.x / step).ceil() * step;
+        while x < b.x {
+            m.add_colored_rect(Rect::from_center_size(pos(to, v(x, y)), vec2(1.6, 1.6)), c);
+            x += step;
+        }
+        y += step;
+    }
     p.add(Shape::mesh(m));
 }
 
@@ -235,14 +277,14 @@ fn image(p: &Painter, to: &Place, o: &Object, g: &Geo, id: Option<TextureId>) {
         let mid = o.points.iter().fold(v(0.0, 0.0), |a, x| a + v(x.x, x.y)) * (1.0 / n as f64);
         let uv = |t: [f64; 2]| pos2((t[0] / pic.w.max(1) as f64) as f32, (t[1] / pic.h.max(1) as f64) as f32);
         let t = pic.tex.iter().fold([0.0, 0.0], |a, t| [a[0] + t[0] / n as f64, a[1] + t[1] / n as f64]);
-        m.vertices.push(Vertex { pos: to.pos(mid), uv: uv(t), color: c });
+        m.vertices.push(Vertex { pos: pos(to, mid), uv: uv(t), color: c });
         for (k, x) in o.points.iter().enumerate() {
-            m.vertices.push(Vertex { pos: to.pos(v(x.x, x.y)), uv: uv(pic.tex[k]), color: c });
+            m.vertices.push(Vertex { pos: pos(to, v(x.x, x.y)), uv: uv(pic.tex[k]), color: c });
             m.add_triangle(0, k as u32 + 1, (k as u32 + 1) % n as u32 + 1);
         }
     } else {
         let at = on_image(o, pic);
-        m.vertices.extend(poly.iter().map(|q| Vertex { pos: to.pos(*q), uv: at(*q), color: c }));
+        m.vertices.extend(poly.iter().map(|q| Vertex { pos: pos(to, *q), uv: at(*q), color: c }));
         for [a, b, d] in triangles(&poly) {
             m.add_triangle(a as u32, b as u32, d as u32);
         }

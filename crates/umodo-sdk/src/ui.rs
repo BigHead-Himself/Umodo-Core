@@ -337,6 +337,16 @@ impl Ui {
     }
 }
 
+/// The box behind a text.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Back {
+    pub fill: Color,
+    pub line: Color,
+    pub round: f32,
+    /// How far the text is from its edges.
+    pub pad: [f32; 2],
+}
+
 /// What the mouse can do with something.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sense {
@@ -426,10 +436,17 @@ impl Painter {
         self.line(vec![a, b], s);
     }
     pub fn line(&self, points: Vec<Pos2>, s: Stroke) {
-        self.add(Shape::Line { points: points.into_iter().map(Into::into).collect(), color: s.color, thick: s.width, closed: false, fill: Color::default() });
+        self.add(Shape::Line { points: points.into_iter().map(Into::into).collect(), color: s.color, thick: s.width, closed: false, fill: Color::default(), dash: [0.0; 2] });
+    }
+    /// Dashes that are so long, and so far from each other.
+    pub fn dashed(&self, [a, b]: [Pos2; 2], s: Stroke, dash: f32, gap: f32) {
+        self.add(Shape::Line { points: vec![a.into(), b.into()], color: s.color, thick: s.width, closed: false, fill: Color::default(), dash: [dash, gap] });
     }
     pub fn circle_filled(&self, at: Pos2, r: f32, fill: Color) {
         self.add(Shape::Circle { at: at.into(), r, fill, line: Color::default(), thick: 0.0 });
+    }
+    pub fn circle(&self, at: Pos2, r: f32, fill: Color, s: Stroke) {
+        self.add(Shape::Circle { at: at.into(), r, fill, line: s.color, thick: s.width });
     }
     pub fn circle_stroke(&self, at: Pos2, r: f32, s: Stroke) {
         self.add(Shape::Circle { at: at.into(), r, fill: Color::default(), line: s.color, thick: s.width });
@@ -440,6 +457,10 @@ impl Painter {
     /// A text that is cut where it gets wider than `room`.
     pub fn text_in(&self, at: Pos2, to: Align2, text: impl Into<String>, font: crate::color::Font, color: Color, room: f32) {
         self.add(Shape::Text { at: at.into(), text: text.into(), to: corner(to).into(), font, color, room });
+    }
+    /// A text in a box that is as large as it needs. Lines that get wider than `room` go on below.
+    pub fn note(&self, at: Pos2, to: Align2, text: impl Into<String>, font: crate::color::Font, color: Color, room: f32, back: Back) {
+        self.add(Shape::Note { at: at.into(), text: text.into(), to: corner(to).into(), font, color, room, fill: back.fill, line: back.line, round: back.round, pad: back.pad });
     }
     pub fn icon(&self, at: Pos2, icon: &str, size: f32, color: Color) {
         self.add(Shape::Icon { at: at.into(), icon: icon.into(), size, color });

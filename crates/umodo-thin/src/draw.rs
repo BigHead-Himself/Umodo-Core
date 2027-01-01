@@ -1,6 +1,6 @@
 //! Draws what an app has described, with default metal, and notes down what somebody does with it.
 
-use egui::{Align2, Color32, Context, CursorIcon, FontId, Id, Label, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
+use egui::{Align, Align2, Color32, Context, CursorIcon, FontId, Id, Label, Layout, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
 use metalcore::widgets::{self, Metal, Tips, draw, flow, pop, show, toggle};
 use metalcore::{Theme, icons, th};
 use serde::de::DeserializeOwned;
@@ -51,6 +51,10 @@ pub(crate) struct Kept {
     /// Lanes as they are drawn, for the tree with this number, in the dark or not. And where their heads were.
     pub made: HashMap<u64, (u64, bool, Vec<metalcore::Lane>)>,
     pub heads: HashMap<u64, f64>,
+    /// The board that was drawn in this picture, and the one of the picture before.
+    pub board: Option<crate::kit::OnBoard>,
+    pub before: Option<crate::kit::OnBoard>,
+    pub objects: crate::kit::Drawn,
 }
 
 pub(crate) struct Draw<'a> {
@@ -187,7 +191,7 @@ impl Draw<'_> {
         if ui.layout().main_wrap() { f(self, ui) } else { ui.push_id(n.id, |ui| f(self, ui)).inner }
     }
 
-    fn node(&mut self, ui: &mut Ui, n: &Node) {
+    pub(crate) fn node(&mut self, ui: &mut Ui, n: &Node) {
         let r = match &n.what {
             What::Group(g) => {
                 self.group(ui, n, g);
@@ -310,6 +314,7 @@ impl Draw<'_> {
             "row" => drop(ui.horizontal(|ui| all(self, ui))),
             "wrap" => drop(ui.horizontal_wrapped(|ui| all(self, ui))),
             "col" => drop(ui.vertical(|ui| all(self, ui))),
+            "center" if g.wide > 0.0 || g.high > 0.0 => self.middle(ui, n, g),
             "center" => drop(ui.vertical_centered(|ui| all(self, ui))),
             "line" => drop(widgets::row(ui, |ui| all(self, ui))),
             "first" => v.first_row(ui, |ui| all(self, ui)),
@@ -319,6 +324,38 @@ impl Draw<'_> {
             _ => drop(ui.scope(|ui| all(self, ui))),
         };
         if g.off { drop(ui.add_enabled_ui(false, put)) } else { put(ui) }
+    }
+
+    /// A box of a given size, with what is inside in the middle of it, both ways.
+    fn middle(&mut self, ui: &mut Ui, n: &Node, g: &Group) {
+        let wide = if g.wide > 0.0 { self.wide(g.wide) } else { ui.available_width() };
+        let id = Id::unique(("middle", n.id));
+        // How high it is, is only known once it was drawn.
+        let had = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(g.high);
+        ui.allocate_ui_with_layout(vec2(wide, g.high), Layout::top_down(Align::Center), |ui| {
+            ui.set_width(wide);
+            ui.set_min_height(g.high);
+            if g.fade > 0.0 {
+                ui.multiply_opacity(1.0 - g.fade);
+            }
+            if g.high > 0.0 {
+                let gap = ui.spacing().item_spacing.y;
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(((g.high - had) / 2.0).max(0.0));
+                ui.spacing_mut().item_spacing.y = gap;
+            }
+            let r = ui.vertical_centered(|ui| {
+                if let Some([x, y]) = g.gap {
+                    ui.spacing_mut().item_spacing = vec2(x, y);
+                }
+                self.inside(ui, &n.inside);
+            });
+            let is = r.response.rect.height();
+            if g.high > 0.0 && (is - had).abs() > 0.5 {
+                ui.data_mut(|d| d.insert_temp(id, is));
+                ui.ctx().request_discard("where the middle is");
+            }
+        });
     }
 
     fn measure(&mut self, ui: &Ui, id: u64, r: &node::Room) {
@@ -820,6 +857,8 @@ impl Draw<'_> {
                 return None;
             }
             What::Canvas(x) => self.canvas(ui, n, x),
+            What::Board(x) => self.board(ui, n, x),
+            What::Drawing(x) => self.drawing(ui, n, x),
             _ => return self.service(ui, n),
         })
     }
@@ -853,12 +892,17 @@ impl Draw<'_> {
 
     fn field(&mut self, ui: &mut Ui, n: &Node, x: &node::Field) -> Response {
         let mut text = self.now(n.id, &x.text);
+        let all = text.chars().count();
         let mut b = widgets::Field::new(&mut text).id(Id::unique(n.id)).faint(&x.faint).icon(&x.icon).tip(&x.tip).right(x.right).wrong(x.wrong);
         // The app says it as long as it waits for the field to have the keyboard, and it is only given once.
         b = b.focus(x.focus && self.k.focus != Some(n.id));
         if x.first {
             let (now, has) = (ui.ctx().cumulative_pass_nr(), ui.memory(|m| m.has_focus(Id::unique(n.id))));
             let c = self.k.came.entry(n.id).or_insert((0, 0));
+            // What is in it is selected: what is typed takes its place.
+            if has && c.1 > 0 && x.lines < 2 {
+                widgets::number::select_all(ui, Id::unique(n.id), all);
+            }
             // What pops up can't have the keyboard in its first picture.
             c.1 = if has { 0 } else if c.0 + 2 < now { 6 } else { c.1.saturating_sub(1) };
             c.0 = now;
@@ -954,9 +998,13 @@ impl Draw<'_> {
                     let l = Stroke::new(*thick, or(&t, line, none));
                     p.rect(rect(at), egui::CornerRadius::same(round.clamp(0.0, 255.0) as u8), or(&t, fill, none), l, StrokeKind::Inside);
                 }
-                Shape::Line { points, color, thick, closed, fill } => {
+                Shape::Line { points, color, thick, closed, fill, dash } => {
                     let l = Stroke::new(*thick, or(&t, color, t.c.text));
                     let points: Vec<Pos2> = points.iter().map(|x| o + vec2(x[0], x[1])).collect();
+                    if dash[0] > 0.0 && dash[1] > 0.0 {
+                        p.extend(egui::Shape::dashed_line(&points, l, dash[0].max(0.5), dash[1].max(0.5)));
+                        continue;
+                    }
                     match (points.as_slice(), closed) {
                         ([a, b], false) => p.line_segment([*a, *b], l),
                         (_, false) => p.add(egui::Shape::line(points, l)),
@@ -971,6 +1019,15 @@ impl Draw<'_> {
                     let g = draw::line(ui, text, font(&t, f), c, if *room > 0.0 { *room } else { f32::INFINITY });
                     let r = corner(to).anchor_size(o + vec2(at[0], at[1]), g.size());
                     p.galley(r.min, g, c);
+                }
+                Shape::Note { at, text, to, font: f, color, room, fill, line, round, pad } => {
+                    let c = or(&t, color, t.c.text);
+                    let g = p.layout(text.clone(), font(&t, f), c, if *room > 0.0 { *room } else { f32::INFINITY });
+                    let pad = vec2(pad[0], pad[1]);
+                    let r = corner(to).anchor_size(o + vec2(at[0], at[1]), g.size() + pad * 2.0);
+                    let l = color_line(&t, line);
+                    p.rect(r, egui::CornerRadius::same(round.clamp(0.0, 255.0) as u8), or(&t, fill, none), l, StrokeKind::Inside);
+                    p.galley(r.min + pad, g, c);
                 }
                 Shape::Icon { at, icon, size, color } => icons::paint(p, o + vec2(at[0], at[1]), icon, *size, or(&t, color, t.c.text)),
                 Shape::Slice { at, inner, outer, from, to, color } => show::slice(ui, o + vec2(at[0], at[1]), *inner, *outer, *from, *to, or(&t, color, t.c.accent)),
@@ -1001,6 +1058,10 @@ impl Draw<'_> {
             }
         }
     }
+}
+
+fn color_line(t: &Theme, c: &Color) -> Stroke {
+    color(t, c).map_or(Stroke::NONE, |c| Stroke::new(1.0, c))
 }
 
 /// The theme that is in force where something is drawn.

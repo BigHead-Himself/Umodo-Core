@@ -13,12 +13,14 @@ use umodo_sdk::color::Color;
 use umodo_sdk::explore::{self, Did, Explorer, Explores, InfoKind, Item, Kind, Listed, Saved, Shared, Shown};
 use umodo_sdk::kit::{Goal, Period, Scale};
 use umodo_sdk::node::{Group, Lane, LaneDid, Span};
+use umodo_sdk::emath::Align2;
+use umodo_sdk::parts::board::{Board, Drawing, board, drawing};
 use umodo_sdk::parts::kit::{Added, Cell, Head, Lanes, Quick, RowDid, Rows, Stay, Top, WeekDid, Weeks, goal_bars, stack, strip};
 use umodo_sdk::parts::play::{Film, Link as Goes, Player, Reader, film, reader};
 use umodo_sdk::parts::{self, Columns, Field, Month, Pop, Reel, Setv, Slide, pop, show, split};
 use umodo_sdk::run::{App, View};
-use umodo_sdk::ui::{Id, Ui};
-use umodo_sdk::{Cx, Hello, Load, Manifest, Opened, Part, Run, Say, Section};
+use umodo_sdk::ui::{Back, Id, Sense, Ui};
+use umodo_sdk::{Cx, Hello, Input, Load, Manifest, Opened, Part, Run, Say, Section};
 
 struct Try {
     l: Link,
@@ -746,4 +748,125 @@ fn what_plays_goes_on_without_the_app() {
     t.drag(pos2((r.min.x + name) / 2.0 + 10.0, y), pos2(name - 30.0, y));
     t.frames(2, vec![]);
     assert!(t.sees("most") && t.sees("effort 2"), "{:?}", t.texts());
+}
+
+// ----- a board that hears what is done on it, with a drawdoo ------------------------------------------------------------------
+
+#[derive(Default)]
+struct Paper {
+    heard: Vec<String>,
+    at: [f32; 2],
+    note: String,
+    zoom: f64,
+}
+
+const RED: Color = Color::from_rgb(250, 0, 0);
+
+impl App for Paper {
+    fn manifest(&self) -> Manifest {
+        Manifest { sections: vec![Section::new("note", "Note", "type", "")], ..Manifest::new("paper", "Paper", "pencil", 200.0, "") }
+    }
+    fn view(&mut self, ui: &mut Ui, _: &mut Cx, v: &View) {
+        if v.section() == "note" {
+            return drop(Field::new(&mut self.note).tip("A note").faint("A note").show(ui));
+        }
+        let r = board(ui, "paper");
+        for i in r.input() {
+            self.heard.push(match i {
+                Input::Move(at) => {
+                    self.at = at;
+                    continue;
+                }
+                Input::Button { button, down, held, .. } => format!("{button} {down} {}", held.shift),
+                Input::Key { key, down, held } => format!("{key} {down} {}", held.ctrl),
+                Input::Wheel(by, _) => {
+                    self.zoom *= 2.0;
+                    format!("wheel {}", by[1])
+                }
+                Input::Held(h) => format!("held {} {}", h.ctrl, h.shift),
+                i => format!("{i:?}"),
+            });
+        }
+        r.wants(Board::default().keys("A Ctrl+Z Escape Ctrl+C"));
+        r.fill(|ui| {
+            let d = Drawing { middle: [0.0, 0.0], zoom: self.zoom, ground: Color::from_rgb(30, 30, 30), ..Default::default() };
+            let square = json!({"object": "shape", "points": [[-20, -20], [20, -20], [20, 20], [-20, 20]], "closed": true, "curve": 0, "width": 2, "color": "#fa0000", "fill": "#fa0000"});
+            drawing(ui, "all", d, |d| {
+                d.object(1, &square.to_string().into());
+                // Something that it doesn't understand is no reason to draw nothing.
+                d.object(2, &"{".to_string().into());
+            });
+            ui.allocate_exact_size(umodo_sdk::emath::Vec2::ZERO, Sense::hover());
+            let p = ui.painter();
+            let back = Back { fill: Color::from_rgb(0, 0, 250), line: RED, round: 4.0, pad: [6.0, 3.0] };
+            let c = Color::from_rgb(255, 255, 255);
+            let font = umodo_sdk::color::theme().font();
+            p.note(umodo_sdk::emath::pos2(10.0, 8.0), Align2::LEFT_TOP, format!("{:.0} {:.0}", self.at[0], self.at[1]), font.clone(), c, 300.0, back.clone());
+            p.note(umodo_sdk::emath::pos2(10.0, 400.0), Align2::LEFT_TOP, self.heard.join(" / "), font, c, 300.0, back);
+        });
+    }
+}
+
+#[test]
+fn a_board_hears_what_is_done_on_it() {
+    let app = || -> Box<dyn App> { Box::new(Paper { zoom: 1.0, ..Default::default() }) };
+    let parts = [(Part::Main, 600.0), (Part::Section("note".into()), 300.0)];
+    let mut t = Try::new(umodo_thin::run("paper", app, Arc::new(NoServices), Arc::new(|| ())), "explore", Value::Null, &parts);
+    let mid = t.parts[0].1.center();
+    // How far the red of the drawdoo goes.
+    let red = |t: &Try| {
+        let mut r = Rect::NOTHING;
+        t.last.base.iter().flat_map(|c| &c.mesh.vertices).filter(|v| v.color == egui::Color32::from_rgb(250, 0, 0) && (v.pos.y - mid.y).abs() < 100.0 && (v.pos.x - mid.x).abs() < 100.0).for_each(|v| r.extend_with(v.pos));
+        r
+    };
+    let r = red(&t);
+    assert!((r.center() - mid).length() < 1.0 && (38.0..46.0).contains(&r.width()) && (38.0..46.0).contains(&r.height()), "{r:?} around {mid:?}");
+
+    // ----- the mouse: what it does is in the same picture
+    let heard = |t: &mut Try| {
+        let l = t.texts().iter().find(|s| s.contains(" / ") || s.contains("true") || s.contains("held")).map(|s| s.to_string()).unwrap_or_default();
+        l
+    };
+    let p = t.parts[0].1.min + vec2(100.0, 50.0);
+    t.frames(1, vec![Event::PointerMoved(p)]);
+    assert!(t.sees("100 50"), "{:?}", t.texts());
+    let button = |pos, button, pressed, modifiers| Event::PointerButton { pos, button, pressed, modifiers };
+    t.frames(1, vec![button(p, PointerButton::Primary, true, Modifiers::NONE)]);
+    assert_eq!(heard(&mut t), "left true false");
+    // With a button held, it is heard beyond the edge too.
+    let out = t.parts[1].1.center();
+    t.frames(1, vec![Event::PointerMoved(out)]);
+    assert!(t.sees(&format!("{:.0} {:.0}", out.x - t.parts[0].1.min.x, out.y - t.parts[0].1.min.y)), "{:?}", t.texts());
+    t.frames(2, vec![button(out, PointerButton::Primary, false, Modifiers::NONE)]);
+    assert_eq!(heard(&mut t), "left true false / left false false / Gone");
+    // Without one, it isn't.
+    t.frames(1, vec![Event::PointerMoved(out + vec2(5.0, 5.0))]);
+    assert!(!t.sees(&format!("{:.0} {:.0}", out.x + 5.0 - t.parts[0].1.min.x, out.y + 5.0 - t.parts[0].1.min.y)), "{:?}", t.texts());
+    t.frames(1, vec![Event::PointerMoved(p), Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, 1.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+    assert!(heard(&mut t).ends_with("Gone / wheel 40"), "{:?}", t.texts());
+    let r2 = red(&t);
+    assert!(r2.width() > r.width() * 1.7 && (r2.center() - mid).length() < 1.0, "{r:?} {r2:?}");
+
+    // ----- keys: those that it wants, and what is held. Hotkeys get the others
+    let key = |key, pressed, modifiers| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+    let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+    t.frames(1, vec![key(egui::Key::A, true, Modifiers::NONE), key(egui::Key::B, true, Modifiers::NONE), key(egui::Key::Z, true, Modifiers::NONE)]);
+    assert!(heard(&mut t).ends_with("wheel 40 / A true false"), "{:?}", t.texts());
+    assert_eq!(t.last.keys.iter().map(|k| k.0).collect::<Vec<_>>(), [egui::Key::B, egui::Key::Z]);
+    t.frames(1, vec![key(egui::Key::A, false, Modifiers::NONE), key(egui::Key::Z, true, ctrl), Event::Copy, Event::Cut]);
+    assert!(heard(&mut t).contains("A false false / Z true true / Copy") && !t.sees("Cut"), "{:?}", t.texts());
+
+    // ----- what is held is let go when the keys go elsewhere, and what is typed there isn't heard
+    t.frames(1, vec![key(egui::Key::A, true, Modifiers::NONE)]);
+    t.click("A note");
+    t.frames(1, vec![]);
+    let before = heard(&mut t);
+    assert!(before.contains("A true false") && before.rfind("A false false") > before.rfind("A true false"), "{before}");
+    t.frames(2, vec![key(egui::Key::A, true, Modifiers::NONE), Event::Text("a".into())]);
+    assert_eq!(heard(&mut t), before);
+    assert!(t.texts().contains(&"a") && t.last.typing, "{:?}", t.texts());
+    // A click on the board gets them back.
+    t.press(p, PointerButton::Secondary);
+    t.frames(1, vec![key(egui::Key::A, true, Modifiers::NONE)]);
+    assert!(heard(&mut t).ends_with("right true false / right false false / A true false"), "{:?}", t.texts());
 }

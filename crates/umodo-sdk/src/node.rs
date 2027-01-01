@@ -4,11 +4,12 @@
 //! mean something else. A core that doesn't know a kind yet leaves it out, and a field that isn't said is as usual.
 
 use crate::color::{Color, Font};
-use crate::say::{Held, Load};
+use crate::say::{Held, Input, Load};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// One thing of a view, with those inside of it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -41,7 +42,7 @@ impl Node {
     /// It says more than that it is there, so that it is worth not to say it twice.
     fn large(&self) -> bool {
         use What::*;
-        self.id != 0 && (!self.inside.is_empty() || matches!(self.what, Lanes(_) | Weeks(_) | Graph(_) | Heat(_) | Cells(_) | Canvas(_) | Film(_) | Reader(_)))
+        self.id != 0 && (!self.inside.is_empty() || matches!(self.what, Lanes(_) | Weeks(_) | Graph(_) | Heat(_) | Cells(_) | Canvas(_) | Film(_) | Reader(_) | Object(_)))
     }
 
     fn all_large<'a>(&'a self, all: &mut HashMap<u64, &'a Node>) {
@@ -138,6 +139,11 @@ pub enum Did {
     Writes { on: bool },
     /// There is this much room.
     Room { wide: f32, high: f32 },
+    /// What was done on a board since the last time, in its order.
+    Input {
+        #[serde(deserialize_with = "crate::say::known")]
+        all: Vec<Input>,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -145,6 +151,26 @@ pub enum Did {
 impl Did {
     pub fn set(to: Value) -> Did {
         Did::Set { to, more: false }
+    }
+}
+
+/// A text that is the same one as long as it isn't another: that is seen without reading it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Words(pub Arc<str>);
+
+impl From<String> for Words {
+    fn from(s: String) -> Self {
+        Words(s.into())
+    }
+}
+impl Serialize for Words {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.0)
+    }
+}
+impl<'de> Deserialize<'de> for Words {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        String::deserialize(d).map(Words::from)
     }
 }
 
@@ -332,6 +358,23 @@ kinds! {
     // ----- the app's own drawing -------------------------------------------------------------------------------
     /// A picture of its own. A width of 0 is all there is. Places are measured from its corner.
     Canvas { size ([f32; 2]), shapes (Vec<Shape>), drags b, clicks b }
+    /// A place whose input goes to the app as it comes, in all the room there is: where the mouse goes, its buttons, the wheel, and while
+    /// the part is used, the keys that it wants. What is inside lies above each other, each in the same room, and only shows something.
+    Board { /// With spaces between them: "Escape A Shift+A Ctrl+C". "*" is all of them. Hotkeys get the others.
+        keys s, /// What is typed comes as a text too.
+        text b, /// It hears where the mouse goes beyond its edge too.
+        grabs b }
+    /// A drawdoo, drawn as everywhere, in all the room there is. Inside are its objects, the lowest first. Its place `middle` is in the
+    /// middle of the room, and all of it is `zoom` times as large.
+    Drawing { middle ([f64; 2]), zoom (f64), /// Only in this part of the room: left, top, right, bottom.
+        at (Option<[f32; 4]>), /// How its lines look: "", "glitch" or "scribbles".
+        look s, /// Where its pictures are.
+        folder s, ground (Color), /// Dots on the ground, as far from each other as can be seen well.
+        dots (Color) }
+    /// An object of a drawing, as a file with a drawdoo says it.
+    Object { is (Words), /// What the chance in its look goes by.
+        seed (u64), /// The curve itself, for one that is only being drawn: places, and how wide it is there.
+        line (Vec<[f32; 3]>) }
     // ----- what plays ------------------------------------------------------------------------------------------
     /// The strip under what plays: to play it, the moment, how fast and how loud. Inside is what else is at its end, in so much room.
     Strip { ready b, loud (f64), marks (Vec<f64>), more f }
@@ -718,10 +761,13 @@ pub struct Block {
 #[serde(tag = "k", rename_all = "lowercase")]
 pub enum Shape {
     Rect { at: [f32; 4], #[serde(default, skip_serializing_if = "usual")] round: f32, #[serde(default, skip_serializing_if = "usual")] fill: Color, #[serde(default, skip_serializing_if = "usual")] line: Color, #[serde(default, skip_serializing_if = "usual")] thick: f32 },
-    Line { points: Vec<[f32; 2]>, color: Color, thick: f32, #[serde(default, skip_serializing_if = "usual")] closed: bool, #[serde(default, skip_serializing_if = "usual")] fill: Color },
+    /// `dash`: how long its dashes are, and how far they are from each other.
+    Line { points: Vec<[f32; 2]>, color: Color, thick: f32, #[serde(default, skip_serializing_if = "usual")] closed: bool, #[serde(default, skip_serializing_if = "usual")] fill: Color, #[serde(default, skip_serializing_if = "usual")] dash: [f32; 2] },
     Circle { at: [f32; 2], r: f32, #[serde(default, skip_serializing_if = "usual")] fill: Color, #[serde(default, skip_serializing_if = "usual")] line: Color, #[serde(default, skip_serializing_if = "usual")] thick: f32 },
     /// `to`: which corner or edge of the text is at the place: "left top", "center", "right". `room`: what is longer is cut.
     Text { at: [f32; 2], text: String, #[serde(default, skip_serializing_if = "usual")] to: String, #[serde(default, skip_serializing_if = "usual")] font: Font, #[serde(default, skip_serializing_if = "usual")] color: Color, #[serde(default, skip_serializing_if = "usual")] room: f32 },
+    /// A text in a box that is as large as it needs. `to` is a corner or an edge of the box. Lines that get wider than `room` go on below.
+    Note { at: [f32; 2], text: String, #[serde(default, skip_serializing_if = "usual")] to: String, #[serde(default, skip_serializing_if = "usual")] font: Font, #[serde(default, skip_serializing_if = "usual")] color: Color, #[serde(default, skip_serializing_if = "usual")] room: f32, #[serde(default, skip_serializing_if = "usual")] fill: Color, #[serde(default, skip_serializing_if = "usual")] line: Color, #[serde(default, skip_serializing_if = "usual")] round: f32, #[serde(default, skip_serializing_if = "usual")] pad: [f32; 2] },
     Icon { at: [f32; 2], icon: String, size: f32, #[serde(default, skip_serializing_if = "usual")] color: Color },
     /// A part of a ring or of a pie. Turns are counted from the top, 1 is all around.
     Slice { at: [f32; 2], inner: f32, outer: f32, from: f32, to: f32, color: Color },

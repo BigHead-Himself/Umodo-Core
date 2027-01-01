@@ -6,6 +6,7 @@ publish.workspace = true
 description = "Stands in the core for an app that only describes its views: draws them with default metal, and tells the app what is done"
 
 [dependencies]
+draw-core = { path = "../draw-core", features = ["egui"] }
 mediacore.workspace = true
 metalcore.workspace = true
 umodo-formats.workspace = true

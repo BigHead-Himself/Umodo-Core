@@ -8,6 +8,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use std::hash::Hash;
 
+pub mod board;
 pub mod kit;
 pub mod play;
 

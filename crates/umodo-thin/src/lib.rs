@@ -149,6 +149,16 @@ impl Thin {
         true
     }
 
+    /// What was done on the board of a part goes to the app.
+    fn on_board(&mut self, ui: &Ui, key: &(Area, Part), focus: bool) -> Option<u64> {
+        let k = &mut self.parts.get_mut(key)?.kept;
+        let mut b = k.board.take()?;
+        let (id, all) = (b.id, b.input(ui, focus));
+        k.before = Some(b);
+        let what = umodo_sdk::node::Did::Input { all };
+        matches!(&what, umodo_sdk::node::Did::Input { all } if !all.is_empty()).then(|| self.say(To::Did { area: key.0, part: key.1.clone(), id, what }))
+    }
+
     /// What is to be seen now where results are, and what somebody did there, goes to the app if it is new.
     fn explored(&mut self, cx: &mut Cx) -> Option<u64> {
         let news = self.finds.news(cx);
@@ -285,6 +295,10 @@ impl App for Thin {
                     self.until(cx, n, self.wait[0]);
                 }
             }
+        }
+        // What is done on a board is in the picture that is drawn now, not only in the next one.
+        if let Some(n) = self.on_board(ui, &key, v.focus) {
+            self.until(cx, n, self.wait[1]);
         }
         let p = self.parts.get_mut(&key).expect("a part that is shown");
         let Some(tree) = p.tree.clone() else { return };

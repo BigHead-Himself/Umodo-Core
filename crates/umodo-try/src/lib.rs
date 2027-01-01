@@ -6,6 +6,8 @@ mod world;
 
 pub use pictures::pictures;
 pub use umodo_shell::quiet::Quiet;
+/// For tests that start an app in another way than [`World`] does.
+pub use {umodo_host, umodo_shell, umodo_thin};
 pub use world::{Bare, World, clash, icon, look, rest, run, until};
 
 use std::sync::Arc;

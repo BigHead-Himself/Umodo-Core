@@ -233,6 +233,11 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
             std::fs::write(t("to"), metalcore::render::png(&p)).map_err(|e| e.to_string())?;
             json!(true)
         }
+        // How wide and how high a picture is, without reading all of it.
+        "picture-size" => {
+            let i = image::ImageReader::open(path()).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?;
+            json!(i.into_dimensions().map_err(|e| e.to_string())?)
+        }
         "copy-picture" => {
             let i = image::open(path()).map_err(|e| e.to_string())?.to_rgba8();
             let p = egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i);

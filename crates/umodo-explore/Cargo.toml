@@ -9,7 +9,7 @@ publish.workspace = true
 umodo-formats.workspace = true
 umodo-host.workspace = true
 umodo-sdk.workspace = true
-draw-core = { path = "../draw-core", features = ["raster"] }
+draw-core = { path = "../draw-core", features = ["egui", "raster"] }
 metalcore.workspace = true
 mediacore.workspace = true
 egui.workspace = true
