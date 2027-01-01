@@ -157,7 +157,7 @@ impl Try {
 fn the_core_draws_it_and_tells_it_what_is_done() {
     let runs = Arc::new(Mutex::new(0));
     let r = runs.clone();
-    let l = umodo_host::thin::run("buys", move || Box::new(Buys { runs: r, ..Default::default() }), Arc::new(NoServices), Arc::new(|| ()));
+    let l = umodo_thin::run("buys", move || Box::new(Buys { runs: r, ..Default::default() }), Arc::new(NoServices), Arc::new(|| ()));
     let mut t = Try::new(l, json!(["Milk", "Eggs"]));
     assert!(t.sees("Milk") && t.sees("Eggs") && t.sees("so wide: 420"), "{:?}", t.texts());
     assert!(t.says.contains(&Say::Contexts(vec!["buys:buying".into()])));
@@ -226,7 +226,7 @@ fn one_that_breaks_is_gone_and_says_why() {
             panic!("on purpose");
         }
     }
-    let l = umodo_host::thin::run("bad", || Box::new(Bad), Arc::new(NoServices), Arc::new(|| ()));
+    let l = umodo_thin::run("bad", || Box::new(Bad), Arc::new(NoServices), Arc::new(|| ()));
     l.say(ToApp::Hello(Hello::default()));
     l.say(ToApp::Event { name: "anything".into(), with: Value::Null });
     let why = loop {
@@ -246,7 +246,7 @@ fn one_that_needs_a_newer_core_isnt_started() {
         }
         fn view(&mut self, _: &mut Ui, _: &mut Cx, _: &View) {}
     }
-    let l = umodo_host::thin::run("new", || Box::new(New), Arc::new(NoServices), Arc::new(|| ()));
+    let l = umodo_thin::run("new", || Box::new(New), Arc::new(NoServices), Arc::new(|| ()));
     let FromApp::Gone(why) = l.from.recv_timeout(Duration::from_secs(20)).unwrap() else { panic!() };
     assert_eq!(why, "New needs a newer Umodo: 9.1.0 or later");
 }

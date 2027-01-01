@@ -1,5 +1,6 @@
 //! Lanes: things that take time, beside a ruler, sideways or downwards. The wheel with Alt looks closer.
 
+pub use umodo_formats::words::duration;
 use super::draw::{line, put};
 use super::graph::{civil, hour, moment, time_ticks, weekday};
 use crate::theme::mix;
@@ -757,17 +758,6 @@ impl<'a> Lanes<'a> {
 /// What can be read on a color.
 pub fn on(c: Color32) -> Color32 {
     if crate::theme::light(c) > 0.55 { Color32::from_gray(20) } else { Color32::WHITE }
-}
-
-/// "1 h 20 min", from microseconds.
-pub fn duration(us: f64) -> String {
-    let s = (us / 1e6).round() as i64;
-    match s {
-        ..60 => format!("{s} s"),
-        60..3600 => format!("{} min", s / 60),
-        3600..86400 => if s / 60 % 60 == 0 { format!("{} h", s / 3600) } else { format!("{} h {} min", s / 3600, s / 60 % 60) },
-        _ => { let h = s / 3600; if h % 24 == 0 { format!("{} d", h / 24) } else { format!("{} d {} h", h / 24, h % 24) } }
-    }
 }
 
 /// A corner that isn't used says that a part goes on elsewhere.

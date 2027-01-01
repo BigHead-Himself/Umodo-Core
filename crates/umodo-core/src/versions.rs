@@ -185,7 +185,7 @@ mod tests {
         app("one", "0.2.0", 1);
         // One with a contract is offered as long as the core has all of it.
         let said = |v: &str, contract: u32| std::fs::write(root.join("packages/apps/main/thin").join(v).join("app.json"), json!({"contract": contract, "name": "thin"}).to_string()).unwrap();
-        for (v, contract) in [("0.1.0", 1), ("0.2.0", umodo_host::run::CONTRACT), ("0.3.0", umodo_host::run::CONTRACT + 1)] {
+        for (v, contract) in [("0.1.0", 1), ("0.2.0", umodo_sdk::run::CONTRACT), ("0.3.0", umodo_sdk::run::CONTRACT + 1)] {
             app("thin", v, 0);
             said(v, contract);
         }

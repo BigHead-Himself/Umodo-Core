@@ -7,11 +7,8 @@ use super::{Btn, Metal};
 use crate::theme::mix;
 use crate::{icons, th};
 use egui::{Align2, Key, Rect, Response, Sense, Stroke, Ui, WidgetInfo, Role, pos2, vec2};
-use jiff::civil::{Date, Weekday, date};
-use jiff::ToSpan;
-
-pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-pub const DAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+use jiff::civil::{Date, date};
+pub use umodo_formats::words::day::*;
 
 /// A box for a time, made of parts. Typing fills the part that was clicked and goes on to the next one, and the wheel changes
 /// the part under the mouse.
@@ -147,14 +144,6 @@ impl<'a> TimeBox<'a> {
     }
 }
 
-/// Milliseconds as "14:05" or "1:02:03".
-pub fn clock(ms: i64, hours: bool) -> String {
-    let s = ms.abs() / 1000;
-    let sign = if ms < 0 { "-" } else { "" };
-    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-    if hours && s == 0 { format!("{sign}{h:02}:{m:02}") } else if h > 0 { format!("{sign}{h}:{m:02}:{s:02}") } else { format!("{sign}{m}:{s:02}") }
-}
-
 /// A day, chosen from a calendar that opens below it.
 pub struct Day<'a> {
     day: &'a mut Option<Date>,
@@ -219,41 +208,6 @@ impl<'a> Day<'a> {
         }
         r
     }
-}
-
-/// "Today", "Friday", "January 5" or "January 5, 2025", whichever says enough.
-pub fn say(d: Date, today: Date) -> String {
-    let far = days_between(today, d);
-    match far {
-        0 => "Today".into(),
-        1 => "Tomorrow".into(),
-        -1 => "Yesterday".into(),
-        2..=6 => name(d.weekday()).into(),
-        _ if d.year() == today.year() => format!("{} {}", MONTHS[d.month() as usize - 1], d.day()),
-        _ => format!("{} {}, {}", MONTHS[d.month() as usize - 1], d.day(), d.year()),
-    }
-}
-
-pub fn name(w: Weekday) -> &'static str {
-    ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][w.to_monday_zero_offset() as usize]
-}
-
-/// How many days `b` is after `a`.
-pub fn days_between(a: Date, b: Date) -> i64 {
-    a.until(b).map_or(0, |s| s.get_days() as i64)
-}
-
-pub fn add_days(d: Date, n: i64) -> Date {
-    d.checked_add(n.days()).unwrap_or(d)
-}
-
-pub fn add_months(d: Date, n: i64) -> Date {
-    d.checked_add(n.months()).unwrap_or(d)
-}
-
-/// The Monday of a day's week.
-pub fn monday(d: Date) -> Date {
-    add_days(d, -(d.weekday().to_monday_zero_offset() as i64))
 }
 
 /// A month with its days: the top row changes the year, the next one the month. Returns the day that was clicked.

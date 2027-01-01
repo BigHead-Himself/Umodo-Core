@@ -4538,7 +4538,9 @@ dependencies = [
  "umodo-formats",
  "umodo-host",
  "umodo-keys",
+ "umodo-sdk",
  "umodo-shell",
+ "umodo-thin",
  "wayland-client",
  "wayland-protocols",
  "windows",
@@ -4635,7 +4637,6 @@ dependencies = [
  "bytemuck",
  "egui",
  "epaint",
- "jiff",
  "metalcore",
  "postcard",
  "serde",
@@ -4652,21 +4653,6 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "umodo-kit"
-version = "0.1.0"
-dependencies = [
- "egui",
- "jiff",
- "metalcore",
- "serde",
- "serde_json",
- "trakore",
- "umodo-explore",
- "umodo-formats",
- "umodo-host",
 ]
 
 [[package]]
@@ -4705,6 +4691,20 @@ dependencies = [
  "tmec",
  "umodo-formats",
  "umodo-host",
+]
+
+[[package]]
+name = "umodo-thin"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "jiff",
+ "metalcore",
+ "serde",
+ "serde_json",
+ "umodo-formats",
+ "umodo-host",
+ "umodo-sdk",
 ]
 
 [[package]]

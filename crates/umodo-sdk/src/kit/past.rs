@@ -4,9 +4,9 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-use trakore::{Hour, Rec};
+use umodo_formats::types::record::{Hour, Rec};
 use umodo_formats::types::track::Shape;
-use umodo_host::Cx;
+use crate::Cx;
 
 /// A track that there is.
 #[derive(Clone, Debug, PartialEq)]

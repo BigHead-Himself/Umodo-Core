@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::sync::atomic::{AtomicU64, Ordering};
-use umodo_host::thin::{self, Way};
+use umodo_thin::{self as thin, Way};
 use umodo_formats::doc::File;
 use umodo_formats::types::common::Head;
 use umodo_formats::types::own::{Package, Setup, Uses};

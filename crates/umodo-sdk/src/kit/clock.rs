@@ -40,8 +40,8 @@ pub fn ms_of_day(t: i64, now: &Now) -> i64 {
 /// Microseconds by the clock on the wall.
 pub fn wall(t: i64, now: &Now) -> f64 {
     let d = local(t, now);
-    let days = metalcore::widgets::graph::days(d.year() as i64, d.month() as u32, d.day() as u32);
-    (days * trakore::DAY + ms_of_day(t, now) * 1000 + t.rem_euclid(1000)) as f64
+    let days = umodo_formats::words::days(d.year() as i64, d.month() as u32, d.day() as u32);
+    (days * umodo_formats::types::record::DAY + ms_of_day(t, now) * 1000 + t.rem_euclid(1000)) as f64
 }
 
 /// And back.

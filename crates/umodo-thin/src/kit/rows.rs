@@ -5,39 +5,7 @@ use egui::{Align2, Id, Key, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use metalcore::theme::mix;
 use metalcore::widgets::draw;
 use metalcore::{Btn, Field, th};
-
-/// A column.
-#[derive(Clone, Debug)]
-pub struct Cell<'a> {
-    pub title: &'a str,
-    /// Its share of the room, or its width if it is more than 20.
-    pub wide: f32,
-    /// Can be typed in. The others only say something.
-    pub typed: bool,
-    pub right: bool,
-    pub faint: &'a str,
-}
-
-impl<'a> Cell<'a> {
-    pub fn new(title: &'a str, wide: f32) -> Cell<'a> {
-        Cell { title, wide, typed: true, right: false, faint: "" }
-    }
-    pub fn number(mut self) -> Self {
-        self.right = true;
-        self
-    }
-    pub fn says(mut self) -> Self {
-        (self.typed, self.right) = (false, true);
-        self
-    }
-    pub fn faint(mut self, s: &'a str) -> Self {
-        self.faint = s;
-        self
-    }
-}
-
-/// Something that fits what is being typed: its icon, its name, and what stands behind it.
-pub type Fits = (String, String, String);
+use umodo_sdk::parts::kit::{Cell, Fits, RowDid};
 
 /// The row under the mouse, of the rows with this id.
 pub fn under(ui: &Ui, id: Id) -> Option<usize> {
@@ -46,21 +14,11 @@ pub fn under(ui: &Ui, id: Id) -> Option<usize> {
 
 pub struct Rows<'a> {
     pub id: Id,
-    pub cells: &'a [Cell<'a>],
+    pub cells: &'a [Cell],
     /// Below the last row.
     pub total: Option<Vec<String>>,
     /// What fits a text in a column.
     pub fits: &'a dyn Fn(usize, &str) -> Vec<Fits>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum RowDid {
-    /// A cell was left with another text: row, column, text. The row behind the last one is a new one.
-    Set(usize, usize, String),
-    /// One of those that fit was chosen: row, column, its number.
-    Fit(usize, usize, usize, String),
-    /// A row goes.
-    Gone(usize),
 }
 
 impl Rows<'_> {
@@ -81,7 +39,7 @@ impl Rows<'_> {
             let mut x = q.min.x;
             for (c, w) in self.cells.iter().zip(&wide) {
                 let (at, a) = if c.right { (pos2(x + w - 6.0, q.center().y), Align2::RIGHT_CENTER) } else { (pos2(x + 5.0, q.center().y), Align2::LEFT_CENTER) };
-                ui.painter().text(at, a, c.title, t.small(), t.c.muted);
+                ui.painter().text(at, a, &c.title, t.small(), t.c.muted);
                 x += w;
             }
         }
@@ -113,7 +71,7 @@ impl Rows<'_> {
                 let typing: Option<(Id, String)> = ui.data(|d| d.get_temp(kept));
                 let mut text = typing.filter(|x| x.0 == id && here).map_or(row[n].clone(), |x| x.1);
                 let mut one = ui.new_child(UiBuilder::new().max_rect(b.shrink2(vec2(1.0, 1.0))).id_salt((r, n)));
-                let faint = if r == rows.len() && n == 0 { c.faint } else { "" };
+                let faint = if r == rows.len() && n == 0 { &c.faint } else { "" };
                 let f = Field::new(&mut text).id(id).bare().right(c.right).wide(w - 2.0).faint(faint).show(&mut one);
                 if f.has_focus() {
                     ui.painter().rect_stroke(b.shrink(0.5), t.round_small(), Stroke::new(1.0, t.c.accent), egui::StrokeKind::Inside);

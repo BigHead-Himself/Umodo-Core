@@ -11,6 +11,7 @@ pub mod media;
 pub mod menu;
 pub mod metal;
 pub mod own;
+pub mod record;
 pub mod run;
 pub mod text;
 pub mod track;

@@ -7,6 +7,8 @@ use crate::ui::{Ctx, InnerResponse, Response, Ui, Widget};
 use jiff::civil::Date;
 use std::hash::Hash;
 
+pub mod kit;
+
 // ----- texts ---------------------------------------------------------------------------------------------------------
 
 impl Ui {

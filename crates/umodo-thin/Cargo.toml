@@ -1,0 +1,19 @@
+[package]
+name = "umodo-thin"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Stands in the core for an app that only describes its views: draws them with default metal, and tells the app what is done"
+
+[dependencies]
+metalcore.workspace = true
+umodo-formats.workspace = true
+umodo-host.workspace = true
+umodo-sdk.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json = "1"
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+
+[lib]
+doctest = false

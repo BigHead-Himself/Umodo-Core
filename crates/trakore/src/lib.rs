@@ -4,14 +4,13 @@
 //!
 //! All times are microseconds since 1970, UTC.
 
-pub mod kinds;
 mod pack;
 mod rules;
 
-pub use kinds::{KINDS, Known, known};
+pub use umodo_formats::types::record::{DAY, HOUR, Hour, KINDS, Known, MINUTE, Rec, SECOND, known};
 pub use rules::{Keep, Rules};
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -19,71 +18,6 @@ use std::sync::{Arc, Mutex, RwLock};
 use umodo_formats::time::{civil, read_utc};
 use umodo_formats::types::common::Head;
 use umodo_formats::types::track::{Shape, TrackHead};
-
-pub const SECOND: i64 = 1_000_000;
-pub const MINUTE: i64 = 60 * SECOND;
-pub const HOUR: i64 = 60 * MINUTE;
-pub const DAY: i64 = 24 * HOUR;
-
-/// One record.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Rec {
-    /// When, or when it began. No two records of a track have the same.
-    pub t: i64,
-    /// How long it lasted.
-    pub d: i64,
-    pub v: Value,
-    /// Who: "user", "rule:work", "import:fit". Without it, whatever records the track.
-    pub by: Option<String>,
-}
-
-impl Rec {
-    pub fn new(t: i64, d: i64, v: Value) -> Rec {
-        Rec { t, d, v, by: None }
-    }
-    pub fn by(mut self, who: &str) -> Rec {
-        self.by = Some(who.into());
-        self
-    }
-    pub fn end(&self) -> i64 {
-        self.t + self.d
-    }
-    /// What it was, in a word: the key that says so of a value with several.
-    pub fn what(&self, main: &str) -> &str {
-        if main.is_empty() { self.v.as_str() } else { self.v.get(main).and_then(Value::as_str).or(self.v.as_str()) }.unwrap_or("")
-    }
-
-    fn line(&self) -> String {
-        let mut m = Map::new();
-        m.insert("t".into(), self.t.into());
-        if self.d != 0 {
-            m.insert("d".into(), self.d.into());
-        }
-        m.insert("v".into(), self.v.clone());
-        if let Some(b) = &self.by {
-            m.insert("by".into(), b.clone().into());
-        }
-        Value::Object(m).to_string()
-    }
-
-    fn read(line: &str) -> Option<Rec> {
-        let mut v: Value = serde_json::from_str(line).ok()?;
-        let t = v.get("t")?;
-        let t = t.as_i64().or_else(|| read_utc(t.as_str()?))?;
-        Some(Rec { t, d: v.get("d").and_then(Value::as_i64).unwrap_or(0), by: v.get("by").and_then(Value::as_str).map(String::from), v: v.get_mut("v").map(Value::take).unwrap_or_default() })
-    }
-
-    /// As apps get it: `[t, d, v, by]`.
-    pub fn json(&self) -> Value {
-        match &self.by {
-            Some(b) => json!([self.t, self.d, self.v, b]),
-            None => json!([self.t, self.d, self.v]),
-        }
-    }
-    pub fn of_json(v: &Value) -> Option<Rec> {
-        Some(Rec { t: v.get(0)?.as_i64()?, d: v.get(1).and_then(Value::as_i64).unwrap_or(0), v: v.get(2).cloned().unwrap_or_default(), by: v.get(3).and_then(Value::as_str).map(String::from) })
-    }
-}
 
 /// What a track is, as its files say.
 #[derive(Clone, Debug, PartialEq)]
@@ -123,13 +57,6 @@ fn next_month(m: &str) -> String {
 }
 
 type Month = Arc<Vec<Rec>>;
-
-/// How much was in each hour: how long each program was in front, how many keys were pressed.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Hour {
-    pub t: i64,
-    pub v: BTreeMap<String, f64>,
-}
 
 pub struct Tracks {
     folder: PathBuf,

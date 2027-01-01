@@ -51,52 +51,10 @@ pub struct Tick {
     pub strong: bool,
 }
 
+pub use umodo_formats::words::*;
+
 const SECOND: f64 = 1e6;
 const DAY: f64 = 86400.0 * SECOND;
-
-/// Year, month and day of a day since 1970.
-pub fn civil(days: i64) -> (i64, u32, u32) {
-    let z = days + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z.rem_euclid(146097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let (d, m) = ((doy - (153 * mp + 2) / 5 + 1) as u32, if mp < 10 { mp + 3 } else { mp - 9 } as u32);
-    (yoe + era * 400 + i64::from(m <= 2), m, d)
-}
-
-/// The other way around.
-pub fn days(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = (m as i64 + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
-    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
-}
-
-pub const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-/// Monday is 0.
-pub fn weekday(day: i64) -> usize {
-    (day + 3).rem_euclid(7) as usize
-}
-
-/// "14:30", with seconds if they matter.
-pub fn hour(us: f64, seconds: bool) -> String {
-    let s = (us.rem_euclid(DAY) / SECOND).floor() as i64;
-    if seconds { format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{:02}:{:02}", s / 3600, s / 60 % 60) }
-}
-
-/// "Wed Nov 18", with the time if it isn't midnight.
-pub fn moment(us: f64) -> String {
-    let d = (us / DAY).floor() as i64;
-    let (y, m, day) = civil(d);
-    let date = format!("{} {} {day}, {y}", WEEKDAYS[weekday(d)], MONTHS[m as usize - 1]);
-    if us.rem_euclid(DAY) < 1.0 { date } else { format!("{date} {}", hour(us, us.rem_euclid(60.0 * SECOND) >= SECOND)) }
-}
 
 /// Where a ruler of time has its marks, no closer than `least` points.
 pub fn time_ticks(from: f64, to: f64, wide: f32, least: f32) -> Vec<Tick> {
@@ -209,21 +167,6 @@ pub fn ticks_of(what: Counts, from: f64, to: f64, count: f64) -> Vec<Tick> {
     let first = (from / step).ceil() as i64;
     let last = (to / step + 1e-9).floor() as i64;
     (first..=last.min(first + 200)).map(|i| Tick { at: i as f64 * step, text: short(i as f64 * step, step), strong: i == 0 }).collect()
-}
-
-/// A number as short as the step between two marks allows: 1200000 is "1.2 M".
-pub fn short(v: f64, step: f64) -> String {
-    let (k, unit) = match v.abs().max(step) {
-        x if x >= 1e9 => (1e9, " G"),
-        x if x >= 1e6 => (1e6, " M"),
-        x if x >= 1e4 => (1e3, " k"),
-        _ => (1.0, ""),
-    };
-    let s = step / k;
-    let digits = if s >= 1.0 && (v / k).fract().abs() < 1e-9 { 0 } else { (-s.max(1e-9).log10()).ceil().clamp(0.0, 6.0) as usize + usize::from(s < 1.0 && (s * 10f64.powi((-s.log10()).ceil() as i32)).fract() > 1e-6) };
-    let t = format!("{:.digits$}", v / k);
-    let t = if t.contains('.') { t.trim_end_matches('0').trim_end_matches('.').to_string() } else { t };
-    format!("{}{unit}", if t == "-0" { "0".into() } else { t })
 }
 
 /// What the mouse did with a graph.

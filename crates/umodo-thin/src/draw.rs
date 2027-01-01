@@ -1,6 +1,5 @@
 //! Draws what an app has described, with default metal, and notes down what somebody does with it.
 
-use crate::app::{Carry, View};
 use egui::{Align2, Color32, Context, CursorIcon, FontId, Id, Label, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
 use metalcore::widgets::{self, Metal, Tips, draw, flow, pop, show, toggle};
 use metalcore::{Theme, icons, th};
@@ -8,8 +7,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use umodo_host::{Carry, View};
 use umodo_sdk::color::{Color, Font, Style};
-use umodo_sdk::node::{self, Did, Group, Node, Shape, What, asks};
+use umodo_sdk::node::{self, Did, Group, LaneOver, Node, Shape, What, asks};
 use umodo_sdk::{Cx, Held};
 
 /// What the core remembers of one part, from one picture to the next.
@@ -20,10 +20,14 @@ pub(crate) struct Kept {
     pub open: HashSet<u64>,
     /// Menus that are open, but haven't been drawn with something in them.
     fresh: HashSet<u64>,
-    focus: Option<u64>,
+    pub focus: Option<u64>,
     over: Option<u64>,
     /// The last two sizes that were told of a place.
     rooms: HashMap<u64, [[f32; 2]; 2]>,
+    /// What the mouse is over in lanes.
+    pub lanes: HashMap<u64, LaneOver>,
+    /// The last time that the caret was sent to a cell.
+    pub went: HashMap<u64, u64>,
 }
 
 pub(crate) struct Draw<'a> {
@@ -105,10 +109,10 @@ fn choices(all: &[node::Choice]) -> Vec<widgets::Choice<'_>> {
 
 impl Draw<'_> {
     /// What a control is at now: as somebody has left it, as long as the app hasn't answered to that.
-    fn now<T: DeserializeOwned + Clone>(&self, id: u64, said: &T) -> T {
+    pub fn now<T: DeserializeOwned + Clone>(&self, id: u64, said: &T) -> T {
         self.k.set.get(&id).and_then(|v| T::deserialize(&v.0).ok()).unwrap_or_else(|| said.clone())
     }
-    fn set(&mut self, id: u64, to: Value) {
+    pub fn set(&mut self, id: u64, to: Value) {
         self.k.set.insert(id, (to.clone(), u64::MAX));
         self.did.push((id, Did::Set { to }));
     }
@@ -656,7 +660,7 @@ impl Draw<'_> {
                 return None;
             }
             What::Canvas(x) => self.canvas(ui, n, x),
-            _ => return None,
+            _ => return self.service(ui, n),
         })
     }
 

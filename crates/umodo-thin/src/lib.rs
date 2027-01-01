@@ -1,9 +1,10 @@
 //! Stands for a thin app in the core: one that says what is to be seen and doesn't draw. To the shell it is an app like any
 //! other. It shows what the app has described, tells it what somebody does with that, and hands on everything else.
 
-use crate::app::{App, View};
+mod draw;
+mod kit;
+
 use crate::draw::{Draw, Kept, theme_of};
-use crate::link::{Bell, Link, start};
 use egui::Ui;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -12,6 +13,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use umodo_host::link::Bell;
+use umodo_host::{App, LINK, Link, View, start};
 use umodo_sdk::node::{Node, finite};
 use umodo_sdk::run::{Back, CONTRACT, Ends, Seen, To, pack, read, thread, unpack, write};
 use umodo_sdk::{Area, Cx, Follow, Manifest, Opened, Part, Run, Services, Win};
@@ -165,7 +168,7 @@ pub fn way(app: &Value) -> Result<Way, String> {
         return fits(c as u32, &m).map(|_| Way::Thin);
     }
     match app["link"].as_u64() {
-        Some(l) if l == crate::link::LINK as u64 => Ok(Way::Own),
+        Some(l) if l == LINK as u64 => Ok(Way::Own),
         _ => Err("It was made for another version of Umodo. Moapps may have a newer one.".into()),
     }
 }

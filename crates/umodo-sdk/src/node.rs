@@ -234,18 +234,24 @@ kinds! {
     /// A picture of its own. A width of 0 is all there is. Places are measured from its corner.
     Canvas { size ([f32; 2]), shapes (Vec<Shape>), drags b, clicks b }
     // ----- from the core's services ----------------------------------------------------------------------------
-    Lanes { lanes (Vec<Lane>), view ([f64; 2]), all ([f64; 2]), now (Option<f64>), chosen (Option<u64>), head (Option<f64>), left (Option<f32>), no_names y, edit b, down b,
-        more (Value) }
-    Graph { data (Value), size ([f32; 2]) }
-    /// Rows with cells to type in.
-    Cells { heads (Vec<Cell>), rows (Vec<Vec<String>>), more (Value) }
+    /// Spans of time in lanes, along a ruler.
+    Lanes { lanes (Vec<Lane>), view ([f64; 2]), all ([f64; 2]), now (Option<f64>), head (Option<f64>), chosen (Option<u64>), range (Option<(usize, f64, f64)>), left (Option<f32>),
+        /// Spans can be moved, in steps of this many microseconds.
+        edit (Option<f64>), near b, down b, share b, within b, hours b, played b, no_names b, long f, least f }
+    Graph { series (Vec<Series>), /// "line", "steps", "area", "stack", "bars" or "pile".
+        form s, names (Vec<String>), time b, unit s, titles ([String; 2]), goals (Vec<(f64, String)>), no_legend b, high f, floating b, log b, flip b, smooth b, values b, shares b, picks b, chosen (Vec<f64>) }
+    /// A field for each pair of a column and a row, the stronger its value the fuller. `says`: the title and the text of its tooltip.
+    Heat { columns (Vec<String>), rows (Vec<String>), values (Vec<Vec<Option<f64>>>), says (Vec<Vec<(String, String)>>), color (Color), cell f }
+    /// Rows with cells to type in. `fits`: what fits the text that is being typed in a column. `go`: the caret goes to a row and a
+    /// column, once for each number.
+    Cells { heads (Vec<Cell>), rows (Vec<Vec<String>>), total (Option<Vec<String>>), fits (Option<(usize, String, Vec<(String, String, String)>)>), go (Option<(u64, usize, usize)>), finds b }
+    /// Blocks below each other whose order counts. Inside is a group for each of them, or nothing if it is folded away.
+    Stack { what s, all (Vec<Block>), paste b }
     /// A day, a week, a month or a year, and the way to the one before and after it. Inside is what else is in that row.
     Period { now (Value), scales (Vec<String>), today s, marked (Vec<String>) }
-    /// What is understood of a line while it is typed.
-    Quick { text s, example s, words (Vec<Word>), before (Vec<(String, String)>) }
-    Goals { all (Value) }
-    /// The Explorer with what the app has given it: one of its parts.
-    Explore { kind s, part s }
+    /// What is understood of a line while it is typed, and what was added before.
+    Quick { text s, example s, words (Vec<crate::kit::Word>), before (Vec<(String, String)>), focus b }
+    Goals { all (Vec<crate::kit::Goal>) }
 }
 
 /// A span of time in a lane.
@@ -261,10 +267,18 @@ pub struct Span {
     pub icon: String,
     #[serde(skip_serializing_if = "usual")]
     pub color: Color,
+    /// What its tooltip says besides its name and its time.
     #[serde(skip_serializing_if = "usual")]
-    pub dim: bool,
+    pub about: String,
+    /// Not sure, or only planned.
     #[serde(skip_serializing_if = "usual")]
-    pub more: Value,
+    pub faint: bool,
+    /// Below its name, where there is room.
+    #[serde(skip_serializing_if = "usual")]
+    pub more: String,
+    /// It can't be moved.
+    #[serde(skip_serializing_if = "usual")]
+    pub fixed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -274,13 +288,89 @@ pub struct Lane {
     #[serde(skip_serializing_if = "usual")]
     pub icon: String,
     #[serde(skip_serializing_if = "usual")]
-    pub spans: Vec<Span>,
+    pub color: Option<Color>,
     #[serde(skip_serializing_if = "usual")]
-    pub fixed: bool,
+    pub spans: Vec<Span>,
+    /// Values over time, drawn behind the spans, from 0 to 1.
+    #[serde(skip_serializing_if = "usual")]
+    pub curve: Vec<(f64, f32)>,
     #[serde(skip_serializing_if = "usual")]
     pub high: f32,
+    /// What the time in sight is counted from: with a lane for each day, its midnight.
     #[serde(skip_serializing_if = "usual")]
-    pub more: Value,
+    pub start: f64,
+    /// Behind everything.
+    #[serde(skip_serializing_if = "usual")]
+    pub back: Vec<(f64, f64, Color)>,
+    /// It stands out: the selected one, or today.
+    #[serde(skip_serializing_if = "usual")]
+    pub lit: bool,
+    /// Nothing in it can be changed. Dragging marks a stretch of time.
+    #[serde(skip_serializing_if = "usual")]
+    pub fixed: bool,
+}
+
+/// What was done in lanes.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LaneDid {
+    Clicked { lane: usize, id: u64 },
+    Double { lane: usize, id: u64 },
+    Menu { lane: usize, id: u64 },
+    /// An empty place was clicked, at this moment.
+    Empty { lane: usize, at: f64 },
+    EmptyDouble { lane: usize, at: f64 },
+    EmptyMenu { lane: usize, at: f64 },
+    /// Dragged out in an empty place.
+    New { lane: usize, from: f64, to: f64 },
+    /// Marked in a lane where nothing can be changed.
+    Range { lane: usize, from: f64, to: f64 },
+    /// A span was moved, or one of its ends. `lane`: where it is now, `was`: where it was.
+    Changed { lane: usize, was: usize, id: u64, from: f64, to: f64 },
+    /// The ruler was clicked.
+    Ruler(f64),
+    /// The name of a lane was clicked.
+    Head(usize),
+    HeadMenu(usize),
+    /// A lane was dragged to the place of another.
+    Order { from: usize, to: usize },
+}
+
+/// What is under the mouse in lanes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum LaneOver {
+    #[default]
+    Nothing,
+    Ruler,
+    Head(usize),
+    Lane(usize),
+    Moment(usize, u64),
+    Span(usize, u64),
+    End(usize, u64),
+}
+
+impl LaneOver {
+    pub fn name(self) -> &'static str {
+        match self {
+            LaneOver::Nothing => "nothing",
+            LaneOver::Ruler => "ruler",
+            LaneOver::Head(_) | LaneOver::Lane(_) => "lane",
+            LaneOver::Moment(..) => "moment",
+            LaneOver::Span(..) => "span",
+            LaneOver::End(..) => "end",
+        }
+    }
+}
+
+/// Values of a graph that belong together.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Series {
+    pub name: String,
+    pub color: Color,
+    pub points: Vec<[f64; 2]>,
+    /// Without a line between them.
+    #[serde(skip_serializing_if = "usual")]
+    pub dots: bool,
 }
 
 /// A column of [`Cells`].
@@ -288,21 +378,29 @@ pub struct Lane {
 #[serde(default)]
 pub struct Cell {
     pub title: String,
+    /// Its share of the room, or its width if it is more than 20.
     pub wide: f32,
+    /// Can be typed in. The others only say something.
+    pub typed: bool,
     #[serde(skip_serializing_if = "usual")]
-    pub number: bool,
-    #[serde(skip_serializing_if = "usual")]
-    pub says: bool,
+    pub right: bool,
     #[serde(skip_serializing_if = "usual")]
     pub faint: String,
 }
 
-/// Something that was understood.
+/// What a block of a stack says, whether it is open or not.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Word {
+pub struct Block {
     pub icon: String,
-    pub text: String,
+    pub title: String,
+    /// At its end.
+    #[serde(skip_serializing_if = "usual")]
+    pub right: String,
+    #[serde(skip_serializing_if = "usual")]
+    pub hue: Option<f32>,
+    /// It counts.
+    pub on: bool,
 }
 
 /// A part of a picture of the app's own.

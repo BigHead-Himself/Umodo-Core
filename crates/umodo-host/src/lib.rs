@@ -1,5 +1,5 @@
 //! The side of an app that draws by itself, with egui and default metal: Umodo's core apps, which are a part of it, and the
-//! core's stand-in for an app that only describes its views (`umodo-sdk`).
+//! core's stand-in for an app that only describes its views (`umodo-thin`).
 //!
 //! Such an app says what it is ([`Manifest`]), and draws the parts that the shell asks for ([`App`]), on a thread of its own
 //! ([`start`]) or in a process of its own ([`serve`] and [`spawn`]); the shell can't tell the difference. It never sees a
@@ -8,12 +8,10 @@
 //! works the same in all of them.
 
 pub mod app;
-mod draw;
 pub mod host;
 pub mod input;
 pub mod link;
 pub mod say;
-pub mod thin;
 
 pub use app::{App, Carry, View};
 pub use host::{Host, dress, embed};
