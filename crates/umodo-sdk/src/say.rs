@@ -309,6 +309,8 @@ pub enum Say {
     Toast { icon: String, text: String, undo: Option<(String, crate::app::Args)> },
     /// What the tips bar says now.
     Tip(String),
+    /// What the tips bar of this app shows now, in place of its hotkeys. Nothing in it: the hotkeys again.
+    TipsBar(TipsBar),
     /// The contexts that hold now, of those that the app has.
     Contexts(Vec<String>),
     /// Runs a command, of another app or of the shell ("").
@@ -321,5 +323,26 @@ pub enum Say {
     Copy(String),
     /// What is chosen in the area now, for those that follow it.
     Chosen { area: Area, what: Vec<Chosen> },
+}
+
+/// What the tips bar shows of an app: what can be done at this moment, the likeliest first, and what is measured, at its
+/// right end.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TipsBar {
+    /// What is pressed or done with the mouse, and what comes of it: "Drag", "Moves what is selected".
+    pub does: Vec<(String, String)>,
+    pub read: Vec<Reading>,
+}
+
+/// Something that is measured, as the length of a curve, or the color under the pointer.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Reading {
+    pub name: String,
+    pub value: String,
+    /// The widest that the value can be, so that nothing moves while it changes.
+    pub room: String,
+    /// A field of this color is beside it.
+    pub color: Option<[u8; 3]>,
+    pub about: String,
 }
 

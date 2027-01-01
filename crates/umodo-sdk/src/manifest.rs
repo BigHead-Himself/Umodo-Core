@@ -73,6 +73,22 @@ pub struct Manifest {
     /// Nearly everything in it is done with hotkeys: its buttons show them, if the settings let them.
     #[serde(default)]
     pub many_keys: bool,
+    /// Keys that its areas take themselves. The cheat sheet has them beside the hotkeys.
+    #[serde(default)]
+    pub takes: Vec<Taken>,
+}
+
+/// Keys that an area takes itself, because they are held or dragged with, or mean something else from one moment to the next.
+/// So they are no hotkeys: nobody can give them other ones.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Taken {
+    /// The folder of the cheat sheet, as that of a command.
+    pub group: String,
+    /// As people read them: "F2+Wheel".
+    pub keys: String,
+    pub does: String,
+    pub about: String,
+    pub area: String,
 }
 
 impl Manifest {

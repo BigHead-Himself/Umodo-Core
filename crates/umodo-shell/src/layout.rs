@@ -576,6 +576,8 @@ pub struct Plan<'a> {
     pub desk: &'a dyn crate::shell::Desk,
     pub bare: bool,
     pub popup: bool,
+    /// The window lies over the screen: it has no header and no icons either, but the tips bar.
+    pub over: bool,
     pub touch: bool,
 }
 
@@ -595,7 +597,7 @@ impl Plan<'_> {
         n[0] += usize::from(more);
         let tabs = || -> Vec<TabText> { a.tabs.iter().map(|t| self.tab_text(&t.look, self.apps.known.get(&t.app).map_or(&t.app, |k| &k.manifest.title))).collect() };
         let bar = shows.then(|| bar(self.ui, self.t, &a.bar, &tabs(), &mut room, if a.bar.edge == Edge::Top { [plate(n[0]), plate(n[1])] } else { [0.0, 0.0] }));
-        let tips = (m.is_some_and(|m| !m.tips.is_empty()) && self.desk.setting("tips-bar") != serde_json::Value::Bool(false) && !self.popup && !self.touch && rect.height() > 240.0 && !self.bare).then(|| cut(&mut room, Edge::Bottom, TIPS));
+        let tips = (m.is_some_and(|m| !m.tips.is_empty()) && self.desk.setting("tips-bar") != serde_json::Value::Bool(false) && (!self.popup || self.over) && !self.touch && rect.height() > 240.0 && !self.bare).then(|| cut(&mut room, Edge::Bottom, TIPS));
         // Panels of an app are about the inner area that was used last.
         let last = a.now().last.and_then(|s| w.inner.get(&s)).or_else(|| w.surface.group.get(&id).and_then(|g| g.panes.leaves().first().copied()).and_then(|p| w.surface.pane.get(&p)).and_then(|p| w.inner.get(&p.line.leaves()[0])));
         let area = last.map_or(0, |i| i.now().area);

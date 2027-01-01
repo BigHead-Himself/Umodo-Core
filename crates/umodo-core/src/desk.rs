@@ -150,7 +150,7 @@ impl Desk for Of {
             };
             let kind = if b.kind == HotkeyType::Press { String::new() } else { bindcore::table::kind_name(&b.kind).to_lowercase() };
             let folder = h.infos.0.get("folder").and_then(Value::as_str).unwrap_or("").to_string();
-            Some(Line { id: b.id.clone(), of, folder, keys, kind, does, about, area, when, holds, run })
+            Some(Line { id: b.id.clone(), of, folder, keys, said: String::new(), kind, does, about, area, when, holds, run })
         }).collect())
     }
 

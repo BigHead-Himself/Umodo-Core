@@ -31,6 +31,8 @@ pub enum Runs {
     Command { app: String, command: String },
     /// Anything that a doo can be written as.
     Does(Value),
+    /// The area does it itself, when the keys are pressed in it.
+    Itself,
 }
 
 /// A hotkey, as the sheet shows it.
@@ -43,6 +45,8 @@ pub struct Line {
     /// The virtual folder that it is in: "Explorer/View".
     pub folder: String,
     pub keys: Keys,
+    /// How the keys are read if an area takes them itself: they are no hotkey then, and nobody can give it other ones.
+    pub said: String,
     /// When it runs, if that isn't as soon as the keys are pressed: "drag", "twice".
     pub kind: String,
     /// What it runs, and what it runs when it is pressed twice.
@@ -55,6 +59,12 @@ pub struct Line {
     /// Everything else that it asks for holds, as the time of the day.
     pub holds: bool,
     pub run: Runs,
+}
+
+impl Line {
+    fn shown(&self) -> String {
+        if self.said.is_empty() { keys::shown(&self.keys) } else { self.said.clone() }
+    }
 }
 
 /// What somebody does in one of them.
@@ -136,6 +146,7 @@ fn lines_of(m: &Manifest) -> Vec<Line> {
                 of: app.into(),
                 folder: if c.group.is_empty() { m.title.clone() } else { format!("{}/{}", m.title, c.group) },
                 keys,
+                said: String::new(),
                 kind: String::new(),
                 does: vec![c.title.clone()],
                 about: c.about.clone(),
@@ -147,6 +158,25 @@ fn lines_of(m: &Manifest) -> Vec<Line> {
         }
     }
     out
+}
+
+/// The keys that the areas of an app take themselves. What is a hotkey already isn't said twice.
+fn taken(m: &Manifest, hot: &[Line]) -> Vec<Line> {
+    let had: BTreeSet<String> = hot.iter().filter(|l| l.of == m.name).map(|l| l.shown().to_lowercase()).collect();
+    m.takes.iter().filter(|t| !had.contains(&t.keys.to_lowercase())).enumerate().map(|(n, t)| Line {
+        id: format!("{}~{n}", m.name),
+        of: m.name.clone(),
+        folder: if t.group.is_empty() { m.title.clone() } else { format!("{}/{}", m.title, t.group) },
+        keys: Keys { held: vec![], key: umodo_formats::keys::Key::Char('\0') },
+        said: t.keys.clone(),
+        kind: String::new(),
+        does: vec![t.does.clone()],
+        about: t.about.clone(),
+        area: if t.area.is_empty() { m.name.clone() } else { format!("{}/{}", m.name, t.area) },
+        when: vec![],
+        holds: true,
+        run: Runs::Itself,
+    }).collect()
 }
 
 /// The whole name of a context of an app: "explorer:selection", or "!explorer:selection" if it must not hold.
@@ -216,7 +246,7 @@ impl Folder {
 
     fn sort(&mut self, lines: &[Line]) {
         self.kids.sort_by(|a, b| umodo_formats::query::natural(&a.name, &b.name));
-        self.lines.sort_by_cached_key(|n| rank(&keys::shown(&lines[*n].keys)));
+        self.lines.sort_by_cached_key(|n| rank(&lines[*n].shown()));
         self.kids.iter_mut().for_each(|k| k.sort(lines));
     }
 
@@ -282,9 +312,10 @@ impl Sheet {
     /// Whether every word is in one of the fields that are searched.
     fn finds(&self, l: &Line) -> bool {
         if let Some(p) = &self.pressed {
-            return p.is(&l.keys);
+            // Of keys that an area takes, one that was pressed can be any.
+            return if l.said.is_empty() { p.is(&l.keys) } else { l.said == self.text || caps(&l.said).any(|c| c.1 == self.text) };
         }
-        let texts = [format!("{} {}", keys::shown(&l.keys), l.kind).to_lowercase(), l.does.join(" ").to_lowercase(), l.about.to_lowercase()];
+        let texts = [format!("{} {}", l.shown(), l.kind).to_lowercase(), l.does.join(" ").to_lowercase(), l.about.to_lowercase()];
         self.text.to_lowercase().split_whitespace().all(|w| texts.iter().zip(self.fields).any(|(t, on)| on && t.contains(w)))
     }
 }
@@ -362,7 +393,11 @@ impl Shell {
         });
         // This one is a key held with another, and none of the usual ones.
         if let Some(c) = crate::commands::command(SHEET) && let Ok(keys) = Keys::read("Esc+Alt") {
-            out.push(Line { id: String::new(), of: String::new(), folder: format!("Umodo/{}", c.group), keys, kind: String::new(), does: vec![c.title.clone()], about: c.about.clone(), area: String::new(), when: vec![], holds: true, run: Runs::Command { app: String::new(), command: c.name.clone() } });
+            out.push(Line { id: String::new(), of: String::new(), folder: format!("Umodo/{}", c.group), keys, said: String::new(), kind: String::new(), does: vec![c.title.clone()], about: c.about.clone(), area: String::new(), when: vec![], holds: true, run: Runs::Command { app: String::new(), command: c.name.clone() } });
+        }
+        for m in apps.iter().filter_map(|n| self.apps.known.get(n)).map(|k| k.manifest.clone()) {
+            let more = taken(&m, &out);
+            out.extend(more);
         }
         out
     }
@@ -555,7 +590,7 @@ pub(crate) fn show(s: &Shell, ui: &mut Ui, win: Win, place: &Place) {
     if new != p || known.is_none() {
         s.later(move |s| if let Some(l) = s.live.get_mut(&win) { l.sheets.insert(at, new); });
     }
-    if let Some(l) = now.filter(|_| enter).map(|(n, _)| lines[n].clone()) {
+    if let Some(l) = now.filter(|_| enter).map(|(n, _)| lines[n].clone()).filter(|l| l.run != Runs::Itself) {
         s.later(move |s| {
             if popup {
                 s.close_window(win);
@@ -566,10 +601,11 @@ pub(crate) fn show(s: &Shell, ui: &mut Ui, win: Win, place: &Place) {
                     s.run(&app, &command, Args::default(), Some(area));
                 }
                 Runs::Does(d) => s.run("", "does", Args(json!({ "does": d })), Some(area)),
+                Runs::Itself => (),
             }
         });
     }
-    if let Some(id) = out.edit.map(|n| lines[n].id.clone()).filter(|i| !i.is_empty()) {
+    if let Some(id) = out.edit.map(|n| &lines[n]).filter(|l| l.said.is_empty() && !l.id.is_empty()).map(|l| l.id.clone()) {
         s.later(move |s| {
             s.open("hotkeys", "explore", How::Best, Some(area), json!({ "active": id }));
         });
@@ -716,7 +752,7 @@ impl Draw<'_> {
     /// Its keys as caps, and where they end. Those that were searched for are lit.
     fn keys(&self, ui: &Ui, l: &Line, at: Pos2, here: bool) -> f32 {
         let (t, p) = (&self.t, ui.painter());
-        let text = keys::shown(&l.keys);
+        let text = l.shown();
         let low = text.to_lowercase();
         let mut lit: Vec<(usize, usize)> = self.typed(0).to_lowercase().split_whitespace().filter_map(|w| low.find(w).map(|i| (i, i + w.len()))).collect();
         if self.p.pressed.is_some() {
@@ -748,7 +784,7 @@ mod tests {
     use super::*;
 
     fn line(of: &str, area: &str, folder: &str, keys: &str) -> Line {
-        Line { id: format!("{folder}/{keys}"), of: of.into(), folder: folder.into(), keys: Keys::read(&keys::plain(keys)).unwrap(), kind: String::new(), does: vec!["Do it".into()], about: "About it".into(), area: area.into(), when: vec![], holds: true, run: Runs::Does(Value::Null) }
+        Line { id: format!("{folder}/{keys}"), of: of.into(), folder: folder.into(), keys: Keys::read(&keys::plain(keys)).unwrap(), said: String::new(), kind: String::new(), does: vec!["Do it".into()], about: "About it".into(), area: area.into(), when: vec![], holds: true, run: Runs::Does(Value::Null) }
     }
 
     #[test]

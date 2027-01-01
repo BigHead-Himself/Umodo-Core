@@ -16,7 +16,7 @@ use std::time::Duration;
 
 /// What the shell holds of an app that runs.
 pub struct Link {
-    to: Box<dyn Fn(ToApp) -> bool + Send>,
+    to: Box<dyn Fn(ToApp) -> bool>,
     pub from: Receiver<FromApp>,
     child: Option<Child>,
 }
@@ -69,6 +69,19 @@ pub fn start(name: &str, make: impl FnOnce() -> Box<dyn App> + Send + 'static, s
         })
         .expect("a thread");
     Link { to: Box::new(move |m| to.send(m).is_ok()), from, child: None }
+}
+
+/// Runs an app on the thread of the windows themselves: what it is told is done at once. So it can show what belongs to the
+/// program around them, and nobody else is to wait for it.
+pub fn here(app: Box<dyn App>, services: Arc<dyn Services>, bell: Bell) -> Link {
+    let (tell, from) = channel::<FromApp>();
+    let tell = Mutex::new(tell);
+    let say: Arc<dyn Fn(FromApp) + Send + Sync> = Arc::new(move |m| {
+        let _ = tell.lock().unwrap().send(m);
+        bell();
+    });
+    let host = std::cell::RefCell::new(Host::new(app, services, say));
+    Link { to: Box::new(move |m| host.borrow_mut().take(m)), from, child: None }
 }
 
 fn write<T: Serialize>(w: &mut impl Write, m: &T) -> io::Result<()> {

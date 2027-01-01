@@ -177,6 +177,11 @@ pub struct Live {
     sheet: bool,
     /// The system's own key is held: Shift then belongs to it.
     system: bool,
+    /// Of a window over the screen, as its last picture was: what floats above the panels, whether a menu is open, and whether
+    /// a field of the windows themselves has the keyboard.
+    floats: Vec<Rect>,
+    menu: bool,
+    typing: bool,
     frame: Option<u64>,
     pub time: f64,
     pub modifiers: Modifiers,
@@ -209,6 +214,10 @@ pub struct Shell {
     pub carry: Option<Carry>,
     pub asks: Vec<Ask>,
     pub tip: String,
+    /// What the tips bars of apps show in place of the hotkeys.
+    pub(crate) tips: BTreeMap<String, TipsBar>,
+    /// Windows that lie over the screen.
+    pub(crate) over: BTreeSet<Win>,
     pub hot: Vec<Hot>,
     /// The window that is used now.
     pub front: Win,
@@ -294,6 +303,8 @@ impl Shell {
             carry: None,
             asks: vec![],
             tip: String::new(),
+            tips: Default::default(),
+            over: Default::default(),
             hot: vec![],
             front: 0,
             next_win: 0,
@@ -409,6 +420,59 @@ impl Shell {
     pub fn open_window(&mut self, app: &str) -> Win {
         let w = self.make(|m| m.work(app, "", Value::Null));
         self.add_window(w, false)
+    }
+
+    /// A window that lies over the screen, for an app that draws on it. It has the panels of an area, closed at first, the tips
+    /// bar and what pops up, and nothing where the area itself would be: there is what lies behind the window.
+    pub fn add_over(&mut self, app: &str, kind: &str, state: Value) -> Win {
+        let mut w = self.make(|m| m.work(app, kind, state));
+        for t in w.inner.values_mut().flat_map(|i| &mut i.tabs) {
+            [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom].into_iter().for_each(|e| t.panels.side_mut(e).turn(false));
+        }
+        let id = self.add_window(w, false);
+        self.over.insert(id);
+        id
+    }
+
+    /// The area of a window that shows one.
+    pub fn area_of(&self, w: Win) -> Option<Area> {
+        self.window(w)?.now().inner.values().next().map(|i| i.now().area)
+    }
+
+    /// How the panels of an area are, to be written down.
+    pub fn arrangement(&self, area: Area) -> Value {
+        let Some((win, k, s, n)) = self.find(area) else { return Value::Null };
+        let Some(t) = self.window(win).map(|w| &w.works[k].inner[&s].tabs[n]) else { return Value::Null };
+        let known = |n: &str| (n == t.app).then(|| self.apps.manifest(n)).flatten();
+        json!(crate::model::write_tab(t, &known, &t.app))
+    }
+
+    pub fn arrange(&mut self, area: Area, to: &Value) {
+        let Ok(a) = serde_json::from_value::<work::Area>(to.clone()) else { return };
+        let Some(app) = self.tab_mut(area).map(|t| t.app.clone()) else { return };
+        let Some(m) = self.apps.manifest(&app) else { return };
+        let t = self.tab_mut(area).unwrap();
+        t.panels = crate::model::read_panels(&a.panels, m.area(&t.kind).map(|a| Panels::new(&a.panels)).unwrap_or_default());
+        self.changed();
+    }
+
+    /// Whether the mouse is on something that a window over the screen shows. Beside that, it is for what lies behind it.
+    pub fn takes(&self, win: Win, at: Pos2) -> bool {
+        let Some(l) = self.live.get(&win) else { return false };
+        let sides = l.geo.inner.iter().flat_map(|i| &i.sides).chain(l.geo.groups.iter().flat_map(|g| &g.sides));
+        l.palette.is_some()
+            || self.carry.is_some()
+            || l.menu
+            || l.covers.iter().any(|r| r.contains(at))
+            || sides.flat_map(|s| &s.divisions).any(|d| d.rect.contains(at))
+            || l.geo.groups.iter().any(|g| g.tips.is_some_and(|r| r.contains(at)))
+            || l.floats.iter().any(|r| r.contains(at))
+            || self.apps.running.values().any(|r| r.pictures.get(&win).is_some_and(|p| p.over_at.iter().any(|o| o.contains(at))))
+    }
+
+    /// Whether an app or the windows themselves have a field that the keyboard is for.
+    pub fn types(&self, win: Win) -> bool {
+        self.live.get(&win).is_some_and(|l| l.typing || l.palette.is_some()) || self.apps.running.values().any(|r| r.pictures.get(&win).is_some_and(|p| p.typing))
     }
 
     /// What a window is called in the list of windows of the system: what it shows now.
@@ -1213,16 +1277,12 @@ impl Shell {
             Say::Section { area, name, show } => self.section(area, &name, show),
             Say::Fly { area, name, size } => drop(self.fly_section(area, &name, size, None)),
             Say::Arrange { area, to } => {
-                let Some(k) = self.apps.known.get(app).cloned() else { return };
-                let Some(t) = self.tab_mut(area) else { return };
-                let known = |n: &str| (n == app).then(|| k.manifest.clone());
-                if to.is_null() {
-                    let ui = crate::model::write_tab(t, &known, app);
+                if self.find(area).is_none() {
+                } else if to.is_null() {
+                    let ui = self.arrangement(area);
                     self.apps.say(app, ToApp::Event { name: "arrangement".into(), with: json!({ "area": area, "ui": ui }) });
-                } else if let Ok(a) = serde_json::from_value::<umodo_formats::types::work::Area>(to) {
-                    let usual = k.manifest.area(&t.kind).map(|a| Panels::new(&a.panels)).unwrap_or_default();
-                    t.panels = crate::model::read_panels(&a.panels, usual);
-                    self.changed();
+                } else {
+                    self.arrange(area, &to);
                 }
             }
             Say::Hotkeys { when, all } => {
@@ -1232,6 +1292,8 @@ impl Shell {
             }
             Say::Toast { icon, text, undo } => self.toast(&icon, text, undo.map(|(c, a)| (app.to_string(), c, a))),
             Say::Tip(s) => self.tip = s,
+            Say::TipsBar(t) if t == TipsBar::default() => drop(self.tips.remove(app)),
+            Say::TipsBar(t) => drop(self.tips.insert(app.into(), t)),
             Say::Contexts(_) => (),
             Say::Run { app: other, command, args } => {
                 let from = args.0.get("from").and_then(Value::as_u64);
@@ -1321,14 +1383,15 @@ impl Shell {
         }
         let Some(at) = self.windows.iter().position(|w| w.id == win) else { return };
         // Where things are. In a second pass of the same frame, with the sizes that the first one found.
-        let popup = self.windows[at].popup;
+        let over = self.over.contains(&win);
+        let popup = self.windows[at].popup || over;
         let bare = self.windows[at].bare;
-        let head = Rect::from_min_max(all.min, pos2(all.max.x, all.min.y + HEAD));
+        let head = Rect::from_min_max(all.min, pos2(all.max.x, all.min.y + if over { 0.0 } else { HEAD }));
         let area = Rect::from_min_max(pos2(all.min.x, head.max.y), all.max);
         if first && self.fly.as_ref().is_some_and(|f| f.win == win) {
             self.fly_on(ui, area);
         }
-        let plan = Plan { ui, t: &t, apps: &self.apps, desk: &*self.desk, bare, popup, touch: self.touch };
+        let plan = Plan { ui, t: &t, apps: &self.apps, desk: &*self.desk, bare, popup, over, touch: self.touch };
         let (groups, inner, placed) = plan.work(self.windows[at].now_mut(), area);
         let geo = Geo { win, all: Rect2(all), head: Rect2(head), work: Rect2(area), groups, inner, placed };
         // Of what the shell shows itself, only its bars of tabs and the cheat sheets move with the right button.
@@ -1373,6 +1436,17 @@ impl Shell {
         // Those that follow an area show what is chosen there in the next picture.
         if std::mem::take(&mut self.links.news) {
             ctx.request_repaint();
+        }
+        if over && let Some(l) = self.live.get_mut(&win) {
+            l.floats = ctx.memory(|m| {
+                let all = m.areas().visible_layer_ids().into_iter().filter(|l| matches!(l.order, egui::Order::Middle | egui::Order::Foreground));
+                all.filter_map(|l| m.area_rect(l.id)).collect()
+            });
+            (l.menu, l.typing) = (egui::Popup::is_any_open(&ctx), ctx.text_edit_focused());
+            // What has just gone is among them still.
+            if !l.floats.is_empty() && !l.menu {
+                ctx.request_repaint_after_secs(0.05);
+            }
         }
     }
 
@@ -1619,6 +1693,10 @@ impl Shell {
         let front = ctx.input(|i| i.focused) || self.apps.patient;
         for i in &geo.inner {
             if i.kind.is_empty() || i.part == crate::sheet::SHEET || !self.apps.known.contains_key(&i.app) || i.main.width() < 1.0 || i.main.height() < 1.0 {
+                continue;
+            }
+            // Over the screen, the program behind the window draws what the area would show.
+            if i.part.is_empty() && self.over.contains(&win) {
                 continue;
             }
             let bare = self.apps.known.get(&i.app).and_then(|k| k.manifest.area(&i.kind)).is_some_and(|a| a.bare);

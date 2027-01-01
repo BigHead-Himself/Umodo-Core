@@ -172,9 +172,12 @@ pub fn under(geo: &Geo, at: Pos2) -> Option<Full> {
 pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
     let t = Theme::of(ui.ctx());
     let win = geo.win;
-    ui.painter().rect_filled(*geo.all, 0.0, t.c.bg);
     let mut covers: Vec<Rect> = vec![];
-    header(s, ui, &t, geo);
+    let over_screen = s.over.contains(&win);
+    if !over_screen {
+        ui.painter().rect_filled(*geo.all, 0.0, t.c.bg);
+        header(s, ui, &t, geo);
+    }
     for g in &geo.groups {
         if let Some(b) = &g.bar {
             app_bar(s, ui, &t, geo, g, b);
@@ -185,7 +188,9 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
         }
     }
     for i in &geo.inner {
-        ui.painter().rect_filled(i.rect, 0.0, t.c.main);
+        if !over_screen {
+            ui.painter().rect_filled(i.rect, 0.0, t.c.main);
+        }
         if let Some(b) = &i.bar {
             inner_bar(s, ui, &t, geo, i, b);
         }
@@ -245,8 +250,10 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
             covers.extend(over_panel(s, ui, &t, geo, x, i.group, Some(i.slot)));
         }
     }
-    covers.extend(corners(s, ui, &t, geo));
-    tiling(s, ui, &t, geo);
+    if !over_screen {
+        covers.extend(corners(s, ui, &t, geo));
+        tiling(s, ui, &t, geo);
+    }
     carried(s, ui, &t, geo);
     if let Some(f) = s.fly.as_ref().filter(|f| f.win == win) {
         f.paint(s, ui, &t);
@@ -1055,13 +1062,27 @@ fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, grou
         pulled(ui, me, &resp);
         covers.push(r);
     }
-    if let Some(r) = side.handle {
-        let me = id(("handle", win, group, slot, edge as u8));
-        let resp = ui.interact(r, me, Sense::click_and_drag());
+    // Over the screen, the handle of a closed panel is only there while the mouse is near that edge, and reaches to the edge itself.
+    let bare = s.over.contains(&win) && !open;
+    let near = |r: Rect| s.live.get(&win).and_then(|l| l.at).is_some_and(|p| (along(p) - along(r.center())).abs() < NEAR);
+    let me = id(("handle", win, group, slot, edge as u8));
+    if let Some(r) = side.handle.filter(|r| !bare || near(*r) || ui.ctx().is_being_dragged(me)) {
+        let hit = match edge {
+            _ if !bare => r,
+            Edge::Left => r.with_min_x(side.from),
+            Edge::Right => r.with_max_x(side.from),
+            Edge::Top => r.with_min_y(side.from),
+            Edge::Bottom => r.with_max_y(side.from),
+        };
+        let resp = ui.interact(hit, me, Sense::click_and_drag());
         let on = (resp.hovered() || resp.dragged()) && !tiling;
-        ui.painter().rect_filled(if on { r.expand(1.0) } else { r }, 3.0, h.main.gamma_multiply(if tiling { 0.12 } else if on { 0.95 } else { 0.38 }));
+        if bare {
+            // It is seen on whatever is behind it.
+            ui.painter().rect_filled(r.expand(2.0), 4.0, Color32::from_black_alpha(140));
+        }
+        ui.painter().rect_filled(if on { r.expand(1.0) } else { r }, 3.0, h.main.gamma_multiply(if tiling { 0.12 } else if on { 0.95 } else if bare { 0.7 } else { 0.38 }));
         if !tiling {
-            covers.push(r);
+            covers.push(hit);
             if on {
                 ui.ctx().set_cursor_icon(if resp.dragged() { if upright { CursorIcon::ResizeHorizontal } else { CursorIcon::ResizeVertical } } else { CursorIcon::PointingHand });
             }
@@ -1083,6 +1104,9 @@ fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, grou
     }
     covers
 }
+
+/// How near to an edge of the screen the mouse brings up the handle of its panel.
+const NEAR: f32 = 28.0;
 
 // ----- the icons in the corners ------------------------------------------------------------------------------
 
@@ -1281,7 +1305,8 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     p.rect_filled(r, 0.0, mix(t.c.panel, t.c.app_bar, 0.45));
     p.hline(r.x_range(), r.min.y + 0.5, Stroke::new(1.0, t.c.border));
     let mut right = r.max.x - 4.0;
-    for (icon, tip) in [("x", "Hide this bar in all apps"), ("heart", "Support the creator of this app"), ("bug", "Report a bug")] {
+    let over = s.over.contains(&win);
+    for (icon, tip) in [("x", if over { "Hide this bar" } else { "Hide this bar in all apps" }), ("heart", "Support the creator of this app"), ("bug", "Report a bug")] {
         let b = Rect::from_min_size(pos2(right - 20.0, r.min.y + 1.0), vec2(20.0, r.height() - 2.0));
         if ico(ui, b, id(("tips", win, g.id, icon)), icon, if icon == "heart" { t.c.support } else { t.c.text_2 }, false, tip).clicked() {
             let app = app.clone();
@@ -1289,6 +1314,9 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
                 "x" => {
                     let set = |v: serde_json::Value| Args(serde_json::json!({ "app": "umodo", "name": "tips-bar", "value": v }));
                     s.run("umodo", "setting", set(false.into()), None);
+                    if over {
+                        return;
+                    }
                     s.toast("eye-off", "The bar with the hotkeys is hidden in all apps. A setting brings it back: \"Tips bar\".", Some(("umodo".into(), "setting".into(), set(serde_json::Value::Null))));
                 }
                 "bug" => s.run("", "report-bug", Args(serde_json::json!({ "app": app })), None),
@@ -1296,6 +1324,25 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
             });
         }
         right -= 21.0;
+    }
+    // What the app measures has its place at the right, whatever else there is.
+    let told = s.tips.get(&app);
+    for x in told.iter().flat_map(|t| t.read.iter().rev()) {
+        let (name, value) = (wide(ui, t.small(), &x.name), wide(ui, t.small(), &x.room).max(wide(ui, t.small(), &x.value)));
+        let b = Rect::from_min_max(pos2(right - value - name - if x.color.is_some() { 31.0 } else { 15.0 }, r.min.y), pos2(right, r.max.y));
+        p.vline(b.min.x, r.shrink(4.0).y_range(), Stroke::new(1.0, t.c.border));
+        let mut from = b.min.x + 7.0;
+        if let Some([r, g, bl]) = x.color {
+            let field = Rect::from_center_size(pos2(from + 6.0, b.center().y), vec2(12.0, 12.0));
+            p.rect(field, 2.0, Color32::from_rgb(r, g, bl), Stroke::new(1.0, t.c.border_strong), StrokeKind::Outside);
+            from += 18.0;
+        }
+        p.text(pos2(from, b.center().y), Align2::LEFT_CENTER, &x.name, t.small(), t.c.muted);
+        p.text(pos2(from + name + 5.0, b.center().y), Align2::LEFT_CENTER, &x.value, t.small(), t.c.text);
+        if !x.about.is_empty() {
+            ui.interact(b, id(("reading", win, g.id, &x.name)), Sense::hover()).tip(&x.about);
+        }
+        right = b.min.x;
     }
     let room = Rect::from_min_max(r.min, pos2(right - 6.0, r.max.y));
     let b = Rect::from_min_size(r.min + vec2(5.0, 3.0), vec2(wide(ui, t.small(), "HOTKEYS  Esc+Alt") + 12.0, r.height() - 6.0));
@@ -1322,16 +1369,19 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
         taken.push(&h.keys);
         new
     });
-    // Where there is little room, the hotkeys go first.
-    let tip = if room.width() < 640.0 && !hots.is_empty() { String::new() } else { tip };
+    let all: Vec<(String, &str)> = match told.filter(|t| !t.does.is_empty()) {
+        Some(t) => t.does.iter().map(|(k, d)| (k.clone(), d.as_str())).collect(),
+        None => hots.iter().map(|(h, c)| (keys::shown(&h.keys), c.title.as_str())).collect(),
+    };
+    // Where there is little room, the hotkeys go first. An app that says what can be done now has nothing else to tell.
+    let tip = if told.is_some() || room.width() < 640.0 && !all.is_empty() { String::new() } else { tip };
     let tip_wide = wide(ui, t.small(), &tip).min(room.width() * 0.45);
     let end = room.max.x - tip_wide - 14.0;
     let mut x = b.max.x + 9.0;
     let p = p.with_clip_rect(room);
-    for (n, (h, c)) in hots.iter().enumerate() {
-        let (a, b) = (keys::shown(&h.keys), &c.title);
-        let w = wide(ui, t.small(), &a) + wide(ui, t.small(), b) + 24.0;
-        if x + w > end - 16.0 && n < hots.len() {
+    for (a, b) in &all {
+        let w = wide(ui, t.small(), a) + wide(ui, t.small(), b) + 24.0;
+        if x + w > end - 16.0 {
             p.text(pos2(x, room.center().y), Align2::LEFT_CENTER, "…", t.small(), t.c.muted);
             break;
         }

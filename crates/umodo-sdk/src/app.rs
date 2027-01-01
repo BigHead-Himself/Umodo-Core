@@ -158,6 +158,7 @@ pub struct Cx {
     /// What the mouse carries now.
     pub drag: Option<Load>,
     pub(crate) says: Vec<Say>,
+    tips: TipsBar,
     pub(crate) contexts: BTreeSet<String>,
     /// How the panels of areas are, as far as that was asked for.
     pub(crate) arranged: std::collections::HashMap<Area, Value>,
@@ -169,7 +170,7 @@ pub struct Cx {
 
 impl Cx {
     pub fn new(name: &str, services: Arc<dyn Services>, waker: Waker) -> Cx {
-        Cx { hello: Hello::default(), services, waker, drag: None, says: vec![], contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
+        Cx { hello: Hello::default(), services, waker, drag: None, says: vec![], tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
     }
 
     pub(crate) fn greet(&mut self, h: Hello) {
@@ -189,6 +190,14 @@ impl Cx {
     /// What is chosen in an area now, for those that follow it, the active thing first: to be said whenever it changes.
     pub fn chosen(&mut self, area: Area, what: Vec<Chosen>) {
         self.say(Say::Chosen { area, what });
+    }
+
+    /// What the tips bar shows now, in place of the hotkeys. It can be called with every picture: only what is new is said.
+    pub fn tips_bar(&mut self, t: TipsBar) {
+        if self.tips != t {
+            self.tips = t.clone();
+            self.say(Say::TipsBar(t));
+        }
     }
 
     /// The main folder.
