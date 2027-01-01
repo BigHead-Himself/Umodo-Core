@@ -3,8 +3,9 @@
 use crate::color::{Color, Font, theme};
 use crate::node::{self, Did};
 pub use crate::node::{Btn, Choice};
-use crate::ui::{Ctx, InnerResponse, Response, Ui, Widget};
+use crate::ui::{Ctx, InnerResponse, Response, Sense, Stroke, Ui, Widget, middle};
 use jiff::civil::Date;
+use serde::{Deserialize, Serialize};
 use std::hash::Hash;
 
 pub mod kit;
@@ -18,6 +19,10 @@ impl Ui {
     pub fn label(&mut self, text: impl AsRef<str>) -> Response {
         self.text("", "", text.as_ref(), Font::default(), Color::default())
     }
+    /// A text in a font and a color of its own, in as many lines as it takes.
+    pub fn styled(&mut self, text: &str, font: Font, color: Color) -> Response {
+        self.text("", "", text, font, color)
+    }
     /// A text with an icon, in one line.
     pub fn ent(&mut self, icon: &str, text: &str) -> Response {
         self.text("entry", icon, text, theme().font(), theme().c.text)
@@ -30,6 +35,10 @@ impl Ui {
     }
     pub fn strong_text(&mut self, text: &str) -> Response {
         self.text("entry", "", text, theme().strong(), theme().c.text_strong)
+    }
+    /// The same, with an icon.
+    pub fn strong_ent(&mut self, icon: &str, text: &str) -> Response {
+        self.text("entry", icon, text, theme().strong(), theme().c.text_strong)
     }
     pub fn colored(&mut self, text: &str, c: Color) -> Response {
         self.text("entry", "", text, theme().font(), c)
@@ -75,6 +84,11 @@ impl Btn {
         self.ink = Some(c);
         self
     }
+    /// Lit, or not.
+    pub fn on(mut self, on: bool) -> Btn {
+        self.on = Some(on);
+        self
+    }
     pub fn small_if(mut self, small: bool) -> Btn {
         self.small = small;
         self
@@ -85,6 +99,29 @@ impl Widget for Btn {
     fn ui(self, ui: &mut Ui) -> Response {
         ui.put((self.icon.clone(), self.text.clone()), self)
     }
+}
+
+/// A lock: closed and gray, or open and bright.
+pub fn padlock(ui: &mut Ui, locked: &mut bool, tip: &str) -> Response {
+    two(ui, locked, ("lock", "lock-open"), tip)
+}
+
+/// An eye: open and bright, or closed and gray.
+pub fn eye(ui: &mut Ui, seen: &mut bool, tip: &str) -> Response {
+    let mut closed = !*seen;
+    let r = two(ui, &mut closed, ("eye-off", "eye"), tip);
+    *seen = !closed;
+    r
+}
+
+fn two(ui: &mut Ui, gray: &mut bool, icon: (&str, &str), tip: &str) -> Response {
+    let (icon, c) = if *gray { (icon.0, theme().c.muted) } else { (icon.1, theme().c.accent_light) };
+    let mut r = ui.add(Btn::default().icon(icon).ink(c).flat().tip(tip));
+    if r.clicked() {
+        *gray = !*gray;
+        r.mark_changed();
+    }
+    r
 }
 
 impl Choice {
@@ -149,7 +186,7 @@ impl<'a> Field<'a> {
     pub fn new(text: &'a mut String) -> Field<'a> {
         Field { text, id: None, n: node::Field::default() }
     }
-    says!(Field: faint s, icon s, tip s, lines n, high f, wide f, clear y, focus b, bare y, right b, secret y, wrong b, enter_ends y, tab_types y);
+    says!(Field: faint s, icon s, tip s, lines n, high f, wide f, clear y, focus b, first y, bare y, right b, secret y, wrong b, enter_ends y, tab_types y);
     pub fn font(mut self, f: Font) -> Self {
         self.n.font = Some(f);
         self
@@ -172,6 +209,19 @@ impl<'a> Field<'a> {
         let entered = matches!(response.did(), Some(Did::Entered));
         Typed { done: entered || response.lost_focus(), entered, response }
     }
+}
+
+/// A field whose text counts once it is left: what was typed, if it is another text then. `id` tells it apart from others there.
+pub fn later(ui: &mut Ui, id: impl Hash, is: &str, how: impl for<'x> FnOnce(Field<'x>) -> Field<'x>) -> Option<String> {
+    let id = ui.scope_id().with(id);
+    let mut s = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| is.to_string());
+    let r = how(Field::new(&mut s).id(id.0)).show(ui);
+    if r.has_focus() && !r.entered {
+        ui.data_mut(|d| d.insert_temp(id, s));
+        return None;
+    }
+    ui.data_mut(|d| d.remove::<String>(id));
+    (s != is).then_some(s)
 }
 
 /// Tags that can be added and taken away.
@@ -361,6 +411,49 @@ impl<'a> Day<'a> {
     }
 }
 
+/// A month with its days, as wide as there is room.
+pub struct Month<'a> {
+    month: &'a mut Date,
+    n: node::Month,
+}
+
+impl<'a> Month<'a> {
+    /// `month`: a day of the one in sight. It changes as somebody turns the pages.
+    pub fn new(month: &'a mut Date, today: Date) -> Month<'a> {
+        let n = node::Month { month: month.to_string(), today: today.to_string(), wide: true, ..Default::default() };
+        Month { month, n }
+    }
+    says!(Month: drags y, tip s);
+    /// Small, with a row of its own for the year: for a pop-up.
+    pub fn small(mut self) -> Self {
+        self.n.wide = false;
+        self
+    }
+    /// The first and the last of the selected days.
+    pub fn chosen(mut self, from: Date, to: Date) -> Self {
+        (self.n.day, self.n.to) = (from.to_string(), to.to_string());
+        self
+    }
+    /// Those with something on them.
+    pub fn marked(mut self, all: impl IntoIterator<Item = Date>) -> Self {
+        self.n.marked = all.into_iter().map(|d| d.to_string()).collect();
+        self
+    }
+    /// How full days are, from 0 to 1.
+    pub fn full(mut self, all: impl IntoIterator<Item = (Date, f32)>) -> Self {
+        self.n.full = all.into_iter().map(|(d, k)| (d.to_string(), node::finite(k))).collect();
+        self
+    }
+    /// The day that was clicked, or the first and the last one that somebody dragged over.
+    pub fn show(self, ui: &mut Ui) -> Option<(Date, Date)> {
+        let [month, from, to] = ui.put("", self.n).set::<[String; 3]>()?;
+        if let Ok(m) = month.parse() {
+            *self.month = m;
+        }
+        Some((from.parse().ok()?, to.parse().ok()?))
+    }
+}
+
 /// A name with what sets a value at its right.
 #[derive(Default)]
 pub struct Setv<'a> {
@@ -509,6 +602,23 @@ pub fn color_button(ui: &mut Ui, c: &mut Color, full: bool, tip: &str) -> Respon
     r
 }
 
+/// One of twelve hues, side by side.
+pub fn hues(ui: &mut Ui, hue: &mut f32) -> bool {
+    let mut changed = false;
+    for h in (0..12).map(|h| h as f32 * 30.0 + 5.0) {
+        let (r, resp) = ui.allocate_exact_size(emath::vec2(17.0, 20.0), Sense::click());
+        let (p, at) = (ui.painter(), middle(r));
+        p.circle_filled(at, if resp.hovered() { 7.5 } else { 6.5 }, theme().hue(h));
+        if (*hue - h).abs() < 15.0 {
+            p.circle_stroke(at, 8.5, Stroke::new(1.5, theme().c.text_strong));
+        }
+        if resp.clicked() {
+            (*hue, changed) = (h, true);
+        }
+    }
+    changed
+}
+
 /// An icon out of all of them.
 pub fn icon_button(ui: &mut Ui, id: impl Hash, now: &str, title: &str, first: &[String]) -> Option<String> {
     ui.put(id, node::Icon { now: now.into(), title: title.into(), first: first.to_vec() }).set()
@@ -605,6 +715,118 @@ pub fn scroll_y<R>(ui: &mut Ui, id: impl Hash, f: impl FnOnce(&mut Ui) -> R) -> 
 }
 pub fn scroll_x<R>(ui: &mut Ui, id: impl Hash, f: impl FnOnce(&mut Ui) -> R) -> R {
     ui.hold(id, node::Scroll::default().across(true), f).inner
+}
+
+/// Columns beside each other, each on a ground of its own, between which things can be carried.
+#[derive(Default)]
+pub struct Columns {
+    n: node::Columns,
+    takes: Vec<String>,
+}
+
+impl Columns {
+    /// None gets narrower than `least`. What doesn't fit then scrolls.
+    pub fn new(least: f32) -> Columns {
+        Columns { n: node::Columns::default().least(least), takes: vec![] }
+    }
+    /// This one stands out.
+    pub fn lit(mut self, n: usize) -> Self {
+        self.n.lit.push(n);
+        self
+    }
+    /// The mouse can carry loads of these kinds into them.
+    pub fn takes(mut self, kinds: &[&str]) -> Self {
+        self.takes = kinds.iter().map(|k| k.to_string()).collect();
+        self
+    }
+    /// The answer: what was let go over one of them just now, and over which.
+    pub fn show(self, ui: &mut Ui, id: impl Hash, n: usize, mut f: impl FnMut(&mut Ui, usize)) -> Option<(usize, crate::say::Load)> {
+        let r = ui.hold(id, self.n, |ui| (0..n).for_each(|i| drop(ui.hold(i, node::Group::default(), |ui| f(ui, i))))).response;
+        if let Some(mut n) = r.node() {
+            n.takes = self.takes;
+        }
+        r.set()
+    }
+}
+
+/// A list without an end: things of any height, each with a number, of which only those in sight are described.
+pub struct Reel {
+    id: String,
+    n: node::Reel,
+}
+
+/// What is in sight of a list.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReelShown {
+    pub first: i64,
+    pub last: i64,
+    /// The one in the middle.
+    pub mid: i64,
+    /// A button of the mouse was pressed in this one just now.
+    pub pressed: Option<i64>,
+}
+
+/// What the core says of it. `go`: the last way to one of them that it has carried out.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReelSaid {
+    Sight { go: u64, first: i64, last: i64, mid: i64 },
+    Pressed(i64),
+}
+
+#[derive(Clone, Copy, Default)]
+struct Reeled {
+    /// What it was sent to last.
+    go: Option<(u64, i64, bool)>,
+    sight: Option<(u64, ReelShown)>,
+}
+
+impl Reel {
+    /// With the numbers from `from` to `to`.
+    pub fn new(id: &str, from: i64, to: i64) -> Reel {
+        Reel { id: id.into(), n: node::Reel { from, to: to.max(from), guess: 100.0, ..Default::default() } }
+    }
+    /// How high one of them is for now, until it was seen.
+    pub fn guess(mut self, high: f32) -> Self {
+        self.n.guess = node::finite(high);
+        self
+    }
+    /// The list that is put here next goes to one of them: its beginning to the upper edge, or its end to the lower one.
+    pub fn go(ui: &Ui, id: &str, n: i64, end: bool) {
+        let key = ui.would_be(("Reel", id));
+        ui.data_mut(|d| {
+            let r = d.get_temp_mut_or_default::<Reeled>(key);
+            r.go = Some((r.go.map_or(1, |g| g.0 + 1), n, end));
+        });
+    }
+    /// `f` describes one of them. The answer is nothing until the core has said what is in sight.
+    pub fn show(mut self, ui: &mut Ui, mut f: impl FnMut(&mut Ui, i64)) -> Option<ReelShown> {
+        let key = ui.would_be(("Reel", self.id.as_str()));
+        let mut r = ui.data(|d| d.get_temp::<Reeled>(key)).unwrap_or_default();
+        let mut pressed = None;
+        match ui.ctx().did(key.0) {
+            Some(Did::Set { to, .. }) => match serde_json::from_value(to) {
+                Ok(ReelSaid::Sight { go, first, last, mid }) => r.sight = Some((go, ReelShown { first, last, mid, pressed: None })),
+                Ok(ReelSaid::Pressed(n)) => pressed = Some(n),
+                Err(_) => (),
+            },
+            _ => (),
+        }
+        ui.data_mut(|d| d.insert_temp(key, r));
+        // Where it has been sent to, until it is there. A few more than are in sight: what comes next is there at once.
+        let sight = r.sight.filter(|s| r.go.is_none_or(|g| g.0 == s.0)).map(|s| s.1);
+        let (a, b) = match (sight, r.go) {
+            (Some(s), _) => (s.first - 2, s.last + 2),
+            (None, Some((_, n, true))) => (n - 5, n + 1),
+            (None, Some((_, n, false))) => (n - 1, n + 5),
+            (None, None) => (self.n.from, self.n.from + 6),
+        };
+        self.n.has = (a.max(self.n.from)..=b.min(self.n.to)).collect();
+        self.n.go = r.go;
+        let has = self.n.has.clone();
+        ui.hold(&self.id, self.n, |ui| has.into_iter().for_each(|n| drop(ui.hold(n, node::Group::default(), |ui| f(ui, n)))));
+        sight.map(|s| ReelShown { pressed, ..s })
+    }
 }
 
 /// A card whose inside can be folded away.
@@ -795,6 +1017,16 @@ impl Pop {
         self.n.can = Some(can);
         self
     }
+    /// It comes up beside something in lanes or weeks: that with this id, wherever it was drawn. If it isn't there, in the middle.
+    pub fn beside(mut self, lanes: &Response, id: u64) -> Self {
+        self.n.by = Some((lanes.id.0, id));
+        self
+    }
+    /// Its upper left corner at first, measured from that of the part.
+    pub fn at(mut self, x: f32, y: f32) -> Self {
+        self.n.at = Some([node::finite(x), node::finite(y)]);
+        self
+    }
     pub fn show<R>(self, ctx: &Ctx, f: impl FnOnce(&mut Ui) -> R) -> Popped<R> {
         let r = ctx.root().hold(self.id, self.n, f);
         let ended = match r.response.did() {
@@ -817,6 +1049,38 @@ pub mod show {
     pub fn nothing(ui: &mut Ui, icon: &str, title: &str, text: &str) {
         ui.put("", node::Nothing_ { icon: icon.into(), title: title.into(), text: text.into() });
     }
+    /// A line of a list: `line("Dentist").lead("15:00").dot(c).show(ui)`. It can be clicked as a whole.
+    pub fn line(text: impl Into<String>) -> node::Line {
+        node::Line::default().text(text)
+    }
+    /// A point in a color, with or without a word.
+    pub fn point(ui: &mut Ui, color: Color, text: &str) -> Response {
+        ui.put(text, node::Point { text: text.into(), color })
+    }
+    impl node::Line {
+        /// A point at its beginning.
+        pub fn dot(mut self, c: Color) -> Self {
+            self.dot = Some(c);
+            self
+        }
+        /// The color of its icon.
+        pub fn ink(mut self, c: Color) -> Self {
+            self.ink = Some(c);
+            self
+        }
+        /// How much there is of it, from 0 to 1, as a bar behind it.
+        pub fn part(mut self, part: f32) -> Self {
+            self.part = Some(node::finite(part));
+            self
+        }
+        pub fn show(self, ui: &mut Ui) -> Response {
+            ui.put(self.text.clone(), self)
+        }
+        /// With something at its right. It is put there from the right to the left.
+        pub fn show_with<R>(self, ui: &mut Ui, right: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+            ui.hold(self.text.clone(), self, right)
+        }
+    }
     pub fn chip(ui: &mut Ui, icon: &str, text: &str, hue: Option<f32>) -> Response {
         ui.put(text, node::Chip { icon: icon.into(), text: text.into(), hue })
     }
@@ -826,6 +1090,43 @@ pub mod show {
     pub fn ring(ui: &mut Ui, part: f32, size: f32, icon: &str) -> Response {
         ui.put("", node::Ring { part, size, icon: icon.into() })
     }
+    impl node::Clock {
+        /// So many milliseconds have passed, and it goes on.
+        pub fn up(ms: i64) -> Self {
+            node::Clock { ms, ..Default::default() }
+        }
+        /// So many are left.
+        pub fn left(ms: i64) -> Self {
+            node::Clock { ms, down: true, ..Default::default() }
+        }
+        /// A time that stands still.
+        pub fn at(ms: i64) -> Self {
+            node::Clock { ms, still: true, ..Default::default() }
+        }
+        /// With a ring around it that is full after so many milliseconds.
+        pub fn ring(mut self, size: f32, of: i64) -> Self {
+            (self.size, self.of) = (node::finite(size), of);
+            self
+        }
+        pub fn color(mut self, c: Color) -> Self {
+            self.color = Some(c);
+            self
+        }
+        /// Another color for the last of it: for so many milliseconds.
+        pub fn soon(mut self, ms: i64, c: Color) -> Self {
+            self.soon = Some((ms, c));
+            self
+        }
+        /// What it is written with, without a ring.
+        pub fn font(mut self, f: Font) -> Self {
+            self.font = Some(f);
+            self
+        }
+        pub fn show(self, ui: &mut Ui) -> Response {
+            ui.put("", self)
+        }
+    }
+    pub use node::Clock;
     pub fn waits(ui: &mut Ui, size: f32) -> Response {
         ui.put("", node::Waits { size })
     }

@@ -46,6 +46,9 @@ pub struct Keep {
     /// In how many seconds it wants to run again.
     pub again: Option<f64>,
     pub time: f64,
+    /// Somebody types in a field of the part, or holds one of its controls with the mouse.
+    pub writes: bool,
+    pub held: bool,
 }
 
 /// Values that an app keeps for one of its things, one for each type.
@@ -83,6 +86,9 @@ struct Pass {
     did: Option<(u64, Did)>,
     keep: Keep,
     keys: Vec<String>,
+    typed: Vec<String>,
+    /// The view wants to know whether somebody types.
+    asks: std::cell::Cell<u8>,
 }
 
 /// What belongs to the whole part.
@@ -92,12 +98,13 @@ pub struct Ctx(Rc<RefCell<Pass>>);
 impl Ctx {
     /// Runs a view. `did`: what it is run for.
     pub(crate) fn run(part: Id, keep: Keep, did: Option<(u64, Did)>, f: impl FnOnce(&mut Ui)) -> (Node, Keep) {
-        let ctx = Ctx(Rc::new(RefCell::new(Pass { part, all: vec![Flat::default()], did, keep, keys: vec![] })));
+        let ctx = Ctx(Rc::new(RefCell::new(Pass { part, all: vec![Flat::default()], did, keep, ..Default::default() })));
         f(&mut Ui { ctx: ctx.clone(), at: 0, seed: part });
         let mut p = ctx.0.borrow_mut();
-        let keys = std::mem::take(&mut p.keys);
+        let (keys, typed) = (std::mem::take(&mut p.keys), std::mem::take(&mut p.typed));
         let mut all = std::mem::take(&mut p.all);
-        all[0].node.what = node::Group { keys, ..Default::default() }.into();
+        all[0].node.what = node::Group { keys, typed, ..Default::default() }.into();
+        all[0].node.asks = p.asks.get();
         (tree(&mut all, 0), std::mem::take(&mut p.keep))
     }
 
@@ -111,6 +118,12 @@ impl Ctx {
     pub fn request_repaint_after_secs(&self, s: f32) {
         let k = &mut self.0.borrow_mut().keep;
         k.again = Some(k.again.map_or(s as f64, |a| a.min(s as f64)));
+    }
+    /// Whether somebody types in a field here, or still holds a control with the mouse. What a change leads to can wait for its end.
+    pub fn is_writing(&self) -> bool {
+        let p = self.0.borrow();
+        p.asks.set(p.asks.get() | asks::WRITES);
+        p.keep.writes || p.keep.held
     }
     pub(crate) fn did(&self, id: u64) -> Option<Did> {
         self.0.borrow().did.as_ref().filter(|d| d.0 == id).map(|d| d.1.clone())
@@ -160,7 +173,9 @@ impl Ui {
 
     /// Puts something here. `label`: what it is told apart by from others of its kind beside it.
     pub fn put(&mut self, label: impl Hash, what: impl Into<What>) -> Response {
-        let what = what.into();
+        self.place(label, what.into())
+    }
+    fn place(&self, label: impl Hash, what: What) -> Response {
         let id = self.seed.with((what.name(), label));
         let mut p = self.ctx.0.borrow_mut();
         let n = p.all[self.at].same.entry(id.0).or_default();
@@ -239,22 +254,27 @@ impl Ui {
         self.add_enabled_ui(on, f).inner
     }
 
-    fn room(&mut self) -> Vec2 {
+    fn room(&self) -> Vec2 {
+        // Nothing was put here since it was asked the last time.
+        let last = { let p = self.ctx.0.borrow(); p.all[self.at].inside.last().and_then(|i| if let What::Room(r) = &p.all[*i].node.what { Some(vec2(r.wide, r.high)) } else { None }) };
+        if let Some(r) = last {
+            return r;
+        }
         // Taken for as wide as the part at first. If it isn't, the core says so, and the view runs again.
-        let r = self.put("", node::Room::default());
+        let r = self.place("", node::Room::default().into());
         let Target::Thing(at) = r.at else { unreachable!() };
         let mut p = self.ctx.0.borrow_mut();
         let [wide, high] = p.keep.rooms.get(&r.id.0).copied().unwrap_or([p.keep.size.x, p.keep.size.y]);
         p.all[at].node.what = node::Room { wide, high }.into();
         vec2(wide, high)
     }
-    pub fn available_width(&mut self) -> f32 {
+    pub fn available_width(&self) -> f32 {
         self.room().x
     }
-    pub fn available_height(&mut self) -> f32 {
+    pub fn available_height(&self) -> f32 {
         self.room().y
     }
-    pub fn available_size(&mut self) -> Vec2 {
+    pub fn available_size(&self) -> Vec2 {
         self.room()
     }
 
@@ -283,6 +303,15 @@ impl Ui {
         let mut p = self.ctx.0.borrow_mut();
         if !p.keys.iter().any(|k| k == name) {
             p.keys.push(name.into());
+        }
+        matches!(&p.did, Some((0, Did::Key { key, .. })) if key == name)
+    }
+    /// The same, but while somebody types in a field, the key belongs to that. A name of one letter or number is what was written, on
+    /// whatever keyboard.
+    pub fn typed(&self, name: &str) -> bool {
+        let mut p = self.ctx.0.borrow_mut();
+        if !p.typed.iter().any(|k| k == name) {
+            p.typed.push(name.into());
         }
         matches!(&p.did, Some((0, Did::Key { key, .. })) if key == name)
     }
@@ -498,13 +527,19 @@ impl Response {
         }
     }
 
+    /// It can be clicked or dragged, also if it is something that usually only says something, as a text.
+    pub fn interact(self, sense: Sense) -> Response {
+        self.ask(if sense.clicks { asks::CLICK } else { 0 } | if sense.drags { asks::DRAG } else { 0 });
+        self
+    }
+
     pub fn did(&self) -> Option<Did> {
         self.ctx.did(self.id.0)
     }
     /// The value that a control was set to just now.
     pub(crate) fn set<T: serde::de::DeserializeOwned>(&self) -> Option<T> {
         match self.did()? {
-            Did::Set { to } => serde_json::from_value(to).ok(),
+            Did::Set { to, .. } => serde_json::from_value(to).ok(),
             _ => None,
         }
     }
@@ -536,6 +571,10 @@ impl Response {
     }
     pub fn mark_changed(&mut self) {
         self.changed = true;
+    }
+    /// It was changed, and the mouse doesn't hold it any more: now is the time to write it down.
+    pub fn settled(&self) -> bool {
+        self.changed && !matches!(self.did(), Some(Did::Set { more: true, .. }))
     }
 
     pub fn hovered(&self) -> bool {

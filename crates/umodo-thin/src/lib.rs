@@ -6,7 +6,8 @@ mod finds;
 mod kit;
 
 use crate::draw::{Draw, Kept, theme_of};
-use crate::finds::{Finds, whole};
+use crate::finds::Finds;
+pub use crate::finds::whole;
 use egui::Ui;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -52,6 +53,8 @@ struct Shown {
     window: Win,
     drawn: bool,
     kept: Kept,
+    /// When the tree was said.
+    came: Option<Instant>,
 }
 
 pub struct Thin {
@@ -96,7 +99,7 @@ impl Thin {
         match m {
             Back::View { area, part, view, holds } => {
                 let p = self.parts.entry((area, part)).or_default();
-                (p.tree, p.holds) = (Some(Arc::new(view)), holds);
+                (p.tree, p.holds, p.came) = (Some(Arc::new(view)), holds, Some(Instant::now()));
                 return true;
             }
             Back::Holds { all } => {
@@ -284,18 +287,26 @@ impl App for Thin {
             cx.context(c);
         }
         if v.focus && let umodo_sdk::node::What::Group(g) = &tree.what {
-            for k in &g.keys {
-                let Some(key) = egui::Key::from_name(k) else { continue };
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
-                    let what = umodo_sdk::node::Did::Key { key: k.clone(), held: Default::default() };
-                    self.out.lock().unwrap().say(&To::Did { area: v.area, part: v.part.clone(), id: 0, what });
-                    ui.ctx().request_discard("a key for the app");
-                }
+            // While somebody types, what is typed belongs to the field.
+            let typed = if metalcore::is_writing(ui.ctx()) { &[][..] } else { &g.typed[..] };
+            let letter = |k: &str| k.chars().count() == 1;
+            let keys = g.keys.iter().chain(typed.iter().filter(|k| !letter(k)));
+            let mut all: Vec<String> = keys.filter(|k| egui::Key::from_name(k).is_some_and(|key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)))).cloned().collect();
+            // A letter or a number counts as it was written, wherever it is on the keyboard.
+            if typed.iter().any(|k| letter(k)) {
+                ui.input(|i| i.events.iter().for_each(|e| if let egui::Event::Text(s) = e { all.extend(s.chars().map(String::from).filter(|c| typed.contains(c))) }));
+            }
+            for key in all {
+                let what = umodo_sdk::node::Did::Key { key, held: Default::default() };
+                self.out.lock().unwrap().say(&To::Did { area: v.area, part: v.part.clone(), id: 0, what });
+                ui.ctx().request_discard("a key for the app");
             }
         }
         let p = self.parts.get_mut(&key).expect("a part that is shown");
-        let mut d = Draw { t: theme_of(ui), k: &mut p.kept, cx, did: vec![], v, room: None, finds: &mut self.finds.ex, found: false };
+        let since = p.came.map_or(0, |c| c.elapsed().as_millis() as i64);
+        let mut d = Draw { t: theme_of(ui), k: &mut p.kept, cx, did: vec![], v, room: None, finds: &mut self.finds.ex, found: false, down: ui.input(|i| i.pointer.any_down()), since };
         d.inside(ui, &tree.inside);
+        d.after(ui, &tree);
         let (did, found) = (d.did, d.found);
         let mut last = 0;
         for (id, what) in did {

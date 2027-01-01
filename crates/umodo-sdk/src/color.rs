@@ -216,6 +216,7 @@ palette! {
     border "border" border_strong "border-strong" text "text" text_2 "text-2" text_strong "text-strong" muted "muted" faint "faint"
     accent "accent" accent_2 "accent-2" accent_light "accent-light" accent_2_light "accent-2-light" accent_ink "accent-ink" on_accent "on-accent"
     minor "minor" minor_strong "minor-strong" minor_dim "minor-dim" danger "danger" danger_text "danger-text" ok "ok" star "star" star_off "star-off"
+    support "support" support_text "support-text" support_light "support-light"
     progress "progress" done "done" folder "folder" ink "ink" chip_ink "chip-ink" shade "shade" backdrop "backdrop"
     app "app" app_line "app-line" app_bar "app-bar" app_panel "app-panel" inner "inner" inner_line "inner-line" inner_bar "inner-bar" inner_panel "inner-panel"
     block "box" block_line "box-line"

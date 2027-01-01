@@ -290,7 +290,7 @@ impl Runner {
             }
             To::Hide { area, part } => {
                 if let Some(p) = self.parts.get_mut(&(area, part)) {
-                    (p.on, p.due, p.keep.over, p.keep.focus) = (false, None, None, None);
+                    (p.on, p.due, p.keep.over, p.keep.focus, p.keep.writes, p.keep.held) = (false, None, None, None, false, false);
                 }
             }
             To::Did { area, part, id, what } => self.did((area, part), id, what),
@@ -333,10 +333,12 @@ impl Runner {
                 false if k.focus == Some(id) => k.focus = None,
                 false => (),
             },
+            Did::Writes { on } => k.writes = *on,
+            Did::Set { more, .. } => k.held = *more,
             _ => (),
         }
         // For these the next run is enough: nothing in it asks whether they happened just now.
-        if !matches!(did, Did::Room { .. } | Did::Over { .. } | Did::Opened { .. } | Did::Unknown) {
+        if !matches!(did, Did::Room { .. } | Did::Over { .. } | Did::Opened { .. } | Did::Writes { .. } | Did::Unknown) {
             self.view(&at, Some((id, did)));
         }
     }

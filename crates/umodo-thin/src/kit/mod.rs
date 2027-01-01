@@ -6,17 +6,19 @@ mod quick;
 mod rows;
 mod stack;
 
-use crate::draw::{Draw, color};
+use crate::draw::{Draw, color, held};
 use egui::{Color32, Response, Ui};
 use metalcore::graph::{self, Form};
 use metalcore::lanes::{self, LaneDid as Did0, LaneOver as Over0};
-use metalcore::widgets::{Graph, Lanes, Series};
+use metalcore::weeks::{self, WeekDid as Week0, WeekOver as WeekOver0};
+use metalcore::widgets::{Graph, Lanes, Series, Weeks};
 use serde_json::json;
 use std::cell::RefCell;
 use umodo_formats::time::Now;
 use umodo_sdk::kit::{Period, Scale};
-use umodo_sdk::node::{self, Did, LaneDid, LaneOver, Node, What};
-use umodo_sdk::parts::kit::{GraphSaid, LanesSaid, RowDid};
+use umodo_host::Carry;
+use umodo_sdk::node::{self, Did, LaneDid, LaneOver, Node, WeekDid, WeekOver, What};
+use umodo_sdk::parts::kit::{GraphSaid, LanesSaid, RowDid, WeeksSaid};
 
 fn did(d: Did0) -> LaneDid {
     match d {
@@ -33,6 +35,33 @@ fn did(d: Did0) -> LaneDid {
         Did0::Head(n) => LaneDid::Head(n),
         Did0::HeadMenu(n) => LaneDid::HeadMenu(n),
         Did0::Order { from, to } => LaneDid::Order { from, to },
+        Did0::Top { id, by } => LaneDid::Top { id, by },
+        Did0::Above { lane } => LaneDid::Above { lane },
+        Did0::AboveDouble { lane } => LaneDid::AboveDouble { lane },
+        Did0::AboveMenu { lane } => LaneDid::AboveMenu { lane },
+    }
+}
+
+fn week(d: Week0) -> WeekDid {
+    match d {
+        Week0::Clicked(id) => WeekDid::Clicked(id),
+        Week0::Double(id) => WeekDid::Double(id),
+        Week0::Menu(id) => WeekDid::Menu(id),
+        Week0::Day(d) => WeekDid::Day(d),
+        Week0::DayDouble(d) => WeekDid::DayDouble(d),
+        Week0::DayMenu(d) => WeekDid::DayMenu(d),
+        Week0::Open(d) => WeekDid::Open(d),
+        Week0::Moved { id, by } => WeekDid::Moved { id, by },
+        Week0::New { from, to } => WeekDid::New { from, to },
+    }
+}
+
+fn week_over(o: WeekOver0) -> WeekOver {
+    match o {
+        WeekOver0::Nothing => WeekOver::Nothing,
+        WeekOver0::Day(d) => WeekOver::Day(d),
+        WeekOver0::Number(d) => WeekOver::Number(d),
+        WeekOver0::Stay(id) => WeekOver::Stay(id),
     }
 }
 
@@ -45,6 +74,8 @@ fn over(o: Over0) -> LaneOver {
         Over0::Moment(n, id) => LaneOver::Moment(n, id),
         Over0::Span(n, id) => LaneOver::Span(n, id),
         Over0::End(n, id) => LaneOver::End(n, id),
+        Over0::Top(id) => LaneOver::Top(id),
+        Over0::Above(n) => LaneOver::Above(n),
     }
 }
 
@@ -60,14 +91,15 @@ impl Draw<'_> {
                 self.found = true;
                 self.finds.view(ui, self.cx, self.v);
             }
-            What::Lanes(x) => return Some(self.lanes(ui, n.id, x)),
+            What::Lanes(x) => return Some(self.lanes(ui, n, x)),
+            What::Weeks(x) => return Some(self.weeks(ui, n.id, x)),
             What::Graph(x) => return Some(self.graph(ui, n.id, x)),
             What::Heat(x) => {
                 let say = |c: usize, r: usize, _: f64| x.says.get(c).and_then(|l| l.get(r)).cloned().unwrap_or_default();
                 let value = |c: usize, r: usize| x.values.get(c).and_then(|l| l.get(r)).copied().flatten();
                 let c = self.ink(&x.color, self.t.c.accent);
                 if let Some(hit) = graph::heat(ui, &n.id.to_string(), &x.columns, &x.rows, &value, c, x.cell, &say) {
-                    self.did.push((n.id, Did::Set { to: json!(hit) }));
+                    self.did.push((n.id, Did::set(json!(hit))));
                 }
             }
             What::Cells(x) => self.cells(ui, n.id, x),
@@ -78,7 +110,7 @@ impl Draw<'_> {
                         self.inside(ui, &b.inside);
                     }
                 });
-                self.did.extend(did.into_iter().map(|d| (n.id, Did::Set { to: json!(d) })));
+                self.did.extend(did.into_iter().map(|d| (n.id, Did::set(json!(d)))));
             }
             What::Period(x) => {
                 let Some(mut p) = Period::read(&self.now(n.id, &x.now)) else { return None };
@@ -97,7 +129,7 @@ impl Draw<'_> {
                         self.set(n.id, json!(t));
                         self.did.push((n.id, Did::Entered));
                     }
-                    Some(quick::Added::Again(i)) => self.did.push((n.id, Did::Set { to: json!(i) })),
+                    Some(quick::Added::Again(i)) => self.did.push((n.id, Did::set(json!(i)))),
                     None if q.text != was => self.set(n.id, json!(q.text)),
                     None => (),
                 }
@@ -109,7 +141,7 @@ impl Draw<'_> {
             }
             What::Goals(x) => {
                 if let Some(i) = goals::goal_bars(ui, &x.all) {
-                    self.did.push((n.id, Did::Set { to: json!(i) }));
+                    self.did.push((n.id, Did::set(json!(i))));
                 }
             }
             _ => (),
@@ -117,8 +149,35 @@ impl Draw<'_> {
         None
     }
 
-    fn lanes(&mut self, ui: &mut Ui, id: u64, x: &node::Lanes) -> Response {
+    fn span(&self, s: &node::Span) -> lanes::Span {
+        lanes::Span { id: s.id, from: s.from, to: s.to, text: s.text.clone(), icon: s.icon.clone(), color: self.ink(&s.color, self.t.c.accent), about: s.about.clone(), faint: s.faint, more: s.more.clone(), fixed: s.fixed }
+    }
+
+    fn weeks(&mut self, ui: &mut Ui, id: u64, x: &node::Weeks) -> Response {
+        let stays: Vec<weeks::Stay> = x.stays.iter().map(|s| weeks::Stay { id: s.id, from: s.from, to: s.to, at: s.at.clone(), text: s.text.clone(), icon: s.icon.clone(), color: self.ink(&s.color, self.t.c.accent), about: s.about.clone(), faint: s.faint, fixed: s.fixed }).collect();
+        let said: Option<WeeksSaid> = self.k.set.get(&id).and_then(|v| serde_json::from_value(v.0.clone()).ok());
+        let was = if let Some(WeeksSaid::Month(m)) = said { m } else { x.month };
+        let mut month = was;
+        let o = Weeks::new(&id.to_string(), &mut month, x.today, &stays).chosen(x.chosen).day(x.day).numbers(x.numbers).show(ui);
+        if month != was {
+            self.set(id, json!(WeeksSaid::Month(month)));
+        }
+        let over = week_over(o.over);
+        if self.k.weeks.insert(id, over).unwrap_or_default() != over {
+            self.did.push((id, Did::set(json!(WeeksSaid::Over(over)))));
+        }
+        self.k.spots.insert(id, o.spots);
+        if let Some(d) = o.did {
+            self.did.push((id, Did::set(json!(WeeksSaid::Did(week(d))))));
+        }
+        o.response
+    }
+
+    fn lanes(&mut self, ui: &mut Ui, n: &Node, x: &node::Lanes) -> Response {
+        let id = n.id;
         let t = self.t.clone();
+        // As high as there is room for, within reason.
+        let high = if x.fills { ((ui.clip_rect().height() - 40.0) / x.lanes.len().max(1) as f32).clamp(t.row() * 1.3, t.row() * 1.75) } else { 0.0 };
         let all: Vec<lanes::Lane> = x
             .lanes
             .iter()
@@ -126,9 +185,10 @@ impl Draw<'_> {
                 title: l.title.clone(),
                 icon: l.icon.clone(),
                 color: l.color.and_then(|c| color(&t, &c)),
-                spans: l.spans.iter().map(|s| lanes::Span { id: s.id, from: s.from, to: s.to, text: s.text.clone(), icon: s.icon.clone(), color: self.ink(&s.color, t.c.accent), about: s.about.clone(), faint: s.faint, more: s.more.clone(), fixed: s.fixed }).collect(),
+                spans: l.spans.iter().map(|s| self.span(s)).collect(),
+                side: l.side.iter().map(|s| self.span(s)).collect(),
                 curve: l.curve.clone(),
-                high: l.high,
+                high: if l.high > 0.0 { l.high } else if l.curve.is_empty() { high } else { high * 1.4 },
                 start: l.start,
                 back: l.back.iter().map(|b| (b.0, b.1, self.ink(&b.2, Color32::TRANSPARENT))).collect(),
                 lit: l.lit,
@@ -142,7 +202,11 @@ impl Draw<'_> {
         };
         let was = view;
         let key = id.to_string();
-        let mut b = Lanes::new(&key, &all, &mut view, (x.all[0], x.all[1])).chosen(x.chosen).range(x.range).down(x.down);
+        let tops: Option<Vec<lanes::Top>> = x.tops.as_ref().map(|l| l.iter().map(|s| lanes::Top { id: s.id, from: s.from, to: s.to, text: s.text.clone(), icon: s.icon.clone(), color: self.ink(&s.color, t.c.accent), about: s.about.clone(), faint: s.faint, fixed: s.fixed }).collect());
+        let mut b = Lanes::new(&key, &all, &mut view, (x.all[0], x.all[1])).chosen(x.chosen).range(x.range).down(x.down).name_tip(&x.name_tip);
+        if let Some(l) = &tops {
+            b = b.tops(l);
+        }
         macro_rules! if_so {
             ($($f:ident)*) => { $(if x.$f { b = b.$f(); })* };
         }
@@ -172,10 +236,24 @@ impl Draw<'_> {
         let over = over(o.over);
         let before = self.k.lanes.insert(id, over).unwrap_or_default();
         if before != over {
-            self.did.push((id, Did::Set { to: json!(LanesSaid::Over(over)) }));
+            self.did.push((id, Did::set(json!(LanesSaid::Over(over)))));
         }
         if let Some(d) = o.did {
-            self.did.push((id, Did::Set { to: json!(LanesSaid::Did(did(d))) }));
+            self.did.push((id, Did::set(json!(LanesSaid::Did(did(d), held(ui.ctx()))))));
+        }
+        self.k.spots.insert(id, o.spots);
+        // What is carried here goes to the moment under the mouse, which is marked as long as it is carried.
+        let kinds: Vec<&str> = n.takes.iter().map(String::as_str).collect();
+        if !kinds.is_empty()
+            && self.cx.over(&o.response, &kinds).is_some()
+            && let Some((lane, at)) = ui.ctx().input(|i| i.pointer.latest_pos()).and_then(|p| o.geo.at(p))
+        {
+            let step = x.edit.filter(|s| *s > 0.0).unwrap_or(1.0);
+            let at = (at / step).floor() * step;
+            ui.painter().rect_stroke(o.geo.span(lane, at, at + x.carried).shrink(1.0), t.round_small(), egui::Stroke::new(1.5, t.c.accent), egui::StrokeKind::Inside);
+            if let Some(load) = self.cx.dropped(&o.response, &kinds) {
+                self.did.push((id, Did::set(json!(LanesSaid::Dropped { lane, at, load }))));
+            }
         }
         o.response
     }
@@ -204,10 +282,10 @@ impl Draw<'_> {
         }
         let o = g.show(ui);
         if let Some((a, b)) = o.clicked {
-            self.did.push((id, Did::Set { to: json!(GraphSaid::Point(a, b)) }));
+            self.did.push((id, Did::set(json!(GraphSaid::Point(a, b)))));
         }
         if let Some((a, b)) = o.range {
-            self.did.push((id, Did::Set { to: json!(GraphSaid::Range(a, b)) }));
+            self.did.push((id, Did::set(json!(GraphSaid::Range(a, b)))));
         }
         o.response
     }
@@ -231,14 +309,19 @@ impl Draw<'_> {
         let o = rows::Rows { id: key, cells: &x.heads, total: x.total.clone(), fits: &fits }.show(ui, &x.rows);
         let asks = asks.into_inner();
         for d in o.into_iter().chain(asks) {
-            self.did.push((id, Did::Set { to: json!(d) }));
+            self.did.push((id, Did::set(json!(d))));
         }
         let button = ui.input(|i| {
             let p = &i.pointer;
-            if p.button_double_clicked(egui::PointerButton::Primary) { "twice" } else if p.secondary_clicked() { "right" } else if p.button_clicked(egui::PointerButton::Middle) { "middle" } else if p.primary_clicked() { "left" } else { "" }
+            if p.button_double_clicked(egui::PointerButton::Primary) { "twice" } else if p.primary_clicked() && i.modifiers.command { "ctrl" } else if p.secondary_clicked() { "right" } else if p.button_clicked(egui::PointerButton::Middle) { "middle" } else if p.primary_clicked() { "left" } else { "" }
         });
-        if !button.is_empty() && let Some(n) = rows::under(ui, key) {
-            self.did.push((id, Did::Set { to: json!(RowDid::Row(n, button.into())) }));
+        let under = rows::under(ui, key);
+        if !button.is_empty() && let Some(n) = under {
+            self.did.push((id, Did::set(json!(RowDid::Row(n, button.into())))));
+        }
+        let was = match under { Some(n) => self.k.row.insert(id, n), None => self.k.row.remove(&id) };
+        if was != under {
+            self.did.push((id, Did::set(json!(RowDid::Over(under)))));
         }
     }
 }

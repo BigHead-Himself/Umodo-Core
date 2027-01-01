@@ -1,6 +1,6 @@
 //! What the tests of the apps share: the made-up world, with windows that nobody sees.
 
-use crate::Make;
+use crate::{Make, One};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,7 +22,7 @@ impl Sys for Bare {
 pub struct World {
     pub home: std::path::PathBuf,
     pub core: Arc<Core>,
-    apps: Vec<Make>,
+    apps: Vec<One>,
 }
 
 impl World {
@@ -31,19 +31,19 @@ impl World {
         World::with(name, vec![])
     }
 
-    /// The same with apps that aren't in the core's program.
+    /// The same with main apps, which aren't in the core's program.
     pub fn with(name: &str, more: Vec<Make>) -> World {
         World::on(name, Arc::new(Bare), more)
     }
 
     /// The same with another system below it.
     pub fn on(name: &str, sys: Arc<dyn Sys>, more: Vec<Make>) -> World {
-        let apps: Vec<Make> = umodo_apps::all().into_iter().chain(more).collect();
+        let apps = One::all(more);
         let home = std::env::temp_dir().join(format!("umodo-{name}-test-{}", std::process::id()));
         umodo_demo::make(&home).unwrap();
         // Tests are never heard.
         mediacore::mute();
-        let core = Core::open(Home::open(&home).unwrap(), sys, apps.iter().map(|m| m().manifest()).collect()).share();
+        let core = Core::open(Home::open(&home).unwrap(), sys, apps.iter().map(One::manifest).collect()).share();
         // What the index knows is there from the start on, as it is a moment after Umodo has started.
         for _ in 0..1000 {
             if core.index().is_some() {
@@ -58,7 +58,7 @@ impl World {
         let hello = Hello { folder: self.home.to_string_lossy().into_owned(), own: self.home.join("local/apps").to_string_lossy().into_owned(), look: services::look(&self.core), now: self.core.stands_at(), ..Default::default() };
         let mut q = Quiet::new(1400.0, 900.0, hello, Arc::new(desk::Of(self.core.clone())));
         for (m, make) in self.core.apps.read().unwrap().iter().zip(&self.apps) {
-            q.shell.add(Arc::new(services::For(self.core.clone(), m.name.clone())), *make);
+            make.add(&mut q, Arc::new(services::For(self.core.clone(), m.name.clone())));
         }
         let wants = q.wants.clone();
         self.core.listen(move |f| wants.lock().unwrap().push(f));

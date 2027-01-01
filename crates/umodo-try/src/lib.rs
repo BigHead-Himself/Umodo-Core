@@ -8,5 +8,39 @@ pub use pictures::pictures;
 pub use umodo_shell::quiet::Quiet;
 pub use world::{Bare, World, clash, icon, look, rest, run, until};
 
-/// What makes an app.
-pub type Make = fn() -> Box<dyn umodo_host::App>;
+use std::sync::Arc;
+use umodo_host::{Manifest, Services};
+
+/// What makes an app that describes its views, as main apps do.
+pub type Make = fn() -> Box<dyn umodo_sdk::run::App>;
+
+/// An app that is there in a try.
+#[derive(Clone, Copy)]
+pub(crate) enum One {
+    Core(fn() -> Box<dyn umodo_host::App>),
+    Main(Make),
+}
+
+impl One {
+    /// Those of the core, and these.
+    fn all(more: Vec<Make>) -> Vec<One> {
+        umodo_apps::all().into_iter().map(One::Core).chain(more.into_iter().map(One::Main)).collect()
+    }
+    fn manifest(&self) -> Manifest {
+        match self {
+            One::Core(m) => m().manifest(),
+            One::Main(m) => umodo_thin::whole(m().manifest()),
+        }
+    }
+    /// It runs as a thread, as it would in the core.
+    fn add(&self, q: &mut Quiet, services: Arc<dyn Services>) {
+        match *self {
+            One::Core(m) => q.shell.add(services, m),
+            One::Main(m) => {
+                let manifest = self.manifest();
+                let name = manifest.name.clone();
+                q.shell.install(manifest, Arc::new(move |bell| Ok(umodo_thin::run(&name, m, services.clone(), bell))));
+            }
+        }
+    }
+}

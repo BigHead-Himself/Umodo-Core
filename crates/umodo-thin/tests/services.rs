@@ -13,10 +13,11 @@ use umodo_sdk::color::Color;
 use umodo_sdk::explore::{self, Did, Explorer, Explores, InfoKind, Item, Kind, Listed, Saved, Shared, Shown};
 use umodo_sdk::kit::{Goal, Period, Scale};
 use umodo_sdk::node::{Lane, LaneDid, Span};
-use umodo_sdk::parts::kit::{Added, Cell, Head, Lanes, Quick, RowDid, Rows, goal_bars, stack, strip};
+use umodo_sdk::parts::kit::{Added, Cell, Head, Lanes, Quick, RowDid, Rows, Stay, Top, WeekDid, Weeks, goal_bars, stack, strip};
+use umodo_sdk::parts::{self, Columns, Field, Month, Pop, Reel, Slide, pop, show};
 use umodo_sdk::run::{App, View};
 use umodo_sdk::ui::{Id, Ui};
-use umodo_sdk::{Cx, Hello, Manifest, Opened, Part, Run, Say, Section};
+use umodo_sdk::{Cx, Hello, Load, Manifest, Opened, Part, Run, Say, Section};
 
 struct Try {
     l: Link,
@@ -25,6 +26,8 @@ struct Try {
     last: Drawn,
     says: Vec<Say>,
     manifest: Manifest,
+    /// What the mouse carries.
+    carry: Option<Load>,
 }
 
 impl Try {
@@ -39,7 +42,7 @@ impl Try {
                 (p.clone(), Rect::from_min_size(pos2(x - w - 10.0, 10.0), vec2(*w, 560.0)))
             })
             .collect();
-        let mut t = Try { l, n: 0, parts, last: Default::default(), says: vec![], manifest: Default::default() };
+        let mut t = Try { l, n: 0, parts, last: Default::default(), says: vec![], manifest: Default::default(), carry: None };
         t.frames(3, vec![]);
         t
     }
@@ -47,7 +50,7 @@ impl Try {
         for _ in 0..n {
             self.n += 1;
             let places = self.parts.iter().enumerate().map(|(n, (part, rect))| Place { area: 7, since: 7, kind: "explore".into(), part: part.clone(), rect: *rect, clip: *rect, focus: n == 0, room: [0.0; 2], alone: false, flat: false }).collect();
-            self.l.say(ToApp::Frame(Frame { window: 1, n: self.n, size: vec2(1400.0, 600.0), ppp: 1.0, time: self.n as f64 / 30.0, focused: true, max_texture: 4096, events: std::mem::take(&mut events), places, drag: None, texts: true, vkc0: false }));
+            self.l.say(ToApp::Frame(Frame { window: 1, n: self.n, size: vec2(1400.0, 600.0), ppp: 1.0, time: self.n as f64 / 30.0, focused: true, max_texture: 4096, events: std::mem::take(&mut events), places, drag: self.carry.clone(), let_go: false, texts: true, vkc0: false }));
             loop {
                 match self.l.from.recv_timeout(Duration::from_secs(30)).expect("an answer") {
                     FromApp::Drawn(d) => {
@@ -77,6 +80,16 @@ impl Try {
         for pressed in [true, false] {
             self.frames(1, vec![Event::PointerButton { pos: p, button, pressed, modifiers: Modifiers::NONE }]);
         }
+    }
+    /// With the button held from one place to another, in some steps.
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.frames(1, vec![Event::PointerMoved(from)]);
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        self.frames(1, vec![button(from, true)]);
+        for n in 1..=6 {
+            self.frames(1, vec![Event::PointerMoved(from + (to - from) * (n as f32 / 6.0))]);
+        }
+        self.frames(2, vec![button(to, false)]);
     }
     fn click(&mut self, text: &str) {
         self.press(self.at(text), PointerButton::Primary);
@@ -293,4 +306,335 @@ fn what_has_a_time_or_an_order_is_drawn_by_the_core() {
     t.frames(20, vec![]);
     assert!(t.sees("Another") && !t.sees("what Second does"), "{:?}", t.texts());
     t.icon("x");
+}
+
+/// Days, and what is on them.
+#[derive(Default)]
+struct Diary {
+    month: jiff::civil::Date,
+    days: Option<(jiff::civil::Date, jiff::civil::Date)>,
+    view: (f64, f64),
+    /// The one whose name is being changed, and that name.
+    open: Option<(u64, String)>,
+    hidden: bool,
+    size: f64,
+    kept: f64,
+    said: Vec<String>,
+}
+
+impl App for Diary {
+    fn manifest(&self) -> Manifest {
+        Manifest { sections: vec![Section::new("weeks", "Weeks", "calendar", ""), Section::new("side", "Side", "info", "")], ..Manifest::new("diary", "Diary", "calendar", 120.0, "") }
+    }
+    fn view(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View) {
+        let d = |n| jiff::civil::date(2026, 11, n);
+        let h = HOUR as f64;
+        match v.section() {
+            "side" => {
+                let b = Month::new(&mut self.month, cx.now().local().date()).drags().full([(d(20), 0.5)]);
+                let b = if let Some((a, b2)) = self.days { b.chosen(a, b2) } else { b };
+                if let Some(x) = b.show(ui) {
+                    self.days = Some(x);
+                }
+                ui.label(format!("month {} days {:?}", self.month, self.days.map(|d| (d.0.to_string(), d.1.to_string()))));
+                let mut seen = !self.hidden;
+                let r = show::line("Birthdays").dot(Color::hue(20.0)).dim(self.hidden).show_with(ui, |ui| umodo_sdk::parts::eye(ui, &mut seen, "Show it").clicked());
+                if r.inner {
+                    self.hidden = !seen;
+                } else if r.response.clicked() {
+                    self.said.push("only birthdays".into());
+                }
+                let r = ui.add(Slide::new(&mut self.size, 0.0, 100.0).name("size"));
+                if r.settled() {
+                    self.kept = self.size;
+                    self.said.push("kept".into());
+                }
+                ui.label(format!("writing: {}", ui.ctx().is_writing()));
+                ui.label(self.said.join(", "));
+            }
+            "weeks" => {
+                let stays = vec![
+                    Stay { id: 1, from: d(17), to: d(19), text: "Fair".into(), ..Default::default() },
+                    Stay { id: 2, from: d(18), to: d(18), at: "15:00".into(), text: "Dentist".into(), ..Default::default() },
+                ];
+                let done = Weeks::new("weeks", &mut self.month, d(18), stays).show(ui);
+                match done.did {
+                    Some(WeekDid::Moved { id, by }) => self.said.push(format!("{id} moved by {by}")),
+                    Some(WeekDid::Clicked(id)) => self.said.push(format!("{id} clicked")),
+                    Some(WeekDid::Open(d)) => self.said.push(format!("{d} opened")),
+                    _ => (),
+                }
+            }
+            _ => {
+                let span = |id, a: f64, b: f64, text: &str| Span { id, from: a * h, to: b * h, text: text.into(), ..Default::default() };
+                let lanes: Vec<Lane> = (17..20).map(|n| Lane { title: format!("Day {n}"), spans: if n == 18 { vec![span(5, 9.0, 12.0, "digging")] } else { vec![] }, side: if n == 17 { vec![span(0, 8.0, 10.0, "what was")] } else { vec![] }, ..Default::default() }).collect();
+                let tops = vec![Top { id: 9, from: -1, to: 1, text: "Holidays".into(), ..Default::default() }];
+                let done = Lanes::new("days", &lanes, &mut self.view, (0.0, 24.0 * h)).down(true).hours().edit(h / 4.0).tops(tops).name_tip("Only this day").takes(&["task"], h).show(ui);
+                match done.did {
+                    Some(LaneDid::Top { id, by }) => self.said.push(format!("{id} goes {by} days on")),
+                    Some(LaneDid::AboveDouble { lane }) => self.said.push(format!("above {lane}")),
+                    Some(LaneDid::Head(lane)) => self.said.push(format!("head {lane}")),
+                    Some(LaneDid::Double { id, .. }) => self.open = Some((id, String::new())),
+                    _ => (),
+                }
+                if let Some((lane, at, load)) = done.dropped {
+                    self.said.push(format!("{} at {} in {lane}", load.text, at / h));
+                }
+                if let Some((id, mut name)) = self.open.take() {
+                    let p = Pop::long("name", "pencil", "Its name").beside(&done.response, id).show(ui.ctx(), |ui| Field::new(&mut name).first().faint("Name").show(ui).entered);
+                    if p.inner {
+                        self.said.push(format!("named {name}"));
+                    } else if p.ended.is_none() {
+                        self.open = Some((id, name));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn days_are_drawn_by_the_core() {
+    let app = || -> Box<dyn App> { Box::new(Diary { month: jiff::civil::date(2026, 11, 1), view: (6.0 * HOUR as f64, 20.0 * HOUR as f64), ..Default::default() }) };
+    let parts = [(Part::Main, 420.0), (Part::Section("weeks".into()), 620.0), (Part::Section("side".into()), 280.0)];
+    let mut t = Try::new(umodo_thin::run("diary", app, Arc::new(NoServices), Arc::new(|| ())), "explore", Value::Null, &parts);
+    let within = |t: &Try, n: usize, text: &str| {
+        let r = t.parts[n].1;
+        t.last.texts.iter().filter(|x| x.0 == text && r.contains_rect(x.1)).map(|x| x.1.center()).next().unwrap_or_else(|| panic!("no {text:?} in {:?}", t.texts()))
+    };
+
+    // ----- a month at the side
+    assert!(t.sees("November 2026") && t.sees("month 2026-11-01 days None"), "{:?}", t.texts());
+    let (a, b) = (within(&t, 2, "10"), within(&t, 2, "12"));
+    t.press(a, PointerButton::Primary);
+    assert!(t.sees(r#"days Some(("2026-11-10", "2026-11-10"))"#), "{:?}", t.texts());
+    t.drag(b, a);
+    assert!(t.sees(r#"days Some(("2026-11-10", "2026-11-12"))"#), "{:?}", t.texts());
+
+    // ----- weeks: what goes on for days is one bar, and it can be carried to other days
+    assert!(t.sees("Fair") && t.sees("Dentist"), "{:?}", t.texts());
+    t.click("Dentist");
+    assert!(t.sees("2 clicked"), "{:?}", t.texts());
+    let col = within(&t, 1, "24").x - within(&t, 1, "23").x;
+    let from = t.at("Fair");
+    t.drag(from, from + vec2(col, 0.0));
+    assert!(t.sees("1 moved by 1"), "{:?}", t.texts());
+    let day = within(&t, 1, "24");
+    t.press(day, PointerButton::Primary);
+    assert!(t.sees("2026-11-24 opened"), "{:?}", t.texts());
+
+    // ----- days beside each other, with what takes all of one above them
+    assert!(t.sees("Day 17") && t.sees("digging") && !t.sees("what was"), "{:?}", t.texts());
+    t.click("Day 19");
+    assert!(t.sees("head 2"), "{:?}", t.texts());
+    let wide = t.at("Day 18").x - t.at("Day 17").x;
+    let from = t.at("Holidays");
+    t.drag(from, from + vec2(wide, 0.0));
+    assert!(t.sees("9 goes 1 days on"), "{:?}", t.texts());
+    let above = pos2(t.at("Day 19").x, t.at("Holidays").y);
+    t.press(above, PointerButton::Primary);
+    t.press(above, PointerButton::Primary);
+    assert!(t.sees("above 2"), "{:?}", t.texts());
+    // What is carried there goes to the moment under the mouse.
+    let nine = t.at("digging");
+    t.carry = Some(Load { kind: "task".into(), text: "Rake".into(), ..Default::default() });
+    let to = pos2(t.at("Day 17").x, nine.y + 200.0);
+    t.drag(nine + vec2(0.0, 100.0), to);
+    t.carry = None;
+    t.frames(1, vec![]);
+    assert!(t.texts().iter().any(|s| s.contains("Rake at ") && s.contains(" in 0")), "{:?}", t.texts());
+
+    // ----- a pop-up beside one of them, whose field has the keyboard at once
+    for _ in 0..2 {
+        t.press(nine, PointerButton::Primary);
+    }
+    t.frames(4, vec![]);
+    let title = t.at("Its name");
+    assert!((title.x - nine.x).abs() < 260.0 && title.x > nine.x, "{title:?} {nine:?}");
+    t.types("Spade");
+    t.frames(2, vec![]);
+    assert!(t.sees("Spade"), "{:?}", t.texts());
+    assert!(t.sees("writing: false"), "that is another part: {:?}", t.texts());
+    t.key(egui::Key::Enter);
+    t.frames(2, vec![]);
+    assert!(t.sees("named Spade") && !t.sees("Its name"), "{:?}", t.texts());
+
+    // ----- a line with an eye, and a slider whose value is kept once it is let go
+    t.icon("eye");
+    assert!(!t.sees("only birthdays"), "{:?}", t.texts());
+    t.icon("eye-off");
+    t.click("Birthdays");
+    assert!(t.sees("only birthdays"), "{:?}", t.texts());
+    assert!(!t.sees("kept"));
+    let bar = t.parts[2].1;
+    let y = (t.at("Birthdays").y + t.at("writing").y) / 2.0;
+    t.drag(pos2(bar.min.x + 20.0, y), pos2(bar.min.x + 150.0, y));
+    assert_eq!(t.texts().iter().filter(|s| s.contains("kept")).map(|s| s.matches("kept").count()).sum::<usize>(), 1, "{:?}", t.texts());
+}
+
+// ----- a day in a gym: a clock, cards that are carried from day to day, a list of days without an end -------------------------
+
+struct Gym {
+    until: std::time::Instant,
+    days: [Vec<&'static str>; 3],
+    menu: Option<&'static str>,
+    note: String,
+    typed: String,
+    row: Option<usize>,
+    /// The day in the middle of the list, and the one that was pressed.
+    at: (i64, i64, i64),
+    pressed: i64,
+    first: i64,
+    runs: usize,
+    said: Vec<String>,
+}
+
+impl App for Gym {
+    fn manifest(&self) -> Manifest {
+        Manifest { sections: vec![Section::new("plan", "Plan", "calendar", ""), Section::new("days", "Days", "list", "")], ..Manifest::new("gym", "Gym", "dumbbell", 5.0, "") }
+    }
+    fn open(&mut self, _: &mut Cx, _: u64, _: &str, _: &Value) {
+        self.first = 1;
+    }
+    fn view(&mut self, ui: &mut Ui, _: &mut Cx, v: &View) {
+        match v.section() {
+            "plan" => {
+                let mut menu = None;
+                let to = Columns::new(150.0).lit(1).takes(&["exercise"]).show(ui, "days", 3, |ui, n| {
+                    ui.strong_text(&format!("Day {n}"));
+                    for x in &self.days[n] {
+                        let r = show::line(*x).icon("dumbbell").more("3 sets of 12, with 32 kg and a pause of 1:30").foot("Back").right("7").card().drag().show(ui);
+                        r.carries(Load { kind: "exercise".into(), text: x.to_string(), ..Default::default() });
+                        if r.secondary_clicked() {
+                            menu = Some(*x);
+                        }
+                        if self.menu == Some(*x) || menu == Some(*x) {
+                            pop::context_menu(&r, |ui| if pop::menu_item(ui, "x", &format!("Without {x}"), "").clicked() { self.said.push(format!("no {x}")) });
+                        }
+                    }
+                });
+                self.menu = menu.or(self.menu);
+                if let Some((n, load)) = to {
+                    self.days.iter_mut().for_each(|d| d.retain(|x| *x != load.text));
+                    self.days[n].push(["Row", "Press", "Squat"].into_iter().find(|x| *x == load.text).unwrap());
+                }
+            }
+            "days" => {
+                let done = Reel::new("days", self.first, 300).guess(50.0).show(ui, |ui, n| {
+                    for k in 0..=(n % 4) {
+                        ui.label(format!("{n}.{k}"));
+                    }
+                });
+                if let Some(d) = done {
+                    self.at = (d.first, d.mid, d.last);
+                    self.pressed = d.pressed.unwrap_or(self.pressed);
+                }
+            }
+            _ => {
+                self.runs += 1;
+                let left = (self.until - std::time::Instant::now()).as_millis() as i64 - std::time::Instant::now().saturating_duration_since(self.until).as_millis() as i64;
+                show::Clock::left(left).ring(120.0, 3000).says("Pause").over("It is over").show(ui);
+                show::Clock::up(61_000).show(ui);
+                show::Clock::at(3_723_000).show(ui);
+                if let Some(s) = parts::later(ui, "note", &self.note, |f| f.faint("Note")) {
+                    self.said.push(format!("note {s}"));
+                    self.note = s;
+                }
+                for d in "0123456789".chars() {
+                    if ui.typed(&d.to_string()) {
+                        self.typed.push(d);
+                    }
+                }
+                let cells = [Cell::new("Set", 1.0).says()];
+                let rows = vec![vec!["first".to_string()], vec!["second".to_string()]];
+                if let Some(RowDid::Over(n)) = (Rows { id: Id::new("sets"), cells: &cells, total: None, fits: &|_, _| vec![] }).show(ui, &rows) {
+                    self.row = n;
+                }
+                ui.label(format!("typed {}", self.typed));
+                ui.label(format!("over {:?}", self.row));
+                ui.label(format!("day {} pressed {}", self.at.1, self.pressed));
+                ui.label(format!("runs {}", self.runs));
+                ui.label(self.said.join(", "));
+            }
+        }
+    }
+    fn run(&mut self, _: &mut Cx, _: &Run) -> bool {
+        self.first = -20;
+        true
+    }
+}
+
+#[test]
+fn a_clock_columns_and_a_list_without_an_end() {
+    let app = || -> Box<dyn App> { Box::new(Gym { until: std::time::Instant::now() + Duration::from_millis(2500), days: [vec!["Row"], vec!["Press"], vec!["Squat"]], menu: None, note: String::new(), typed: String::new(), row: None, at: (0, 0, 0), pressed: 0, first: 1, runs: 0, said: vec![] }) };
+    let parts = [(Part::Main, 380.0), (Part::Section("plan".into()), 620.0), (Part::Section("days".into()), 300.0)];
+    let mut t = Try::new(umodo_thin::run("gym", app, Arc::new(NoServices), Arc::new(|| ())), "explore", Value::Null, &parts);
+
+    // ----- the clock goes on without the app
+    assert!(t.sees("Pause") && t.sees("1:02:03") && !t.sees("It is over"), "{:?}", t.texts());
+    assert!(t.sees("1:01") || t.sees("1:02"), "{:?}", t.texts());
+    let runs = |t: &Try| t.texts().iter().find_map(|s| s.strip_prefix("runs ").and_then(|n| n.parse::<usize>().ok())).unwrap();
+    let before = runs(&t);
+    std::thread::sleep(Duration::from_millis(2600));
+    t.frames(1, vec![]);
+    assert!(t.sees("It is over") && t.sees("0:00") && t.sees("1:03"), "{:?}", t.texts());
+    assert_eq!(runs(&t), before, "nobody asked the app");
+
+    // ----- cards are carried from one day to another, and say more than their name
+    let x = |t: &Try, s: &str| t.at(s).x;
+    assert!(t.texts().iter().any(|s| s.starts_with("3 sets of 12")) && t.sees("Back"), "{:?}", t.texts());
+    assert!(x(&t, "Row") < x(&t, "Press") && x(&t, "Press") < x(&t, "Squat"));
+    let (from, to) = (t.at("Row"), pos2(x(&t, "Squat"), 400.0));
+    t.carry = Some(Load { kind: "exercise".into(), text: "Row".into(), ..Default::default() });
+    t.drag(from, to);
+    t.carry = None;
+    t.frames(2, vec![]);
+    assert!((x(&t, "Row") - x(&t, "Squat")).abs() < 20.0, "{:?} {:?}", t.at("Row"), t.at("Squat"));
+    // A menu that is only there once the app knows what was clicked.
+    let at = t.at("Press");
+    t.press(at, PointerButton::Secondary);
+    t.frames(1, vec![]);
+    t.click("Without Press");
+    assert!(t.sees("no Press"), "{:?}", t.texts());
+
+    // ----- a field that counts once it is left, and numbers that are typed beside it
+    t.click("Note");
+    t.types("7 kg");
+    assert!(!t.texts().iter().any(|s| s.starts_with("note") || s.contains("note 7")), "{:?}", t.texts());
+    t.key(egui::Key::Enter);
+    t.frames(2, vec![]);
+    assert!(t.sees("no Press, note 7 kg") && t.sees("typed "), "{:?}", t.texts());
+    t.types("12");
+    assert!(t.sees("typed 12"), "{:?}", t.texts());
+    let row = t.at("second");
+    t.frames(1, vec![Event::PointerMoved(row)]);
+    t.frames(1, vec![]);
+    assert!(t.sees("over Some(1)"), "{:?}", t.texts());
+
+    // ----- only the days in sight are there, however many there are
+    let days = |t: &Try| { let r = t.parts[2].1; let mut l: Vec<(i64, f32)> = t.last.texts.iter().filter(|x| r.contains(x.1.center()) && x.0.ends_with(".0")).map(|x| (x.0.trim_end_matches(".0").parse().unwrap(), x.1.min.y)).collect(); l.sort_by_key(|d| d.0); l };
+    let l = days(&t);
+    assert!(l[0].0 == 1 && l.len() < 20, "{l:?}");
+    let mid = t.parts[2].1.center();
+    let wheel = |t: &mut Try, by: f32| {
+        t.frames(1, vec![Event::PointerMoved(mid), Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, by), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }]);
+        t.frames(20, vec![]);
+    };
+    wheel(&mut t, -3000.0);
+    let l = days(&t);
+    assert!(l[0].0 > 20 && l.windows(2).all(|w| w[1].0 == w[0].0 + 1), "{l:?}");
+    // Upwards, days come that were never seen: what is in sight goes down evenly.
+    let (n, y) = l[1];
+    wheel(&mut t, 120.0);
+    let now = days(&t).iter().find(|d| d.0 == n).map(|d| d.1).unwrap();
+    assert!((now - y - 120.0).abs() < 2.0, "{y} -> {now}");
+    // Days that come in front of them don't move them.
+    let l = days(&t);
+    t.run("more");
+    t.frames(3, vec![]);
+    assert_eq!(days(&t), l);
+    t.press(mid, PointerButton::Primary);
+    let said = t.texts().iter().find(|s| s.starts_with("day ")).unwrap().to_string();
+    let n: Vec<i64> = said.split(' ').filter_map(|w| w.parse().ok()).collect();
+    assert!(n[0] == n[1] && l.iter().any(|d| d.0 == n[0]), "{said} {l:?}");
 }

@@ -12,7 +12,7 @@ use umodo_core::{Core, Home, desk, services};
 use umodo_host::{Hello, How};
 use umodo_shell::quiet::Quiet;
 
-use crate::Make;
+use crate::{Make, One};
 
 struct Fake;
 
@@ -32,7 +32,7 @@ impl Sys for Fake {
     }
 }
 
-/// `more`: apps that aren't in the core's program.
+/// `more`: main apps, which aren't in the core's program.
 pub fn pictures(more: Vec<Make>) {
     let mut a = std::env::args().skip(1);
     let to = PathBuf::from(a.next().expect("a folder for the pictures"));
@@ -44,8 +44,8 @@ pub fn pictures(more: Vec<Make>) {
     if std::env::var_os("UMODO_HOME").is_none() {
         umodo_demo::make(&home).unwrap();
     }
-    let apps: Vec<Make> = umodo_apps::all().into_iter().chain(more).collect();
-    let core = Core::open(Home::open(&home).unwrap(), Arc::new(Fake), apps.iter().map(|m| m().manifest()).collect()).share();
+    let apps = One::all(more);
+    let core = Core::open(Home::open(&home).unwrap(), Arc::new(Fake), apps.iter().map(One::manifest).collect()).share();
     // What the index knows is there from the start on, as it is a moment after Umodo has started.
     for _ in 0..1000 {
         if core.index().is_some() {
@@ -68,7 +68,7 @@ pub fn pictures(more: Vec<Make>) {
         let hello = Hello { folder: home.to_string_lossy().into_owned(), own: home.join("local/apps").to_string_lossy().into_owned(), look: services::look(&core), now: core.stands_at(), ..Default::default() };
         let mut q = Quiet::new(w, h, hello, Arc::new(desk::Of(core.clone())));
         for (m, make) in core.apps.read().unwrap().iter().zip(&apps) {
-            q.shell.add(Arc::new(services::For(core.clone(), m.name.clone())), *make);
+            make.add(&mut q, Arc::new(services::For(core.clone(), m.name.clone())));
         }
         let wants = q.wants.clone();
         core.listen(move |f| wants.lock().unwrap().push(f));

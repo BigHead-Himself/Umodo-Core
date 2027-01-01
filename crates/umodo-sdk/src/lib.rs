@@ -13,6 +13,8 @@ pub mod run;
 pub mod say;
 pub mod ui;
 
+pub use emath;
+
 pub use cx::{Args, Cx, NoServices, Run, Services, Teller, Waker};
 pub use manifest::*;
 pub use say::*;

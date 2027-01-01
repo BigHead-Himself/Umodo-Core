@@ -5,6 +5,7 @@
 
 use crate::color::{Color, Font};
 use crate::say::{Held, Load};
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -45,6 +46,12 @@ pub mod asks {
     pub const ROOM: u8 = 4;
     /// Whether it has the keyboard.
     pub const FOCUS: u8 = 8;
+    /// That it is clicked, for what usually only says something.
+    pub const CLICK: u8 = 16;
+    /// That it is dragged.
+    pub const DRAG: u8 = 32;
+    /// For the whole view: whether somebody types in one of its fields.
+    pub const WRITES: u8 = 64;
 }
 
 /// What somebody did with a thing.
@@ -59,8 +66,12 @@ pub enum Did {
         held: Held,
         at: [f32; 2],
     },
-    /// A control has another value.
-    Set { to: Value },
+    /// A control has another value. `more`: the mouse still holds it. Once it is let go, the last value comes again without that.
+    Set {
+        to: Value,
+        #[serde(default, skip_serializing_if = "usual")]
+        more: bool,
+    },
     /// The keyboard came, or went.
     Focus { on: bool },
     /// Enter ended a field.
@@ -76,10 +87,18 @@ pub enum Did {
     /// What the mouse carried was let go here.
     Dropped { load: Load, at: [f32; 2] },
     Key { key: String, held: Held },
+    /// Somebody types in a field of the view from now on, or doesn't any more.
+    Writes { on: bool },
     /// There is this much room.
     Room { wide: f32, high: f32 },
     #[serde(other)]
     Unknown,
+}
+
+impl Did {
+    pub fn set(to: Value) -> Did {
+        Did::Set { to, more: false }
+    }
 }
 
 fn usual<T: Default + PartialEq>(t: &T) -> bool {
@@ -169,8 +188,9 @@ kinds! {
     /// Things in a "row", a row that "wrap"s, a "col"umn, or in the "center" of one. "ends" has two groups inside, one for each
     /// end of the row. "first" is the first row of a part, between the icons in the corners.
     Group { how s, gap (Option<[f32; 2]>), /// What is in it can't be used now.
-        off b, fade f, indent f, wide f, high f, /// The keys that the view asks for.
-        keys (Vec<String>) }
+        off b, fade f, indent f, wide f, high f, /// The keys that the view asks for, before anything else gets them.
+        keys (Vec<String>), /// Those that it gets as long as nobody types in a field.
+        typed (Vec<String>) }
     /// What doesn't fit scrolls. `to`: this one of the things in it is brought into view.
     Scroll { across b, both b, to (Option<usize>) }
     Gap { size f }
@@ -179,34 +199,55 @@ kinds! {
     /// A card whose inside can be folded away. Inside are two groups: what is at the right of its title, and its inside, as long as
     /// that is open.
     Nest { icon s, title s, info s, says s, about s, closed y, fixed y, mini y, drag y, dim b, tint (Option<f32>) }
-    Seg { raised y, sunken y, hole y, moat y, beside y, pad (Option<f32>), tint (Option<f32>), icon s, title s }
+    /// A ground that holds things together. `lit`: the one of several that the rest of the view is about.
+    Seg { raised y, sunken y, hole y, moat y, beside y, lit b, pad (Option<f32>), tint (Option<f32>), icon s, title s }
     Divider {}
     /// The results of an area that shows some, or one of the sections around them: whatever belongs in the part that it is in.
     Explore {}
     /// Something that can be clicked or dragged as a whole.
     Region { on b }
+    /// Columns beside each other, each on a ground of its own. Inside is a group for each. They share the width; where each would get
+    /// narrower than `least`, the row scrolls sideways. `lit`: those that stand out. What is let go over one of them comes as its
+    /// number and the load.
+    Columns { least f, lit (Vec<usize>) }
+    /// A list without an end, whose things have the numbers from `from` to `to` and may have any height; until it was seen, each is
+    /// taken to be as high as `guess`. Inside are groups for those in `has`. The app is told which are in sight. `go`: it goes to one
+    /// of them, once for each number: to its end, or to its beginning.
+    Reel { from (i64), to (i64), has (Vec<i64>), guess f, go (Option<(u64, i64, bool)>) }
     // ----- what pops up ----------------------------------------------------------------------------------------
     /// The menu of what it is inside of: for the left button, a "panel" for controls that stays open, "context" for the right
     /// button. Inside of another menu with an icon and a text, it is a "sub"menu.
     Menu { how s, icon s, text s }
     Row { how s, icon s, text s, hot s, on b }
-    Pop { quick y, icon s, title s, at (Option<[f32; 2]>), top y, wide f, confirm (Option<String>), danger y, can (Option<bool>) }
+    Pop { quick y, icon s, title s, at (Option<[f32; 2]>), /// Beside something in lanes or weeks: the id of these, and that of the thing.
+        by (Option<(u64, u64)>), top y, wide f, confirm (Option<String>), danger y, can (Option<bool>) }
     Ask { title s, text s, action s }
     // ----- texts -----------------------------------------------------------------------------------------------
     Text { text s, icon s, /// "" a text that wraps, "entry" one line, "md" with Markdown, "faint".
         how s, font (Font), color (Color) }
     Nothing_ { icon s, title s, text s }
+    /// A line of a list, which can be clicked as a whole: a point, a time or the like in a column of its own, an icon, a name, what
+    /// is said about it, and something at its end. `part`: how much there is of it. Below it, `more` in as many lines as it takes, and
+    /// `foot` in one, with what stands at its end. Inside is what else is at its right.
+    Line { text s, icon s, lead s, says s, right s, more s, foot s, dot (Option<Color>), ink (Option<Color>), part (Option<f32>), on b, dim b, card y, drag y, high f, wide f }
+    /// A point in a color, with or without a word.
+    Point { text s, color (Color) }
     Chip { icon s, text s, hue (Option<f32>) }
     Keys { keys s }
     Progress { part f, wide f, text s, mark (Option<f32>) }
     Ring { part f, size f, icon s }
+    /// A time that goes on by itself, from when it is said on: how many milliseconds have passed, or are left if it runs `down`. Below
+    /// 0, it has been over for so long. With a `size`, there is a ring around it that is full after `of` milliseconds. `text` stands in
+    /// place of the time, `says` below it, and `over` there once it is over. `soon`: another color for the last of it.
+    Clock { ms (i64), down y, still b, of (i64), size f, text s, says s, over s, color (Option<Color>), soon (Option<(i64, Color)>), font (Option<Font>) }
     Waits { size f }
     Spark { values (Vec<f64>), size ([f32; 2]), color (Color), bars y }
     Pie { values (Vec<(f64, Color)>), size f }
     // ----- controls --------------------------------------------------------------------------------------------
-    Btn { text s, icon s, tip s, hot s, badge s, letters s, on b, flat y, main y, danger y, big y, small y, left y, arrow y, fill y, wide f, high f, most f,
+    Btn { text s, icon s, tip s, hot s, badge s, letters s, on (Option<bool>), flat y, main y, danger y, big y, small y, left y, arrow y, fill y, wide f, high f, most f,
         tint (Option<Color>), ink (Option<Color>), drag y }
-    Field { text s, faint s, icon s, tip s, lines n, high f, wide f, font (Option<Font>), clear y, focus b, bare y, right b, secret y, wrong b,
+    Field { text s, faint s, icon s, tip s, lines n, high f, wide f, font (Option<Font>), clear y, focus b, /// It gets the keyboard when it comes up.
+        first y, bare y, right b, secret y, wrong b,
         ink (Option<Color>), enter_ends y, tab_types y }
     Tags { all (Vec<String>), faint s, known (Vec<String>), hue (Option<f32>) }
     Drop { all (Vec<Choice>), now (Option<usize>), faint s, tip s, wide f, icon s, bare y }
@@ -227,8 +268,9 @@ kinds! {
     Time { ms (i64), duration y, seconds y, millis y, tip s }
     /// A day as "2027-01-31".
     Day { day s, today s, faint s, text s, tip s, wide f, marked (Vec<String>) }
-    /// A month from which a day is chosen.
-    Month { month s, day s, today s, marked (Vec<String>) }
+    /// A month from which a day is chosen. `wide`: it is as wide as there is room, and can have more: how full its days are, from 0
+    /// to 1, and a stretch of several days, which can be dragged over.
+    Month { month s, day s, today s, marked (Vec<String>), wide b, full (Vec<(String, f32)>), to s, drags y, tip s }
     Hue { color (Color), full b, tip s }
     Icon { now s, title s, first (Vec<String>) }
     Hotkey { keys s, twice b, across b, faint s }
@@ -239,7 +281,18 @@ kinds! {
     /// Spans of time in lanes, along a ruler.
     Lanes { lanes (Vec<Lane>), view ([f64; 2]), all ([f64; 2]), now (Option<f64>), head (Option<f64>), chosen (Option<u64>), range (Option<(usize, f64, f64)>), left (Option<f32>),
         /// Spans can be moved, in steps of this many microseconds.
-        edit (Option<f64>), near b, down b, share b, within b, hours b, played b, no_names b, long f, least f }
+        edit (Option<f64>), near b, down b, share b, within b, hours b, played b, no_names b, long f, least f,
+        /// Lanes get a little higher where there is room for it.
+        fills b,
+        /// Above lanes that go downwards: what takes whole ones.
+        tops (Option<Vec<Top>>),
+        /// What a click on the name of a lane does.
+        name_tip s,
+        /// How much time something takes that the mouse carries here, if the lanes take it.
+        carried (f64) }
+    /// A month as weeks below each other that go on without an end. `stays` has what goes on from four weeks before the month to
+    /// ten weeks after its beginning, in the order of its time. Where there is little room, what is on `day` is listed below.
+    Weeks { month (Date), today (Date), stays (Vec<Stay>), chosen (Option<u64>), day (Option<Date>), numbers b }
     Graph { series (Vec<Series>), /// "line", "steps", "area", "stack", "bars" or "pile".
         form s, names (Vec<String>), time b, unit s, titles ([String; 2]), goals (Vec<(f64, String)>), no_legend b, high f, floating b, log b, flip b, smooth b, values b, shares b, picks b, chosen (Vec<f64>) }
     /// A field for each pair of a column and a row, the stronger its value the fuller. `says`: the title and the text of its tooltip.
@@ -310,6 +363,87 @@ pub struct Lane {
     /// Nothing in it can be changed. Dragging marks a stretch of time.
     #[serde(skip_serializing_if = "usual")]
     pub fixed: bool,
+    /// Along its far edge, and narrow: what really was, beside what was planned.
+    #[serde(skip_serializing_if = "usual")]
+    pub side: Vec<Span>,
+}
+
+/// What takes whole lanes, above them: where each lane is a day, something that goes on for days.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Top {
+    pub id: u64,
+    /// Its first and its last lane. They may lie beside those that are there.
+    pub from: i64,
+    pub to: i64,
+    pub text: String,
+    #[serde(skip_serializing_if = "usual")]
+    pub icon: String,
+    #[serde(skip_serializing_if = "usual")]
+    pub color: Color,
+    /// What its tooltip says besides its name.
+    #[serde(skip_serializing_if = "usual")]
+    pub about: String,
+    /// Not sure, or only planned.
+    #[serde(skip_serializing_if = "usual")]
+    pub faint: bool,
+    /// It can't be moved.
+    #[serde(skip_serializing_if = "usual")]
+    pub fixed: bool,
+}
+
+/// What takes a day or several, or has a time in one, in [`Weeks`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stay {
+    pub id: u64,
+    pub from: Date,
+    pub to: Date,
+    /// The time it begins at, as it is said. Empty: it takes whole days.
+    #[serde(skip_serializing_if = "usual")]
+    pub at: String,
+    pub text: String,
+    #[serde(skip_serializing_if = "usual")]
+    pub icon: String,
+    #[serde(skip_serializing_if = "usual")]
+    pub color: Color,
+    /// What its tooltip says besides its name.
+    #[serde(skip_serializing_if = "usual")]
+    pub about: String,
+    /// Not sure, or only planned.
+    #[serde(skip_serializing_if = "usual")]
+    pub faint: bool,
+    /// It can't be moved.
+    #[serde(skip_serializing_if = "usual")]
+    pub fixed: bool,
+}
+
+/// What was done in weeks.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum WeekDid {
+    Clicked(u64),
+    Double(u64),
+    Menu(u64),
+    /// A day was clicked beside everything that is on it.
+    Day(Date),
+    DayDouble(Date),
+    DayMenu(Date),
+    /// The number of a day was clicked.
+    Open(Date),
+    /// It was carried to a day that is so many days later.
+    Moved { id: u64, by: i64 },
+    /// Dragged out over empty days.
+    New { from: Date, to: Date },
+}
+
+/// What is under the mouse in weeks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum WeekOver {
+    #[default]
+    Nothing,
+    Day(Date),
+    Number(Date),
+    Stay(u64),
 }
 
 /// What was done in lanes.
@@ -335,6 +469,12 @@ pub enum LaneDid {
     HeadMenu(usize),
     /// A lane was dragged to the place of another.
     Order { from: usize, to: usize },
+    /// What takes whole lanes was carried to those so much further on.
+    Top { id: u64, by: i64 },
+    /// An empty place above a lane was clicked, where whatever takes whole lanes is.
+    Above { lane: usize },
+    AboveDouble { lane: usize },
+    AboveMenu { lane: usize },
 }
 
 /// What is under the mouse in lanes.
@@ -348,6 +488,9 @@ pub enum LaneOver {
     Moment(usize, u64),
     Span(usize, u64),
     End(usize, u64),
+    /// What takes whole lanes, and an empty place beside it.
+    Top(u64),
+    Above(usize),
 }
 
 impl LaneOver {
@@ -359,6 +502,8 @@ impl LaneOver {
             LaneOver::Moment(..) => "moment",
             LaneOver::Span(..) => "span",
             LaneOver::End(..) => "end",
+            LaneOver::Top(_) => "top",
+            LaneOver::Above(_) => "above",
         }
     }
 }
@@ -434,7 +579,7 @@ mod tests {
 
     #[test]
     fn a_view_survives_the_way_and_says_only_what_is_unusual() {
-        let b = Node { id: u64::MAX, what: Btn::default().text("Split").icon("scissors").on(true).into(), ..Default::default() };
+        let b = Node { id: u64::MAX, what: Btn { text: "Split".into(), icon: "scissors".into(), on: Some(true), ..Default::default() }.into(), ..Default::default() };
         let all = Node { what: Group::default().how("row").into(), inside: vec![b], ..Default::default() };
         let j = serde_json::to_value(&all).unwrap();
         assert_eq!(j, json!({"i": 0, "w": {"k": "Group", "how": "row"}, "in": [{"i": u64::MAX, "w": {"k": "Btn", "text": "Split", "icon": "scissors", "on": true}}]}));

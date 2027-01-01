@@ -84,6 +84,8 @@ pub struct Cx {
     pub teller: Teller,
     /// What the mouse carries now.
     pub drag: Option<Load>,
+    /// Another program has carried it here, and lets it go now.
+    pub let_go: bool,
     /// The areas that this frame shows something of.
     pub shown: BTreeSet<Area>,
     /// The window that this frame is of.
@@ -108,7 +110,7 @@ pub struct Cx {
 
 impl Cx {
     pub fn new(name: &str, services: Arc<dyn Services>, waker: Waker) -> Cx {
-        Cx { hello: Hello::default(), services, waker, teller: Teller(None), drag: None, shown: Default::default(), window: 0, says: vec![], wire: Default::default(), tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
+        Cx { hello: Hello::default(), services, waker, teller: Teller(None), drag: None, let_go: false, shown: Default::default(), window: 0, says: vec![], wire: Default::default(), tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
     }
 
     #[doc(hidden)]

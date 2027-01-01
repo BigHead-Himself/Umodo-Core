@@ -4,14 +4,15 @@ use crate::color::Color;
 pub use crate::kit::Goal;
 use crate::kit::{Period, Scale, Word};
 use crate::node::{self, Block, Did};
-pub use crate::node::{Cell, Lane, LaneDid, LaneOver, Series, Span};
+pub use crate::node::{Cell, Lane, LaneDid, LaneOver, Series, Span, Stay, Top, WeekDid, WeekOver};
+use crate::say::{Held, Load};
 use crate::ui::{Id, Response, Ui};
 use jiff::civil::Date;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use umodo_formats::time::Now;
-use umodo_formats::words::day::add_days;
+use umodo_formats::words::day::{add_days, monday};
 
 // ----- spans of time -------------------------------------------------------------------------------------------------
 
@@ -19,18 +20,23 @@ pub struct Lanes<'a> {
     id: String,
     view: &'a mut (f64, f64),
     n: node::Lanes,
+    takes: Vec<String>,
 }
 
 pub struct LanesShown {
     pub did: Option<LaneDid>,
+    /// The keys that were held while it was done.
+    pub held: Held,
     pub over: LaneOver,
+    /// What the mouse has carried here and let go: the lane, the moment, and what it is.
+    pub dropped: Option<(usize, f64, Load)>,
     pub response: Response,
 }
 
 impl<'a> Lanes<'a> {
     pub fn new(id: &str, lanes: &[Lane], view: &'a mut (f64, f64), all: (f64, f64)) -> Lanes<'a> {
         let n = node::Lanes { lanes: lanes.to_vec(), view: [view.0, view.1], all: [all.0, all.1], ..Default::default() };
-        Lanes { id: id.into(), view, n }
+        Lanes { id: id.into(), view, n, takes: vec![] }
     }
     pub fn now(mut self, at: f64) -> Self {
         self.n.now = Some(at);
@@ -88,6 +94,11 @@ impl<'a> Lanes<'a> {
         self.n.no_names = true;
         self
     }
+    /// Lanes get a little higher where there is room for it.
+    pub fn fills(mut self) -> Self {
+        self.n.fills = true;
+        self
+    }
     pub fn long(mut self, h: f32) -> Self {
         self.n.long = h;
         self
@@ -96,30 +107,116 @@ impl<'a> Lanes<'a> {
         self.n.least = w;
         self
     }
+    /// Above lanes that go downwards, what takes whole ones. There is room for it even if there is nothing.
+    pub fn tops(mut self, l: Vec<Top>) -> Self {
+        self.n.tops = Some(l);
+        self
+    }
+    /// What a click on the name of a lane does.
+    pub fn name_tip(mut self, s: &str) -> Self {
+        self.n.name_tip = s.into();
+        self
+    }
+    /// The mouse can carry loads of these kinds here. `long`: the time that one of them takes.
+    pub fn takes(mut self, kinds: &[&str], long: f64) -> Self {
+        self.takes = kinds.iter().map(|k| k.to_string()).collect();
+        self.n.carried = long;
+        self
+    }
     pub fn show(self, ui: &mut Ui) -> LanesShown {
         let response = ui.put(&self.id, self.n);
-        let mut did = None;
+        if let Some(mut n) = response.node() {
+            n.takes = self.takes;
+        }
+        let (mut did, mut dropped, mut held) = (None, None, Held::default());
         let mut over = ui.data(|d| d.get_temp::<LaneOver>(response.id)).unwrap_or_default();
         match response.set::<LanesSaid>() {
             Some(LanesSaid::View(a, b)) => *self.view = (a, b),
-            Some(LanesSaid::Did(d)) => did = Some(d),
+            Some(LanesSaid::Did(d, h)) => (did, held) = (Some(d), h),
+            Some(LanesSaid::Dropped { lane, at, load }) => dropped = Some((lane, at, load)),
             Some(LanesSaid::Over(o)) => {
                 over = o;
                 ui.data_mut(|d| d.insert_temp(response.id, o));
             }
             None => (),
         }
-        LanesShown { did, over, response }
+        LanesShown { did, held, over, dropped, response }
     }
 }
 
 /// What the core says of lanes.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LanesSaid {
     View(f64, f64),
-    Did(LaneDid),
+    /// With the keys that were held.
+    Did(LaneDid, Held),
     Over(LaneOver),
+    Dropped { lane: usize, at: f64, load: Load },
+}
+
+/// A month as weeks that go on without an end.
+pub struct Weeks<'a> {
+    id: String,
+    month: &'a mut Date,
+    n: node::Weeks,
+}
+
+pub struct WeeksShown {
+    pub did: Option<WeekDid>,
+    pub over: WeekOver,
+    pub response: Response,
+}
+
+/// What the core says of weeks.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WeeksSaid {
+    Month(Date),
+    Did(WeekDid),
+    Over(WeekOver),
+}
+
+impl<'a> Weeks<'a> {
+    /// `month`: a day of the one in sight. It changes as somebody scrolls. `stays`: everything in [`Weeks::span`], in the order
+    /// of its time.
+    pub fn new(id: &str, month: &'a mut Date, today: Date, stays: Vec<Stay>) -> Weeks<'a> {
+        Weeks { id: id.into(), n: node::Weeks { month: *month, today, stays, ..Default::default() }, month }
+    }
+    /// The first day that can come in sight before the app is told of another month, and the one after the last.
+    pub fn span(month: Date) -> (Date, Date) {
+        let first = monday(month.first_of_month());
+        (add_days(first, -28), add_days(first, 71))
+    }
+    pub fn chosen(mut self, id: Option<u64>) -> Self {
+        self.n.chosen = id;
+        self
+    }
+    /// The selected day.
+    pub fn day(mut self, d: Option<Date>) -> Self {
+        self.n.day = d;
+        self
+    }
+    /// The numbers of the weeks.
+    pub fn numbers(mut self, yes: bool) -> Self {
+        self.n.numbers = yes;
+        self
+    }
+    pub fn show(self, ui: &mut Ui) -> WeeksShown {
+        let response = ui.put(&self.id, self.n);
+        let mut did = None;
+        let mut over = ui.data(|d| d.get_temp::<WeekOver>(response.id)).unwrap_or_default();
+        match response.set::<WeeksSaid>() {
+            Some(WeeksSaid::Month(m)) => *self.month = m,
+            Some(WeeksSaid::Did(d)) => did = Some(d),
+            Some(WeeksSaid::Over(o)) => {
+                over = o;
+                ui.data_mut(|d| d.insert_temp(response.id, o));
+            }
+            None => (),
+        }
+        WeeksShown { did, over, response }
+    }
 }
 
 // ----- graphs --------------------------------------------------------------------------------------------------------
@@ -224,8 +321,10 @@ pub enum RowDid {
     Gone(usize),
     /// This is being typed in a column.
     Types(usize, String),
-    /// A row was clicked with this button: "left", "twice", "right" or "middle".
+    /// A row was clicked with this button: "left", "twice", "right" or "middle", or "ctrl" for the left one with Ctrl.
     Row(usize, String),
+    /// The mouse is over this row now, or over none.
+    Over(Option<usize>),
 }
 
 #[derive(Clone)]
@@ -238,7 +337,7 @@ impl Rows<'_> {
     pub fn show(self, ui: &mut Ui, rows: &[Vec<String>]) -> Option<RowDid> {
         let id = ui.would_be(("Cells", self.id));
         let mut did = match ui.ctx().did(id.0) {
-            Some(Did::Set { to }) => serde_json::from_value(to).ok(),
+            Some(Did::Set { to, .. }) => serde_json::from_value(to).ok(),
             _ => None,
         };
         if let Some(RowDid::Types(c, text)) = &did {
@@ -290,6 +389,17 @@ pub enum StackDid {
 #[derive(Clone, Default)]
 struct Opens(Vec<usize>);
 
+/// Opens one of the blocks of a stack that is put here next.
+pub fn open_block(ui: &Ui, id: &str, n: usize) {
+    let key = ui.would_be(("Stack", id));
+    ui.data_mut(|d| {
+        let l = &mut d.get_temp_mut_or_default::<Opens>(key).0;
+        if !l.contains(&n) {
+            l.push(n);
+        }
+    });
+}
+
 /// `what`: how one of them is called, "rule". `on`: whether it counts. `body`: its values, one per row; true if one has
 /// changed. The answer: something has changed.
 #[expect(clippy::too_many_arguments)]
@@ -298,7 +408,7 @@ pub fn stack<T: Clone + Serialize + DeserializeOwned>(ui: &mut Ui, id: &str, l: 
     let mut open = ui.data(|d| d.get_temp::<Opens>(key)).unwrap_or_default().0;
     let copied = Id::new(("stack-copied", what));
     let did = match ui.ctx().did(key.0) {
-        Some(Did::Set { to }) => serde_json::from_value::<StackDid>(to).ok(),
+        Some(Did::Set { to, .. }) => serde_json::from_value::<StackDid>(to).ok(),
         _ => None,
     };
     let mut changed = true;
@@ -394,8 +504,8 @@ impl Quick {
         let key = ui.would_be(("Quick", id));
         let mut out = None;
         match ui.ctx().did(key.0) {
-            Some(Did::Set { to: Value::String(s) }) => self.text = s,
-            Some(Did::Set { to }) => out = to.as_u64().map(|n| Added::Again(n as usize)),
+            Some(Did::Set { to: Value::String(s), .. }) => self.text = s,
+            Some(Did::Set { to, .. }) => out = to.as_u64().map(|n| Added::Again(n as usize)),
             Some(Did::Entered) if !self.text.trim().is_empty() => {
                 out = Some(Added::Text(std::mem::take(&mut self.text)));
                 self.focus = true;

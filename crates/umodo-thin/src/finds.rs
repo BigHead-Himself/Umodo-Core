@@ -20,8 +20,9 @@ pub(crate) struct Finds {
     pub states: HashMap<Area, Value>,
 }
 
-/// What comes with areas that show results: their sections, commands and contexts.
-pub(crate) fn whole(mut m: Manifest) -> Manifest {
+/// What comes with areas that show results: their sections, commands and contexts. What the app calls the same is its own, and a
+/// hotkey that one of its commands has there does nothing else.
+pub fn whole(mut m: Manifest) -> Manifest {
     let all: Vec<(String, Vec<String>)> = m.areas.iter().filter(|a| a.finds).map(|a| (a.name.clone(), a.lacks.clone())).collect();
     if all.is_empty() {
         return m;
@@ -32,7 +33,11 @@ pub(crate) fn whole(mut m: Manifest) -> Manifest {
     let own = std::mem::take(&mut m.commands);
     for (area, lacks) in &all {
         let has_no = |c: &str| lacks.iter().any(|l| l == c || l.ends_with('-') && c.starts_with(l.as_str()));
-        m.commands.extend(umodo_explore::commands(&[area]).into_iter().filter(|c| !has_no(&c.name) && !own.iter().any(|o| o.name == c.name)));
+        let here = || own.iter().filter(|o| o.area.is_empty() || o.area == *area);
+        m.commands.extend(umodo_explore::commands(&[area]).into_iter().filter(|c| !has_no(&c.name) && !here().any(|o| o.name == c.name)).map(|mut c| {
+            c.keys.retain(|k| !here().any(|o| o.keys.contains(k)));
+            c
+        }));
     }
     m.commands.extend(own);
     let own = std::mem::take(&mut m.contexts);

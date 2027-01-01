@@ -9,7 +9,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use umodo_host::{Carry, View};
 use umodo_sdk::color::{Color, Font, Style};
-use umodo_sdk::node::{self, Did, Group, LaneOver, Node, Shape, What, asks};
+use umodo_sdk::node::{self, Did, Group, LaneOver, Node, Shape, WeekOver, What, asks};
+use umodo_sdk::parts::ReelSaid;
 use umodo_sdk::{Cx, Held};
 
 /// What the core remembers of one part, from one picture to the next.
@@ -26,8 +27,23 @@ pub(crate) struct Kept {
     rooms: HashMap<u64, [[f32; 2]; 2]>,
     /// What the mouse is over in lanes.
     pub lanes: HashMap<u64, LaneOver>,
+    pub weeks: HashMap<u64, WeekOver>,
     /// The last time that the caret was sent to a cell.
     pub went: HashMap<u64, u64>,
+    /// Where the things in lanes and weeks were drawn.
+    pub spots: HashMap<u64, Vec<(u64, Rect)>>,
+    /// What the mouse holds, and what that was set to last.
+    held: Option<(u64, Value)>,
+    /// Fields that get the keyboard when they come up: the last picture with them, and how often it is still tried.
+    came: HashMap<u64, (u64, u8)>,
+    /// The app knows that somebody types.
+    writes: bool,
+    /// What is in sight of a list, and the last way in it that was carried out.
+    reels: HashMap<u64, (u64, [i64; 3])>,
+    /// The row under the mouse.
+    pub row: HashMap<u64, usize>,
+    /// What was clicked with the right button, and in which pass.
+    right: Option<(u64, u64)>,
 }
 
 pub(crate) struct Draw<'a> {
@@ -41,6 +57,10 @@ pub(crate) struct Draw<'a> {
     /// The areas with results, and whether something of them was drawn.
     pub finds: &'a mut umodo_explore::Explores,
     pub found: bool,
+    /// A button of the mouse is down.
+    pub down: bool,
+    /// How many milliseconds ago the app has said what is drawn here.
+    pub since: i64,
 }
 
 pub(crate) fn color(t: &Theme, c: &Color) -> Option<Color32> {
@@ -67,7 +87,7 @@ pub(crate) fn font(t: &Theme, f: &Font) -> FontId {
     id
 }
 
-fn held(ctx: &Context) -> Held {
+pub(crate) fn held(ctx: &Context) -> Held {
     let m = ctx.input(|i| i.modifiers);
     Held { ctrl: m.command, shift: m.shift, alt: m.alt }
 }
@@ -117,7 +137,26 @@ impl Draw<'_> {
     }
     pub fn set(&mut self, id: u64, to: Value) {
         self.k.set.insert(id, (to.clone(), u64::MAX));
-        self.did.push((id, Did::Set { to }));
+        self.k.held = self.down.then(|| (id, to.clone())).or(self.k.held.take().filter(|h| h.0 != id));
+        self.did.push((id, Did::Set { to, more: self.down }));
+    }
+    /// Once all of it is drawn: what the mouse has let go has its last value, and the app knows whether somebody types.
+    pub fn after(&mut self, ui: &Ui, tree: &Node) {
+        if !self.down && let Some((id, to)) = self.k.held.take() {
+            self.k.set.insert(id, (to.clone(), u64::MAX));
+            self.did.push((id, Did::set(to)));
+        }
+        if tree.asks & asks::WRITES != 0 {
+            let on = metalcore::is_writing(ui.ctx());
+            if on != self.k.writes {
+                self.k.writes = on;
+                self.did.push((0, Did::Writes { on }));
+            }
+            // That it is over is only known with the next picture.
+            if on && ui.memory(|m| m.focused()).is_none() {
+                ui.ctx().request_repaint();
+            }
+        }
     }
     /// The room that the app took for the width here is the one that there is.
     fn wide(&self, w: f32) -> f32 {
@@ -165,7 +204,8 @@ impl Draw<'_> {
             }
             What::Nest(x) => Some(self.nest(ui, n, x)),
             What::Seg(s) => {
-                let mut b = widgets::seg().badge(&s.icon, &s.title);
+                let mut b = widgets::seg().lit(s.lit);
+                (b, _) = (if s.icon.is_empty() && s.title.is_empty() { b } else { b.badge(&s.icon, &s.title) }, ());
                 (b, _) = (if s.raised { b.raised() } else { b }, ());
                 (b, _) = (if s.sunken { b.sunken() } else { b }, ());
                 (b, _) = (if s.hole { b.hole() } else { b }, ());
@@ -177,6 +217,14 @@ impl Draw<'_> {
                 None
             }
             What::Region(x) => Some(widgets::nest::region(ui, n.id, x.on, |ui| self.things(ui, &n.inside)).1),
+            What::Columns(x) => {
+                self.columns(ui, n, x);
+                None
+            }
+            What::Reel(x) => {
+                self.reel(ui, n, x);
+                None
+            }
             What::Pop(p) => {
                 self.pop(ui, n, p);
                 None
@@ -311,6 +359,9 @@ impl Draw<'_> {
         if let Some([x, y]) = p.at {
             b = b.at(ui.max_rect().min + vec2(x, y));
         }
+        if let Some(r) = p.by.and_then(|(lanes, id)| self.k.spots.get(&lanes)?.iter().find(|s| s.0 == id).map(|s| s.1)) {
+            b = b.at(r.right_top() + vec2(8.0, 0.0));
+        }
         if p.top {
             b = b.top();
         }
@@ -325,6 +376,48 @@ impl Draw<'_> {
         self.room = was;
         if let Some(e) = o.ended {
             self.did.push((n.id, Did::Ended { how: if e == pop::Ended::Done { "done" } else { "left" }.into() }));
+        }
+    }
+
+    fn columns(&mut self, ui: &mut Ui, n: &Node, x: &node::Columns) {
+        let all = flow::side_by_side(ui, n.id, n.inside.len(), x.least, &x.lit, |ui, i| self.inside(ui, &n.inside[i].inside));
+        let kinds: Vec<&str> = n.takes.iter().map(String::as_str).collect();
+        if kinds.is_empty() || self.cx.drag.is_none() {
+            return;
+        }
+        for (i, r) in all.into_iter().enumerate() {
+            let r = ui.interact(r, Id::unique((n.id, i)), Sense::hover());
+            if self.cx.over(&r, &kinds).is_some() {
+                pop::outline(ui, r.rect, self.t.c.accent);
+            }
+            if let Some(load) = self.cx.dropped(&r, &kinds) {
+                self.did.push((n.id, Did::set(json!((i, load)))));
+            }
+        }
+    }
+
+    fn reel(&mut self, ui: &mut Ui, n: &Node, x: &node::Reel) {
+        let id = Id::unique(("reel", n.id));
+        let was = self.k.reels.get(&n.id).copied();
+        let mut done = was.map_or(0, |w| w.0);
+        if let Some((k, to, end)) = x.go.filter(|g| g.0 != done) {
+            widgets::Reel::go(ui, id, to, end);
+            done = k;
+        }
+        let o = widgets::Reel { from: x.from, to: x.to, guess: x.guess }.show(ui, id, |ui, i| match x.has.iter().position(|h| *h == i).and_then(|k| n.inside.get(k)) {
+            Some(g) => {
+                self.own(ui, g, |d, ui| d.inside(ui, &g.inside));
+                true
+            }
+            None => false,
+        });
+        let now = (done, [o.first, o.last, o.mid]);
+        if was != Some(now) {
+            self.k.reels.insert(n.id, now);
+            self.did.push((n.id, Did::set(json!(ReelSaid::Sight { go: done, first: o.first, last: o.last, mid: o.mid }))));
+        }
+        if let Some(i) = o.pressed {
+            self.did.push((n.id, Did::set(json!(ReelSaid::Pressed(i)))));
         }
     }
 
@@ -353,16 +446,21 @@ impl Draw<'_> {
     }
 
     /// Notes down what somebody does with it, and draws its menus.
-    fn hear(&mut self, ui: &Ui, n: &Node, r: Response) {
+    fn hear(&mut self, ui: &Ui, n: &Node, mut r: Response) {
+        r = match (n.asks & asks::CLICK != 0, n.asks & asks::DRAG != 0) {
+            (_, true) => r.interact(Sense::click_and_drag()),
+            (true, _) => r.interact(Sense::click()),
+            _ => r,
+        };
         self.heard(n.id, n.asks, &r, r.rect.min);
-        let mut r = r;
         if !n.cursor.is_empty() {
             r = r.on_hover_cursor(cursor(&n.cursor));
         }
         if let Some(l) = &n.load {
             self.cx.drag(&r, || l.clone());
         }
-        if !n.takes.is_empty() {
+        // Lanes know the moment at which something was let go.
+        if !n.takes.is_empty() && !matches!(n.what, What::Lanes(_)) {
             let kinds: Vec<&str> = n.takes.iter().map(String::as_str).collect();
             if self.cx.over(&r, &kinds).is_some() {
                 pop::outline(ui, r.rect, self.t.c.accent);
@@ -372,12 +470,20 @@ impl Draw<'_> {
                 self.did.push((n.id, Did::Dropped { load, at: at.into() }));
             }
         }
+        let pass = r.ctx.cumulative_pass_nr();
+        if r.secondary_clicked() {
+            self.k.right = Some((n.id, pass));
+        }
         for m in &n.inside {
             let What::Menu(k) = &m.what else { continue };
             let o = match k.how.as_str() {
                 "sub" => continue,
                 "panel" => pop::panel(&r, |ui| self.menu(ui, m)),
-                "context" => pop::context_menu(&r, |ui| self.menu(ui, m)),
+                "context" => {
+                    // An app that has to know first what was clicked says its menu with the answer to that.
+                    let late = self.k.right.take_if(|x| x.0 == n.id).is_some_and(|x| x.1 != pass && pass < x.1 + 6);
+                    pop::context_menu_if(&r, r.secondary_clicked() || late, |ui| self.menu(ui, m))
+                }
                 _ => pop::menu(&r, |ui| self.menu(ui, m)),
             };
             self.opened(&r.ctx, m, o.is_some());
@@ -432,10 +538,20 @@ impl Draw<'_> {
                 show::nothing(ui, &x.icon, &x.title, &x.text);
                 return None;
             }
+            What::Line(x) => {
+                let l = show::Line { dot: x.dot.and_then(|c| color(&t, &c)), lead: &x.lead, icon: &x.icon, ink: x.ink.and_then(|c| color(&t, &c)), text: &x.text, says: &x.says, right: &x.right, more: &x.more, foot: &x.foot, part: x.part, on: x.on, dim: x.dim, card: x.card, drag: x.drag || n.load.is_some(), wide: self.wide(x.wide), high: x.high };
+                l.show_with(ui, |ui| self.things(ui, &n.inside))
+            }
+            What::Point(x) => show::point(ui, or(&t, &x.color, t.c.accent), &x.text),
             What::Chip(x) => show::chip(ui, &x.icon, &x.text, x.hue),
             What::Keys(x) => widgets::key_caps(ui, &x.keys),
             What::Progress(x) => show::progress(ui, x.part, self.wide(x.wide), &x.text, x.mark),
             What::Ring(x) => show::ring(ui, x.part, x.size, &x.icon),
+            What::Clock(x) => {
+                let ms = if x.still { x.ms } else if x.down { x.ms - self.since } else { x.ms + self.since };
+                let c = |c: &Option<Color>, usual| c.as_ref().map_or(usual, |c| or(&t, c, usual));
+                show::Clock { ms, down: x.down, still: x.still, of: x.of, size: x.size, text: &x.text, says: &x.says, over: &x.over, color: c(&x.color, if x.size > 0.0 { t.c.accent } else { t.c.text }), soon: x.soon.as_ref().map(|s| (s.0, or(&t, &s.1, t.c.star))), font: x.font.as_ref().map(|f| font(&t, f)) }.show(ui)
+            }
             What::Waits(x) => show::waits(ui, x.size),
             What::Spark(x) => {
                 let size = vec2(self.wide(x.size[0]), x.size[1]);
@@ -631,13 +747,19 @@ impl Draw<'_> {
                 r
             }
             What::Month(x) => {
-                let [mut month, chosen] = self.now(id, &[x.month.clone(), x.day.clone()]).map(|s| day(&s));
                 let today = day(&x.today).unwrap_or_default();
-                let (before, m) = (month, month.get_or_insert(today));
-                let new = widgets::time::calendar(ui, m, chosen, today, &|d| x.marked.contains(&d.to_string()));
-                if new.is_some() || before != Some(*m) {
-                    let to = json!([m.to_string(), new.or(chosen).map_or(String::new(), |d| d.to_string())]);
-                    self.set(id, to);
+                let was = day(&self.now(id, &[x.month.clone(), String::new(), String::new()])[0]).unwrap_or(today);
+                let (mut month, chosen) = (was, day(&x.day));
+                let marked = |d: jiff::civil::Date| x.marked.contains(&d.to_string());
+                let full = |d: jiff::civil::Date| x.full.iter().find(|f| f.0 == d.to_string()).map_or(0.0, |f| f.1);
+                let new = if x.wide {
+                    let b = widgets::Month::new(&mut month, today).chosen(chosen.map(|a| (a, day(&x.to).unwrap_or(a)))).marked(&marked).full(&full).tip(&x.tip);
+                    if x.drags { b.drags() } else { b }.show(ui)
+                } else {
+                    widgets::time::calendar(ui, &mut month, chosen, today, &marked).map(|d| (d, d))
+                };
+                if new.is_some() || was != month {
+                    self.set(id, json!([month.to_string(), new.map_or(String::new(), |d| d.0.to_string()), new.map_or(String::new(), |d| d.1.to_string())]));
                 }
                 return None;
             }
@@ -668,7 +790,10 @@ impl Draw<'_> {
     }
 
     fn button(&self, ui: &mut Ui, x: &node::Btn) -> Response {
-        let mut b = widgets::Btn::new(&*x.text).icon(&*x.icon).tip(&*x.tip).hot(&*x.hot).badge(&*x.badge).letters(&*x.letters).on(x.on).small_if(x.small);
+        let mut b = widgets::Btn::new(&*x.text).icon(&*x.icon).tip(&*x.tip).hot(&*x.hot).badge(&*x.badge).letters(&*x.letters).small_if(x.small);
+        if let Some(on) = x.on {
+            b = b.on(on);
+        }
         macro_rules! if_so {
             ($($f:ident)*) => { $(if x.$f { b = b.$f(); })* };
         }
@@ -696,6 +821,17 @@ impl Draw<'_> {
         let mut b = widgets::Field::new(&mut text).id(Id::unique(n.id)).faint(&x.faint).icon(&x.icon).tip(&x.tip).right(x.right).wrong(x.wrong);
         // The app says it as long as it waits for the field to have the keyboard, and it is only given once.
         b = b.focus(x.focus && self.k.focus != Some(n.id));
+        if x.first {
+            let (now, has) = (ui.ctx().cumulative_pass_nr(), ui.memory(|m| m.has_focus(Id::unique(n.id))));
+            let c = self.k.came.entry(n.id).or_insert((0, 0));
+            // What pops up can't have the keyboard in its first picture.
+            c.1 = if has { 0 } else if c.0 + 2 < now { 6 } else { c.1.saturating_sub(1) };
+            c.0 = now;
+            if c.1 > 0 {
+                b = b.focus(true);
+                ui.ctx().request_repaint();
+            }
+        }
         if x.lines > 0 {
             b = b.lines(x.lines);
         }
@@ -749,7 +885,7 @@ impl Draw<'_> {
         });
         for (yes, what) in [(did.copied, "copy"), (back, "reset"), (lock != x.lock.unwrap_or(false), "lock")] {
             if yes {
-                self.did.push((n.id, Did::Set { to: json!(what) }));
+                self.did.push((n.id, Did::set(json!(what))));
             }
         }
     }

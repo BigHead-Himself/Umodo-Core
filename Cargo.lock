@@ -4722,7 +4722,9 @@ dependencies = [
  "umodo-core",
  "umodo-demo",
  "umodo-host",
+ "umodo-sdk",
  "umodo-shell",
+ "umodo-thin",
 ]
 
 [[package]]
