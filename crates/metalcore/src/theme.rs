@@ -666,9 +666,4 @@ mod tests {
     }
 }
 
-/// "last-opened" as people read it: "Last opened".
-pub fn pretty(name: &str) -> String {
-    let s = name.replace(['-', '_'], " ");
-    let mut c = s.chars();
-    c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
-}
+pub use umodo_formats::words::pretty;

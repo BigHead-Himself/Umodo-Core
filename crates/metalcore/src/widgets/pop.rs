@@ -132,16 +132,21 @@ pub fn close(ui: &Ui) {
 
 /// The menu of the right mouse button.
 pub fn context_menu<R>(r: &Response, f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    context_menu_if(r, r.secondary_clicked(), f)
+}
+
+/// The same, where something else knows when it opens. It does so at the mouse.
+pub fn context_menu_if<R>(r: &Response, open: bool, f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     let t = Theme::of(&r.ctx);
     let f = |ui: &mut Ui| full(ui, f);
     let p = Popup::context_menu(r).frame(frame(&t)).close_behavior(PopupCloseBehavior::CloseOnClick);
     let id = p.get_id();
     if let Some(outer) = around(&r.ctx, r.layer_id) {
         let old = inner(&r.ctx, id);
-        let at = if r.secondary_clicked() { r.interact_pointer_pos() } else { old.and_then(|i| i.at) }?;
-        return inside(&r.ctx, outer, id, Some(at), old.is_some() || r.secondary_clicked(), p.at_position(at), f);
+        let at = if open { r.interact_pointer_pos().or(r.ctx.pointer_latest_pos()) } else { old.and_then(|i| i.at) }?;
+        return inside(&r.ctx, outer, id, Some(at), old.is_some() || open, p.at_position(at), f);
     }
-    let set = r.secondary_clicked().then_some(SetOpenCommand::Bool(true));
+    let set = open.then_some(SetOpenCommand::Bool(true));
     p.open_memory(set).show(f).map(|o| {
         one_by_one(&r.ctx, Popup::is_id_open(&r.ctx, id));
         o.inner
@@ -320,20 +325,22 @@ impl<'a> Pop<'a> {
     pub fn show<R>(self, ctx: &Context, f: impl FnOnce(&mut Ui) -> R) -> Popped<R> {
         let t = Theme::of(ctx);
         let all = ctx.content_rect();
-        let mut area = Area::new(self.id).order(Order::Foreground).constrain_to(all.shrink(4.0)).movable(!self.quick);
-        area = match self.at {
-            Some(p) if self.quick => area.fixed_pos(p),
-            Some(p) => area.default_pos(p),
-            None if self.quick => area.anchor(if self.top { Align2::CENTER_TOP } else { Align2::CENTER_CENTER }, vec2(0.0, if self.top { all.height() * 0.12 } else { 0.0 })),
-            None => area.pivot(if self.top { Align2::CENTER_TOP } else { Align2::CENTER_CENTER }).default_pos(if self.top { pos2(all.center().x, all.min.y + all.height() * 0.12) } else { all.center() }),
-        };
-        let mut ended = None;
         let now = ctx.cumulative_pass_nr();
         let first = ctx.data_mut(|d| {
             let last: Option<u64> = d.get_temp(self.id.with("frame"));
             d.insert_temp(self.id.with("frame"), now);
             last.is_none_or(|l| l + 2 < now)
         });
+        let mut area = Area::new(self.id).order(Order::Foreground).constrain_to(all.shrink(4.0)).movable(!self.quick);
+        area = match self.at {
+            Some(p) if self.quick => area.fixed_pos(p),
+            // It comes up at the place of what it is for, wherever it was dragged to the last time.
+            Some(p) if first => area.current_pos(p),
+            Some(p) => area.default_pos(p),
+            None if self.quick => area.anchor(if self.top { Align2::CENTER_TOP } else { Align2::CENTER_CENTER }, vec2(0.0, if self.top { all.height() * 0.12 } else { 0.0 })),
+            None => area.pivot(if self.top { Align2::CENTER_TOP } else { Align2::CENTER_CENTER }).default_pos(if self.top { pos2(all.center().x, all.min.y + all.height() * 0.12) } else { all.center() }),
+        };
+        let mut ended = None;
         let wide = self.wide.min(all.width() - 16.0);
         let out = area.show(ctx, |ui| {
             frame(&t).inner_margin(Margin::ZERO).show(ui, |ui| {

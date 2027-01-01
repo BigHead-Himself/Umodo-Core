@@ -64,6 +64,12 @@ pub fn short(v: f64, step: f64) -> String {
 }
 
 /// "1 h 20 min", from microseconds.
+/// Seconds as on a stopwatch: "1:30", "1:02:03", "-0:05".
+pub fn watch(s: i64) -> String {
+    day::clock(s * 1000, false)
+}
+
+/// The same that a duration is in words.
 pub fn duration(us: f64) -> String {
     let s = (us / 1e6).round() as i64;
     match s {
@@ -71,6 +77,62 @@ pub fn duration(us: f64) -> String {
         60..3600 => format!("{} min", s / 60),
         3600..86400 => if s / 60 % 60 == 0 { format!("{} h", s / 3600) } else { format!("{} h {} min", s / 3600, s / 60 % 60) },
         _ => { let h = s / 3600; if h % 24 == 0 { format!("{} d", h / 24) } else { format!("{} d {} h", h / 24, h % 24) } }
+    }
+}
+
+/// A mark of a ruler of time.
+pub struct Tick {
+    pub at: f64,
+    pub text: String,
+    /// A new day, month or year begins.
+    pub strong: bool,
+}
+
+/// Where a ruler of time has its marks, no closer than `least` points.
+pub fn time_ticks(from: f64, to: f64, wide: f32, least: f32) -> Vec<Tick> {
+    let mut out = vec![];
+    if to <= from || wide <= 0.0 {
+        return out;
+    }
+    let want = (to - from) / (wide / least).max(1.0) as f64;
+    const STEPS: [f64; 20] = [0.001, 0.01, 0.1, 1.0, 5.0, 15.0, 30.0, 60.0, 300.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0, 21600.0, 43200.0, 86400.0, 172800.0, 604800.0, 1209600.0];
+    if let Some(step) = STEPS.iter().map(|s| s * SECOND).find(|s| *s >= want) {
+        // Weeks begin on Mondays.
+        let shift = if step >= 604800.0 * SECOND { 4.0 * DAY } else { 0.0 };
+        let mut at = ((from - shift) / step).ceil() * step + shift;
+        while at <= to && out.len() < 400 {
+            let midnight = at.rem_euclid(DAY) < 1.0;
+            let day = (at / DAY).round() as i64;
+            let (y, m, d) = civil(day);
+            let (text, strong) = if step >= DAY {
+                let first = d <= if step > 2.0 * DAY { 7 } else { (step / DAY) as u32 };
+                if first { (if m == 1 { format!("{y}") } else { MONTHS[m as usize - 1].to_string() }, true) } else if step <= 2.0 * DAY { (format!("{} {d}", WEEKDAYS[weekday(day)]), false) } else { (format!("{} {d}", MONTHS[m as usize - 1]), false) }
+            } else if midnight {
+                (format!("{} {d}", WEEKDAYS[weekday(day)]), true)
+            } else if step < SECOND {
+                (format!("{:.3}", at.rem_euclid(60.0 * SECOND) / SECOND), false)
+            } else {
+                (hour(at, step < 60.0 * SECOND), false)
+            };
+            out.push(Tick { at, text, strong });
+            at += step;
+        }
+        return out;
+    }
+    // Months and years are not all of the same length.
+    let months = [1i64, 3, 6, 12, 24, 60, 120, 240, 600, 1200].into_iter().find(|m| *m as f64 * 28.0 * DAY >= want).unwrap_or(1200);
+    let (y, m, _) = civil((from / DAY).floor() as i64);
+    let mut n = (y * 12 + m as i64 - 1).div_euclid(months) * months;
+    loop {
+        let (y, m) = (n.div_euclid(12), n.rem_euclid(12) as u32 + 1);
+        let at = days(y, m, 1) as f64 * DAY;
+        if at > to || out.len() > 400 {
+            return out;
+        }
+        if at >= from {
+            out.push(Tick { at, text: if m == 1 { y.to_string() } else { MONTHS[m as usize - 1].into() }, strong: m == 1 });
+        }
+        n += months;
     }
 }
 
@@ -82,6 +144,12 @@ pub mod day {
     pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
     pub const DAYS: [&str; 7] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+    pub const WHOLE_DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+    /// "Wednesday, November 18"
+    pub fn long(d: Date) -> String {
+        format!("{}, {} {}", WHOLE_DAYS[d.weekday().to_monday_zero_offset() as usize], MONTHS[d.month() as usize - 1], d.day())
+    }
 
     /// Milliseconds as "14:05" or "1:02:03".
     pub fn clock(ms: i64, hours: bool) -> String {
@@ -105,7 +173,7 @@ pub mod day {
     }
 
     pub fn name(w: Weekday) -> &'static str {
-        ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][w.to_monday_zero_offset() as usize]
+        WHOLE_DAYS[w.to_monday_zero_offset() as usize]
     }
 
     /// How many days `b` is after `a`.
@@ -137,4 +205,11 @@ pub fn number(v: f64, step: f64) -> String {
 /// How many digits after the point a step like this needs.
 pub fn digits(step: f64) -> usize {
     (0..9).find(|d| { let x = step.abs() * 10f64.powi(*d); (x - x.round()).abs() < 1e-6 && x.round() >= 1.0 }).unwrap_or(4) as usize
+}
+
+/// "last-opened" as people read it: "Last opened".
+pub fn pretty(name: &str) -> String {
+    let s = name.replace(['-', '_'], " ");
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + c.as_str())
 }

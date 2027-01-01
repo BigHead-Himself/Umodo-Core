@@ -210,6 +210,101 @@ impl<'a> Day<'a> {
     }
 }
 
+/// A month with its days, as wide as there is room.
+pub struct Month<'a> {
+    month: &'a mut Date,
+    today: Date,
+    chosen: Option<(Date, Date)>,
+    full: &'a dyn Fn(Date) -> f32,
+    marked: &'a dyn Fn(Date) -> bool,
+    drags: bool,
+    tip: &'a str,
+}
+
+impl<'a> Month<'a> {
+    /// `month`: a day of the one in sight.
+    pub fn new(month: &'a mut Date, today: Date) -> Month<'a> {
+        Month { month, today, chosen: None, full: &|_| 0.0, marked: &|_| false, drags: false, tip: "" }
+    }
+    /// The first and the last of the selected days.
+    pub fn chosen(mut self, d: Option<(Date, Date)>) -> Self {
+        self.chosen = d;
+        self
+    }
+    /// How full a day is, from 0 to 1.
+    pub fn full(mut self, f: &'a dyn Fn(Date) -> f32) -> Self {
+        self.full = f;
+        self
+    }
+    /// Days that have something.
+    pub fn marked(mut self, f: &'a dyn Fn(Date) -> bool) -> Self {
+        self.marked = f;
+        self
+    }
+    /// Dragging over several days chooses all of them.
+    pub fn drags(mut self) -> Self {
+        self.drags = true;
+        self
+    }
+    pub fn tip(mut self, s: &'a str) -> Self {
+        self.tip = s;
+        self
+    }
+
+    /// The day that was clicked, or the first and the last one that somebody dragged over.
+    pub fn show(self, ui: &mut Ui) -> Option<(Date, Date)> {
+        let t = th(ui);
+        super::row(ui, |ui| {
+            if ui.add(Btn::new("").icon("chevron-left").tip("The month before")).clicked() {
+                *self.month = add_months(*self.month, -1);
+            }
+            ui.strong_text(&format!("{} {}", MONTHS[self.month.month() as usize - 1], self.month.year()));
+            if ui.add(Btn::new("").icon("chevron-right").tip("The month after")).clicked() {
+                *self.month = add_months(*self.month, 1);
+            }
+        });
+        let wide = ui.available_width().min(420.0);
+        let cell = vec2(wide / 7.0, (wide / 7.0 * 0.86).clamp(18.0, 30.0));
+        let top = (t.row() * 0.8).round();
+        let (r, resp) = ui.allocate_exact_size(vec2(wide, cell.y * 6.0 + top), if self.drags { Sense::click_and_drag() } else { Sense::click() });
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::GraphicsDocument, true, "month"));
+        let grid = r.with_min_y(r.min.y + top);
+        let p = ui.painter();
+        for (n, d) in DAYS.iter().enumerate() {
+            p.text(pos2(grid.min.x + (n as f32 + 0.5) * cell.x, r.min.y + top / 2.0), Align2::CENTER_CENTER, d.chars().next().unwrap_or(' '), t.small(), t.c.muted);
+        }
+        let first = monday(self.month.first_of_month());
+        let at = |q: egui::Pos2| ((q.y - grid.min.y) / cell.y).floor().clamp(0.0, 5.0) as i64 * 7 + ((q.x - grid.min.x) / cell.x).floor().clamp(0.0, 6.0) as i64;
+        let from = super::draw::began(ui, &resp).filter(|o| grid.contains(*o)).map(at);
+        let to = resp.interact_pointer_pos().map(at);
+        let drawn = from.zip(to).filter(|_| resp.dragged()).map(|(a, b)| (a.min(b), a.max(b)));
+        let on = drawn.or(self.chosen.map(|(a, b)| (days_between(first, a), days_between(first, b))));
+        let mouse = resp.hover_pos().filter(|m| grid.contains(*m)).map(at);
+        for n in 0..42 {
+            let d = add_days(first, n);
+            let q = Rect::from_min_size(grid.min + vec2((n % 7) as f32 * cell.x, (n / 7) as f32 * cell.y), cell).shrink(1.0);
+            let part = (self.full)(d).clamp(0.0, 1.0);
+            if part > 0.0 {
+                p.rect_filled(q, t.round_small(), mix(t.c.panel, t.c.accent, 0.08 + 0.34 * part));
+            }
+            if mouse == Some(n) {
+                p.rect_filled(q, t.round_small(), t.c.row_hover);
+            }
+            if on.is_some_and(|(a, b)| (a..=b).contains(&n)) {
+                p.rect_stroke(q, t.round_small(), Stroke::new(1.0, t.c.accent), egui::StrokeKind::Inside);
+            }
+            let ink = if d == self.today { t.c.accent } else if d.month() == self.month.month() { t.c.text } else { t.c.muted };
+            p.text(q.center(), Align2::CENTER_CENTER, d.day().to_string(), if d == self.today { t.strong_small() } else { t.small() }, ink);
+            if (self.marked)(d) {
+                p.circle_filled(pos2(q.center().x, q.max.y - 3.0), 1.6, t.c.accent_2);
+            }
+        }
+        let out = if resp.drag_stopped() { from.zip(to).map(|(a, b)| (a.min(b), a.max(b))) } else if resp.clicked() { mouse.or(to).map(|n| (n, n)) } else { None };
+        let _ = resp.on_hover_cursor(egui::CursorIcon::PointingHand).tip(self.tip);
+        out.map(|(a, b)| (add_days(first, a), add_days(first, b)))
+    }
+}
+
 /// A month with its days: the top row changes the year, the next one the month. Returns the day that was clicked.
 pub fn calendar(ui: &mut Ui, month: &mut Date, chosen: Option<Date>, today: Date, marked: &dyn Fn(Date) -> bool) -> Option<Date> {
     let t = th(ui);

@@ -92,7 +92,8 @@ impl Explorer {
             let head = t.row() * 1.15;
             for (k, c) in columns.iter().enumerate() {
                 let r = column(k);
-                if !ui.is_rect_visible(r) {
+                // Also in a picture that is drawn once more, so that all of them find out at once how large they are.
+                if !ui.clip_rect().intersects(r) {
                     continue;
                 }
                 let resp = ui.interact(r, ui.scope_id().with(("column", &c.title)), Sense::click());

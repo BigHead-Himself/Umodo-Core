@@ -216,6 +216,54 @@ pub fn grid_rows(n: usize, size: f32, gap: f32, room: f32) -> usize {
     n.div_ceil((((room + gap) / (size + gap)) as usize).max(1))
 }
 
+/// `n` columns beside each other, each on a ground of its own and as high as there is room. They share the width; where each would
+/// get narrower than `least`, the row scrolls sideways, and begins with the first one that is `lit`. The answer: where they are.
+pub fn side_by_side(ui: &mut Ui, id: impl egui::AsIdSalt, n: usize, least: f32, lit: &[usize], mut f: impl FnMut(&mut Ui, usize)) -> Vec<Rect> {
+    let t = crate::th(ui);
+    let (gap, all) = (6.0, ui.available_rect_before_wrap());
+    let id = ui.scope_id().with(id);
+    let wide = ((all.width() + gap) / n.max(1) as f32 - gap).max(least).floor();
+    let scrolls = n as f32 * (wide + gap) - gap > all.width() + 0.5;
+    let mut out = vec![];
+    let mut put = |ui: &mut Ui, from: egui::Pos2, high: f32| {
+        for i in 0..n {
+            let r = Rect::from_min_size(pos2(from.x + i as f32 * (wide + gap), from.y), vec2(wide, high));
+            out.push(r);
+            // Not what egui takes for visible: that is nothing in a picture that is drawn once more, and then each column would only
+            // find out in a picture of its own how large it is.
+            if !ui.clip_rect().intersects(r) {
+                continue;
+            }
+            ui.painter().rect_filled(r, t.round(), t.c.panel);
+            if lit.contains(&i) {
+                ui.painter().rect_stroke(r, t.round(), egui::Stroke::new(1.0, t.c.accent), egui::StrokeKind::Inside);
+            }
+            within(ui, r.shrink(6.0), (id, i), |ui| f(ui, i));
+        }
+        ui.allocate_rect(Rect::from_min_size(from, vec2(n as f32 * (wide + gap) - gap, high)), egui::Sense::hover());
+    };
+    if !scrolls {
+        put(ui, all.min, all.height());
+        return out;
+    }
+    beside_bar(ui, |ui, usual| {
+        let mut area = ScrollArea::horizontal().id_salt(id).auto_shrink([false, false]);
+        if !ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+            ui.data_mut(|d| d.insert_temp(id, true));
+            let first = lit.first().copied().unwrap_or(0) as f32 * (wide + gap);
+            area = area.horizontal_scroll_offset((first + wide - all.width()).max(0.0).ceil());
+        }
+        area.show(ui, |ui| {
+            usual.back(ui);
+            let high = ui.available_height();
+            let from = ui.cursor().min;
+            put(ui, from, high);
+        });
+    });
+    let sight = ui.clip_rect().intersect(all);
+    out.into_iter().map(|r| r.intersect(sight)).collect()
+}
+
 /// How much of their names buttons in a row can show: all of it, only the beginning, or nothing but the icons.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Names {

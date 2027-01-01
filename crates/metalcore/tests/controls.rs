@@ -52,6 +52,19 @@ impl<S> Test<S> {
         }
         self.settle();
     }
+    fn drag(&mut self, a: egui::Pos2, b: egui::Pos2) {
+        self.stage.mouse(a.x, a.y);
+        self.step(0.02);
+        self.stage.button(a.x, a.y, PointerButton::Primary, true);
+        for n in 1..=5 {
+            let p = a + (b - a) * (n as f32 / 5.0);
+            self.stage.mouse(p.x, p.y);
+            self.step(0.02);
+        }
+        self.stage.button(b.x, b.y, PointerButton::Primary, false);
+        self.step(0.02);
+        self.settle();
+    }
     fn key(&mut self, k: Key) {
         self.stage.key(k, true);
         self.stage.key(k, false);
@@ -342,4 +355,33 @@ fn a_slider_in_a_row_keeps_its_place() {
         seen.dedup();
         assert_eq!(seen, [0, 1, 2, 3, 4, 5]);
     }
+}
+
+#[test]
+fn what_is_dragged_over_is_chosen() {
+    use metalcore::widgets::{Graph, Month, Series};
+    #[derive(Default)]
+    struct S {
+        month: jiff::civil::Date,
+        days: Option<(jiff::civil::Date, jiff::civil::Date)>,
+        range: Option<(f64, f64)>,
+    }
+    let d = |n| jiff::civil::date(2026, 11, n);
+    let mut t = Test::new(S { month: d(1), ..Default::default() }, |ui, s, at| {
+        let l = [Series::new("height", egui::Color32::WHITE, (0..=10).map(|n| [n as f64, n as f64]).collect())];
+        let g = Graph::new("g", &l).high(120.0).picks().show(ui);
+        at("graph", &g.response);
+        s.range = g.range.or(s.range);
+        s.days = Month::new(&mut s.month, jiff::civil::date(2026, 11, 18)).drags().show(ui).or(s.days);
+    });
+    let g = t.at("graph");
+    t.drag(g - egui::vec2(60.0, 0.0), g + egui::vec2(60.0, 0.0));
+    let (a, b) = t.state.range.expect("a range");
+    assert!(a > 2.0 && b < 9.0 && b - a > 1.0, "{a} {b}");
+    let on = |t: &Test<S>, n: &str| t.stage.texts.iter().filter(|x| x.0 == n && x.1.min.y > g.y).map(|x| x.1.center()).next().unwrap();
+    // From the later to the earlier one.
+    t.drag(on(&t, "19"), on(&t, "11"));
+    assert_eq!(t.state.days, Some((d(11), d(19))));
+    t.click_at(on(&t, "20"));
+    assert_eq!(t.state.days, Some((d(20), d(20))));
 }

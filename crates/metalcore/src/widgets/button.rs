@@ -88,7 +88,7 @@ impl<'a> Btn<'a> {
     /// A round one with letters instead of an icon. Several stand between two arcs.
     pub fn letters(mut self, s: impl Into<Cow<'a, str>>) -> Self {
         self.letters = s.into();
-        self.big = true;
+        self.big |= !self.letters.is_empty();
         self
     }
     /// Lit, or not.

@@ -221,6 +221,7 @@ pub struct Seg<'a> {
     tint: Option<f32>,
     badge: Option<(&'a str, &'a str)>,
     beside: bool,
+    lit: bool,
     pad: Option<f32>,
 }
 
@@ -275,6 +276,11 @@ impl<'a> Seg<'a> {
         self.pad = Some(p);
         self
     }
+    /// The one of several that the rest of the view is about.
+    pub fn lit(mut self, lit: bool) -> Self {
+        self.lit = lit;
+        self
+    }
 
     pub fn show<R>(self, ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
         let t = th(ui);
@@ -296,10 +302,11 @@ impl<'a> Seg<'a> {
             let r = all.shrink(step * i as f32);
             let last = i + 1 == layers.len();
             let hue = |c: Color32| self.tint.filter(|_| last).map_or(c, |h| t.tinted(c, h));
+            let edge = |c: Color32| if self.lit && last { t.c.accent } else { c };
             match l {
-                Layer::Raised => ui.painter().set(shapes[i], egui::epaint::RectShape::new(r, t.round(), hue(mix(t.c.raised, t.c.text, 0.035)), Stroke::new(t.shape.border, t.c.border), StrokeKind::Inside)),
-                Layer::Sunken => ui.painter().set(shapes[i], egui::epaint::RectShape::new(r, t.round(), hue(t.c.inset), Stroke::new(t.shape.border, mix(t.c.border, t.c.inset, 0.4)), StrokeKind::Inside)),
-                Layer::Moat => ui.painter().set(shapes[i], egui::epaint::RectShape::stroke(r, t.round(), Stroke::new(2.5, hue(t.c.border_strong)), StrokeKind::Inside)),
+                Layer::Raised => ui.painter().set(shapes[i], egui::epaint::RectShape::new(r, t.round(), hue(mix(t.c.raised, t.c.text, 0.035)), Stroke::new(t.shape.border, edge(t.c.border)), StrokeKind::Inside)),
+                Layer::Sunken => ui.painter().set(shapes[i], egui::epaint::RectShape::new(r, t.round(), hue(t.c.inset), Stroke::new(t.shape.border, edge(mix(t.c.border, t.c.inset, 0.4))), StrokeKind::Inside)),
+                Layer::Moat => ui.painter().set(shapes[i], egui::epaint::RectShape::stroke(r, t.round(), Stroke::new(2.5, edge(hue(t.c.border_strong))), StrokeKind::Inside)),
                 Layer::Hole => hole(ui.painter(), &t, r, t.round()),
             }
         }

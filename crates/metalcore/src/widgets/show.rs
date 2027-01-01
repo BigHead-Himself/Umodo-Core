@@ -4,7 +4,7 @@ use super::draw::{line, put};
 use super::tip::Tips;
 use crate::theme::mix;
 use crate::{icons, th};
-use egui::{Color32, FontId, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align, Align2, Color32, FontId, Layout, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
 /// The logo of Umodo.
 pub fn logo(ui: &Ui, center: egui::Pos2, size: f32) {
@@ -38,6 +38,198 @@ pub fn entry(ui: &mut Ui, icon: &str, text: &str, font: FontId, c: Color32) -> R
         }
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    resp
+}
+
+/// A line of a list: what something is, and what is said of it. It can be clicked as a whole.
+#[derive(Clone, Default)]
+pub struct Line<'a> {
+    /// A point in this color at its beginning.
+    pub dot: Option<Color32>,
+    /// Small, in a column of its own before the name, as a time.
+    pub lead: &'a str,
+    pub icon: &'a str,
+    /// The color of its icon.
+    pub ink: Option<Color32>,
+    pub text: &'a str,
+    /// Small, behind its name.
+    pub says: &'a str,
+    /// Small, at its end.
+    pub right: &'a str,
+    /// How much there is of it, as a bar behind it.
+    pub part: Option<f32>,
+    /// It is the selected one.
+    pub on: bool,
+    /// It isn't in force: hidden, or over.
+    pub dim: bool,
+    /// On a ground of its own, as something that can be carried away.
+    pub card: bool,
+    /// Small, below its name, in as many lines as it takes.
+    pub more: &'a str,
+    /// Small and gray, in one line below that. What stands at its end goes there too.
+    pub foot: &'a str,
+    pub drag: bool,
+    /// 0: all there is.
+    pub wide: f32,
+    pub high: f32,
+}
+
+impl Line<'_> {
+    pub fn show(self, ui: &mut Ui) -> Response {
+        self.show_with(ui, |_| ())
+    }
+    /// With something at its right.
+    pub fn show_with(self, ui: &mut Ui, right: impl FnOnce(&mut Ui)) -> Response {
+        let t = th(ui);
+        let wide = if self.wide > 0.0 { self.wide } else { ui.available_width() };
+        let row = if self.high > 0.0 { self.high } else { t.row() };
+        let more = (!self.more.is_empty()).then(|| ui.painter().layout(self.more.into(), t.small(), t.c.text_2, (wide - 14.0).max(20.0)));
+        let foot = if self.foot.is_empty() { 0.0 } else { t.size.small * 1.5 };
+        let tall = more.is_some() || foot > 0.0;
+        let size = vec2(wide, row + more.as_ref().map_or(0.0, |g| g.size().y) + foot + if tall { 7.0 } else { 0.0 });
+        let (r, resp) = ui.allocate_exact_size(size, if self.drag { Sense::click_and_drag() } else { Sense::click() });
+        if self.drag {
+            crate::fingers::held_first(&resp);
+        }
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, resp.enabled(), self.on, self.text));
+        if !ui.is_rect_visible(r) {
+            return resp;
+        }
+        let p = ui.painter().clone();
+        let back = match (self.on, resp.contains_pointer(), self.card) {
+            (true, ..) | (_, true, true) => t.c.raised_2,
+            (_, _, true) => t.c.raised,
+            (_, true, _) => t.c.row_hover,
+            _ => Color32::TRANSPARENT,
+        };
+        p.rect_filled(r, t.round_small(), back);
+        if let Some(k) = self.part.filter(|k| *k > 0.0) {
+            let c = self.dot.or(self.ink).unwrap_or(t.c.accent);
+            p.rect_filled(r.with_max_x(r.min.x + r.width() * k.min(1.0)), t.round_small(), c.gamma_multiply(0.2));
+        }
+        let (r, low) = (Rect::from_min_size(r.min, vec2(r.width(), row)), r);
+        // What is at its right comes first: the name gets what it leaves.
+        let mut u = ui.new_child(UiBuilder::new().id_salt(resp.id).max_rect(r.shrink2(vec2(3.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
+        right(&mut u);
+        let mut end = u.min_rect().min.x.min(r.max.x - 3.0);
+        let dim = |c: Color32| if self.dim { mix(c, t.c.panel, 0.55) } else { c };
+        let y = r.center().y;
+        if foot > 0.0 {
+            let q = Rect::from_min_max(pos2(low.min.x + 7.0, low.max.y - foot - 4.0), pos2(low.max.x - 6.0, low.max.y - 4.0));
+            let g = line(ui, self.right, t.small(), dim(t.c.text_2), q.width() * 0.5);
+            let w = g.size().x;
+            put(&p, q.with_min_x(q.max.x - w), g, t.c.text_2);
+            let room = q.width() - if w > 0.0 { w + 6.0 } else { 0.0 };
+            put(&p, q, line(ui, self.foot, t.small(), dim(t.c.muted), room), t.c.muted);
+        } else if !self.right.is_empty() {
+            let g = line(ui, self.right, t.small(), dim(t.c.text_2), r.width() * 0.5);
+            end -= g.size().x + 3.0;
+            put(&p, Rect::from_min_max(pos2(end, r.min.y), r.max), g, t.c.text_2);
+            end -= 4.0;
+        }
+        let mut x = r.min.x + 5.0;
+        if let Some(c) = self.dot {
+            p.circle_filled(pos2(x + 4.5, y), 4.0, dim(c));
+            x += 15.0;
+        }
+        if !self.lead.is_empty() {
+            let g = line(ui, self.lead, t.small(), dim(t.c.text_2), 90.0);
+            let w = g.size().x.max(t.size.small * 3.4);
+            put(&p, Rect::from_min_max(pos2(x, r.min.y), pos2(x + w, r.max.y)), g, t.c.text_2);
+            x += w + 5.0;
+        }
+        if !self.icon.is_empty() {
+            icons::paint(&p, pos2(x + t.size.text * 0.55, y), self.icon, t.size.text * 1.1, dim(self.ink.unwrap_or(t.c.text_2)));
+            x += t.size.text * 1.1 + 6.0;
+        }
+        if let Some(g) = more {
+            p.galley(pos2(low.min.x + 7.0, r.max.y), g, dim(t.c.text_2));
+        }
+        let ink = dim(if self.on || tall { t.c.text_strong } else { t.c.text });
+        let g = line(ui, self.text, if tall { t.strong() } else { t.font() }, ink, end - x);
+        let (w, cut) = (g.size().x, g.elided);
+        put(&p, Rect::from_min_max(pos2(x, r.min.y), pos2(end, r.max.y)), g, ink);
+        x += w + 7.0;
+        if !self.says.is_empty() && end - x > 24.0 {
+            let c = dim(t.c.muted);
+            put(&p, Rect::from_min_max(pos2(x, r.min.y), pos2(end, r.max.y)), line(ui, self.says, t.small(), c, end - x), c);
+        }
+        if cut { resp.tip(self.text) } else { resp }
+    }
+}
+
+/// A time that goes on by itself: how much has passed, or how much is left. With a ring around it, if it has a size.
+#[derive(Clone, Default)]
+pub struct Clock<'a> {
+    /// Milliseconds. Below 0: it has been over for so long.
+    pub ms: i64,
+    /// It runs down.
+    pub down: bool,
+    /// It stands still.
+    pub still: bool,
+    /// How long all of it takes, for the ring.
+    pub of: i64,
+    /// How large the ring is. 0: only the time.
+    pub size: f32,
+    /// In place of the time.
+    pub text: &'a str,
+    /// Below the time, and what is there once it is over.
+    pub says: &'a str,
+    pub over: &'a str,
+    pub color: Color32,
+    /// Another color for the last of it: for so many milliseconds.
+    pub soon: Option<(i64, Color32)>,
+    /// What the time is written with if there is no ring.
+    pub font: Option<FontId>,
+}
+
+impl Clock<'_> {
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let t = th(ui);
+        let over = self.down && !self.still && self.ms <= 0;
+        let color = match self.soon {
+            _ if over => t.c.danger,
+            Some((k, c)) if self.down && !self.still && self.ms < k => c,
+            _ => self.color,
+        };
+        let s = if self.down { self.ms + 999 } else { self.ms }.div_euclid(1000);
+        let time = if self.text.is_empty() { umodo_formats::words::watch(s) } else { self.text.into() };
+        // Until another second is there, or the ring is a bit longer.
+        if !self.still {
+            let next = if self.down { self.ms.rem_euclid(1000) + 1 } else { 1000 - self.ms.rem_euclid(1000) };
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(if self.size > 0.0 { next.min(100) } else { next } as u64));
+        }
+        if self.size <= 0.0 {
+            let g = ui.painter().layout_no_wrap(time, self.font.unwrap_or(t.font()), color);
+            let high = if ui.layout().is_horizontal() { t.row().max(g.size().y) } else { g.size().y };
+            let (r, resp) = ui.allocate_exact_size(vec2(g.size().x, high), Sense::hover());
+            put(ui.painter(), r, g, color);
+            return resp;
+        }
+        let (r, resp) = ui.allocate_exact_size(vec2(self.size, self.size), Sense::hover());
+        let (c, o) = (r.center(), self.size / 2.0);
+        let part = if self.of <= 0 { 0.0 } else { (self.ms as f32 / self.of as f32).clamp(0.0, 1.0) };
+        let part = if self.down && self.of > 0 { 1.0 - part } else { part };
+        slice(ui, c, o * 0.86, o, 0.0, 1.0, t.c.raised);
+        if part > 0.002 {
+            slice(ui, c, o * 0.86, o, -0.25, part - 0.25, color);
+        }
+        ui.painter().text(c, Align2::CENTER_CENTER, &time, FontId::new(self.size * 0.21, t.strong().family), t.c.text_strong);
+        let below = if over && !self.over.is_empty() { self.over } else { self.says };
+        ui.painter().text(c + vec2(0.0, self.size * 0.17), Align2::CENTER_CENTER, below, t.small(), t.c.text_2);
+        resp
+    }
+}
+
+/// A point with a word, as in a legend.
+pub fn point(ui: &mut Ui, c: Color32, text: &str) -> Response {
+    let t = th(ui);
+    let g = line(ui, text, t.small(), t.c.text_2, 220.0);
+    let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + if text.is_empty() { 12.0 } else { 15.0 }, if ui.layout().is_horizontal() { t.row() } else { t.size.small * 1.5 }), Sense::hover());
+    ui.painter().circle_filled(pos2(r.min.x + 5.0, r.center().y), 4.5, c);
+    if !text.is_empty() {
+        ui.painter().text(pos2(r.max.x, r.center().y), Align2::RIGHT_CENTER, text, t.small(), t.c.text_2);
+    }
     resp
 }
 

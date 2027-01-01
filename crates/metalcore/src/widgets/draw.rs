@@ -205,6 +205,15 @@ pub fn put(p: &Painter, r: Rect, g: Arc<Galley>, c: Color32) {
     p.galley(pos2((r.min.x * k).round() / k, (y * k).round() / k), g, c);
 }
 
+/// Where the drag of this began, also in the picture in which it ends: egui forgets that together with the button.
+pub fn began(ui: &Ui, r: &Response) -> Option<egui::Pos2> {
+    let id = r.id.with("drag began");
+    if r.drag_started() && let Some(p) = ui.input(|i| i.pointer.press_origin()) {
+        ui.data_mut(|d| d.insert_temp(id, p));
+    }
+    if r.dragged() || r.drag_stopped() { ui.data(|d| d.get_temp(id)) } else { None }
+}
+
 /// Steps of the mouse wheel over a control, which nothing else gets then. Upwards is positive. A page that is being scrolled
 /// doesn't change what comes under the mouse on its way: only what the mouse has been over for a moment.
 pub fn wheel(ui: &Ui, r: &Response) -> f32 {

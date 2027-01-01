@@ -44,65 +44,10 @@ pub enum Form {
     Pile,
 }
 
-pub struct Tick {
-    pub at: f64,
-    pub text: String,
-    /// A new day, month or year begins.
-    pub strong: bool,
-}
-
 pub use umodo_formats::words::*;
 
 const SECOND: f64 = 1e6;
 const DAY: f64 = 86400.0 * SECOND;
-
-/// Where a ruler of time has its marks, no closer than `least` points.
-pub fn time_ticks(from: f64, to: f64, wide: f32, least: f32) -> Vec<Tick> {
-    let mut out = vec![];
-    if to <= from || wide <= 0.0 {
-        return out;
-    }
-    let want = (to - from) / (wide / least).max(1.0) as f64;
-    const STEPS: [f64; 20] = [0.001, 0.01, 0.1, 1.0, 5.0, 15.0, 30.0, 60.0, 300.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0, 21600.0, 43200.0, 86400.0, 172800.0, 604800.0, 1209600.0];
-    if let Some(step) = STEPS.iter().map(|s| s * SECOND).find(|s| *s >= want) {
-        // Weeks begin on Mondays.
-        let shift = if step >= 604800.0 * SECOND { 4.0 * DAY } else { 0.0 };
-        let mut at = ((from - shift) / step).ceil() * step + shift;
-        while at <= to && out.len() < 400 {
-            let midnight = at.rem_euclid(DAY) < 1.0;
-            let day = (at / DAY).round() as i64;
-            let (y, m, d) = civil(day);
-            let (text, strong) = if step >= DAY {
-                let first = d <= if step > 2.0 * DAY { 7 } else { (step / DAY) as u32 };
-                if first { (if m == 1 { format!("{y}") } else { MONTHS[m as usize - 1].to_string() }, true) } else if step <= 2.0 * DAY { (format!("{} {d}", WEEKDAYS[weekday(day)]), false) } else { (format!("{} {d}", MONTHS[m as usize - 1]), false) }
-            } else if midnight {
-                (format!("{} {d}", WEEKDAYS[weekday(day)]), true)
-            } else if step < SECOND {
-                (format!("{:.3}", at.rem_euclid(60.0 * SECOND) / SECOND), false)
-            } else {
-                (hour(at, step < 60.0 * SECOND), false)
-            };
-            out.push(Tick { at, text, strong });
-            at += step;
-        }
-        return out;
-    }
-    // Months and years are not all of the same length.
-    let months = [1i64, 3, 6, 12, 24, 60, 120, 240, 600, 1200].into_iter().find(|m| *m as f64 * 28.0 * DAY >= want).unwrap_or(1200);
-    let (y, m, _) = civil((from / DAY).floor() as i64);
-    let mut n = (y * 12 + m as i64 - 1).div_euclid(months) * months;
-    loop {
-        let (y, m) = (n.div_euclid(12), n.rem_euclid(12) as u32 + 1);
-        let at = days(y, m, 1) as f64 * DAY;
-        if at > to || out.len() > 400 {
-            return out;
-        }
-        if at >= from {
-            out.push(Tick { at, text: if m == 1 { y.to_string() } else { MONTHS[m as usize - 1].into() }, strong: m == 1 });
-        }
-        n += months;
-    }
-}
 
 /// What the numbers of an axis count, so that its marks are round: a megabyte has 1024 kilobytes, a minute 60 seconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -749,12 +694,13 @@ impl<'a> Graph<'a> {
             if b - a >= (ends.1 - ends.0) * 1.02 { ui.data_mut(|d| d.remove::<(f64, f64)>(zid)); } else { ui.data_mut(|d| d.insert_temp(zid, (a, b))); }
         }
         let mut range = None;
-        let drag = |ui: &Ui, last: Option<Pos2>| ui.input(|i| i.pointer.press_origin()).zip(last).map(|(a, b)| if flip { (a.y.min(b.y), a.y.max(b.y)) } else { (a.x.min(b.x), a.x.max(b.x)) });
-        if response.dragged_by(egui::PointerButton::Primary) && let Some((a, b)) = drag(ui, response.interact_pointer_pos()) {
+        let origin = super::draw::began(ui, &response);
+        let drag = |last: Option<Pos2>| origin.zip(last).map(|(a, b)| if flip { (a.y.min(b.y), a.y.max(b.y)) } else { (a.x.min(b.x), a.x.max(b.x)) });
+        if response.dragged_by(egui::PointerButton::Primary) && let Some((a, b)) = drag(response.interact_pointer_pos()) {
             let q = if flip { Rect::from_x_y_ranges(r.x_range(), a..=b) } else { Rect::from_x_y_ranges(a..=b, r.y_range()) };
             c.rect(q, 0.0, t.c.accent.gamma_multiply(0.18), Stroke::new(1.0, t.c.accent), StrokeKind::Inside);
         }
-        if response.drag_stopped_by(egui::PointerButton::Primary) && let Some((a, b)) = drag(ui, response.interact_pointer_pos().or(ui.input(|i| i.pointer.latest_pos()))) && b - a > 8.0 {
+        if response.drag_stopped_by(egui::PointerButton::Primary) && let Some((a, b)) = drag(response.interact_pointer_pos().or(ui.input(|i| i.pointer.latest_pos()))) && b - a > 8.0 {
             let start = if flip { r.min.y } else { r.min.x };
             let x = |v: f32| x0 + ((v.clamp(start, start + long) - start) / long) as f64 * (x1 - x0);
             if self.picks { range = Some((x(a), x(b))); } else { ui.data_mut(|d| d.insert_temp(zid, (x(a), x(b)))); }
@@ -1093,7 +1039,8 @@ impl<'a> Bubbles<'a> {
             }
             tooltip(ui, &resp, &b.name, l);
         }
-        let frame = |last: Option<Pos2>| ui.input(|i| i.pointer.press_origin()).zip(last).map(|(a, b)| Rect::from_two_pos(a, b));
+        let origin = super::draw::began(ui, &resp);
+        let frame = |last: Option<Pos2>| origin.zip(last).map(|(a, b)| Rect::from_two_pos(a, b));
         if resp.dragged_by(egui::PointerButton::Primary) && let Some(q) = frame(resp.interact_pointer_pos()) {
             clip.rect(q, 2.0, t.c.accent.gamma_multiply(0.12), Stroke::new(1.0, t.c.accent), StrokeKind::Inside);
         }

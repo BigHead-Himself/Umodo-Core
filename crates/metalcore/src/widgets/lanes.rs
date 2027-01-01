@@ -44,7 +44,30 @@ pub struct Lane {
     pub lit: bool,
     /// Nothing in it can be changed. Dragging marks a stretch of time.
     pub fixed: bool,
+    /// Along its far edge, and narrow: what really was, beside what was planned.
+    pub side: Vec<Span>,
 }
+
+/// What takes whole lanes, in rows above them: where each lane is a day, something that goes on for days.
+#[derive(Clone, Debug, Default)]
+pub struct Top {
+    pub id: u64,
+    /// Its first and its last lane. They may lie beside those that are there.
+    pub from: i64,
+    pub to: i64,
+    pub text: String,
+    pub icon: String,
+    pub color: Color32,
+    /// What its tooltip says besides its name.
+    pub about: String,
+    /// Not sure, or only planned.
+    pub faint: bool,
+    /// It can't be moved.
+    pub fixed: bool,
+}
+
+/// More rows than this aren't shown above the lanes. How many things that leaves out is said beside them.
+const ROWS: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LaneDid {
@@ -68,6 +91,12 @@ pub enum LaneDid {
     HeadMenu(usize),
     /// A lane was dragged to the place of another.
     Order { from: usize, to: usize },
+    /// What takes whole lanes was carried to those so much further on.
+    Top { id: u64, by: i64 },
+    /// An empty place above a lane was clicked, where whatever takes whole lanes is.
+    Above { lane: usize },
+    AboveDouble { lane: usize },
+    AboveMenu { lane: usize },
 }
 
 /// Where everything is.
@@ -77,6 +106,8 @@ pub struct Geo {
     /// Where time runs, without the names and the ruler.
     pub area: Rect,
     pub view: (f64, f64),
+    /// Where the names of the lanes end, and what takes whole lanes begins.
+    names: f32,
     bands: Vec<(f32, f32)>,
     starts: Vec<f64>,
 }
@@ -132,6 +163,9 @@ pub enum LaneOver {
     Moment(usize, u64),
     Span(usize, u64),
     End(usize, u64),
+    /// What takes whole lanes, and an empty place beside it.
+    Top(u64),
+    Above(usize),
 }
 
 impl LaneOver {
@@ -143,6 +177,8 @@ impl LaneOver {
             LaneOver::Moment(..) => "moment",
             LaneOver::Span(..) => "span",
             LaneOver::End(..) => "end",
+            LaneOver::Top(_) => "top",
+            LaneOver::Above(_) => "above",
         }
     }
 }
@@ -151,7 +187,20 @@ pub struct LanesShown {
     pub did: Option<LaneDid>,
     pub over: LaneOver,
     pub geo: Geo,
+    /// Where each span was drawn, for what opens beside one.
+    pub spots: Vec<(u64, Rect)>,
     pub response: Response,
+}
+
+/// What came of drawing the lanes.
+#[derive(Default)]
+struct Drawn {
+    over: LaneOver,
+    /// The moments that something can cling to.
+    close: Vec<f64>,
+    spots: Vec<(u64, Rect)>,
+    /// One at the edge of a lane is under the mouse.
+    side: Option<(usize, usize)>,
 }
 
 pub struct Lanes<'a> {
@@ -174,6 +223,8 @@ pub struct Lanes<'a> {
     hours: bool,
     played: bool,
     names: bool,
+    name_tip: &'a str,
+    tops: Option<&'a [Top]>,
     long: f32,
     least: f32,
 }
@@ -187,6 +238,7 @@ enum Held {
     Pan,
     Playhead,
     Lane(usize),
+    Top(u64, usize),
 }
 
 /// Spans of one lane that lie over each other share its width: for each one its place among how many.
@@ -238,7 +290,7 @@ impl<'a> Lanes<'a> {
 
     /// `view` is the stretch of time that is seen. It changes as one looks closer or moves along.
     pub fn new(id: &'a str, lanes: &'a [Lane], view: &'a mut (f64, f64), all: (f64, f64)) -> Lanes<'a> {
-        Lanes { id, lanes, view, all, now: None, head: None, chosen: None, range: None, left: 130.0, edit: false, snap: 0.0, near: false, down: false, share: false, within: false, hours: false, played: false, names: true, long: 0.0, least: 60.0 }
+        Lanes { id, lanes, view, all, now: None, head: None, chosen: None, range: None, left: 130.0, edit: false, snap: 0.0, near: false, down: false, share: false, within: false, hours: false, played: false, names: true, name_tip: "", tops: None, long: 0.0, least: 60.0 }
     }
     pub fn now(mut self, at: f64) -> Self {
         self.now = Some(at);
@@ -302,6 +354,16 @@ impl<'a> Lanes<'a> {
         self.names = false;
         self
     }
+    /// What a click on the name of a lane does.
+    pub fn name_tip(mut self, s: &'a str) -> Self {
+        self.name_tip = s;
+        self
+    }
+    /// Above lanes that go downwards, what takes whole ones. There is room for it even if there is nothing.
+    pub fn tops(mut self, l: &'a [Top]) -> Self {
+        self.tops = Some(l);
+        self
+    }
     /// How much room time has when it runs downwards.
     pub fn long(mut self, h: f32) -> Self {
         self.long = h;
@@ -331,7 +393,11 @@ impl<'a> Lanes<'a> {
         crate::fingers::held_first(&resp);
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::GraphicsDocument, true, format!("lanes {}", self.id)));
         let name_high = if self.names { across + 4.0 } else { 0.0 };
-        let area = if self.down { Rect::from_min_max(all.min + vec2(Self::RULER, name_high), all.max) } else { Rect::from_min_max(all.min + vec2(left, across), all.max) };
+        let tops = self.tops.filter(|_| self.down).map(|l| super::weeks::stacked(&l.iter().map(|x| (x.from, x.to)).collect::<Vec<_>>(), n));
+        let row = (t.row() * 0.86).round();
+        let rows = tops.iter().flatten().map(|x| x.0 + 1).max().unwrap_or(0).min(ROWS);
+        let above = if tops.is_some() { (rows as f32 * (row + 2.0)).max(8.0) + 3.0 } else { 0.0 };
+        let area = if self.down { Rect::from_min_max(all.min + vec2(Self::RULER, name_high + above), all.max) } else { Rect::from_min_max(all.min + vec2(left, across), all.max) };
         let mut bands = vec![];
         if self.down {
             let w = area.width() / n.max(1) as f32;
@@ -343,12 +409,15 @@ impl<'a> Lanes<'a> {
                 y += h;
             }
         }
-        let g = Geo { down: self.down, area, view: *self.view, bands, starts: self.lanes.iter().map(|l| l.start).collect() };
+        let g = Geo { down: self.down, area, view: *self.view, names: all.min.y + name_high, bands, starts: self.lanes.iter().map(|l| l.start).collect() };
         let clip = all.intersect(ui.clip_rect());
         let p = ui.painter().with_clip_rect(clip);
         self.ruler(ui, &p, &t, &g, all, across);
         let mouse = resp.hover_pos();
-        let (over, close) = self.spans(ui, &p, &t, &g, all, mouse);
+        let mut d = self.spans(ui, &p, &t, &g, all, mouse);
+        if let Some(l) = &tops {
+            self.above(ui, &p, &t, &g, all, l, row, &resp, &mut d);
+        }
         // Now, and the playhead.
         for (at, c, whole) in [(self.now, t.c.danger, false), (self.head, t.c.accent, true)] {
             let Some(at) = at else { continue };
@@ -375,8 +444,37 @@ impl<'a> Lanes<'a> {
         if let Some((k, a, b)) = self.range {
             p.rect(g.span(k, a.min(b), a.max(b)), 2.0, t.c.accent.gamma_multiply(0.2), Stroke::new(1.5, t.c.accent), StrokeKind::Inside);
         }
-        let did = self.mouse(ui, &p, &t, &g, all, &resp, over, &close);
-        LanesShown { did, over, geo: g, response: resp }
+        let (over, spots) = (d.over, std::mem::take(&mut d.spots));
+        let did = self.mouse(ui, &p, &t, &g, all, &resp, &d);
+        LanesShown { did, over, geo: g, spots, response: resp }
+    }
+
+    /// What takes whole lanes, in rows between their names and the time.
+    #[expect(clippy::too_many_arguments)]
+    fn above(&self, ui: &Ui, p: &egui::Painter, t: &Theme, g: &Geo, all: Rect, l: &[(usize, usize, usize, usize)], row: f32, resp: &Response, d: &mut Drawn) {
+        let Some(tops) = self.tops else { return };
+        p.hline(all.x_range(), g.area.min.y - 0.5, Stroke::new(1.0, t.c.border));
+        let mouse = resp.hover_pos();
+        for (k, a, b, i) in l.iter().filter(|x| x.0 < ROWS) {
+            let s = &tops[*i];
+            let y = g.names + *k as f32 * (row + 2.0);
+            let q = Rect::from_min_max(pos2(g.bands[*a].0 + 2.0, y), pos2(g.bands[*b].1 - 2.0, y + row));
+            let here = mouse.is_some_and(|m| q.contains(m));
+            if here {
+                d.over = LaneOver::Top(s.id);
+            }
+            d.spots.push((s.id, q));
+            super::weeks::bar(ui, p, t, q, &s.text, &s.icon, s.color, s.faint, self.chosen == Some(s.id), here);
+        }
+        let out: Vec<&str> = l.iter().filter(|x| x.0 >= ROWS).map(|x| &*tops[x.3].text).collect();
+        if !out.is_empty() {
+            let q = Rect::from_min_max(pos2(all.min.x, g.names), pos2(g.area.min.x, g.area.min.y));
+            p.text(q.center(), egui::Align2::CENTER_CENTER, format!("+{}", out.len()), t.small(), t.c.text_2);
+            if mouse.is_some_and(|m| q.contains(m)) {
+                use super::Tips;
+                let _ = resp.clone().tip(out.join("\n"));
+            }
+        }
     }
 
     fn ruler(&self, ui: &Ui, p: &egui::Painter, t: &Theme, g: &Geo, all: Rect, across: f32) {
@@ -416,17 +514,17 @@ impl<'a> Lanes<'a> {
         }
     }
 
-    /// Draws the lanes. What is under the mouse, and the moments that something can cling to.
+    /// Draws the lanes.
     #[expect(clippy::too_many_arguments)]
-    fn spans(&self, ui: &Ui, p: &egui::Painter, t: &Theme, g: &Geo, all: Rect, mouse: Option<Pos2>) -> (LaneOver, Vec<f64>) {
-        let mut over = LaneOver::Nothing;
-        let mut close = vec![];
+    fn spans(&self, ui: &Ui, p: &egui::Painter, t: &Theme, g: &Geo, all: Rect, mouse: Option<Pos2>) -> Drawn {
+        let Drawn { mut over, mut close, mut spots, mut side } = Drawn::default();
         let (v0, v1) = g.view;
         if let Some(m) = mouse {
             let in_names = if g.down { m.y < g.area.min.y } else { m.x < g.area.min.x };
             let on_ruler = if g.down { m.x < g.area.min.x } else { m.y < g.area.min.y };
             over = match g.lane(m) {
                 _ if on_ruler => LaneOver::Ruler,
+                Some(k) if in_names && g.down && m.y >= g.names => LaneOver::Above(k),
                 Some(k) if in_names => LaneOver::Head(k),
                 Some(k) => LaneOver::Lane(k),
                 None => LaneOver::Nothing,
@@ -454,12 +552,13 @@ impl<'a> Lanes<'a> {
                 p.hline(row.x_range(), row.max.y - 0.5, Stroke::new(1.0, border));
             }
             if self.names {
-                let head = if g.down { Rect::from_min_max(row.min, pos2(row.max.x, g.area.min.y)) } else { Rect::from_min_max(row.min, pos2(g.area.min.x, row.max.y)) };
+                let head = if g.down { Rect::from_min_max(row.min, pos2(row.max.x, g.names)) } else { Rect::from_min_max(row.min, pos2(g.area.min.x, row.max.y)) };
                 if over == LaneOver::Head(n) {
                     p.rect_filled(head.shrink(1.0), 3.0, t.c.row_hover);
                 }
                 let ic = if l.icon.is_empty() { 0.0 } else { t.size.text * 1.5 };
-                let c = if l.lit { t.c.text_strong } else { t.c.text };
+                let c = if l.lit || over == LaneOver::Head(n) { t.c.text_strong } else { t.c.text };
+                let c = l.color.filter(|_| g.down && l.icon.is_empty()).unwrap_or(c);
                 let name = line(ui, &l.title, if l.lit { t.strong() } else { t.font() }, c, head.width() - ic - 12.0);
                 // Above its lane a name is in the middle, as in the head of a table.
                 let x = if g.down { (head.center().x - (ic + name.size().x) / 2.0).max(head.min.x + 6.0) } else { head.min.x + 6.0 };
@@ -469,6 +568,16 @@ impl<'a> Lanes<'a> {
                 put(p, head.with_min_x(x + ic), name, c);
             }
             let c = p.with_clip_rect(band.intersect(p.clip_rect()));
+            for (k, s) in l.side.iter().enumerate().filter(|(_, s)| s.to - s0 >= v0 && s.from - s0 <= v1) {
+                let q = g.rect((g.place(s.from - s0), g.place(s.to - s0)), (g.bands[n].1 - 7.0, g.bands[n].1 - 1.0));
+                if q.width().min(q.height()) < 0.5 {
+                    continue;
+                }
+                c.rect_filled(q, 1.0, s.color.gamma_multiply(0.75));
+                if mouse.is_some_and(|m| q.expand2(if g.down { vec2(2.0, 0.0) } else { vec2(0.0, 2.0) }).contains(m) && g.area.contains(m)) {
+                    side = Some((n, k));
+                }
+            }
             if l.curve.len() > 1 {
                 let color = l.color.unwrap_or(t.c.accent);
                 let room = (v1 - v0) * 0.1;
@@ -496,6 +605,7 @@ impl<'a> Lanes<'a> {
                     if here {
                         over = LaneOver::Moment(n, s.id);
                     }
+                    spots.push((s.id, Rect::from_center_size(m, vec2(r * 2.0, r * 2.0))));
                     c.circle(m, r, if here { mix(s.color, t.c.text_strong, 0.18) } else { s.color }, Stroke::new(if self.chosen == Some(s.id) { 2.5 } else { 1.0 }, if self.chosen == Some(s.id) { t.c.text_strong } else { t.c.panel }));
                     icons::paint(&c, m, if s.icon.is_empty() { "dot" } else { &s.icon }, t.size.small, on(s.color));
                     continue;
@@ -506,6 +616,7 @@ impl<'a> Lanes<'a> {
                     (c0, c1) = (c0 + w * *at as f32, c0 + w * (*at + 1) as f32 - 1.5);
                 }
                 let q = g.rect((a, b), (c0, c1));
+                spots.push((s.id, q.intersect(g.area)));
                 let here = mouse.is_some_and(|m| q.expand2(vec2(1.0, 1.0)).contains(m) && g.area.contains(m));
                 if here {
                     let u = g.u(mouse.unwrap());
@@ -515,7 +626,7 @@ impl<'a> Lanes<'a> {
                 self.span(ui, &c, t, g, q, s, here, (c1 - c0, b - a));
             }
         }
-        (over, close)
+        Drawn { over, close, spots, side }
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -562,7 +673,8 @@ impl<'a> Lanes<'a> {
     }
 
     #[expect(clippy::too_many_arguments)]
-    fn mouse(self, ui: &mut Ui, p: &egui::Painter, t: &Theme, g: &Geo, all: Rect, resp: &Response, over: LaneOver, close: &[f64]) -> Option<LaneDid> {
+    fn mouse(self, ui: &mut Ui, p: &egui::Painter, t: &Theme, g: &Geo, all: Rect, resp: &Response, d: &Drawn) -> Option<LaneDid> {
+        let (over, close) = (d.over, &d.close);
         let (v0, v1) = g.view;
         let per = (v1 - v0) / (g.ends().1 - g.ends().0).max(1.0) as f64;
         let start = |lane: usize| g.starts.get(lane).copied().unwrap_or(0.0);
@@ -590,6 +702,7 @@ impl<'a> Lanes<'a> {
                 match over {
                     LaneOver::Ruler if self.head.is_some() => Held::Playhead,
                     LaneOver::Head(n) => Held::Lane(n),
+                    LaneOver::Top(id) if self.tops.into_iter().flatten().any(|s| s.id == id && !s.fixed) => Held::Top(id, g.lane(from).unwrap_or(0)),
                     LaneOver::Lane(n) | LaneOver::Moment(n, _) | LaneOver::Span(n, _) | LaneOver::End(n, _) if self.lanes[n].fixed => if shift { Held::Pan } else { Held::New(n, snap(at), true) },
                     LaneOver::Span(n, id) | LaneOver::Moment(n, id) if self.edit && !force => match of(id) {
                         Some((_, s)) if !s.fixed => Held::Move { lane: n, id, from: s.from, to: s.to, at: at + start(n) },
@@ -636,6 +749,19 @@ impl<'a> Lanes<'a> {
                     ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                     if done && to != from {
                         did = Some(LaneDid::Order { from, to });
+                    }
+                }
+                Held::Top(id, from) => {
+                    let by = mouse.and_then(|m| g.lane(m)).map_or(0, |to| to as i64 - from as i64);
+                    if let Some(s) = self.tops.into_iter().flatten().find(|s| s.id == id) {
+                        let most = g.bands.len() as i64 - 1;
+                        let (a, b) = ((s.from + by).clamp(0, most) as usize, (s.to + by).clamp(0, most) as usize);
+                        let q = Rect::from_min_max(pos2(g.bands[a].0 + 1.0, g.names - 1.0), pos2(g.bands[b].1 - 1.0, g.area.min.y - 1.0));
+                        p.rect(q, t.round_small(), t.c.accent.gamma_multiply(0.12), Stroke::new(1.5, t.c.accent), StrokeKind::Inside);
+                    }
+                    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                    if done && by != 0 {
+                        did = Some(LaneDid::Top { id, by });
                     }
                 }
                 Held::Move { lane, id, from, to, at: o } => {
@@ -725,14 +851,47 @@ impl<'a> Lanes<'a> {
                     did = Some(LaneDid::Menu { lane: n, id });
                 }
             }
+            LaneOver::Top(id) => {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                if let Some(s) = self.tops.into_iter().flatten().find(|s| s.id == id) {
+                    super::graph::tooltip(ui, resp, &s.text, s.about.lines().map(|l| (Color32::TRANSPARENT, l.to_string(), String::new())).collect());
+                }
+                let lane = mouse.and_then(|m| g.lane(m)).unwrap_or(0);
+                if resp.double_clicked() {
+                    did = Some(LaneDid::Double { lane, id });
+                } else if resp.clicked() {
+                    did = Some(LaneDid::Clicked { lane, id });
+                } else if resp.secondary_clicked() {
+                    did = Some(LaneDid::Menu { lane, id });
+                }
+            }
+            LaneOver::Above(lane) => {
+                if resp.double_clicked() {
+                    did = Some(LaneDid::AboveDouble { lane });
+                } else if resp.clicked() {
+                    did = Some(LaneDid::Above { lane });
+                } else if resp.secondary_clicked() {
+                    did = Some(LaneDid::AboveMenu { lane });
+                }
+            }
             LaneOver::Head(n) => {
+                if !self.name_tip.is_empty() {
+                    use super::Tips;
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                    let _ = resp.clone().tip(self.name_tip);
+                }
                 if resp.clicked() {
                     did = Some(LaneDid::Head(n));
                 } else if resp.secondary_clicked() {
                     did = Some(LaneDid::HeadMenu(n));
                 }
             }
-            _ => if let Some(m) = resp.interact_pointer_pos() {
+            _ => if let Some(m) = resp.interact_pointer_pos().or(resp.hover_pos()) {
+                if let Some(s) = d.side.and_then(|(n, k)| self.lanes[n].side.get(k)) {
+                    let mut rows = vec![(s.color, format!("{} – {}", moment(s.from), hour(s.to, false)), duration(s.to - s.from))];
+                    rows.extend(s.about.lines().map(|l| (Color32::TRANSPARENT, l.to_string(), String::new())));
+                    super::graph::tooltip(ui, resp, &s.text, rows);
+                }
                 let at = g.when(g.u(m));
                 match over {
                     LaneOver::Ruler if resp.clicked() => did = Some(LaneDid::Ruler(at)),
@@ -754,10 +913,9 @@ impl<'a> Lanes<'a> {
     }
 }
 
-/// Black or white, whichever can be read on it.
-/// What can be read on a color.
+/// What can be read on a color: white, unless it is too light for that.
 pub fn on(c: Color32) -> Color32 {
-    if crate::theme::light(c) > 0.55 { Color32::from_gray(20) } else { Color32::WHITE }
+    if crate::theme::contrast(c, Color32::WHITE) < 3.0 { Color32::from_gray(20) } else { Color32::WHITE }
 }
 
 /// A corner that isn't used says that a part goes on elsewhere.
