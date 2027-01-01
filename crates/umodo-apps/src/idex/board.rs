@@ -1,6 +1,7 @@
 //! The canvas: its view, its tools, and its wires.
 
 use super::lend::Lent;
+use super::look::Dress;
 use super::paper::DROPS;
 use super::{Idex, Surface};
 use boxcore::canvasview::{Did, Picked, Tool, What, Wires};
@@ -52,6 +53,7 @@ impl Idex {
         }
         let mut later = vec![];
         let mut asked = None;
+        let mut wire = None;
         for d in did {
             match d {
                 Did::Menu(Some(n), _) if n.starts_with("fold ") => b.view.fold(s, &[n[5..].to_string()]),
@@ -68,6 +70,7 @@ impl Idex {
                 Did::Enter(p) => cx.say(Say::Become { area: v.area, kind: "canvas".into(), state: json!({ "path": p }) }),
                 Did::No(e) => cx.toast("circle-alert", e),
                 Did::Guest(n, what) => asked = Some((n, what)),
+                Did::Wire(from, to) => wire = Some((from, to)),
                 Did::Changed => cx.changed(v.area),
                 Did::Slide(n) => {
                     if let Some(n) = n { b.view.pick(&n) }
@@ -83,6 +86,9 @@ impl Idex {
         drop(held);
         if let Some((n, what)) = asked {
             self.asked(ui, cx, v.area, &n, what);
+        }
+        if let Some((from, to)) = wire {
+            self.tie(ui, cx, v.area, from, to);
         }
         for (p, o) in later {
             match (p, o) {
@@ -256,8 +262,11 @@ impl Idex {
         cx.changed(area);
     }
 
-    pub(super) fn canvas_view(&mut self, ui: &mut Ui, area: Area) {
+    pub(super) fn canvas_view(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {
+        let fonts = self.faces();
         let Some(Surface::Canvas(b)) = self.all.get_mut(&area) else { return };
+        let space = b.space.clone();
+        let mut look = None;
         let v = &mut b.view;
         flow::row(ui, |ui| {
             if ui.btn("scan", "Fit", "All of it, or what is selected (Shift+Z)").clicked() {
@@ -288,7 +297,17 @@ impl Idex {
                 let _ = core().settings.set("idex", "canvas-numbers", Some(json!(on)));
             }
             ui.lit(&mut v.only_read, "book", "", "Only look: nothing can be changed by mistake");
+            let r = ui.add(Btn::new("Pages").icon("brush").arrow().tip("How all pages of this space look: their theme, their width and their fonts"));
+            pop::panel(&r, |ui| {
+                let own = space.borrow().pages();
+                let mut d = Dress { own: own.clone(), under: Default::default(), back: "Back to default", menu: true };
+                d.all(ui, &fonts);
+                look = Some(d.own).filter(|n| *n != own);
+            });
         });
+        if let Some(l) = look {
+            self.dress_space(cx, &space, l);
+        }
     }
 
     pub(super) fn wires(&mut self, ui: &mut Ui, area: Area) {

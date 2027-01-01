@@ -1,7 +1,7 @@
 //! A box for code: line numbers, colors for the parts of the language, and the few things that everybody expects.
 
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
-use egui::{Color32, Id, Key, Modifiers, Rect, Ui, pos2, vec2};
+use egui::{Color32, FontId, Id, Key, Modifiers, Rect, Ui, pos2, vec2};
 use metalcore::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -37,10 +37,9 @@ pub fn lang(end: &str) -> &'static Lang {
 }
 
 /// The text with its colors.
-pub fn colored(t: &Theme, s: &str, l: &Lang, wrap: f32) -> LayoutJob {
+pub fn colored(t: &Theme, font: &FontId, s: &str, l: &Lang, wrap: f32) -> LayoutJob {
     let mut job = LayoutJob { text: String::with_capacity(s.len()), ..Default::default() };
     job.wrap.max_width = wrap;
-    let font = t.mono();
     let (gray, green, orange, purple, blue, plain) = (t.c.muted, tone(t, 105.0), tone(t, 35.0), tone(t, 285.0), tone(t, 205.0), t.c.text);
     let mut put = |x: &str, c: Color32| job.append(x, 0.0, TextFormat { font_id: font.clone(), color: c, ..Default::default() });
     let mut rest = s;
@@ -127,7 +126,7 @@ pub fn edit(ui: &mut Ui, id: impl Hash + std::fmt::Debug, text: &mut String, end
                 if let Some(g) = ui.data(|d| d.get_temp::<Arc<egui::Galley>>(key)) {
                     return g;
                 }
-                let g = ui.ctx().fonts_mut(|f| f.layout_job(colored(&t, s, l, f32::INFINITY)));
+                let g = ui.ctx().fonts_mut(|f| f.layout_job(colored(&t, &t.mono(), s, l, f32::INFINITY)));
                 let last = Id::unique(("colored", id));
                 ui.data_mut(|d| {
                     if let Some(old) = d.get_temp::<Id>(last) {
@@ -255,7 +254,7 @@ mod tests {
             ("ahk", "; c\nF1::MsgBox \"hi\""),
             ("", "just ä text"),
         ] {
-            assert_eq!(colored(&t, s, lang(end), 100.0).text, s, "{end}");
+            assert_eq!(colored(&t, &t.mono(), s, lang(end), 100.0).text, s, "{end}");
         }
     }
 

@@ -28,7 +28,16 @@ fn labeled(ui: &mut Ui, wide: f32, text: &str, on: bool, kind: Role, draw: impl 
 
 /// A box with a checkmark in it while it is on.
 pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
-    let is = *on;
+    let mut of = Some(*on);
+    let r = check_all(ui, &mut of, text);
+    *on = of.unwrap_or(*on);
+    r
+}
+
+/// The same for several things at once. None: it is on for some of them.
+pub fn check_all(ui: &mut Ui, on: &mut Option<bool>, text: &str) -> Response {
+    let is = *on != Some(false);
+    let mark = if on.is_none() { "minus" } else { "check" };
     let mut r = labeled(ui, 16.0, text, is, Role::CheckBox, |ui, r, resp| {
         let t = th(ui);
         let k = t.size.zoom;
@@ -42,11 +51,11 @@ pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
         }
         ui.painter().rect(b, t.round_small(), l.fill, Stroke::new(1.0, l.line), StrokeKind::Inside);
         if is {
-            icons::paint(ui.painter(), b.center(), "check", 13.0 * k, if resp.enabled() { t.c.on_accent } else { t.c.muted });
+            icons::paint(ui.painter(), b.center(), mark, 13.0 * k, if resp.enabled() { t.c.on_accent } else { t.c.muted });
         }
     });
     if r.clicked() {
-        *on = !*on;
+        *on = Some(*on != Some(true));
         r.mark_changed();
     }
     r
@@ -152,6 +161,15 @@ pub fn cycle(ui: &mut Ui, n: &mut usize, all: &[(&str, &str, &str)]) -> Response
 
 /// Buttons in one encasing, of which one is lit: the button form of [`radios`]. True if it changed.
 pub fn segments<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, all: &[(T, &str, &str, &str)]) -> bool {
+    encased(ui, value, all, None)
+}
+
+/// The same, as wide as one says, in equal parts.
+pub fn segments_wide<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, all: &[(T, &str, &str, &str)], wide: f32) -> bool {
+    encased(ui, value, all, Some((wide + all.len().saturating_sub(1) as f32) / all.len().max(1) as f32))
+}
+
+fn encased<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, all: &[(T, &str, &str, &str)], wide: Option<f32>) -> bool {
     let t = th(ui);
     let mut changed = false;
     let last = all.len().saturating_sub(1);
@@ -161,7 +179,8 @@ pub fn segments<T: PartialEq + Clone>(ui: &mut Ui, value: &mut T, all: &[(T, &st
         for (i, (v, icon, text, tip)) in all.iter().enumerate() {
             let k = t.round_of("segment").nw;
             let c = CornerRadius { nw: if i == 0 { k } else { 0 }, sw: if i == 0 { k } else { 0 }, ne: if i == last { k } else { 0 }, se: if i == last { k } else { 0 } };
-            if ui.add(Btn::new(*text).icon(*icon).tip(*tip).on(value == v).corners(c)).clicked() && value != v {
+            let b = Btn::new(*text).icon(*icon).tip(*tip).on(value == v).corners(c);
+            if ui.add(match wide { Some(w) => b.wide(w), None => b }).clicked() && value != v {
                 *value = v.clone();
                 changed = true;
             }

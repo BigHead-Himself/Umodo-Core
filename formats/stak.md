@@ -54,6 +54,7 @@ The first line of a boxy or a stak.
 | `fonts` | [Fonts](#fonts) |  |
 | `boxes` | [Boxes](#boxes) | How the boxes lie on the page, by their ids, if not simply below each other: {"beside": ["b1", {"stacked": ["b2", "b3"]}]}. One that isn't named here goes below the one before it. |
 | `width` | number | How wide the page is, in points. Without it, as wide as the area that shows it. |
+| `tint` | number | A hue from 0 to 360 that tints the box of the page on a canvas. |
 | `hides` | list of text | Files in its folder that it doesn't show, such as notes that were converted to boxes. |
 | `seq` | whole number | The number of its last change in its history. |
 

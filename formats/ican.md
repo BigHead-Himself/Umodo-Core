@@ -55,6 +55,7 @@ Where the boxes of a space lie on its canvas, and the lines between them. There 
 | `wires` | list of [Line](#line) | Lines between them. Those that make a stak are in the stak instead. |
 | `view` | 3 × number | The place that is shown when it opens: x, y, and how much larger than life. |
 | `grid` | number | The distance between the dots, in points. |
+| `pages` | [Pages](#pages) | How the pages of the space look, for all that a page doesn't say itself. |
 | `seq` | whole number | The number of its last change in its history. |
 
 ### Thing
@@ -601,3 +602,24 @@ A line between two things.
 ### Arrow
 
 One of: `end`, `start`, `both`, `none`.
+
+### Pages
+
+How pages look.
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `theme` | text | "titles" or "panels". |
+| `fonts` | [Fonts](#fonts) | The size of the font for titles is that of a box right on the page. All others go with it. |
+| `width` | number | How wide they are, in points. |
+
+### Fonts
+
+Fonts are written with their name, thickness and size: "Segoe UI Semibold 16". Several names, separated by commas, are tried in this order.
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `text` | text |  |
+| `title` | text |  |
+| `mono` | text | For code. |
+| `small` | text |  |

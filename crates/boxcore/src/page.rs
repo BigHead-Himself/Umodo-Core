@@ -526,6 +526,17 @@ impl Page {
         self.version += 1;
     }
 
+    /// The same for what isn't in one line. `group` stands for what is set.
+    pub fn slides(&mut self, what: &str, group: u64, f: impl FnOnce(&mut Page)) {
+        if self.locked.is_some() {
+            return;
+        }
+        self.keep(what, Some(group), Sel::default());
+        f(self);
+        self.mend();
+        self.version += 1;
+    }
+
     /// The ID of a line, which gets one if it has none. That is no step, since nobody sees it.
     pub fn id_of(&mut self, key: u64, taken: impl Fn(&str) -> bool) -> Option<String> {
         let b = self.get(key)?;

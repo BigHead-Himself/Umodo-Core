@@ -14,7 +14,7 @@ use umodo_formats::address::{Address, path_text};
 use umodo_formats::doc::File;
 use umodo_formats::history::History;
 use umodo_formats::ids;
-use umodo_formats::types::canvas::{Canvas, Line, LineType, Thing};
+use umodo_formats::types::canvas::{Canvas, Line, LineType, Pages, Thing};
 use umodo_formats::types::common::{Head, Link};
 
 // ---- Pages that are open.
@@ -156,6 +156,7 @@ pub struct Space {
     saved: u64,
     changed: Instant,
     scanned: Option<Instant>,
+    read: Instant,
     seen: Option<SystemTime>,
     undo: Vec<Step>,
     redo: Vec<Step>,
@@ -246,14 +247,20 @@ impl Space {
     }
 
     pub fn open(root: &Path) -> Result<Space, String> {
+        let mut s = Space::begin(root)?;
+        s.look(true);
+        Ok(s)
+    }
+
+    /// The same without looking what is in its folder: for a page that only wants to know how pages look here.
+    pub fn begin(root: &Path) -> Result<Space, String> {
         if !root.is_dir() {
             return Err(format!("{} isn't there", root.display()));
         }
         let at = root.join("_space/idex/_.ican");
         let file = if at.exists() { File::<Canvas>::load(&at).map_err(|e| e.to_string())? } else { File::new(Canvas { head: Head { umodo: "ican/1".into(), ..Default::default() }, ..Default::default() }) };
-        let mut s = Space { root: root.into(), file, entries: vec![], folders: vec![], version: 1, saved: 1, changed: Instant::now(), scanned: None, seen: None, undo: vec![], redo: vec![] };
+        let mut s = Space { root: root.into(), file, entries: vec![], folders: vec![], version: 1, saved: 1, changed: Instant::now(), scanned: None, read: Instant::now(), seen: None, undo: vec![], redo: vec![] };
         s.seen = std::fs::metadata(s.path()).ok().and_then(|m| m.modified().ok());
-        s.look(true);
         Ok(s)
     }
 
@@ -290,22 +297,36 @@ impl Space {
         &self.file.data
     }
 
+    /// How its pages look, for all that a page doesn't say itself.
+    pub fn pages(&self) -> Pages {
+        self.file.data.pages.clone().unwrap_or_default()
+    }
+
+    /// Sets how its pages look, in one step for what is changed bit by bit.
+    pub fn dress(&mut self, f: impl FnOnce(&mut Pages)) {
+        let mut p = self.pages();
+        f(&mut p);
+        if p != self.pages() {
+            self.slide("Look of the pages", |c| c.pages = Some(p).filter(|p| *p != Pages::default()));
+        }
+    }
+
+    /// Changes something again and again, as while a slider is dragged: one step for all of it.
+    pub fn slide(&mut self, what: &str, f: impl FnOnce(&mut Canvas)) {
+        if self.redo.is_empty() && self.undo.last().is_some_and(|s| s.what == what) && self.changed.elapsed().as_secs_f32() < 1.0 {
+            self.quietly(f);
+        } else {
+            self.change(what, f);
+        }
+    }
+
     /// Looks what is in the folder, now and then. True: something is new, gone, or has another name.
     pub fn look(&mut self, now: bool) -> bool {
         if !now && self.scanned.is_some_and(|s| s.elapsed().as_secs_f32() < 1.5) {
             return false;
         }
         self.scanned = Some(Instant::now());
-        // Somebody else has moved boxes.
-        let time = std::fs::metadata(self.path()).ok().and_then(|m| m.modified().ok());
-        if time != self.seen && self.saved == self.version && time.is_some() {
-            self.seen = time;
-            let p = self.path();
-            if self.file.reread(&p).is_ok_and(|x| x.is_some()) {
-                self.version += 1;
-                self.saved = self.version;
-            }
-        }
+        self.reread();
         let (mut l, mut folders) = (vec![], vec![]);
         scan(&self.root, &self.root, 0, &mut l, &mut folders);
         let same = l.len() == self.entries.len() && l.iter().zip(&self.entries).all(|(a, b)| a.name == b.name && a.what == b.what) && folders == self.folders;
@@ -321,6 +342,27 @@ impl Space {
         }
         (self.entries, self.folders) = (l, folders);
         !same
+    }
+
+    /// The same for a page that is open: now and then, and without a look at the folder.
+    pub fn freshen(&mut self) {
+        if self.read.elapsed().as_secs_f32() > 1.5 {
+            self.reread();
+        }
+    }
+
+    /// Takes in what somebody else has written into the file of the canvas.
+    pub fn reread(&mut self) {
+        self.read = Instant::now();
+        let time = std::fs::metadata(self.path()).ok().and_then(|m| m.modified().ok());
+        if time != self.seen && self.saved == self.version && time.is_some() {
+            self.seen = time;
+            let p = self.path();
+            if self.file.reread(&p).is_ok_and(|x| x.is_some()) {
+                self.version += 1;
+                self.saved = self.version;
+            }
+        }
     }
 
     /// Writes the canvas down.

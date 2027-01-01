@@ -5,6 +5,7 @@ use crate::flat::{Flat, Look, OBJECT, Thing};
 use crate::page::{Block, Kind};
 use egui::text::{CCursor, LayoutJob};
 use egui::{Align, Color32, FontFamily, FontId, Galley, Painter, Pos2, Rect, Stroke, TextFormat, Ui, pos2, vec2};
+use metalcore::fonts::{self, Faces};
 use metalcore::theme::{Theme, mix};
 use std::sync::Arc;
 use umodo_formats::types::metal::Part;
@@ -14,22 +15,42 @@ use umodo_formats::types::text::Style;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Type {
     pub text: FontId,
+    /// For words that stand out.
+    pub strong: FontFamily,
     pub title: FontFamily,
+    /// How much larger titles are than they would be beside this text.
+    pub larger: f32,
     pub mono: FontId,
     pub small: f32,
 }
 
+/// How large the title of a box is that lies right on the page, beside its text.
+pub const FIRST: f32 = 1.5;
+
 impl Type {
     pub fn new(t: &Theme) -> Type {
-        let f = t.font();
-        Type { text: FontId::new(f.size * 1.08, f.family.clone()), title: metalcore::fonts::title(), mono: t.mono(), small: t.small().size }
+        Type::with(t, &Faces::default())
+    }
+
+    /// With the fonts that a page has chosen.
+    pub fn with(t: &Theme, own: &Faces) -> Type {
+        let (f, m, k) = (t.font(), t.mono(), t.size.zoom);
+        let text = FontId::new(own.sizes[0].map_or(f.size * 1.08, |s| s * k), own.text.clone().unwrap_or(f.family));
+        Type {
+            strong: own.strong.clone().unwrap_or_else(fonts::strong),
+            title: own.title.clone().unwrap_or_else(fonts::title),
+            larger: own.sizes[1].map_or(1.0, |s| s * k / (text.size * FIRST)),
+            mono: FontId::new(own.sizes[2].map_or(m.size, |s| s * k), own.mono.clone().unwrap_or(m.family)),
+            small: t.small().size,
+            text,
+        }
     }
 
     /// How much larger a title is.
     pub fn of(&self, kind: Kind, level: u32) -> FontId {
         let by = match kind {
-            Kind::Box => [2.0, 1.5, 1.28, 1.14, 1.06][level.min(4) as usize],
-            Kind::Title => [1.36, 1.36, 1.22, 1.12, 1.05][level.min(4) as usize],
+            Kind::Box => [2.0, FIRST, 1.28, 1.14, 1.06][level.min(4) as usize] * self.larger,
+            Kind::Title => [1.36, 1.36, 1.22, 1.12, 1.05][level.min(4) as usize] * self.larger,
             Kind::Code => return self.mono.clone(),
             _ => return self.text.clone(),
         };
@@ -68,7 +89,7 @@ fn format(t: &Theme, ty: &Type, base: &FontId, color: Color32, l: &Look) -> Text
         size *= 0.94;
         ty.mono.family.clone()
     } else if l.bold && base.family == ty.text.family {
-        metalcore::fonts::strong()
+        ty.strong.clone()
     } else {
         base.family.clone()
     };

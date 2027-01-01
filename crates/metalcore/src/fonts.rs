@@ -1,8 +1,9 @@
 //! The fonts: Inter for text, JetBrains Mono for code, and the icons. Characters that none of them has come from the system,
 //! and a theme may name fonts of the system instead of the built-in ones.
 
-use egui::{Context, FontData, FontDefinitions, FontFamily, FontTweak};
-use epaint::text::VariationCoords;
+use egui::{Context, FontData, FontDefinitions, FontFamily, FontTweak, Id};
+use epaint::text::{FontInsert, FontPriority, InsertFontFamily, VariationCoords};
+use std::collections::HashMap;
 use std::sync::Arc;
 use umodo_formats::types::look::Fonts;
 
@@ -156,6 +157,56 @@ pub fn definitions(f: &Fonts) -> FontDefinitions {
         d.families.insert(family, names.map(String::from).to_vec());
     }
     d
+}
+
+/// Other fonts for the text of a page than those of everything else.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Faces {
+    pub text: Option<FontFamily>,
+    /// For words that stand out.
+    pub strong: Option<FontFamily>,
+    pub title: Option<FontFamily>,
+    pub mono: Option<FontFamily>,
+    /// How large text, titles and code are, in points of the screen.
+    pub sizes: [Option<f32>; 3],
+}
+
+/// What a page says about its fonts. Those that this context doesn't have yet are there with the next picture.
+pub fn faces(ctx: &Context, f: &Fonts) -> Faces {
+    let one = |role: &str, wanted: &Option<String>, usual: &str, weight: f32| {
+        let said = Wanted::read(wanted.as_deref()?);
+        let first = said.names.first()?;
+        let name = format!("{role}: {} {}", first.0, first.1.unwrap_or(weight));
+        let family = FontFamily::Name(name.as_str().into());
+        if ctx.fonts(|v| v.definitions().families.contains_key(&family)) {
+            return Some(family);
+        }
+        // Finding it takes a while, so it is asked for once.
+        let (key, now) = (Id::unique("fonts that are on their way"), ctx.cumulative_pass_nr());
+        let asked: bool = ctx.data_mut(|d| {
+            let l = d.get_temp_mut_or_default::<HashMap<String, u64>>(key);
+            let old = l.get(&name).is_some_and(|n| now < n + 4);
+            if !old {
+                l.insert(name.clone(), now);
+            }
+            old
+        });
+        if !asked {
+            ctx.add_font(FontInsert::new(&name, load(wanted, usual, weight, None), vec![InsertFontFamily { family, priority: FontPriority::Highest }]));
+        }
+        ctx.request_repaint();
+        None
+    };
+    let title = f.title.clone().filter(|s| !Wanted::read(s).names.is_empty()).or_else(|| f.text.clone());
+    // Files count in points of print.
+    let size = |s: &Option<String>| s.as_deref().and_then(|s| Wanted::read(s).size).map(|n| n.clamp(4.0, 60.0) / 0.75);
+    Faces {
+        text: one("text", &f.text, "Inter", 430.0),
+        strong: one("strong", &f.text, "Inter", 640.0),
+        title: one("title", &title, "Inter", 650.0),
+        mono: one("mono", &f.mono, "JetBrains Mono", 420.0),
+        sizes: [size(&f.text), size(&f.title), size(&f.mono)],
+    }
 }
 
 pub fn install(ctx: &Context, f: &Fonts) {

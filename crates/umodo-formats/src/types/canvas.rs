@@ -1,6 +1,7 @@
 //! A canvas (`_.ican`): where the boxes of a space lie, and what connects them.
 
 use super::common::{Head, Things, form, words};
+use super::look::Fonts;
 use super::metal::{Fold, Layout, Tiles};
 use super::work::Ui;
 use crate::schema::{Grade, Problem};
@@ -20,8 +21,21 @@ form! {
         view: Option<[f64; 3]>,
         /// The distance between the dots, in points.
         grid: Option<f64>,
+        /// How the pages of the space look, for all that a page doesn't say itself.
+        pages: Option<Pages>,
         /// The number of its last change in its history.
         seq: Option<u64>,
+    }
+
+    /// How pages look.
+    Pages {
+        ;
+        /// "titles" or "panels".
+        theme: Option<String>,
+        /// The size of the font for titles is that of a box right on the page. All others go with it.
+        fonts: Option<Fonts>,
+        /// How wide they are, in points.
+        width: Option<f64>,
     }
 
     /// Something on the canvas. One of the first five keys says what it is.

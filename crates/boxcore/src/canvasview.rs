@@ -67,6 +67,13 @@ pub struct Item {
     new: bool,
 }
 
+impl Item {
+    /// Its height was set, so it isn't as high as what is in it.
+    pub fn is_fixed(&self) -> bool {
+        self.fixed > 0.0
+    }
+}
+
 impl Default for Item {
     fn default() -> Self {
         Item {
@@ -89,6 +96,8 @@ pub enum Did {
     Enter(PathBuf),
     /// A box that is only there for now.
     Guest(String, crate::guest::Asked),
+    /// A wire from one to the other, and at least one of them is only there for now.
+    Wire(String, String),
     /// Something can't be done: why.
     No(String),
     Changed,
@@ -148,6 +157,8 @@ struct Sheet {
 enum Which {
     Space,
     Page(Weak<RefCell<crate::space::Live>>),
+    /// What was done at once is taken back at once.
+    Many(Vec<Which>),
 }
 
 pub struct CanvasView {
@@ -158,6 +169,8 @@ pub struct CanvasView {
     pub active: Option<String>,
     /// The wire that was clicked: its id, or of an hwire the name of the box at its end.
     pub wire: Option<Picked>,
+    /// Two boxes that get a wire as soon as both are there.
+    pub ties: Option<(String, String)>,
     pub tool: Tool,
     pub kind: Wires,
     pub trees: bool,
@@ -205,7 +218,7 @@ pub enum Picked {
 impl Default for CanvasView {
     fn default() -> Self {
         CanvasView {
-            middle: Pos2::ZERO, zoom: 1.0, selected: vec![], active: None, wire: None, tool: Tool::Select, kind: Wires::Tree, trees: true, links: true, flows: true, plain: true, numbers: true, snap: false, only_read: false, far: 0.3,
+            middle: Pos2::ZERO, zoom: 1.0, selected: vec![], active: None, wire: None, ties: None, tool: Tool::Select, kind: Wires::Tree, trees: true, links: true, flows: true, plain: true, numbers: true, snap: false, only_read: false, far: 0.3,
             items: vec![], shut: HashSet::new(), room: Rect::ZERO, sheets: vec![], act: Act::None, goal: None, fit: Some(true), inside: None, scroll: HashMap::new(), log: vec![], back: vec![], steps: 0, next: 1, seen: HashSet::new(), over: None, tiler: Default::default(), guests: vec![], naming: None, cut: vec![],
         }
     }
@@ -444,6 +457,7 @@ impl CanvasView {
             self.items.push(i);
         }
         let start = std::time::Instant::now();
+        let all = space.pages();
         for (n, s) in self.sheets.iter_mut().enumerate() {
             let first = self.items.len();
             let Some(page) = s.page.clone() else {
@@ -459,6 +473,10 @@ impl CanvasView {
             let l = page.borrow();
             let doc = &l.doc;
             let base = order.get(&(s.name.as_str(), None)).map_or(usize::MAX, |o| o.0 + 1);
+            let fonts = crate::pageview::worn(&doc.page.head, &all).fonts;
+            if s.edit.wear(fonts.map(|f| fonts::faces(ui.ctx(), &f)).unwrap_or_default()) {
+                s.high.clear();
+            }
             // What can be run looks the same once something was set for it.
             let form = if doc.around().is_some() && { lend.from(doc.folder()); lend.ends(&doc.page.blocks[1]) } { Form::Shown } else { doc.form };
             for (k, b) in s.boxes.1.iter().enumerate() {
@@ -520,7 +538,7 @@ impl CanvasView {
                     }
                 };
                 let most = if matches!(doc.form, Form::Markdown | Form::Code) { MOST } else { 2000.0 };
-                let h = if i.folded { title_height(ui, &doc.page, b, w) } else if i.fixed > 0.0 && i.what != What::File { i.fixed } else { h.min(most) };
+                let h = if i.folded { title_height(ui, &s.edit, &doc.page, b, w) } else if i.fixed > 0.0 && i.what != What::File { i.fixed } else { h.min(most) };
                 i.r.max.y = h;
                 self.items.push(i);
             }
@@ -687,6 +705,11 @@ impl CanvasView {
         }
         self.list(ui, space, lend);
         self.lay(space);
+        if let Some((a, b)) = self.ties.take()
+            && let (Some(a), Some(b)) = (self.item(&a).cloned(), self.item(&b).cloned())
+        {
+            did.push(match self.tie(space, docs, &a, &b) { Ok(()) => Did::Changed, Err(e) => Did::No(e) });
+        }
         if self.fit.is_some() && self.items.iter().any(|i| i.r.is_finite()) && self.room.width() > 10.0 {
             // The first look: all of it, or what the file says.
             self.fit = None;
@@ -769,17 +792,33 @@ impl CanvasView {
                 self.middle += vec2(by(q.min.x, q.max.x, seen.min.x, seen.max.x), by(q.min.y, q.max.y, seen.min.y, seen.max.y)) / self.zoom;
             }
             let r = self.on_screen(g.rect());
-            let still = !matches!(self.act, Act::None) || self.tool != Tool::Select;
+            let wires = self.held(ui).0 || self.tool == Tool::Wire;
+            let still = !matches!(self.act, Act::None) || self.tool != Tool::Select || self.held(ui) != (false, false);
             if r.intersects(self.room)
                 && let Some(a) = crate::guest::show(ui, lend, &g, r, self.zoom, still, taken)
+                && !matches!(self.act, Act::Wire(_))
             {
                 if let crate::guest::Asked::Move(by) = &a {
-                    g.at = g.at.map(|p| p + *by / self.zoom);
+                    if wires {
+                        self.act = Act::Wire(g.name.clone());
+                    } else {
+                        g.at = g.at.map(|p| p + *by / self.zoom);
+                    }
                 } else {
                     did.push(Did::Guest(g.name.clone(), a));
                 }
             }
             self.guests.push(g);
+        }
+    }
+
+    /// Joins two boxes with a wire of the kind that is chosen.
+    fn tie(&mut self, space: &mut Space, docs: &mut Docs, a: &Item, b: &Item) -> Result<(), String> {
+        match self.kind {
+            // A part of an app has no file, so it isn't in a tree. The wire is a plain one.
+            Wires::Tree if a.what != What::Ui && b.what != What::Ui => self.join(space, docs, &a.name, &b.name),
+            Wires::Link => space.wire(&a.wire, &b.wire, LineType::Link),
+            _ => space.wire(&a.wire, &b.wire, LineType::Relation),
         }
     }
 
@@ -795,19 +834,22 @@ impl CanvasView {
 
     /// Steps of the canvas and of its pages, in the order that they were done.
     fn note(&mut self, space: &Space) {
+        let mut new = vec![];
         if space.steps() > self.steps {
-            self.log.push(Which::Space);
-            self.back.clear();
+            new.push(Which::Space);
         }
         self.steps = space.steps();
         for s in &mut self.sheets {
             let Some(p) = &s.page else { continue };
             let n = p.borrow().doc.page.steps();
             if s.steps != usize::MAX && n > s.steps {
-                self.log.push(Which::Page(Rc::downgrade(p)));
-                self.back.clear();
+                new.push(Which::Page(Rc::downgrade(p)));
             }
             s.steps = n;
+        }
+        if !new.is_empty() {
+            self.log.push(if new.len() == 1 { new.remove(0) } else { Which::Many(new) });
+            self.back.clear();
         }
     }
 
@@ -829,17 +871,7 @@ impl CanvasView {
     pub fn undo(&mut self, space: &mut Space, docs: &mut Docs, forth: bool) -> Option<String> {
         loop {
             let w = if forth { self.back.pop() } else { self.log.pop() }?;
-            let r = match &w {
-                Which::Space => space.go_back(forth, docs),
-                Which::Page(p) => p.upgrade().and_then(|p| {
-                    let sel = self.sheets.iter().find(|s| s.page.as_ref().is_some_and(|q| Rc::ptr_eq(q, &p))).map_or(Sel::default(), |s| s.edit.sel);
-                    let r = p.borrow_mut().doc.page.go_back(forth, sel);
-                    if let (Some((_, sel)), Some(s)) = (&r, self.sheets.iter_mut().find(|s| s.page.as_ref().is_some_and(|q| Rc::ptr_eq(q, &p)))) {
-                        s.edit.go(*sel, 0.0);
-                    }
-                    r.map(|r| r.0)
-                }),
-            };
+            let r = self.go_back(&w, space, docs, forth);
             if r.is_some() {
                 if forth { self.log.push(w) } else { self.back.push(w) }
                 self.steps = space.steps();
@@ -850,6 +882,21 @@ impl CanvasView {
                 }
                 return r;
             }
+        }
+    }
+
+    fn go_back(&mut self, w: &Which, space: &mut Space, docs: &mut Docs, forth: bool) -> Option<String> {
+        match w {
+            Which::Space => space.go_back(forth, docs),
+            Which::Page(p) => p.upgrade().and_then(|p| {
+                let sel = self.sheets.iter().find(|s| s.page.as_ref().is_some_and(|q| Rc::ptr_eq(q, &p))).map_or(Sel::default(), |s| s.edit.sel);
+                let r = p.borrow_mut().doc.page.go_back(forth, sel);
+                if let (Some((_, sel)), Some(s)) = (&r, self.sheets.iter_mut().find(|s| s.page.as_ref().is_some_and(|q| Rc::ptr_eq(q, &p)))) {
+                    s.edit.go(*sel, 0.0);
+                }
+                r.map(|r| r.0)
+            }),
+            Which::Many(l) => l.iter().filter_map(|w| self.go_back(w, space, docs, forth)).last(),
         }
     }
 
@@ -1719,8 +1766,12 @@ impl CanvasView {
                 }
             }
             Act::Wire(from) => {
-                let Some(a) = self.item(&from).cloned() else { return };
-                let to = self.items.iter().enumerate().filter(|(n, i)| i.name != from && i.what != What::Frame && i.r.expand(6.0).contains(at) && !self.is_hidden(*n)).max_by_key(|(_, i)| i.order).map(|(_, i)| i.clone());
+                // Those that are only there for now lie over all others.
+                let guest = |g: &crate::guest::Guest| Item { name: g.name.clone(), wire: g.name.clone(), what: What::Ui, r: g.rect(), ..Default::default() };
+                let guests: Vec<Item> = self.guests.iter().filter(|g| g.at.is_some()).map(guest).collect();
+                let Some(a) = self.item(&from).cloned().or(guests.iter().find(|g| g.name == from).cloned()) else { return };
+                let to = guests.iter().rev().find(|g| g.name != from && g.r.expand(6.0).contains(at)).cloned();
+                let to = to.or_else(|| self.items.iter().enumerate().filter(|(n, i)| i.name != from && i.what != What::Frame && i.r.expand(6.0).contains(at) && !self.is_hidden(*n)).max_by_key(|(_, i)| i.order).map(|(_, i)| i.clone()));
                 let c = match &to {
                     Some(b) => { p.rect_stroke(self.on_screen(b.r).expand(3.0), 6.0, Stroke::new(2.5, t.c.accent), StrokeKind::Outside); self.curve(a.r, b.r) }
                     None => self.curve(a.r, Rect::from_center_size(at, vec2(2.0, 2.0))),
@@ -1734,11 +1785,14 @@ impl CanvasView {
                 if mouse.is_none() {
                     return;
                 }
-                let r = match (to, self.kind) {
-                    (Some(b), Wires::Tree) => self.join(space, docs, &a.name, &b.name),
-                    (Some(b), k) => space.wire(&a.wire, &b.wire, if k == Wires::Link { LineType::Link } else { LineType::Relation }),
-                    (None, _) if a.r.expand(20.0).contains(at) => Ok(()),
-                    (None, _) => self.new_under(ui, space, &a.name, Some(at)).map(|_| ()),
+                let r = match to {
+                    Some(b) if [&a, &b].iter().any(|i| guests.iter().any(|g| g.name == i.name)) => {
+                        did.push(Did::Wire(a.name, b.name));
+                        return;
+                    }
+                    Some(b) => self.tie(space, docs, &a, &b),
+                    None if a.r.expand(20.0).contains(at) || a.name.starts_with("guest ") => Ok(()),
+                    None => self.new_under(ui, space, &a.name, Some(at)).map(|_| ()),
                 };
                 match r {
                     Ok(()) => did.push(Did::Changed),
@@ -1953,7 +2007,28 @@ impl CanvasView {
 
     pub fn tint(&mut self, space: &mut Space, names: &[String], hue: Option<f32>) {
         let l: Vec<Item> = names.iter().filter_map(|n| self.item(n)).cloned().collect();
-        space.change("Color", |c| l.iter().for_each(|i| set(c, i, |t| t.tint = hue.map(|h| h as f64))));
+        let hue = hue.map(|h| h as f64);
+        // The color of a box is in its page, so that it shows there too. That of anything else is only on the canvas.
+        let (mut pages, mut rest): (Vec<(Shared, Vec<u64>)>, Vec<Item>) = (vec![], vec![]);
+        for i in l {
+            let page = self.sheets.get(i.sheet).and_then(|s| s.page.clone()).filter(|p| i.what == What::Box && p.borrow().doc.form == Form::Own && p.borrow().doc.page.locked.is_none());
+            match page {
+                Some(p) => {
+                    if space.thing(&i.file, i.id.as_deref()).is_some_and(|t| t.tint.is_some()) {
+                        rest.push(i.clone());
+                    }
+                    match pages.iter_mut().find(|x| Rc::ptr_eq(&x.0, &p)) { Some(x) => x.1.push(i.key), None => pages.push((p, vec![i.key])) }
+                }
+                None => rest.push(i),
+            }
+        }
+        let in_page: Vec<&str> = rest.iter().filter(|i| pages.iter().any(|p| self.sheets.get(i.sheet).is_some_and(|s| s.page.as_ref().is_some_and(|q| Rc::ptr_eq(q, &p.0))))).map(|i| i.name.as_str()).collect();
+        if !rest.is_empty() {
+            space.change("Color", |c| rest.iter().for_each(|i| set(c, i, |t| t.tint = hue.filter(|_| !in_page.contains(&i.name.as_str())))));
+        }
+        for (p, keys) in pages {
+            p.borrow_mut().doc.page.change("Color", Sel::default(), |p| p.blocks.iter_mut().filter(|b| keys.contains(&b.key)).for_each(|b| std::sync::Arc::make_mut(b).line.tint = hue));
+        }
     }
 
     /// Another place or size for several at once.
@@ -2130,10 +2205,10 @@ fn measure(ui: &mut Ui, e: &mut Editor, p: &Page, b: &Boxed, wide: f32, form: Fo
     h
 }
 
-fn title_height(ui: &Ui, p: &Page, b: &Boxed, wide: f32) -> f32 {
+fn title_height(ui: &Ui, e: &Editor, p: &Page, b: &Boxed, wide: f32) -> f32 {
     let t = th(ui);
     let x = &p.blocks[b.own.start];
-    draw::lay(ui, draw::job(&t, &draw::Type::new(&t), Kind::Box, (b.level + 2).min(4), &x.text, wide - 2.0 * PAD)).size().y + 18.0
+    draw::lay(ui, draw::job(&t, &e.ty(&t), Kind::Box, (b.level + 2).min(4), &x.text, wide - 2.0 * PAD)).size().y + 18.0
 }
 
 /// The title and the lines of a box. How high all of it is, at its real size.

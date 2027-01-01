@@ -308,7 +308,7 @@ impl Doc {
     fn begin(&self, h: &PageHead, mut l: Vec<Block>) -> Vec<Block> {
         let title = h.head.title.clone().unwrap_or_default();
         let mut b = Block::new(Kind::Box, title.as_str());
-        b.line.level = Some(0);
+        (b.line.level, b.line.tint) = (Some(0), h.tint);
         l.insert(0, b);
         l
     }
@@ -317,6 +317,7 @@ impl Doc {
         let mut h = self.page.head.clone();
         let t = self.page.title();
         h.head.title = Some(t).filter(|t| !t.is_empty());
+        h.tint = self.page.blocks.first().and_then(|b| b.line.tint);
         h
     }
 

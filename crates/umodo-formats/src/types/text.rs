@@ -182,6 +182,8 @@ form! {
         boxes: Option<Boxes>,
         /// How wide the page is, in points. Without it, as wide as the area that shows it.
         width: Option<f64>,
+        /// A hue from 0 to 360 that tints the box of the page on a canvas.
+        tint: Option<f64>,
         /// Files in its folder that it doesn't show, such as notes that were converted to boxes.
         hides: Vec<String>,
         /// The number of its last change in its history.

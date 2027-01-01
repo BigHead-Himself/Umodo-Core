@@ -4,6 +4,7 @@
 pub mod lend;
 mod board;
 mod group;
+mod look;
 mod menu;
 mod nodes;
 mod overview;
@@ -42,6 +43,19 @@ pub(crate) struct Paper {
     /// The box that an area has jumped into, and the area; and the one whose part of an app has all the room.
     pub came: Option<(String, Area)>,
     pub full: Option<String>,
+    /// The space that it is in, and the path that it was looked for with.
+    pub space: Option<Rc<RefCell<Space>>>,
+    at: Option<PathBuf>,
+    /// Whose look is set in "Page View", and what was set there for the whole space.
+    pub whose: look::Whose,
+    looks: Vec<look::Dressed>,
+    again: Vec<look::Dressed>,
+}
+
+impl Paper {
+    fn new(page: Shared) -> Paper {
+        Paper { page, view: PageView::default(), back: vec![], forth: vec![], said: String::new(), came: None, full: None, space: None, at: None, whose: Default::default(), looks: vec![], again: vec![] }
+    }
 }
 
 pub(crate) struct Board {
@@ -141,11 +155,20 @@ impl Idex {
     }
 
     pub(crate) fn space(&mut self, root: &Path) -> Result<Rc<RefCell<Space>>, String> {
+        let s = self.known(root)?;
+        if s.try_borrow().is_ok_and(|s| s.looked().is_none()) {
+            s.borrow_mut().look(true);
+        }
+        Ok(s)
+    }
+
+    /// The same without a look at what is in its folder.
+    fn known(&mut self, root: &Path) -> Result<Rc<RefCell<Space>>, String> {
         self.spaces.retain(|s| s.strong_count() > 0);
         if let Some(s) = self.spaces.iter().filter_map(Weak::upgrade).find(|s| s.borrow().root == root) {
             return Ok(s);
         }
-        let s = Rc::new(RefCell::new(Space::open(root)?));
+        let s = Rc::new(RefCell::new(Space::begin(root)?));
         self.spaces.push(Rc::downgrade(&s));
         Ok(s)
     }
@@ -155,7 +178,7 @@ impl Idex {
     pub(crate) fn show_page(&mut self, cx: &mut Cx, area: Area, p: &Path) -> bool {
         match self.docs.get(p) {
             Ok(page) => {
-                self.all.insert(area, Surface::Page(Paper { page, view: PageView::default(), back: vec![], forth: vec![], said: String::new(), came: None, full: None }));
+                self.all.insert(area, Surface::Page(Paper::new(page)));
                 self.said(cx, area);
                 cx.changed(area);
                 true
@@ -624,7 +647,7 @@ impl App for Idex {
             None => {
                 let page = self.docs.put(Doc::new(&get("in").map_or(core().home.spaces(), PathBuf::from)));
                 cx.title(area, "Page", "file-text");
-                self.all.insert(area, Surface::Page(Paper { page, view: PageView::default(), back: vec![], forth: vec![], said: "Page".into(), came: None, full: None }));
+                self.all.insert(area, Surface::Page(Paper { said: "Page".into(), ..Paper::new(page) }));
             }
         }
     }
@@ -712,7 +735,7 @@ impl App for Idex {
         let of = with["key"].as_str().and_then(|k| k.rsplit_once('/')).map_or("", |k| k.0);
         match name {
             "dived" => self.dived(area, of, with["into"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect()),
-            "typed" => self.keep_guest(None, cx, area, of),
+            "typed" => drop(self.keep_guest(None, cx, area, of)),
             _ => {}
         }
         if name == "embed" {

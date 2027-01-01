@@ -31,8 +31,11 @@ impl Idex {
             ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
             return self.slide(cx, v.area, false);
         }
+        self.home_of(v.area);
+        let usual = self.usual(v.area);
         let Some(Surface::Page(a)) = self.all.get_mut(&v.area) else { return };
-        a.view.wide = core().settings.get("idex", "wide").as_f64().unwrap_or(760.0) as f32;
+        a.view.wide = super::look::wide() as f32;
+        a.view.usual = usual;
         a.view.numbers = core().settings.is_on("idex", "numbers");
         let page = a.page.clone();
         if a.view.only.is_some() {
@@ -62,7 +65,7 @@ impl Idex {
             if l.doc.page.version != before {
                 cx.changed(v.area);
             }
-            if l.doc.is_changed() || l.doc.wants_name() {
+            if l.doc.is_changed() || l.doc.wants_name() || a.space.as_ref().is_some_and(|s| s.borrow().is_changed()) {
                 ui.ctx().request_repaint_after_secs(0.9);
             }
             for s in std::mem::take(&mut lend.opens) {

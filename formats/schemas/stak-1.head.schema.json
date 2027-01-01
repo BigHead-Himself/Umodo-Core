@@ -52,6 +52,10 @@
           "type": "number",
           "description": "How wide the page is, in points. Without it, as wide as the area that shows it."
         },
+        "tint": {
+          "type": "number",
+          "description": "A hue from 0 to 360 that tints the box of the page on a canvas."
+        },
         "hides": {
           "type": "array",
           "items": {"type": "string"},

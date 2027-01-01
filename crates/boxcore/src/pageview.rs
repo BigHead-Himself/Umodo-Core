@@ -10,7 +10,9 @@ use metalcore::theme::{Theme, mix, th};
 use metalcore::*;
 use std::collections::HashMap;
 use umodo_formats::types::metal::{Inner, Layout};
-use umodo_formats::types::text::Boxes;
+use umodo_formats::types::canvas::Pages;
+use umodo_formats::types::look::Fonts;
+use umodo_formats::types::text::{Boxes, PageHead};
 
 /// How boxes look on a page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,9 +26,21 @@ pub enum Style {
 
 impl Style {
     pub const ALL: [(Style, &'static str, &'static str); 2] = [(Style::Titles, "titles", "Titles"), (Style::Panels, "panels", "Panels")];
+    /// The name that files say.
+    pub fn word(self) -> &'static str {
+        Self::ALL.iter().find(|s| s.0 == self).unwrap().1
+    }
+
     pub fn of(name: Option<&str>) -> Style {
         Self::ALL.iter().find(|s| Some(s.1) == name).map_or(Style::Titles, |s| s.0)
     }
+}
+
+/// How a page looks: what it says itself, and for the rest what its space says.
+pub fn worn(own: &PageHead, all: &Pages) -> Pages {
+    let (a, b) = (own.fonts.clone().unwrap_or_default(), all.fonts.clone().unwrap_or_default());
+    let f = Fonts { text: a.text.or(b.text), title: a.title.or(b.title), mono: a.mono.or(b.mono), small: a.small.or(b.small), ..Default::default() };
+    Pages { theme: own.theme.clone().or(all.theme.clone()), fonts: (f != Fonts::default()).then_some(f), width: own.width.or(all.width), ..Default::default() }
 }
 
 /// What was done to a box with its header.
@@ -54,6 +68,8 @@ pub struct PageView {
     pub numbers: bool,
     /// How wide the text is, if the page doesn't say it.
     pub wide: f32,
+    /// How the pages of its space look that don't say so themselves.
+    pub usual: Pages,
     /// Only this box and what is under it is shown.
     pub only: Option<u64>,
     /// Go there with the next picture.
@@ -108,7 +124,9 @@ impl PageView {
             self.active = boxes.first().map(|b| b.key);
         }
         self.at.clear();
-        let style = Style::of(p.head.theme.as_deref());
+        let look = worn(&p.head, &self.usual);
+        let style = Style::of(look.theme.as_deref());
+        self.edit.wear(look.fonts.as_ref().map(|f| fonts::faces(ui.ctx(), f)).unwrap_or_default());
         let room = ui.available_rect_before_wrap();
         let mut taken = false;
         let mut area = egui::ScrollArea::vertical().id_salt(id).auto_shrink(false);
@@ -119,7 +137,7 @@ impl PageView {
             let ground = Editor::ground(ui, id.with("text"), room);
             let r = ui.max_rect();
             let usual = if self.wide > 0.0 { self.wide } else { 760.0 };
-            let wide = p.head.width.map_or(usual, |w| w as f32).min(r.width() - 28.0).max(120.0);
+            let wide = look.width.map_or(usual, |w| w as f32).min(r.width() - 28.0).max(120.0);
             let x = r.min.x + ((r.width() - wide) / 2.0).max(14.0);
             let top = ui.cursor().min.y;
             let mut y = top + 18.0;
@@ -225,7 +243,7 @@ impl PageView {
         if !x.text.is_empty() || !whole || p.blocks.len() < 3 || self.edit.sel.to.block == b.key {
             let h = self.edit.title(ui, p, b, pos2(at.x, y), wide, 1.0);
             if x.text.is_empty() && !(self.edit.focus && self.edit.sel.to.block == b.key) {
-                let g = draw::lay(ui, draw::job(t, &draw::Type::new(t), Kind::Box, 0, &"Title".into(), wide));
+                let g = draw::lay(ui, draw::job(t, &self.edit.ty(t), Kind::Box, 0, &"Title".into(), wide));
                 ui.painter().add(egui::epaint::TextShape::new(pos2(at.x, y), g, t.c.faint).with_override_text_color(t.c.faint));
             }
             y += h + 10.0;

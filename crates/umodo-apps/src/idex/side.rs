@@ -1,5 +1,6 @@
 //! The panels that page and canvas share: they are about the active box, wherever it shows.
 
+use super::look::{self, Dress, Whose};
 use super::{Idex, STYLES, Surface};
 use crate::kit::{Leaf, Twig, tree};
 use boxcore::canvasview::links as links_of;
@@ -39,6 +40,8 @@ pub(crate) struct Side {
     differs: bool,
     /// The name for a version, while it is typed.
     pub name: Option<String>,
+    /// The fonts of this device.
+    pub fonts: Option<Rc<Vec<String>>>,
 }
 
 impl Side {
@@ -99,14 +102,14 @@ impl Idex {
             "outline" => self.outline(ui, v.area),
             "add" => self.adds(ui, cx, v.area),
             "wires" => self.wires(ui, v.area),
-            "box" => {
+            "box" => if !self.several(ui, cx, v.area) {
                 self.boxes(ui, cx, v.area);
                 self.node_box(ui, cx, v.area);
-            }
+            },
             "links" => self.links(ui, cx, v.area),
             "history" => self.history(ui, cx, v.area),
             "tools" => self.tools(ui, cx, v.area),
-            "canvas-view" => self.canvas_view(ui, v.area),
+            "canvas-view" => self.canvas_view(ui, cx, v.area),
             _ => self.page_view(ui, cx, v.area),
         }
     }
@@ -441,6 +444,8 @@ impl Idex {
             return;
         };
         let page = at.page.clone();
+        let usual = self.usual(area);
+        let back = if self.space_of(area).is_some() { "Like the other pages of the space" } else { "Back to default" };
         let mut l = page.borrow_mut();
         let p = &mut l.doc.page;
         let Some(b) = p.get(at.key).cloned() else { return };
@@ -464,10 +469,12 @@ impl Idex {
         }
         nest("brush", "Look").show(ui, |ui| {
             if root {
-                let mut s = Style::of(h.theme.as_deref());
-                Setv::new("", "Theme").choose(ui, &mut s, &[(Style::Titles, "Titles"), (Style::Panels, "Panels")], Some(Style::Titles));
-                if s != Style::of(h.theme.as_deref()) {
-                    h.theme = Style::ALL.iter().find(|x| x.0 == s).map(|x| x.1.to_string());
+                let of = Style::of(usual.theme.as_deref());
+                let was = h.theme.as_deref().map_or(of, |n| Style::of(Some(n)));
+                let mut s = was;
+                Setv::new("", "Theme").back(back).choose(ui, &mut s, &[(Style::Titles, "Titles"), (Style::Panels, "Panels")], Some(of));
+                if s != was {
+                    h.theme = (s != of).then(|| s.word().to_string());
                 }
             }
             let mut hue = new.line.tint.map(|t| t as f32);
@@ -507,15 +514,17 @@ impl Idex {
                     }
                     let now = [w as f64, if fixed { h as f64 } else { 0.0 }];
                     if w != first || h != hf || fixed != was.is_some_and(|s| s[1] > 0.0) {
-                        s.change("Size of a box", |c| boxcore::canvasview::set(c, &i, |t| t.size = Some(now)));
+                        s.slide("Size of a box", |c| boxcore::canvasview::set(c, &i, |t| t.size = Some(now)));
                     }
                 }
             } else if root {
-                let mut w = h.width.unwrap_or(core().settings.get("idex", "wide").as_f64().unwrap_or(760.0));
-                let first = w;
-                Setv::new("", "Width of the page").number(ui, &mut w, 300.0..=2400.0, 20.0, "");
-                if w != first {
-                    h.width = Some(w);
+                let of = usual.width.unwrap_or_else(super::look::wide);
+                let mut w = h.width.unwrap_or(of);
+                let (first, mut away) = (w, false);
+                let mut undo = || away = true;
+                Setv::new("", "Width of the text").back(back).resets(true).show(ui, h.width.is_some().then_some(&mut undo as &mut dyn FnMut()), |ui, room| ui.add(Num::new(&mut w).range(300.0, 2400.0).step(20.0).wide(room.min(110.0))).changed());
+                if away || w != first {
+                    h.width = Some(w).filter(|w| !away && *w != of);
                 }
             }
             if let Some(x) = &mut e2 {
@@ -546,12 +555,14 @@ impl Idex {
         }
         let sel = Sel::default();
         if new != *b || h != head {
-            p.change("Box", sel, |p| {
+            let wide = h.width != head.width;
+            let put = |p: &mut Page| {
                 p.head = h;
                 if let Some(i) = p.index(at.key) {
                     p.blocks[i] = new.into();
                 }
-            });
+            };
+            if wide { p.slides("Width of the text", at.key, put) } else { p.change("Box", sel, put) }
             cx.changed(area);
         }
         if let (Some(was), Some(now)) = (&embed, &e2)
@@ -817,27 +828,48 @@ impl Idex {
 
     fn page_view(&mut self, ui: &mut Ui, cx: &mut Cx, area: Area) {
         let mut convert = false;
+        let (fonts, usual) = (self.faces(), self.usual(area));
+        let mut all = None;
         let Some(Surface::Page(a)) = self.all.get_mut(&area) else { return };
-        let mut l = a.page.borrow_mut();
+        let page = a.page.clone();
+        let mut l = page.borrow_mut();
         let form = l.doc.form;
         let p = &mut l.doc.page;
+        // Names give way to controls.
+        let k = th(ui).size.zoom;
+        let (tight, small) = (flow::tight(ui, 790.0 * k), flow::tight(ui, 500.0 * k));
+        let name = |s: &'static str| if tight { "" } else { s };
         flow::row(ui, |ui| {
             if !matches!(form, Form::Markdown | Form::Code) {
-                let mut style = Style::of(p.head.theme.as_deref());
-                let was = style;
-                toggle::segments(ui, &mut style, &[(Style::Titles, "heading", "Titles", "Boxes look like the parts of a document"), (Style::Panels, "panels-top-left", "Panels", "Each box is a panel with a header")]);
-                if style != was {
-                    let name = Style::ALL.iter().find(|s| s.0 == style).map(|s| s.1.to_string());
-                    p.change("Theme", a.view.edit.sel, |p| p.head.theme = name);
+                // A page that isn't in a space only has its own look.
+                if a.space.is_some() {
+                    toggle::segments(ui, &mut a.whose, &[(Whose::Page, "file-text", "", "What follows is set for this page"), (Whose::Space, "shapes", "", "What follows is set for all pages of the space that don't have their own")]);
+                } else {
+                    a.whose = Whose::Page;
+                }
+                let mine = a.whose == Whose::Page;
+                let was = if mine { look::said(&p.head) } else { usual.clone() };
+                let mut d = Dress { own: was.clone(), under: if mine { usual } else { Default::default() }, back: if mine && a.space.is_some() { "Like the other pages of the space" } else { "Back to default" }, menu: false };
+                d.theme(ui, small);
+                d.width(ui, if small { 0.0 } else { 80.0 });
+                let r = ui.add(Btn::new(name("Fonts")).icon("a-large-small").arrow().tip("The fonts of texts, titles and code"));
+                pop::panel(&r, |ui| {
+                    ui.set_width(330.0 * th(ui).size.zoom);
+                    d.menu = true;
+                    d.fonts(ui, &fonts);
+                });
+                if d.own != was {
+                    if mine { look::dress(p, &was, d.own, a.view.edit.sel) } else { all = Some(d.own) }
+                    cx.changed(area);
                 }
             } else if form == Form::Markdown {
                 convert = ui.btn("wand-sparkles", "Convert", "Makes a page of Umodo of this Markdown note, with everything that boxes can do").clicked();
             }
             let mut on = core().settings.is_on("idex", "numbers");
-            if ui.lit(&mut on, "list-ordered", "Numbers", "Numbers on boxes: 1.2.3").clicked() {
+            if ui.lit(&mut on, "list-ordered", name("Numbers"), "Numbers on boxes: 1.2.3").clicked() {
                 let _ = core().settings.set("idex", "numbers", Some(json!(on)));
             }
-            ui.lit(&mut a.view.edit.only_read, "book", "Only read", "Nothing can be changed by mistake");
+            ui.lit(&mut a.view.edit.only_read, "book", name("Only read"), "Only read: nothing can be changed by mistake");
             let n = p.word_count(Some(a.view.edit.sel).filter(|s| !s.is_empty()));
             ui.faint(&format!("{} words, {} min", number::write(n as f64, 1.0), (n as f32 / 220.0).ceil().max(1.0)));
         });
@@ -863,6 +895,10 @@ impl Idex {
                 }
                 Err(e) => cx.toast("triangle-alert", e),
             }
+        }
+        drop(l);
+        if let Some(l) = all {
+            self.dress_all(cx, area, l);
         }
     }
 }

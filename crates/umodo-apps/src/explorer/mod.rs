@@ -106,7 +106,7 @@ fn draw(ui: &mut Ui, i: &Item, seen: &Seen, w: &Waker) -> bool {
                         ui.set_max_width(wide - 20.0);
                         ui.md(&s);
                     } else {
-                        let job = code::colored(&t, &s, code::lang(&ext), f32::INFINITY);
+                        let job = code::colored(&t, &t.mono(), &s, code::lang(&ext), f32::INFINITY);
                         let g = ui.ctx().fonts_mut(|f| f.layout_job(job));
                         let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
                         ui.painter().galley(r.min, g, t.c.text);

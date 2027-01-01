@@ -7,6 +7,7 @@ use crate::md;
 use crate::page::{Block, Boxed, Do, Kind, Page, Sel, Spot, TableDo};
 use egui::text::CCursor;
 use egui::{Event, Galley, Id, Key, Modifiers, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use metalcore::fonts::Faces;
 use metalcore::theme::{Theme, mix, th};
 use metalcore::*;
 use std::collections::HashMap;
@@ -117,6 +118,8 @@ pub struct Editor {
     pub keep: bool,
     /// How high blocks are, at this width, as long as they are the same.
     high: HashMap<(u64, usize), (usize, u32, f32)>,
+    /// The fonts of the page, where they aren't the usual ones.
+    faces: Faces,
 }
 
 /// What was copied last, to paste it as what it was.
@@ -125,6 +128,20 @@ static CLIP: Mutex<(String, Vec<Block>)> = Mutex::new((String::new(), vec![]));
 const GAP: f32 = crate::tile::GAP;
 
 impl Editor {
+    /// Takes other fonts for the text. True: they aren't the same as before.
+    pub fn wear(&mut self, f: Faces) -> bool {
+        if self.faces == f {
+            return false;
+        }
+        self.faces = f;
+        self.high.clear();
+        true
+    }
+
+    pub fn ty(&self, t: &Theme) -> Type {
+        Type::with(t, &self.faces)
+    }
+
     /// The level that a title looks like.
     fn level(&self, k: Kind, l: u32) -> u32 {
         match k {
@@ -362,7 +379,7 @@ impl Editor {
     pub fn mouse(&mut self, ui: &Ui, p: &mut Page, id: Id, resp: &Response, taken: bool, out: &mut Vec<Out>) {
         let (now, at, shift, ctrl) = ui.input(|i| (i.time, i.pointer.interact_pos(), i.modifiers.shift, i.modifiers.ctrl));
         let t = th(ui);
-        let ty = Type::new(&t);
+        let ty = self.ty(&t);
         let at = at.unwrap_or_default();
         let hit = self.placed[self.from..].iter().find(|o| o.rect.contains(at));
         if resp.hovered() {
@@ -500,7 +517,7 @@ impl Editor {
 
     fn text(&mut self, ui: &mut Ui, t: &Theme, ty: &Type, p: &Page, i: usize, cell: usize, f: &Flat, at: Pos2, wide: f32, z: f32) -> f32 {
         let b = &p.blocks[i];
-        let job = if b.kind == Kind::Code { crate::code::colored(t, f.text(), crate::code::lang(b.line.language.as_deref().unwrap_or("")), wide) } else { draw::job(t, ty, b.kind, self.level(b.kind, b.level()), f, wide) };
+        let job = if b.kind == Kind::Code { crate::code::colored(t, &ty.mono, f.text(), crate::code::lang(b.line.language.as_deref().unwrap_or("")), wide) } else { draw::job(t, ty, b.kind, self.level(b.kind, b.level()), f, wide) };
         let g = draw::lay(ui, job);
         let size = g.size() * z;
         let r = Rect::from_min_size(at, vec2(wide * z, size.y));
@@ -718,7 +735,7 @@ impl Editor {
     #[allow(clippy::too_many_arguments)]
     pub fn body(&mut self, ui: &mut Ui, p: &Page, b: &Boxed, at: Pos2, wide: f32, z: f32, lend: &mut dyn Lend, taken: &mut bool, out: &mut Vec<Out>) -> f32 {
         let t = th(ui);
-        let ty = Type::new(&t);
+        let ty = self.ty(&t);
         let lines: Vec<usize> = (b.own.start + 1..b.own.end).collect();
         let mut y = at.y;
         let mut last: Option<Kind> = None;
@@ -833,7 +850,7 @@ impl Editor {
     /// The title of a box, as text.
     pub fn title(&mut self, ui: &mut Ui, p: &Page, b: &Boxed, at: Pos2, wide: f32, z: f32) -> f32 {
         let t = th(ui);
-        let ty = Type::new(&t);
+        let ty = self.ty(&t);
         let x = p.blocks[b.own.start].clone();
         let h = self.text(ui, &t, &ty, p, b.own.start, 0, &x.text, at, wide, z);
         if x.text.is_empty() && self.sel.to.block == x.key && self.focus {

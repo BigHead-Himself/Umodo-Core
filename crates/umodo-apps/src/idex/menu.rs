@@ -446,6 +446,9 @@ impl Idex {
     }
 
     fn back(&mut self, cx: &mut Cx, area: Area, forth: bool) {
+        if self.undress(cx, area, forth) {
+            return;
+        }
         match self.all.get_mut(&area) {
             Some(Surface::Page(p)) => {
                 let mut l = p.page.borrow_mut();

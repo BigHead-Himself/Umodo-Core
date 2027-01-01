@@ -51,6 +51,10 @@
       "description": "The place that is shown when it opens: x, y, and how much larger than life."
     },
     "grid": {"type": "number", "description": "The distance between the dots, in points."},
+    "pages": {
+      "description": "How the pages of the space look, for all that a page doesn't say itself.",
+      "$ref": "#/$defs/Pages"
+    },
     "seq": {"type": "integer", "description": "The number of its last change in its history.", "minimum": 0}
   },
   "required": ["umodo", "things"],
@@ -1319,6 +1323,28 @@
         {"type": "string", "const": "flow", "description": "Values flow from an output to an input."}
       ]
     },
-    "Arrow": {"type": "string", "enum": ["end", "start", "both", "none"]}
+    "Arrow": {"type": "string", "enum": ["end", "start", "both", "none"]},
+    "Pages": {
+      "type": "object",
+      "properties": {
+        "theme": {"type": "string", "description": "\"titles\" or \"panels\"."},
+        "fonts": {
+          "description": "The size of the font for titles is that of a box right on the page. All others go with it.",
+          "$ref": "#/$defs/Fonts"
+        },
+        "width": {"type": "number", "description": "How wide they are, in points."}
+      },
+      "description": "How pages look."
+    },
+    "Fonts": {
+      "type": "object",
+      "properties": {
+        "text": {"type": "string"},
+        "title": {"type": "string"},
+        "mono": {"type": "string", "description": "For code."},
+        "small": {"type": "string"}
+      },
+      "description": "Fonts are written with their name, thickness and size: \"Segoe UI Semibold 16\". Several names, separated by commas,\nare tried in this order."
+    }
   }
 }

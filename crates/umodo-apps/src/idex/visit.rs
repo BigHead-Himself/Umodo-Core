@@ -5,7 +5,6 @@ use super::parts::{self, Shown};
 use super::{Idex, Paper, Surface};
 use boxcore::guest::{Asked, Guest};
 use boxcore::page::{Block, Do, Kind};
-use boxcore::pageview::PageView;
 use boxcore::space::Shared;
 use egui::{Pos2, Ui, Vec2, pos2, vec2};
 use metalcore::*;
@@ -192,7 +191,7 @@ impl Idex {
     }
 
     fn paper_of(&mut self, cx: &mut Cx, area: Area, page: Shared) {
-        self.all.insert(area, Surface::Page(Paper { page, view: PageView::default(), back: vec![], forth: vec![], said: String::new(), came: None, full: None }));
+        self.all.insert(area, Surface::Page(Paper::new(page)));
         self.said(cx, area);
     }
 
@@ -213,11 +212,11 @@ impl Idex {
         }
     }
 
-    /// A box that was only there for now becomes one like the others.
-    pub(super) fn keep_guest(&mut self, ui: Option<&Ui>, cx: &mut Cx, area: Area, name: &str) {
-        let Some(l) = self.guests(area) else { return };
-        let Some(g) = l.iter().position(|g| g.name == name).map(|n| l.remove(n)) else { return };
-        let Tiles::Slot(own) = g.ui.clone() else { return };
+    /// A box that was only there for now becomes one like the others. What it is called then.
+    pub(super) fn keep_guest(&mut self, ui: Option<&Ui>, cx: &mut Cx, area: Area, name: &str) -> Option<String> {
+        let l = self.guests(area)?;
+        let g = l.iter().position(|g| g.name == name).map(|n| l.remove(n))?;
+        let Tiles::Slot(own) = g.ui.clone() else { return None };
         let new = match self.all.get_mut(&area) {
             Some(Surface::Canvas(b)) => {
                 let mut s = b.space.borrow_mut();
@@ -241,7 +240,7 @@ impl Idex {
                 e.focus = false;
                 page.blocks.iter().find(|b| b.line.ui.is_some() && !had.contains(&b.key)).map_or(String::new(), |b| format!("line {}", b.key))
             }
-            None => return,
+            None => return None,
         };
         let at = self.place_of(area);
         for c in self.came.values_mut().filter(|c| c.name == name && at.as_ref().is_some_and(|a| a.is(&c.at))) {
@@ -250,17 +249,28 @@ impl Idex {
         let came = match self.all.get_mut(&area) {
             Some(Surface::Page(p)) => &mut p.came,
             Some(Surface::Canvas(b)) => &mut b.came,
-            None => return,
+            None => return None,
         };
         if let Some(c) = came.as_mut().filter(|c| c.0 == name) {
-            c.0 = new;
+            c.0 = new.clone();
         }
         cx.changed(area);
+        Some(new)
+    }
+
+    /// A wire was drawn between two boxes that are not both kept yet. Now they are, and get their wire.
+    pub(super) fn tie(&mut self, ui: &Ui, cx: &mut Cx, area: Area, from: String, to: String) {
+        let mut own = |n: String| match self.guests(area).is_some_and(|l| l.iter().any(|g| g.name == n)) { true => self.keep_guest(Some(ui), cx, area, &n), false => Some(n) };
+        if let (Some(a), Some(b)) = (own(from), own(to))
+            && let Some(o) = self.board(area)
+        {
+            o.view.ties = Some((a, b));
+        }
     }
 
     pub(super) fn asked(&mut self, ui: &Ui, cx: &mut Cx, area: Area, name: &str, a: Asked) {
         match a {
-            Asked::Keep => self.keep_guest(Some(ui), cx, area, name),
+            Asked::Keep => drop(self.keep_guest(Some(ui), cx, area, name)),
             Asked::Away => {
                 if let Some(l) = self.guests(area) {
                     l.retain(|g| g.name != name);

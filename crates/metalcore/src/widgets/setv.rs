@@ -16,6 +16,8 @@ pub struct Setv<'a> {
     copy: bool,
     locked: Option<&'a mut bool>,
     resets: bool,
+    /// What the button says that brings the usual value back.
+    back: &'a str,
     /// The share of the room that the title gets. A longer one gets more, as long as the control has `needs`.
     share: f32,
     needs: f32,
@@ -32,7 +34,7 @@ pub struct Did {
 
 impl<'a> Setv<'a> {
     pub fn new(icon: &'a str, title: &'a str) -> Setv<'a> {
-        Setv { icon, title, tip: "", mixed: false, copy: false, locked: None, resets: false, share: 0.4, needs: 86.0 }
+        Setv { icon, title, tip: "", mixed: false, copy: false, locked: None, resets: false, back: "Back to default", share: 0.4, needs: 86.0 }
     }
     pub fn tip(mut self, s: &'a str) -> Self {
         self.tip = s;
@@ -57,6 +59,10 @@ impl<'a> Setv<'a> {
     /// nothing in the row moves when the value changes, least of all a slider that is being dragged.
     pub fn resets(mut self, r: bool) -> Self {
         self.resets = r;
+        self
+    }
+    pub fn back(mut self, s: &'a str) -> Self {
+        self.back = s;
         self
     }
     pub fn share(mut self, s: f32) -> Self {
@@ -106,7 +112,7 @@ impl<'a> Setv<'a> {
                 button::padlock(ui, l, "Keep it from being changed");
             }
             if let Some(reset) = reset {
-                if ui.add(Btn::new("").icon("undo-2").flat().tip("Back to default")).clicked() {
+                if ui.add(Btn::new("").icon("undo-2").flat().tip(self.back)).clicked() {
                     reset();
                     did.changed = true;
                 }
