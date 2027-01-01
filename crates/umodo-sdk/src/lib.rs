@@ -4,6 +4,7 @@
 pub mod ai;
 pub mod color;
 pub mod cx;
+pub mod explore;
 pub mod kit;
 pub mod manifest;
 pub mod node;

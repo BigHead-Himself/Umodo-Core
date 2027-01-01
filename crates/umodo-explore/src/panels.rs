@@ -6,7 +6,7 @@ use egui::Ui;
 use metalcore::pop::{Ended, Pop};
 use serde_json::json;
 use umodo_formats::types::info::ViewKind;
-use umodo_host::{AreaKind, Cx, Division, Edge, Panel, Section, View};
+use umodo_host::{Cx, Section, View};
 
 /// The sections that every area with results can have.
 pub fn sections() -> Vec<Section> {
@@ -23,22 +23,6 @@ pub fn sections() -> Vec<Section> {
         Section::new("preview", "Preview", "eye", "What the selected thing looks like").fills().head(24.0),
         Section::new("mini", "Mini-Expo", "folder-search", "A smaller search of its own, for things on the side").fills().many(),
     ]
-}
-
-/// An area with results and the usual panels around it. `right`: the sections at the right, those of the app first.
-pub fn area(name: &str, title: &str, icon: &str, about: &str, trees: &[Tree], right: &[&str]) -> AreaKind {
-    let mut left: Vec<&str> = trees.iter().map(|t| ["folders", "tags", "contexts"][*t as usize]).collect();
-    left.push("filters");
-    let mut l: Vec<&str> = right.to_vec();
-    l.extend(["spy", "mini"].into_iter().filter(|s| !right.contains(s)));
-    let r = Division::new(300.0, &l[..1]).inactive(&l[1..]).hidden(&["infos"]);
-    let r = Panel::at(Edge::Right).with(r);
-    AreaKind::new(name, title, icon, about)
-        .gives(&["item"])
-        .panel(Panel::at(Edge::Top).with(Division::bar("select")).with(Division::new(0.0, &["seeks"])))
-        .panel(Panel::at(Edge::Left).with(Division::new(210.0, &left[..1]).inactive(&left[1..])))
-        .panel(if right.is_empty() { r.closed() } else { r })
-        .panel(Panel::at(Edge::Bottom).with(Division::bar("view")).closed())
 }
 
 impl Explorer {

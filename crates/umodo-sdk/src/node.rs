@@ -181,6 +181,8 @@ kinds! {
     Nest { icon s, title s, info s, says s, about s, closed y, fixed y, mini y, drag y, dim b, tint (Option<f32>) }
     Seg { raised y, sunken y, hole y, moat y, beside y, pad (Option<f32>), tint (Option<f32>), icon s, title s }
     Divider {}
+    /// The results of an area that shows some, or one of the sections around them: whatever belongs in the part that it is in.
+    Explore {}
     /// Something that can be clicked or dragged as a whole.
     Region { on b }
     // ----- what pops up ----------------------------------------------------------------------------------------

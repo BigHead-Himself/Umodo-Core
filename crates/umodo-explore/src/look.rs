@@ -1,7 +1,7 @@
 //! What there is to know about a thing: what it looks like, and its infos.
 
 use crate::explorer::{Did, Edit, Explorer, pretty};
-use crate::item::{InfoKind, Item, Shown};
+use umodo_sdk::explore::{InfoKind, Item, Shown};
 use crate::source::{Relation, Tree, plain};
 use egui::{Id, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
 use metalcore::draw::{line, put, wheel};

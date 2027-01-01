@@ -2,9 +2,11 @@
 //! other. It shows what the app has described, tells it what somebody does with that, and hands on everything else.
 
 mod draw;
+mod finds;
 mod kit;
 
 use crate::draw::{Draw, Kept, theme_of};
+use crate::finds::{Finds, whole};
 use egui::Ui;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -66,6 +68,7 @@ pub struct Thin {
     /// The app has seen so many messages.
     seen: u64,
     carried: Option<umodo_sdk::Load>,
+    finds: Finds,
     wait: [Duration; 2],
 }
 
@@ -82,7 +85,7 @@ impl Thin {
         if let Err(e) = fits(contract, &manifest) {
             panic!("{e}");
         }
-        Thin { out: Arc::new(Mutex::new(Out { to: ends.to, n: 0 })), from: Some(ends.from), put, get, manifest, child, parts: Default::default(), holds: vec![], saved: Default::default(), seen: 0, carried: None, wait: [FIRST, SOON] }
+        Thin { out: Arc::new(Mutex::new(Out { to: ends.to, n: 0 })), from: Some(ends.from), put, get, manifest: whole(manifest), child, parts: Default::default(), holds: vec![], saved: Default::default(), seen: 0, carried: None, finds: Finds::new(), wait: [FIRST, SOON] }
     }
 
     fn say(&self, m: To) -> u64 {
@@ -102,6 +105,11 @@ impl Thin {
             }
             Back::Saved { area, state } => drop(self.saved.insert(area, state)),
             Back::Say { say } => cx.say(say),
+            Back::Run { run } => return self.finds.ex.run(cx, &run),
+            m @ (Back::Seeks { .. } | Back::List { .. } | Back::Things { .. } | Back::Explorer { .. } | Back::Do { .. }) => {
+                self.finds.take(cx, &self.manifest.name, m);
+                return true;
+            }
             Back::Seen { n } => {
                 self.seen = n;
                 self.parts.values_mut().for_each(|p| p.kept.set.retain(|_, v| v.1 > n));
@@ -131,6 +139,12 @@ impl Thin {
             }
         }
         true
+    }
+
+    /// What is to be seen now where results are, and what somebody did there, goes to the app if it is new.
+    fn explored(&mut self, cx: &mut Cx) -> Option<u64> {
+        let news = self.finds.news(cx);
+        news.into_iter().map(|m| self.say(m)).max()
     }
 
     /// Where every picture is wanted whole, what comes of a message is there before the next thing happens.
@@ -213,17 +227,21 @@ impl App for Thin {
 
     fn open(&mut self, cx: &mut Cx, area: Area, kind: &str, state: &Value) {
         self.saved.insert(area, state.clone());
+        if self.manifest.areas.iter().any(|a| a.finds && a.name == kind) {
+            self.finds.states.insert(area, state.clone());
+        }
         self.told(cx, To::Open(Opened { area, kind: kind.into(), state: state.clone() }));
     }
 
     fn close(&mut self, cx: &mut Cx, area: Area) {
         self.parts.retain(|k, _| k.0 != area);
         self.saved.remove(&area);
+        self.finds.close(area);
         self.told(cx, To::Close { area });
     }
 
     fn save(&self, area: Area) -> Value {
-        self.saved.get(&area).cloned().unwrap_or_default()
+        self.finds.save(area, self.saved.get(&area))
     }
 
     fn tick(&mut self, cx: &mut Cx) {
@@ -254,6 +272,10 @@ impl App for Thin {
             let n = self.say(To::Show { area: v.area, part: v.part.clone(), seen: now });
             if first || cx.hello.quiet {
                 self.until(cx, n, self.wait[0]);
+                // Now it can be that results are shown, and then the app wants to know which.
+                if let Some(n) = self.explored(cx) {
+                    self.until(cx, n, self.wait[0]);
+                }
             }
         }
         let p = self.parts.get_mut(&key).expect("a part that is shown");
@@ -272,12 +294,9 @@ impl App for Thin {
             }
         }
         let p = self.parts.get_mut(&key).expect("a part that is shown");
-        let mut d = Draw { t: theme_of(ui), k: &mut p.kept, cx, did: vec![], v, room: None };
+        let mut d = Draw { t: theme_of(ui), k: &mut p.kept, cx, did: vec![], v, room: None, finds: &mut self.finds.ex, found: false };
         d.inside(ui, &tree.inside);
-        let did = d.did;
-        if did.is_empty() {
-            return;
-        }
+        let (did, found) = (d.did, d.found);
         let mut last = 0;
         for (id, what) in did {
             last = self.say(To::Did { area: v.area, part: v.part.clone(), id, what });
@@ -286,13 +305,17 @@ impl App for Thin {
                 s.1 = last;
             }
         }
+        if found && let Some(n) = self.explored(cx) {
+            last = n;
+        }
         // The picture that is seen has what comes of it already.
-        if self.until(cx, last, self.wait[1]) {
+        if last > 0 && self.until(cx, last, self.wait[1]) {
             ui.ctx().request_discard("the app's answer");
         }
     }
 
     fn drawn(&mut self, cx: &mut Cx) {
+        self.explored(cx);
         let out = &self.out;
         for (k, p) in self.parts.iter_mut().filter(|(_, p)| !p.drawn && p.window == cx.window && p.seen.is_some()) {
             p.seen = None;

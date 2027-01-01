@@ -2,7 +2,7 @@
 //! and kept until something else is shown.
 
 use crate::explorer::{Did, Explorer};
-use crate::item::{InfoKind, Item, Shown, local_now, local_us};
+use umodo_sdk::explore::{InfoKind, Item, Shown, local_now, local_us};
 use crate::options::Opts;
 use crate::source::{Bond, Tree, plain};
 use crate::table::sum_up;

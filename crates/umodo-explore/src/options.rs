@@ -1,7 +1,7 @@
 //! What each view offers besides: the options, told as data. The View Selector draws them, the views ask for them.
 
 use crate::explorer::{Did, Explorer};
-use crate::item::{InfoKind, Shown};
+use umodo_sdk::explore::{InfoKind, Shown};
 use serde_json::{Value as Json, json};
 use umodo_formats::types::info::{Together, View, ViewKind};
 

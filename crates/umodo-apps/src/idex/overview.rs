@@ -112,7 +112,7 @@ impl Overview {
         e.nothing = ("This space is empty".into(), "Write something on its canvas, or put files into its folder.".into());
         e.missed = Some(Action::new("texts", "text-search", "Look into the texts too", "").about("Opens the content: what is written in the boxes is searched as well"));
         // Open, rename and delete are there already.
-        e.lacks = vec!["duplicate", "cut", "copy", "paste", "beside", "rename:text", "delete:text", "delete:title", "delete:object"];
+        e.lacks = ["duplicate", "cut", "copy", "paste", "beside", "rename:text", "delete:text", "delete:title", "delete:object"].map(String::from).to_vec();
         e.actions = vec![
             Action::new("slide", "panel-bottom-open", "Slide to it: canvas or page", "").only(&["stak", "box", "embed", "title", "text", "note"]),
             Action::new("copy-path", "link", "Copy the path", ""),

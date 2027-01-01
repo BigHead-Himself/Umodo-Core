@@ -1,10 +1,11 @@
 //! The state of a Contents area: what is searched, how it is shown, what is selected, and the commands on it.
 
-use crate::item::{InfoKind, Item};
+use umodo_sdk::explore::{InfoKind, Item};
 use crate::pictures::Pictures;
 use crate::shelf::{Last, Saved, Shelf};
 use crate::source::{Ask, Found, Source, Tree};
 use crate::views::Lay;
+pub use umodo_sdk::explore::{Action, Did};
 use crate::want::Want;
 use egui::Rect;
 use serde_json::{Value as Json, json};
@@ -14,68 +15,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use umodo_formats::time::Now;
 use umodo_formats::types::info::{Filter, InfoLook, Place, Search, Seek, Show, ShowMore, View, ViewKind};
-use umodo_host::{Chosen, Command, Context, Cx, How, Load, Run};
-
-/// Something that the app can do with items.
-#[derive(Clone, Debug, Default)]
-pub struct Action {
-    pub name: String,
-    pub icon: String,
-    pub title: String,
-    pub keys: String,
-    pub danger: bool,
-    /// After a line in the menu.
-    pub line: bool,
-    /// Kinds of items that it is for. Without any, all.
-    pub kinds: Vec<String>,
-    /// What it does, for the tooltip of a button.
-    pub about: String,
-}
-
-impl Action {
-    pub fn new(name: &str, icon: &str, title: &str, keys: &str) -> Action {
-        Action { name: name.into(), icon: icon.into(), title: title.into(), keys: keys.into(), ..Default::default() }
-    }
-    pub fn line(mut self) -> Self {
-        self.line = true;
-        self
-    }
-    pub fn about(mut self, s: &str) -> Self {
-        self.about = s.into();
-        self
-    }
-    pub fn danger(mut self) -> Self {
-        self.danger = true;
-        self
-    }
-    pub fn only(mut self, kinds: &[&str]) -> Self {
-        self.kinds = kinds.iter().map(|k| k.to_string()).collect();
-        self
-    }
-}
-
-/// What somebody did, for the app to carry out.
-#[derive(Clone, Debug)]
-pub enum Did {
-    Open(Item, How),
-    /// An action of the app, or one that all have: "new", "duplicate", "delete", "hide", "toggle", "copy", "cut", "paste".
-    Act(String, Vec<Item>),
-    /// An info gets another value.
-    Set(Vec<String>, String, Json),
-    /// Things go to another folder, tag or context. True: they stay where they were too.
-    Move(Vec<String>, Tree, String, bool),
-    /// Something else was dropped on a place in a tree, or on the results ("").
-    Dropped(Load, Tree, String),
-    /// Something else is selected.
-    Picked,
-    /// What the area is saved with has changed.
-    Changed,
-    NewFolder(Tree, String),
-    /// The panels of the area are as this says.
-    Arrange(Json),
-    /// Back to what was open when this one was saved: [`crate::mini::hop_to`] says what.
-    Hop(Box<Saved>),
-}
+use umodo_host::{Chosen, Command, Context, Cx, How, Run};
 
 /// What was looked at once, to go back to.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -205,7 +145,7 @@ pub struct Explorer {
     pub locked: bool,
     /// What usually can be done with things, but not with these: "duplicate", "cut", "copy", "paste", "rename", "beside",
     /// "delete". "delete:title": not with things of this kind.
-    pub lacks: Vec<&'static str>,
+    pub lacks: Vec<String>,
     /// What can be done when nothing was found: name, icon, title and tooltip of a button. A click is [`Did::Act`].
     pub missed: Option<Action>,
     /// The rows of a tree that the source has made, as they were drawn last.
@@ -956,6 +896,11 @@ impl Explorer {
             self.reveal = true;
             self.did.push(Did::Picked);
         }
+    }
+
+    /// The area that it is in, before anything of it is drawn.
+    pub fn area(&mut self, a: umodo_host::Area) {
+        self.area = a;
     }
 
     /// What is chosen here, if that is something else than the last time.

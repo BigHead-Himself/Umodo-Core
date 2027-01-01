@@ -126,3 +126,15 @@ pub mod day {
         add_days(d, -(d.weekday().to_monday_zero_offset() as i64))
     }
 }
+
+/// A number as it is written: no more digits than the step has, and no zeros at the end.
+pub fn number(v: f64, step: f64) -> String {
+    let digits = digits(step);
+    let s = format!("{v:.digits$}");
+    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else if s == "-0" { "0".into() } else { s }
+}
+
+/// How many digits after the point a step like this needs.
+pub fn digits(step: f64) -> usize {
+    (0..9).find(|d| { let x = step.abs() * 10f64.powi(*d); (x - x.round()).abs() < 1e-6 && x.round() >= 1.0 }).unwrap_or(4) as usize
+}

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use umodo_formats::time::Now;
 
 /// What comes with a command.
@@ -90,6 +90,9 @@ pub struct Cx {
     pub window: Win,
     #[doc(hidden)]
     pub says: Vec<Say>,
+    /// What is said about areas with results.
+    #[doc(hidden)]
+    pub wire: Arc<Mutex<crate::explore::Wire>>,
     tips: TipsBar,
     #[doc(hidden)]
     pub contexts: BTreeSet<String>,
@@ -105,7 +108,7 @@ pub struct Cx {
 
 impl Cx {
     pub fn new(name: &str, services: Arc<dyn Services>, waker: Waker) -> Cx {
-        Cx { hello: Hello::default(), services, waker, teller: Teller(None), drag: None, shown: Default::default(), window: 0, says: vec![], tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
+        Cx { hello: Hello::default(), services, waker, teller: Teller(None), drag: None, shown: Default::default(), window: 0, says: vec![], wire: Default::default(), tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
     }
 
     #[doc(hidden)]

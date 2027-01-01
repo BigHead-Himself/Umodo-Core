@@ -38,6 +38,9 @@ pub(crate) struct Draw<'a> {
     pub v: &'a View<'a>,
     /// What the app took for the width of the group that is drawn now, and how wide it is.
     pub room: Option<(f32, f32)>,
+    /// The areas with results, and whether something of them was drawn.
+    pub finds: &'a mut umodo_explore::Explores,
+    pub found: bool,
 }
 
 pub(crate) fn color(t: &Theme, c: &Color) -> Option<Color32> {

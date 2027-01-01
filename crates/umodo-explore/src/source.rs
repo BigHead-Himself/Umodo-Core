@@ -1,6 +1,7 @@
 //! Where items come from, and how they are searched, sorted and grouped when they are all in memory.
 
-use crate::item::{Fold, InfoKind, Item, Kind, Shown};
+use umodo_sdk::explore::{Fold, InfoKind, Item, Kind, Of, Shown};
+pub use umodo_sdk::explore::Tree;
 use crate::want::Want;
 use serde_json::Value as Json;
 use std::cmp::Ordering;
@@ -10,32 +11,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use umodo_formats::arrange::{By, What};
 use umodo_formats::formula::{self, Formula};
-use umodo_formats::infos::InfoPath;
 pub use umodo_formats::query::Relation;
 use umodo_formats::query::{self, Matcher, Query, Test, TextMatcher, natural};
 use umodo_formats::time::Now;
 use umodo_formats::value::Value;
-
-/// The kinds of trees that things can be browsed by.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Tree {
-    #[default]
-    Folders,
-    Tags,
-    Contexts,
-}
-
-impl Tree {
-    pub fn title(self) -> &'static str {
-        ["Folders", "Tags", "Contexts"][self as usize]
-    }
-    pub fn icon(self) -> &'static str {
-        ["folder", "hash", "blend"][self as usize]
-    }
-    pub fn info(self) -> &'static str {
-        ["folder", "tags", "contexts"][self as usize]
-    }
-}
 
 /// What is asked for.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -282,24 +261,6 @@ fn has_tag(i: &Item, t: &str) -> bool {
     i.list("tags").iter().any(|x| { let x = x.to_lowercase(); x == low || x.strip_prefix(&low).is_some_and(|r| r.starts_with('/')) })
 }
 
-struct Of<'a>(&'a Item);
-
-impl formula::Infos for Of<'_> {
-    fn get(&self, p: &InfoPath) -> Vec<Value> {
-        match self.0.get(&p.to_string()) {
-            Json::Null => vec![],
-            Json::Array(a) => a.iter().map(|x| Value::read(x, None)).collect(),
-            j => vec![Value::read(&j, None)],
-        }
-    }
-}
-
-/// What a formula gives for a thing.
-pub(crate) fn worked_out(i: &Item, f: &str) -> Json {
-    let Ok(f) = formula::parse(f.trim()) else { return Json::Null };
-    f.run(&Of(i), &Now::here()).value().map_or(Json::Null, |v| v.write())
-}
-
 impl Finder {
     pub fn new(text: &str, now: &Now) -> Finder {
         fn go(q: &Query, now: &Now) -> Q {
@@ -392,6 +353,22 @@ impl Listed {
             self.mark += 1;
             self.counted.clear();
         }
+    }
+
+    /// Something else than the things is different.
+    pub fn again(&mut self) {
+        self.mark += 1;
+        self.counted.clear();
+    }
+
+    /// From the `at`th on, `cut` things are taken out, and these are put there.
+    pub fn change(&mut self, at: usize, cut: usize, put: Vec<Item>) {
+        let l = Arc::make_mut(&mut self.items);
+        let at = at.min(l.len());
+        let end = (at + cut).min(l.len());
+        l.splice(at..end, put);
+        self.mark += 1;
+        self.counted.clear();
     }
 
     pub fn items(&self) -> &Arc<Vec<Item>> {
@@ -601,7 +578,7 @@ impl Source for Listed {
             y.folder.cmp(&x.folder).then_with(|| if sort.is_empty() && group.is_empty() { a.2.cmp(&b.2) } else { natural(&x.title.to_lowercase(), &y.title.to_lowercase()) })
         });
         let say = |g: &By, v: &Value| {
-            if let Some(s) = crate::item::say_step(g, v, now) {
+            if let Some(s) = umodo_sdk::explore::say_step(g, v, now) {
                 return s;
             }
             let What::Info(p) = &g.what else { return v.say() };

@@ -56,6 +56,10 @@ impl Draw<'_> {
     /// None: it isn't one of these, or it has nothing that can be clicked as a whole.
     pub(crate) fn service(&mut self, ui: &mut Ui, n: &Node) -> Option<Response> {
         match &n.what {
+            What::Explore(_) => {
+                self.found = true;
+                self.finds.view(ui, self.cx, self.v);
+            }
             What::Lanes(x) => return Some(self.lanes(ui, n.id, x)),
             What::Graph(x) => return Some(self.graph(ui, n.id, x)),
             What::Heat(x) => {

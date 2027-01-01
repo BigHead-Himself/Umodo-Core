@@ -8,6 +8,7 @@ description = "Stands in the core for an app that only describes its views: draw
 [dependencies]
 metalcore.workspace = true
 umodo-formats.workspace = true
+umodo-explore.workspace = true
 umodo-host.workspace = true
 umodo-sdk.workspace = true
 egui.workspace = true

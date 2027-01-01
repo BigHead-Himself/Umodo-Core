@@ -3,7 +3,7 @@
 
 use crate::ask::{About, Prompt};
 use crate::explorer::{Did, Explorer};
-use crate::item::{Item, say_time};
+use umodo_sdk::explore::{Item, say_time};
 use crate::seeks;
 use crate::source::Finder;
 use egui::{Sense, Ui, pos2};
@@ -288,7 +288,7 @@ impl Explorer {
             return k.4.clone();
         }
         let mut out: Vec<One> = vec![];
-        let own = |k: &crate::item::InfoKind| One { path: k.name.clone(), title: k.title.clone(), branch: vec![], depth: 1, icon: k.icon.clone(), about: k.about.clone(), from: if k.from.is_empty() { "Umodo".into() } else { k.from.clone() }, changed: k.changed };
+        let own = |k: &umodo_sdk::explore::InfoKind| One { path: k.name.clone(), title: k.title.clone(), branch: vec![], depth: 1, icon: k.icon.clone(), about: k.about.clone(), from: if k.from.is_empty() { "Umodo".into() } else { k.from.clone() }, changed: k.changed };
         out.extend(self.source.infos(&kind).iter().map(own));
         for (name, title, icon) in [("folder", "Folder", "folder"), ("kind", "Type", "shapes")] {
             if !out.iter().any(|o| o.path == name) {

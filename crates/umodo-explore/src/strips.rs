@@ -1,7 +1,7 @@
 //! The strips at the top: where things are looked for, what they are, and the search bar.
 
 use crate::explorer::{Did, Explorer};
-use crate::item::Kind;
+use umodo_sdk::explore::Kind;
 use crate::source::Tree;
 use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 use metalcore::draw::line;

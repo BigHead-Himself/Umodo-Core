@@ -4612,6 +4612,7 @@ dependencies = [
  "serde_json",
  "umodo-formats",
  "umodo-host",
+ "umodo-sdk",
  "umodo-shell",
 ]
 
@@ -4702,6 +4703,7 @@ dependencies = [
  "metalcore",
  "serde",
  "serde_json",
+ "umodo-explore",
  "umodo-formats",
  "umodo-host",
  "umodo-sdk",

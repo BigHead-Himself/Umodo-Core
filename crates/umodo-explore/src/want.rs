@@ -1,7 +1,7 @@
 //! What an info has to be like. All that the Filters section sets is a piece of a search, so that it can be written into the
 //! search bar, saved, and read back.
 
-use crate::item::{InfoKind, Item, Shown};
+use umodo_sdk::explore::{InfoKind, Item, Shown};
 use serde_json::Value as Json;
 use umodo_formats::query::{self, Matcher, Op, Pattern, Query, Test};
 pub use umodo_formats::query::Fit;

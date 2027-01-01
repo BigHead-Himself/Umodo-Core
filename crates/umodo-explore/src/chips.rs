@@ -3,7 +3,7 @@
 
 use crate::explorer::{Did, Explorer};
 use crate::infos::For;
-use crate::item::{InfoKind, Shown};
+use umodo_sdk::explore::{InfoKind, Shown};
 use crate::seeks::Form;
 use crate::source::plain;
 use crate::want::{PERIODS, Want, period};

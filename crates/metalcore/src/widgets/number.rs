@@ -19,16 +19,7 @@ fn get_set<'a, T: Numeric>(v: &'a mut T) -> GetSet<'a> {
     })
 }
 
-/// A number as it is written: no more digits than the step has, and no zeros at the end.
-pub fn write(v: f64, step: f64) -> String {
-    let digits = digits(step);
-    let s = format!("{v:.digits$}");
-    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else if s == "-0" { "0".into() } else { s }
-}
-
-fn digits(step: f64) -> usize {
-    (0..9).find(|d| { let x = step.abs() * 10f64.powi(*d); (x - x.round()).abs() < 1e-6 && x.round() >= 1.0 }).unwrap_or(4) as usize
-}
+pub use umodo_formats::words::{digits, number as write};
 
 /// What someone typed as a number; a comma may stand for the point, and simple sums are worked out.
 pub fn read(s: &str) -> Option<f64> {

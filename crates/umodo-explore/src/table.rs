@@ -1,7 +1,7 @@
 //! The table: a head that stays in sight, columns that are sized, moved and shown in different ways, and totals below them.
 
 use crate::explorer::{Did, Explorer};
-use crate::item::{InfoKind, Shown};
+use umodo_sdk::explore::{InfoKind, Shown};
 use crate::views::{Fill, Same, Style, is_number, text};
 use egui::{Rect, Response, Sense, Ui, pos2, vec2};
 use metalcore::theme::mix;

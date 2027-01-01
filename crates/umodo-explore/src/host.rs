@@ -1,7 +1,7 @@
 //! For an app whose areas show results: it keeps an [`Explorer`] for each area that is open.
 
 use crate::explorer::{Did, Explorer};
-use crate::item::{Fold, InfoKind, Item, Kind};
+use umodo_sdk::explore::{Fold, InfoKind, Item, Kind};
 use crate::pictures::Pictures;
 use crate::shelf::{Saved, Shelf};
 use crate::source::{Ask, Found, Listed, Relation, Source, Tree};

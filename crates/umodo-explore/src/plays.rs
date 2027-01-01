@@ -1,7 +1,7 @@
 //! Sounds and films in the preview.
 
 use crate::explorer::Explorer;
-use crate::item::Item;
+use umodo_sdk::explore::Item;
 use egui::{Color32, ColorImage, Id, Rect, Response, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use mediacore::{Player, State};
 use metalcore::{Played, Plays, icons, th, transport};

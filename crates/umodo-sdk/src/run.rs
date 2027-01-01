@@ -5,6 +5,7 @@
 //! which of them it has seen. One that can't be read is passed over: it comes from a side that knows more.
 
 use crate::cx::{Cx, Run, Services, Teller, Waker};
+use crate::explore::{About, Do, Item, Saved, Setup, Sight};
 use crate::manifest::Manifest;
 use crate::node::{Did, Node, What};
 use crate::say::*;
@@ -47,6 +48,8 @@ pub enum To {
     Run(Run),
     Event { name: String, #[serde(default)] with: Value },
     Follow { area: Area, what: Follow },
+    /// What is to be seen now in an area with results, and what somebody did there.
+    Explored { area: Area, sight: Box<Sight>, #[serde(default)] did: Vec<crate::explore::Did> },
     Answer { call: u64, #[serde(default)] with: Value, #[serde(default)] error: Option<String> },
     Stop,
     #[serde(other)]
@@ -67,6 +70,17 @@ pub enum Back {
     /// What the area has to be saved with from now on.
     Saved { area: Area, state: Value },
     Call { call: u64, what: String, #[serde(default)] with: Value },
+    /// The searches that the app comes with.
+    Seeks { all: Vec<Saved> },
+    /// What a list of things is about. None: it isn't needed any more.
+    List { list: u64, about: Option<Box<About>> },
+    /// What has changed in a list: from the `at`th on, `cut` things are taken out, and these are put there.
+    Things { list: u64, at: usize, cut: usize, put: Vec<Item> },
+    /// An area shows results, and how.
+    Explorer { area: Area, setup: Box<Setup> },
+    Do { area: Area, what: Do },
+    /// A command that the app leaves to the core: one that belongs to the results.
+    Run { run: Run },
     /// Everything that comes of the first `n` messages is said.
     Seen { n: u64 },
     /// It is gone, and why.
@@ -230,6 +244,10 @@ impl Runner {
         }
     }
 
+    fn wire(&self) -> std::sync::MutexGuard<'_, crate::explore::Wire> {
+        self.cx.wire.lock().unwrap()
+    }
+
     fn beat(&mut self) -> Option<Instant> {
         self.cx.contexts.clear();
         self.cx.due = false;
@@ -278,7 +296,14 @@ impl Runner {
             To::Did { area, part, id, what } => self.did((area, part), id, what),
             To::Drag { load } => self.cx.drag = load,
             To::Run(r) => {
-                self.app.run(&mut self.cx, &r);
+                if !self.app.run(&mut self.cx, &r) {
+                    self.wire().outs.push(Back::Run { run: r });
+                }
+            }
+            To::Explored { area, sight, did } => {
+                let mut w = self.wire();
+                w.sights.insert(area, *sight);
+                w.did.extend(did.into_iter().map(|d| (area, d)));
             }
             To::Event { name, with } => {
                 if name == "arrangement" && let Some(a) = with["area"].as_u64() {
@@ -338,29 +363,40 @@ impl Runner {
     fn settle(&mut self, on: bool) {
         self.cx.contexts.clear();
         self.cx.shown = self.parts.iter().filter(|p| p.1.on).map(|p| p.0.0).collect();
+        let mut views = BTreeMap::new();
         if on && !self.cx.shown.is_empty() {
             self.app.tick(&mut self.cx);
             let all: Vec<(Area, Part)> = self.parts.iter().filter(|p| p.1.on).map(|p| p.0.clone()).collect();
-            // One that asks for the next run at once gets it here: with its first one it only found out what there is.
+            // One that asks for the next run at once gets it here: with its first one it only found out what there is. And once they
+            // have taken up what somebody did with the results, all of them run again.
+            let mut all_again = false;
             for round in 0..3 {
-                let mut again = false;
+                let heard = !self.wire().did.is_empty();
+                let mut again = heard;
                 for at in &all {
-                    if round > 0 && self.parts[at].due.is_none_or(|d| d > Instant::now()) {
+                    if round > 0 && !all_again && self.parts[at].due.is_none_or(|d| d > Instant::now()) {
                         continue;
                     }
                     let new = self.view(at, None);
-                    let p = self.parts.get_mut(at).unwrap();
-                    again |= p.due.is_some_and(|d| d <= Instant::now());
-                    if p.sent.as_ref() != Some(&new) {
-                        (self.tell)(Back::View { area: at.0, part: at.1.clone(), view: new.0.clone(), holds: new.1.clone() });
-                        p.sent = Some(new);
-                    }
+                    again |= self.parts[at].due.is_some_and(|d| d <= Instant::now());
+                    views.insert(at.clone(), new);
                 }
+                all_again = heard;
                 if !again {
                     break;
                 }
             }
             self.app.drawn(&mut self.cx);
+        }
+        // The lists come before the views that show them.
+        let outs = std::mem::take(&mut self.wire().outs);
+        outs.into_iter().for_each(|m| (self.tell)(m));
+        for (at, new) in views {
+            let p = self.parts.get_mut(&at).expect("a part that is there");
+            if p.sent.as_ref() != Some(&new) {
+                (self.tell)(Back::View { area: at.0, part: at.1, view: new.0.clone(), holds: new.1.clone() });
+                p.sent = Some(new);
+            }
         }
         if self.cx.contexts != self.holds {
             self.holds = self.cx.contexts.clone();

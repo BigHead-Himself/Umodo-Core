@@ -1,0 +1,140 @@
+//! The areas with results of a thin app. The app says what things it has and what can be done with them. Here they are kept,
+//! found and shown.
+
+use serde_json::Value;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::rc::Rc;
+use umodo_explore::{Explorer, Explores, Listed, Shared};
+use umodo_sdk::explore::{Did, Do, Setup, Sight};
+use umodo_sdk::run::{Back, To};
+use umodo_sdk::{Area, Cx, Manifest};
+
+pub(crate) struct Finds {
+    pub ex: Explores,
+    lists: HashMap<u64, Shared>,
+    /// What the app knows of each area.
+    sights: HashMap<Area, Sight>,
+    /// What areas were saved with, until the app has said how they are.
+    pub states: HashMap<Area, Value>,
+}
+
+/// What comes with areas that show results: their sections, commands and contexts.
+pub(crate) fn whole(mut m: Manifest) -> Manifest {
+    let all: Vec<(String, Vec<String>)> = m.areas.iter().filter(|a| a.finds).map(|a| (a.name.clone(), a.lacks.clone())).collect();
+    if all.is_empty() {
+        return m;
+    }
+    let own = std::mem::take(&mut m.sections);
+    m.sections = umodo_explore::sections().into_iter().filter(|s| !own.iter().any(|o| o.name == s.name)).collect();
+    m.sections.extend(own);
+    let own = std::mem::take(&mut m.commands);
+    for (area, lacks) in &all {
+        let has_no = |c: &str| lacks.iter().any(|l| l == c || l.ends_with('-') && c.starts_with(l.as_str()));
+        m.commands.extend(umodo_explore::commands(&[area]).into_iter().filter(|c| !has_no(&c.name) && !own.iter().any(|o| o.name == c.name)));
+    }
+    m.commands.extend(own);
+    let own = std::mem::take(&mut m.contexts);
+    m.contexts = umodo_explore::contexts().into_iter().filter(|c| !own.iter().any(|o| o.name == c.name)).collect();
+    m.contexts.extend(own);
+    m
+}
+
+fn set(e: &mut Explorer, s: Setup) {
+    e.nothing = s.nothing;
+    e.actions = s.actions;
+    e.extra = s.own.into_iter().map(|o| (o.name, o.title, o.icon)).collect();
+    e.end = s.end.into_iter().map(|b| (b.name, b.icon, b.text, b.about, b.lit)).collect();
+    (e.new, e.missed, e.lacks) = (s.new, s.missed, s.lacks);
+    (e.folders, e.one_level, e.locked, e.read_only) = (s.folders, s.one_level, s.locked, s.read_only);
+}
+
+impl Finds {
+    pub fn new() -> Finds {
+        let ex = Explores::new(&[], |_, shelf, pictures| Explorer::new(Box::new(Listed::default()), shelf, pictures));
+        Finds { ex, lists: Default::default(), sights: Default::default(), states: Default::default() }
+    }
+
+    fn list(&mut self, n: u64) -> &Shared {
+        self.lists.entry(n).or_insert_with(|| Rc::new(RefCell::new(Listed::default())))
+    }
+
+    pub fn take(&mut self, cx: &mut Cx, app: &str, m: Back) {
+        match m {
+            Back::Seeks { all } => {
+                let folder = cx.call("folder", serde_json::json!({ "of": "stuff" })).ok().and_then(|v| v.as_str().map(|s| PathBuf::from(s).join("assets/seeks").join(app)));
+                self.ex.shelve(folder.as_deref(), all);
+            }
+            Back::List { list, about: None } => drop(self.lists.remove(&list)),
+            Back::List { list, about: Some(a) } => {
+                let mut l = self.list(list).borrow_mut();
+                (l.kinds, l.infos, l.trees, l.folders, l.names) = (a.kinds, a.infos, a.trees, a.folders, a.names);
+                l.again();
+            }
+            Back::Things { list, at, cut, put } => self.list(list).borrow_mut().change(at, cut, put),
+            Back::Explorer { area, setup } => {
+                if !self.ex.areas.contains_key(&area) {
+                    let list = self.list(setup.list).clone();
+                    let mut e = Explorer::new(Box::new(list), self.ex.shelf.clone(), self.ex.pictures.clone());
+                    e.area(area);
+                    set(&mut e, *setup);
+                    e.load(&self.states.remove(&area).unwrap_or_default());
+                    e.did();
+                    self.ex.areas.insert(area, e);
+                } else if let Some(e) = self.ex.areas.get_mut(&area) {
+                    set(e, *setup);
+                }
+            }
+            Back::Do { area, what } => {
+                let Some(e) = self.ex.areas.get_mut(&area) else { return };
+                match what {
+                    Do::Pick(id) => e.pick(&id),
+                    Do::Show(name) => {
+                        let seek = self.ex.shelf.borrow().seeks.iter().find(|s| s.name == name).cloned();
+                        if let Some(s) = seek {
+                            e.take(&s);
+                        }
+                    }
+                    Do::Unknown => (),
+                }
+            }
+            _ => (),
+        }
+    }
+
+    pub fn close(&mut self, area: Area) {
+        self.ex.close(area);
+        self.sights.remove(&area);
+        self.states.remove(&area);
+    }
+
+    /// What an area is saved with: how the results are, and what the app adds to that.
+    pub fn save(&self, area: Area, own: Option<&Value>) -> Value {
+        let Some(e) = self.ex.areas.get(&area) else { return own.cloned().unwrap_or_default() };
+        let mut all = e.save();
+        if let (Some(all), Some(Value::Object(own))) = (all.as_object_mut(), own) {
+            all.extend(own.clone());
+        }
+        all
+    }
+
+    /// What the app doesn't know yet.
+    pub fn news(&mut self, cx: &mut Cx) -> Vec<To> {
+        let mut did: BTreeMap<Area, Vec<Did>> = BTreeMap::new();
+        for (a, d) in self.ex.did(cx) {
+            did.entry(a).or_default().push(d);
+        }
+        let mut out = vec![];
+        for (area, e) in &self.ex.areas {
+            let now = Sight { shown: e.shown(), own: e.custom.clone(), active: e.active.clone(), many: e.selected.len() };
+            let did = did.remove(area).unwrap_or_default();
+            if did.is_empty() && self.sights.get(area) == Some(&now) {
+                continue;
+            }
+            self.sights.insert(*area, now.clone());
+            out.push(To::Explored { area: *area, sight: Box::new(now), did });
+        }
+        out
+    }
+}

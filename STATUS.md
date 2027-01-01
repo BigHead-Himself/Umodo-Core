@@ -12,8 +12,9 @@ Umodo's Alpha: the core with its core apps (Settings, Bridges, Plugins, Moapps, 
 |---|---|---|
 | `tmec` | The tiling mechanic, without drawing | done, 77 tests; `examples/demo` is the demo it comes from |
 | `metalcore` | Default metal: theme, fonts, icons, controls, graphs, lanes, tables of settings; draws without a GPU too | done, 18 tests; `files.rs` draws metal that is described in files (`umodo_formats::types::metal`), without tests so far |
-| `umodo-sdk` | What an app is made with: `App`, `Cx`, `Manifest`, and views that it describes. No drawing in it | main apps are moving over |
-| `umodo-host` | The core's side: core apps draw by themselves with it, and it stands in for apps that only describe (`thin`) | done |
+| `umodo-sdk` | What an app is made with: `App`, `Cx`, `Manifest`, views that it describes, results as in Explorer (`explore`), and things, tracks, periods and goals (`kit`). No drawing in it | main apps are moving over |
+| `umodo-host` | For core apps, which draw by themselves, and for the way between them and the shell | done |
+| `umodo-thin` | Stands for a thin app in the core: draws what it describes, shows its results with the Explorer, and tells it what somebody does | done, 5 tests |
 | `umodo-shell` | Windows made of areas of any app, or of a single section of an area: tabs, tiling, panels, palette, cheat sheet, workspaces; `quiet::Quiet` uses them without a screen | works, 10 tests; with `Plan.touch` it is the shell of a phone: one narrow page, a small head, panels that lie over the area |
 | `umodo-desktop` | Puts the shell's windows on the screen (winit, wgpu) | seen working on Windows, KDE and GNOME |
 | `bindcore` | What a key press means: contexts, sets of hotkeys, hotstrings | done, 9 tests |
@@ -25,7 +26,6 @@ Umodo's Alpha: the core with its core apps (Settings, Bridges, Plugins, Moapps, 
 | `umodo` | The program: `umodo help` (open, run, menu, ask, reload, quit; `--home --hidden --shy --for`), icon in the tray. At the top of a main folder it is the starter, which runs the version that `umodo.json` names (`core/<version>/code`) | works on Windows, KDE and GNOME, with all six main apps as processes |
 | `umodo-pack` | `umodo-pack <program> --to <main folder>`: makes the package of an app that is a program of its own | done, with a test in which such an app comes and goes |
 | `trakore` | What happens in time: tracks of records, one file per month, summaries per year, pins | done, tested; the recorder was tried live on Windows, KDE and GNOME (window in front, input, nobody at the computer), but not with music |
-| `umodo-kit` | What the main apps share: things and tracks through the core's services, periods, goals, editable rows, quick add in plain words, stacks of blocks | done, 9 tests |
 | `umodo-try` | Uses apps without a screen, for tests (`World`, `Quiet`, `until`) and pictures (`pictures`) | done |
 | `umodo-demo` | A main folder of a made-up person with everything in it (`files/`, `studio.rs` makes pictures, sound, films, documents) at a pinned time, `NOW` | made in 1.4 s; it grows with every app |
 | `umodo-formats`, `seekore`, `umodex` | File formats, index of files, searches | done before the Alpha |

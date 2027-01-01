@@ -5,102 +5,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use umodo_formats::doc::File;
+pub use umodo_sdk::explore::Saved;
 use umodo_formats::types::common::Head;
-use umodo_formats::types::info::{Filter, Search, Seek, Show, View, ViewKind};
-
-#[derive(Clone, Debug, Default)]
-pub struct Saved {
-    pub name: String,
-    pub icon: String,
-    pub about: String,
-    pub seek: Seek,
-    /// A view that the app brings itself.
-    pub extra: Option<String>,
-    /// Where it is saved. Those that an app comes with have none.
-    pub path: Option<PathBuf>,
-    /// The folder it is in, from the folder of all of them on: "Work/Old".
-    pub folder: String,
-    /// When it was made, in microseconds.
-    pub made: i64,
-}
-
-impl Saved {
-    /// One that comes with the app. `find`: the search; `show`: infos, with `;` between them.
-    pub fn new(name: &str, icon: &str, view: ViewKind, find: &str, show: &str) -> Saved {
-        let mut seek = Seek { head: Head::new("seek", 1), ..Default::default() };
-        seek.search = Some(Search { find: (!find.is_empty()).then(|| find.into()), ..Default::default() });
-        seek.show = show.split(';').map(str::trim).filter(|s| !s.is_empty()).map(|s| Show::Info(s.into())).collect();
-        seek.view = Some(View { r#as: Some(view), ..Default::default() });
-        Saved { name: name.into(), icon: icon.into(), seek, ..Default::default() }
-    }
-    pub fn about(mut self, s: &str) -> Self {
-        self.about = s.into();
-        self
-    }
-    fn view(&mut self) -> &mut View {
-        self.seek.view.get_or_insert_with(Default::default)
-    }
-    pub fn sort(mut self, by: &str) -> Self {
-        // "-date" is short for "date desc".
-        self.view().sort = by.split(';').map(str::trim).map(|s| s.strip_prefix('-').map_or(s.to_string(), |s| format!("{s} desc"))).collect();
-        self
-    }
-    pub fn group(mut self, by: &str) -> Self {
-        self.view().group = by.split(';').map(|s| s.trim().into()).collect();
-        self
-    }
-    pub fn size(mut self, s: f64) -> Self {
-        self.view().size = Some(s);
-        self
-    }
-    /// For graphs and lanes.
-    pub fn axes(mut self, x: &str, y: &str) -> Self {
-        let v = self.view();
-        v.x = (!x.is_empty()).then(|| x.into());
-        v.y = y.split(';').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
-        self
-    }
-    pub fn color(mut self, c: &str) -> Self {
-        self.view().color = Some(c.into());
-        self
-    }
-    /// Shown by the app itself.
-    pub fn extra(mut self, name: &str) -> Self {
-        self.extra = Some(name.into());
-        self
-    }
-
-    /// What tells it from all others: its path in the folder, or its name if the app brings it.
-    pub fn id(&self) -> String {
-        match (&self.path, self.folder.is_empty()) {
-            (None, _) => self.name.clone(),
-            (_, true) => format!("{}.seek", self.name),
-            _ => format!("{}/{}.seek", self.folder, self.name),
-        }
-    }
-
-    /// Whether it saves the search, the infos, the view, and the panels.
-    pub fn parts(&self) -> [bool; 4] {
-        let s = &self.seek;
-        [s.search.is_some(), !s.show.is_empty(), s.view.is_some() || self.extra.is_some(), s.ui.is_some()]
-    }
-    /// The type of things that it is for, as its search says.
-    pub fn kind(&self) -> &str {
-        if let Some(k) = &self.seek.item {
-            return k;
-        }
-        let find = self.seek.search.as_ref().and_then(|s| s.find.as_deref()).unwrap_or("").trim_start();
-        find.strip_prefix('@').and_then(|s| s.split_whitespace().next()).unwrap_or("")
-    }
-
-    /// Whether it asks for all things of its type, or for nothing: then it is only a way to look at them.
-    pub fn asks_all(&self) -> bool {
-        self.seek.search.as_ref().is_none_or(|s| {
-            let find = s.find.as_deref().unwrap_or("").trim();
-            (find.is_empty() || find.strip_prefix('@') == Some(self.kind())) && s.filters.is_empty() && s.r#in.is_empty()
-        })
-    }
-}
+use umodo_formats::types::info::{Filter, Search, Seek, Show, View};
 
 /// What the parts of a saved search are called, and their hues.
 pub const PARTS: [(&str, f32); 4] = [("Search", 212.0), ("Infos", 140.0), ("View", 35.0), ("Panels", 285.0)];
@@ -476,6 +383,7 @@ fn moved_on_disk(a: impl AsRef<Path>, b: impl AsRef<Path>) -> std::io::Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use umodo_formats::types::info::ViewKind;
 
     #[test]
     fn the_view_of_a_special_search_stays_with_it() {

@@ -1,7 +1,7 @@
 //! Folders, tags and contexts as trees: the sections at the side, and the view that shows things below what they are in.
 
 use crate::explorer::{Did, Explorer};
-use crate::item::{Fold, Item};
+use umodo_sdk::explore::{Fold, Item};
 use crate::source::{Ask, Tree, places};
 use crate::views::hue_of;
 use egui::{Id, Sense, Stroke, StrokeKind, Ui};

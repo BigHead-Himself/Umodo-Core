@@ -156,6 +156,11 @@ pub struct AreaKind {
     pub takes: Vec<String>,
     /// It follows an area of its own app beside it without anybody linking the two.
     pub follows: bool,
+    /// It shows things that are searched, filtered and looked at in many ways (`umodo_sdk::explore`). The sections, commands and
+    /// contexts for that come from the core.
+    pub finds: bool,
+    /// Those of these commands that its things have no use for: "item-copy", or "rate-" for all that begin so.
+    pub lacks: Vec<String>,
 }
 
 impl AreaKind {
@@ -168,6 +173,14 @@ impl AreaKind {
     }
     pub fn hidden(mut self) -> Self {
         self.hidden = true;
+        self
+    }
+    pub fn finds(mut self) -> Self {
+        self.finds = true;
+        self
+    }
+    pub fn lacks(mut self, commands: &[&str]) -> Self {
+        self.lacks = commands.iter().map(|c| c.to_string()).collect();
         self
     }
     pub fn up(mut self) -> Self {

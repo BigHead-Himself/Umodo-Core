@@ -1,7 +1,7 @@
 //! How results are shown: where each thing is, and what one looks like in each view.
 
 use crate::explorer::{Did, Edit, Explorer, PAGE};
-use crate::item::{InfoKind, Item, Shown};
+use umodo_sdk::explore::{InfoKind, Item, Shown};
 use crate::source::{Group, plain};
 use egui::{Color32, FontId, Id, Pos2, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use metalcore::draw::{line, put};
@@ -300,11 +300,7 @@ fn two_lines(ui: &Ui, s: &str, font: FontId, c: Color32, wide: f32, mid: bool) -
     (lay(l[..lo].iter().chain(['…'].iter()).chain(&l[l.len() - end..]).collect()), true)
 }
 
-/// A hue for a word, always the same one.
-pub fn hue_of(s: &str) -> f32 {
-    let h = s.bytes().fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
-    (h % 24) as f32 * 15.0
-}
+pub use umodo_sdk::explore::hue_of;
 
 /// Whether values of this info can be counted or added up.
 pub(crate) fn is_number(k: &InfoKind) -> bool {

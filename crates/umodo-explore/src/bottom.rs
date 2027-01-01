@@ -3,7 +3,7 @@
 
 use crate::explorer::{Did, Explorer, pretty};
 use crate::infos::For;
-use crate::item::Shown;
+use umodo_sdk::explore::Shown;
 use crate::options::{Fits, Opt, Opts, Way};
 use crate::views::{ALL, is_graph, is_number};
 use egui::{Response, ScrollArea, Ui, vec2};

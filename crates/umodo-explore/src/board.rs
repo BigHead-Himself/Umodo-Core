@@ -1,7 +1,7 @@
 //! Things as cards in columns, one for each value; and things along time, with a lane for each value.
 
 use crate::explorer::{Did, Explorer};
-use crate::item::{InfoKind, Item, Shown, local_now, local_us};
+use umodo_sdk::explore::{InfoKind, Item, Shown, local_now, local_us};
 use crate::source::{Group, plain};
 use crate::table::Later;
 use crate::views::{Same, Style, hue_of};

@@ -2,7 +2,7 @@
 //! settings. Apps show other things in the same way: the Overview of a space is one.
 
 use crate::explorer::{Action, Did, Explorer};
-use crate::item::Item;
+use umodo_sdk::explore::Item;
 use crate::seeks::Form;
 use crate::shelf::Saved;
 use egui::{Id, Rect, Sense, Ui, pos2, vec2};

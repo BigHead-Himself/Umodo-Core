@@ -3,7 +3,7 @@
 //! back.
 
 use crate::explorer::Explorer;
-use crate::item::Shown;
+use umodo_sdk::explore::Shown;
 use egui::Ui;
 use metalcore::pop::Ended;
 use metalcore::{Btn, Field, Metal, Pop, flow, th};

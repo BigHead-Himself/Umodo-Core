@@ -710,7 +710,7 @@ impl Explorer {
                     for (c, q) in cols.iter().zip([Rect::NOTHING].iter().chain(&spot.cells)).skip(4) {
                         let text = match c.name.as_str() {
                             "type" => kinds.iter().find(|k| k.name == s.kind()).map_or("Any".into(), |k| k.title.clone()),
-                            "made" if s.made > 0 => crate::item::say_time(&json!(umodo_formats::time::utc_text(s.made)), &now),
+                            "made" if s.made > 0 => umodo_sdk::explore::say_time(&json!(umodo_formats::time::utc_text(s.made)), &now),
                             "keys" => s.seek.hotkey.clone().unwrap_or_default(),
                             "word" => s.seek.word.clone().unwrap_or_default(),
                             _ => String::new(),
