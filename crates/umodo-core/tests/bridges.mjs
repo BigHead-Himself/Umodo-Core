@@ -93,9 +93,10 @@ test("Obsidian", async () => {
 });
 
 /** Loads one of the add-ons for Adobe's programs into a made-up program. */
-async function adobe(name, globals) {
+async function adobe(name, globals, ready) {
   const u = await umodo();
   const inside = vm.createContext({ ...globals });
+  if (ready) ready(inside);
   vm.runInContext(fs.readFileSync(path.join(root, name, "add-on/host.jsx"), "utf8"), inside);
   const window = {
     __adobe_cep__: {
@@ -125,6 +126,59 @@ test("Premiere Pro", async () => {
   assert.deepEqual((await u.ask("sequences")).gives.sequences, [{ name: "Harbor \"cut 3\"", active: true }]);
   assert.equal((await u.ask("run-script", { code: "app.project.name + '!'" })).gives.value, "Harbor!");
   assert.match((await u.ask("open-sequence", { name: "x" })).problem, /no sequence "x"/);
+  end();
+});
+
+test("Premiere Pro runs script files", async () => {
+  const ran = [];
+  const asked = [];
+  let answer = "18,5";
+  const files = {
+    "C:/cuts/mark.jsx": (g) => { ran.push(["loaded", g.QUIET, g.principal]); g.principal = (v) => ran.push(v); },
+    "C:/cuts/wrong.jsx": (g) => { g.principal = () => { throw Object.assign(new Error("no clip"), { line: 7 }); }; },
+    "C:/cuts/plain.jsx": () => ran.push("plain"),
+  };
+  const dollar = { evalFile: (f) => files[f.path](dollar.global) };
+  const { u, end } = await adobe("premiere", {
+    app: { project: null }, $: dollar, principal: "mine",
+    File: function (p) { this.path = p; this.exists = p in files; },
+    prompt: (title, value) => { asked.push([title, value]); return answer; },
+  }, (inside) => { dollar.global = inside; });
+  const told = (text) => soon(() => u.said.find((m) => m.does && m.does.with.text.includes(text)));
+  const run = (with_) => u.ask("run-file", { function: "principal", globals: { QUIET: true }, ...with_ });
+
+  assert.deepEqual((await run({ file: "C:/cuts/mark.jsx", values: { mode: "snap_L" }, done: "Snapped" })).gives, {});
+  assert.deepEqual((await told("Snapped")).does, { doo: "umodo:notify", with: { text: "Snapped" } });
+  assert.equal(JSON.stringify(ran), JSON.stringify([["loaded", true, null], { mode: "snap_L" }]));
+  // What was there before is there again.
+  assert.equal(dollar.global.principal, "mine");
+  assert.equal(typeof dollar.global.QUIET, "undefined");
+
+  // It asks first. A number stays a number.
+  const asks = [{ name: "offset", title: "Offset in dB", value: 12 }];
+  await run({ file: "C:/cuts/mark.jsx", asks, done: "Marked" });
+  await told("Marked");
+  assert.deepEqual(asked, [["Offset in dB", "12"]]);
+  assert.equal(JSON.stringify(ran.at(-1)), '{"offset":18.5}');
+  const before = ran.length;
+  answer = "loud";
+  await run({ file: "C:/cuts/mark.jsx", asks });
+  await told('"loud" is no number');
+  answer = null;
+  await run({ file: "C:/cuts/mark.jsx", asks, done: "Never said" });
+  await u.ask("ping");
+  assert.equal(ran.length, before);
+  assert.ok(!u.said.some((m) => m.does && m.does.with.text === "Never said"));
+
+  await run({ file: "C:/cuts/wrong.jsx" });
+  await told("no clip (line 7)");
+  assert.equal(dollar.global.principal, "mine");
+  await run({ file: "C:/cuts/gone.jsx" });
+  await told("There is no file C:/cuts/gone.jsx");
+  await run({ file: "C:/cuts/plain.jsx" });
+  await told("has no function principal");
+  await u.ask("run-file", { file: "C:/cuts/plain.jsx", done: "Ran" });
+  await told("Ran");
   end();
 });
 

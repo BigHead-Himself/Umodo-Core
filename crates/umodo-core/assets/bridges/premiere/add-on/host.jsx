@@ -31,6 +31,22 @@ function umodoSequence() {
     return s;
 }
 
+// Asks for values one after the other. A value that is a number at first stays one. False: somebody changed their mind.
+function umodoAsk(asks, values) {
+    for (var i = 0; i < asks.length; i++) {
+        var a = asks[i], number = typeof a.value === "number";
+        var v = prompt(a.title || a.name, a.value === undefined ? "" : String(a.value), "Umodo");
+        if (v === null) return false;
+        if (number) {
+            v = String(v).replace(/^\s+|\s+$/g, "").replace(",", ".");
+            if (v === "" || !isFinite(Number(v))) throw new Error((a.title || a.name) + ": \"" + v + "\" is no number");
+            v = Number(v);
+        }
+        values[a.name] = v;
+    }
+    return true;
+}
+
 var umodoDoes = {
     "ping": function () {},
     "look": function () {
@@ -71,5 +87,32 @@ var umodoDoes = {
     },
     "run-script": function (w) {
         return { value: String(eval(w.code)) };
+    },
+    // The script runs where it lies, so that it finds the files beside it. What it changes among the globals is put back.
+    "run-file": function (w) {
+        var f = new File(w.file), values = w.values || {}, run = w["function"], all = $.global, set = {}, had = {}, k;
+        if (!f.exists) throw new Error("There is no file " + w.file);
+        if (!umodoAsk(w.asks || [], values)) return { stopped: true };
+        for (k in w.globals || {}) set[k] = w.globals[k];
+        if (run) set[run] = undefined;
+        for (k in set) {
+            had[k] = all[k];
+            all[k] = set[k];
+        }
+        try {
+            $.evalFile(f);
+            if (!run) return {};
+            if (typeof all[run] !== "function") throw new Error(w.file + " has no function " + run);
+            all[run](values);
+            return {};
+        } catch (e) {
+            throw new Error((e.message || e) + (e.line ? " (line " + e.line + ")" : ""));
+        } finally {
+            for (k in had) {
+                all[k] = had[k];
+                // Gone is not the same as undefined, but not every engine lets go of a global.
+                if (had[k] === undefined) try { delete all[k]; } catch (ignored) {}
+            }
+        }
     }
 };

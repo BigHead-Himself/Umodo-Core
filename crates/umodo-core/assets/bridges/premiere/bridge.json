@@ -6,7 +6,8 @@
     "sequences": "program:read",
     "open-sequence": "program:change",
     "picture": "program:read",
-    "run-script": "program:code"
+    "run-script": "program:code",
+    "run-file": "program:code"
   },
   "help": "Its part in Premiere Pro is loaded when Premiere Pro starts. Close it and open it again.",
   "add-on": {

@@ -11,6 +11,7 @@
   var link = null;
   var said = "";
   var front = false;
+  var looks = false;
 
   function here() {
     var p = host.getSystemPath("extension");
@@ -45,13 +46,30 @@
   }
 
   function look() {
-    if (!link || !front) return;
+    // While a script runs, the program doesn't answer, and what was asked meanwhile would pile up.
+    if (!link || !front || looks) return;
+    looks = true;
     ask("look", {}, function (v) {
+      looks = false;
       var s = JSON.stringify(v.gives || {});
       if (v.gives && s !== said) {
         said = s;
         say(v.gives);
       }
+    });
+  }
+
+  function notify(text) {
+    say({ does: { doo: "umodo:notify", with: { text: text } } });
+  }
+
+  // A script can take minutes, or ask something first. Umodo doesn't wait for it, and is told how it went.
+  function runFile(id, w) {
+    say({ id: id, gives: {} });
+    ask("run-file", w, function (v) {
+      if (v.problem) notify("Premiere Pro: " + v.problem);
+      else if (w.done && !(v.gives && v.gives.stopped)) notify(w.done);
+      look();
     });
   }
 
@@ -65,6 +83,8 @@
     if (m.front !== undefined) {
       front = m.front;
       look();
+    } else if (m.id !== undefined && m.run === "run-file") {
+      runFile(m.id, m.with || {});
     } else if (m.id !== undefined) {
       ask(m.run, m.with, function (v) {
         v.id = m.id;

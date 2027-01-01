@@ -6,7 +6,7 @@
   "share": {"by": "Umodo"},
   "package": "premiere",
   "type": "bridge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "asks": ["program:read", "program:change", "program:code"],
   "contexts": [
     {"name": "premiere:sequence", "title": "A sequence is open"},
@@ -55,6 +55,20 @@
       "icon": "code",
       "inputs": [{"input": "code", "title": "Code", "needed": true}],
       "outputs": [{"output": "value", "title": "What it gives"}]
+    },
+    {
+      "name": "premiere:run-file",
+      "title": "Run a script file",
+      "about": "Runs a .jsx file where it lies, and one of its functions if that is named. Umodo doesn't wait for its end; if something goes wrong, there is a message",
+      "icon": "file-code",
+      "inputs": [
+        {"input": "file", "title": "File", "type": "file", "files": ["jsx"], "needed": true},
+        {"input": "function", "title": "Function", "about": "A global one, which gets the values"},
+        {"input": "values", "title": "Values", "type": "json", "about": "{\"mode\": \"Left\"}"},
+        {"input": "asks", "title": "Ask for values first", "type": "json", "about": "[{\"name\": \"offset\", \"title\": \"Offset in dB\", \"value\": 12}]"},
+        {"input": "globals", "title": "Globals", "type": "json", "about": "Set while it runs, and put back afterwards"},
+        {"input": "done", "title": "Message at the end"}
+      ]
     }
   ]
 }
