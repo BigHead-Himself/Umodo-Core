@@ -6,7 +6,7 @@ use seekore::find::OnlyFiles;
 use seekore::found::{Sort, search};
 use seekore::live::Changed;
 use seekore::plan::{Key, Plan};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use umodo_formats::fold::fold;
 use umodo_formats::formula;
 use umodo_formats::query::{Fit, Matcher, Pattern, Piece, Query, Relation, Test, TextMatcher, parse, words};
@@ -379,6 +379,11 @@ fn every_way_to_search_says_the_same() {
                             let mut v: Vec<String> = f.on[0].iter().map(|e| d.path(e)).collect();
                             assert_eq!(v.len(), f.total);
                             v.sort();
+                            // What is in a folder that was found too counts once.
+                            let l: HashSet<&str> = v.iter().map(|p| p.trim_end_matches('/')).collect();
+                            let twice = |p: &str| std::iter::successors(p.rsplit_once('/'), |x| x.0.rsplit_once('/')).any(|x| l.contains(x.0));
+                            let size: u64 = files.iter().filter(|f| l.contains(f.path.as_str()) && !twice(&f.path)).map(|f| f.size).sum();
+                            assert_eq!(f.size(&[&d]), Some(size), "the size of all: {text}");
                             v
                         };
                         let want: Vec<String> = {

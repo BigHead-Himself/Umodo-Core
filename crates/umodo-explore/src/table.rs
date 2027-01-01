@@ -1,7 +1,8 @@
 //! The table: a head that stays in sight, columns that are sized, moved and shown in different ways, and totals below them.
 
 use crate::explorer::{Did, Explorer};
-use umodo_sdk::explore::{InfoKind, Shown};
+use std::collections::HashSet;
+use umodo_sdk::explore::{InfoKind, Item, Shown};
 use crate::views::{Fill, Same, Style, is_number, text};
 use egui::{Rect, Response, Sense, Ui, pos2, vec2};
 use metalcore::theme::mix;
@@ -59,6 +60,13 @@ pub(crate) fn sum_up(how: &str, v: &[f64]) -> Option<f64> {
         "last" => v[v.len() - 1],
         _ => v.iter().sum(),
     })
+}
+
+/// Without what is in one of the folders among them: the size of a folder is that of all that is in it.
+fn not_twice(l: Vec<Item>) -> Vec<Item> {
+    let folders: HashSet<String> = l.iter().filter(|i| i.folder).map(|i| i.id.clone()).collect();
+    let is_in = |i: &Item| std::iter::successors(Some(i.at.as_str()), |p| p.rsplit_once('/').map(|x| x.0)).any(|p| folders.contains(p));
+    l.into_iter().filter(|i| !is_in(i)).collect()
 }
 
 /// How narrow a column gets by itself when there is little room.
@@ -361,11 +369,18 @@ impl Explorer {
         if let Some(s) = self.totals.said.get(&one) {
             return s.clone();
         }
-        let l = if self.selected.len() > 1 { self.selected.iter().filter_map(|id| self.source.get(id)).collect() } else { self.all(50000) };
-        let s = if how == "count" {
-            l.iter().filter(|i| !matches!(i.get(&k.name), Json::Null)).count().to_string()
+        let (v, have) = if self.selected.len() > 1 {
+            let mut l: Vec<Item> = self.selected.iter().filter_map(|id| self.source.get(id)).collect();
+            if how == "sum" && k.shown == Shown::Size {
+                l = not_twice(l);
+            }
+            (l.iter().filter_map(|i| i.number(&k.name)).collect(), l.iter().filter(|i| i.get(&k.name) != Json::Null).count())
         } else {
-            let v: Vec<f64> = l.iter().filter_map(|i| i.number(&k.name)).collect();
+            self.found.as_ref().map_or((vec![], 0), |f| f.numbers(&k.name, how == "sum"))
+        };
+        let s = if how == "count" {
+            have.to_string()
+        } else {
             sum_up(how, &v).map_or(String::new(), |n| if k.shown == Shown::Stars { metalcore::number::write((n * 10.0).round() / 10.0, 0.1) } else { k.say(&json!(n), now) })
         };
         self.totals.said.insert(one, s.clone());
@@ -375,7 +390,18 @@ impl Explorer {
 
 #[cfg(test)]
 mod tests {
-    use super::sum_up;
+    use super::{not_twice, sum_up};
+    use umodo_sdk::explore::Item;
+
+    #[test]
+    fn what_is_in_a_folder_counts_with_it() {
+        let thing = |id: &str, folder: bool| {
+            let (at, name) = id.rsplit_once('/').unwrap();
+            Item { folder, ..Item::new("file", id, name, "file").at(at) }
+        };
+        let l = vec![thing("C:/Work", true), thing("C:/Work/Plans/a.txt", false), thing("C:/Work/Plans", true), thing("C:/Workshop/b.txt", false), thing("C:/c.txt", false)];
+        assert_eq!(not_twice(l).iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["C:/Work", "C:/Workshop/b.txt", "C:/c.txt"]);
+    }
 
     #[test]
     fn one_out_of_many() {

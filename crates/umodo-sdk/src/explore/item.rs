@@ -125,7 +125,7 @@ impl Item {
     pub fn number(&self, key: &str) -> Option<f64> {
         match self.get(key) {
             Json::Null => None,
-            j => Value::read(&j, None).number(),
+            j => Value::read(&j, None).summand(),
         }
     }
     pub fn list(&self, key: &str) -> Vec<String> {

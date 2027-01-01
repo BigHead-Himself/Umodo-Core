@@ -12,6 +12,7 @@ mod core;
 pub mod desk;
 pub mod doos;
 pub mod files;
+mod guard;
 pub mod home;
 pub mod index;
 pub mod keys;

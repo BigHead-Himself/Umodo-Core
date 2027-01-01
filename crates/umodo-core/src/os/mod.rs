@@ -4,6 +4,7 @@ pub mod entries;
 pub mod hot;
 #[cfg(target_os = "linux")]
 pub mod linux;
+pub mod load;
 #[cfg(windows)]
 pub mod shell;
 #[cfg(windows)]

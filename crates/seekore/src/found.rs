@@ -14,6 +14,7 @@ use crate::names::order;
 use crate::plan::{Key, Plan};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -142,6 +143,26 @@ impl Found {
     /// The same entries of the same disks?
     pub fn same(&self, o: &Found) -> bool {
         self.stamps == o.stamps && self.total == o.total && self.on == o.on
+    }
+
+    /// Bytes of all that was found. What is in a folder that was found too counts once. None if a disk was tidied since: search again.
+    pub fn size(&self, disks: &[&Disk]) -> Option<u64> {
+        let on = self.first(disks, self.total)?;
+        Some(disks.iter().zip(on.iter()).map(|(d, l)| d.size_of(l)).sum())
+    }
+
+    /// The entries of each disk that are among the first so many of the list. Mostly these are all that fit.
+    pub fn first(&self, disks: &[&Disk], n: usize) -> Option<Cow<'_, [Set]>> {
+        if !self.is_of(disks) {
+            return None;
+        }
+        if n.min(self.total) == self.on.iter().map(Set::count).sum::<usize>() {
+            return Some(Cow::Borrowed(&self.on));
+        }
+        let mut l: Vec<Vec<u32>> = vec![vec![]; disks.len()];
+        self.rows(disks, 0..n)?.into_iter().for_each(|h| l[h.disk].push(h.entry));
+        l.iter_mut().for_each(|l| l.sort_unstable());
+        Some(l.into_iter().zip(disks).map(|(l, d)| Set::of(l, d.len())).collect())
     }
 
     /// Bytes of memory that it takes.

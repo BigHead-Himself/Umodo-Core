@@ -11,11 +11,13 @@ use crate::items::{Id, infos_json};
 use crate::see::{Get, Rank, Ref, See, sign};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use seekore::bits::{Bits, Set};
 use seekore::disk::Disk;
-use seekore::found::{self, Found};
+use seekore::found::{self, Found, Hit};
 use seekore::plan::{Key, Plan};
 use seekore::seeker;
 use serde_json::{Map, Value as Json};
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -435,6 +437,73 @@ impl Results {
     }
 }
 
+/// What the values of an info add up to, or how they are spread, is worked out from these.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Numbers {
+    pub all: Vec<f64>,
+    /// How many results have a value at all, of whatever sort.
+    pub have: usize,
+}
+
+impl Results {
+    /// The values of this info that are numbers, without making a row of each result. `sum`: they are only added up; then they can be
+    /// fewer, and the size of what is in a folder that was found too isn't among them. None if a disk was tidied since.
+    pub fn numbers(&self, state: &State, disks: &[&Disk], open: &Found, what: &What, sum: bool) -> Option<Numbers> {
+        let now = Now::here();
+        let see = See { state, disks, now: &now, bundles: &self.bundles };
+        let get = see.get(what);
+        let files = match &self.files {
+            Files::None => None,
+            Files::Same => Some(open),
+            Files::Own(f) => Some(f),
+        };
+        // Somebody may have asked for so many and no more.
+        let first = &self.first[..self.first.len().min(self.total)];
+        let mut on = files.map_or(Some(Cow::Owned(vec![Set::Few(vec![]); disks.len()])), |f| f.first(disks, self.total - first.len()))?;
+        // What has several values is in several groups, but there is only one of it.
+        if first.iter().any(|r| r.hit().is_some()) {
+            let mut l: Vec<Bits> = disks.iter().map(|d| Bits::none(d.len())).collect();
+            on.iter().zip(&mut l).for_each(|(on, l)| on.iter().for_each(|e| l.set(e)));
+            first.iter().filter_map(|r| r.hit()).for_each(|h| l[h.disk].set(h.entry));
+            on = l.into_iter().map(Set::from).collect();
+        }
+        let mut all: Vec<Ref> = first.iter().copied().filter(|r| r.hit().is_none()).collect();
+        let size = matches!(what, What::Info(p) if p.is_own() && Key::read(&p.steps[0].name) == Some(Key::Size));
+        let mut out = Numbers::default();
+        if size && sum {
+            out.all = disks.iter().zip(on.iter()).map(|(d, l)| d.size_of(l) as f64).collect();
+            out.have = on.iter().map(Set::count).sum();
+        } else if let Some(l) = only_items(&see, what) {
+            all.extend(l.into_iter().map(|n| see.of(n)).filter(|r| r.hit().is_some_and(|h| on[h.disk].get(h.entry))));
+        } else {
+            for (disk, l) in on.iter().enumerate() {
+                let values = |entry| if size { vec![Value::Number(disks[disk].size(entry) as f64)] } else { see.values(Ref::file(Hit { disk, entry }), &get) };
+                out = out.and(l.par().fold(Numbers::default, |n, e| n.with(values(e))).reduce(Numbers::default, Numbers::and));
+            }
+        }
+        all.sort_unstable();
+        all.dedup();
+        Some(out.and(all.par_iter().with_min_len(256).fold(Numbers::default, |n, r| n.with(see.values(*r, &get))).reduce(Numbers::default, Numbers::and)))
+    }
+}
+
+impl Numbers {
+    fn with(mut self, l: Vec<Value>) -> Numbers {
+        self.have += usize::from(!l.is_empty());
+        self.all.extend(l.iter().filter_map(Value::summand));
+        self
+    }
+
+    fn and(mut self, mut o: Numbers) -> Numbers {
+        if self.all.len() < o.all.len() {
+            std::mem::swap(&mut self, &mut o);
+        }
+        self.all.append(&mut o.all);
+        self.have += o.have;
+        self
+    }
+}
+
 impl Results {
     /// In which row this is. `open` is what it was made from.
     pub fn place(&self, disks: &[&Disk], open: &Found, r: Ref) -> Option<usize> {
@@ -449,17 +518,25 @@ impl Results {
     }
 }
 
+/// The items that have an info of which only they can have one, because somebody said it: of a million files, these are few. None:
+/// it is known about all files, or worked out.
+fn only_items(see: &See, w: &What) -> Option<Vec<u32>> {
+    let What::Info(p) = w else { return None };
+    let k = see.state.key(&p.steps[0].name);
+    if !p.is_own() || k.file.is_some() || is_known(&k.stem) || see.way(p).is_kind() {
+        return None;
+    }
+    let mut l = see.state.having(&k);
+    l.retain(|n| see.state.items.list[*n as usize].is_there());
+    Some(l)
+}
+
 /// If it is sorted by infos first: those that have them, in their order, then the other items; and the other files, which
 /// the index can put in order by itself. None: this can't be done without looking at everything.
 fn in_front(see: &See, own: &[Ref], found: &Found, sort: &[By], lead: usize) -> Option<(Vec<Ref>, Option<Found>)> {
     let mut l: Vec<u32> = vec![];
     for b in &sort[..lead] {
-        let What::Info(p) = &b.what else { return None };
-        let k = see.state.key(&p.steps[0].name);
-        if !p.is_own() || k.file.is_some() || is_known(&k.stem) || see.way(p).is_kind() {
-            return None;
-        }
-        l.extend(see.state.having(&k));
+        l.extend(only_items(see, &b.what)?);
     }
     l.sort_unstable();
     l.dedup();
@@ -468,7 +545,6 @@ fn in_front(see: &See, own: &[Ref], found: &Found, sort: &[By], lead: usize) -> 
     let mut front: Vec<Ref> = l
         .into_par_iter()
         .with_min_len(256)
-        .filter(|n| see.state.items.list[*n as usize].is_there())
         .map(|n| see.of(n))
         .filter(|r| match r.hit() {
             Some(h) => found.on[h.disk].get(h.entry),

@@ -112,6 +112,18 @@ pub trait Found {
     fn waits(&self) -> bool {
         false
     }
+    /// The values of an info that are numbers, and how many things have a value at all. `sum`: they are only added up; then there
+    /// can be fewer of them, and the size of what is in a folder that was found too isn't among them.
+    fn numbers(&self, info: &str, _sum: bool) -> (Vec<f64>, usize) {
+        let (mut all, mut have) = (vec![], 0);
+        let n = self.total();
+        for a in (0..n).step_by(500) {
+            let l = self.rows(a..(a + 500).min(n));
+            have += l.iter().filter(|i| i.get(info) != Json::Null).count();
+            all.extend(l.iter().filter_map(|i| i.number(info)));
+        }
+        (all, have)
+    }
     /// In which row something is, if that can be told quickly.
     fn place(&self, id: &str) -> Option<usize> {
         let n = self.total().min(20000);

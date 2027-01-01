@@ -227,6 +227,10 @@ impl Found for Chain {
     fn waits(&self) -> bool {
         self.waits
     }
+    fn numbers(&self, info: &str, sum: bool) -> (Vec<f64>, usize) {
+        let l: Vec<_> = self.parts.iter().map(|p| p.1.numbers(info, sum)).collect();
+        (l.iter().flat_map(|x| x.0.iter().copied()).collect(), l.iter().map(|x| x.1).sum())
+    }
     fn place(&self, id: &str) -> Option<usize> {
         self.parts.iter().find_map(|(from, f)| f.place(id).map(|n| from + n))
     }
@@ -265,6 +269,9 @@ impl Found for Rows {
     }
     fn groups(&self) -> Arc<Vec<Group>> {
         self.groups.clone()
+    }
+    fn numbers(&self, info: &str, sum: bool) -> (Vec<f64>, usize) {
+        What::read(inner(info)).map_or((vec![], 0), |w| { let n = self.live.numbers(&w, sum); (n.all, n.have) })
     }
     fn place(&self, id: &str) -> Option<usize> {
         self.live.place(id)

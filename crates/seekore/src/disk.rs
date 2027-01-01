@@ -2,15 +2,18 @@
 //!
 //! Every file and folder is an entry, and an entry is a number. The numbers go by the order of the names, so whatever a
 //! search finds comes out in that order by itself. Each thing that is known about the entries stands in a list of its
-//! own, and names that several entries share are kept once: about 40 bytes for a file.
+//! own, and names that several entries share are kept once. On a disk of mostly system files and programs that is about 72 bytes
+//! for an entry, and 32 of them are its name.
 //!
 //! What changes on the disk later stands behind the others, in `new`, until [`Disk::tidy`] sorts it in.
 
-use crate::bits::{Bits, Ranks};
+use crate::bits::{Bits, Ranks, Set};
 use crate::names::{Names, natural, order};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 /// No entry, no folder.
 pub const NONE: u32 = u32::MAX;
@@ -448,6 +451,31 @@ impl Disk {
     /// The path that the system opens it by.
     pub fn os_path(&self, e: u32) -> std::path::PathBuf {
         crate::os_path(&self.path_bytes(e))
+    }
+
+    /// Bytes of these entries together. What is in a folder that is among them counts once.
+    pub fn size_of(&self, l: &Set) -> u64 {
+        // For each folder, once it is known: 2 if it or one above it is among them, otherwise 1.
+        let known: Vec<AtomicU8> = self.dirs.iter().map(|_| AtomicU8::new(0)).collect();
+        let above = |e: u32| {
+            let (p, i) = self.part(e);
+            p.parent[i as usize]
+        };
+        let inside = |first: u32| {
+            let (mut way, mut d, mut is) = (vec![], first, 1);
+            while d != NONE {
+                is = known[d as usize].load(Relaxed);
+                if is != 0 {
+                    break;
+                }
+                way.push(d);
+                let e = self.dirs[d as usize];
+                (is, d) = if e == NONE { (1, NONE) } else if l.get(e) { (2, NONE) } else { (1, above(e)) };
+            }
+            way.iter().for_each(|d| known[*d as usize].store(is, Relaxed));
+            is == 2
+        };
+        l.par().filter(|e| !inside(above(*e))).map(|e| self.size(e)).sum()
     }
 
     /// What is directly in a folder, in the order of the names. What came later stands at the end.

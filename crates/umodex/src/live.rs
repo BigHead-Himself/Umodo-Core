@@ -3,9 +3,11 @@
 use crate::ask::Ask;
 use crate::bundle::Asked;
 use crate::find::Say;
-use crate::results::{Page, Results, Row, index_sort, plan};
+use crate::results::{Numbers, Page, Results, Row, index_sort, plan};
 use crate::see::See;
 use crate::{Core, lock};
+use seekore::disk::Disk;
+use seekore::found::Found;
 use seekore::seeker::{self, Seeker};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -123,9 +125,19 @@ impl Live {
     /// These rows, and what else belongs to them. A list that takes long to make is the last one for a moment, and it is
     /// told when there is a new one.
     pub fn page(&self, rows: Range<usize>) -> Page {
+        self.with(|r, disks, found| r.page(&self.say.state(), disks, Some(found), rows.clone())).unwrap_or_default()
+    }
+
+    /// The numbers that an info has in all rows, to be added up or compared: see [`Results::numbers`].
+    pub fn numbers(&self, what: &What, sum: bool) -> Numbers {
+        self.with(|r, disks, found| r.numbers(&self.say.state(), disks, found, what, sum)).unwrap_or_default()
+    }
+
+    /// Asks the list as it is now, after making it if it has to be. It answers None if a disk was tidied since it was made.
+    fn with<T>(&self, ask: impl Fn(&Results, &[&Disk], &Found) -> Option<T>) -> Option<T> {
         for _ in 0..4 {
             let files = lock(&self.files).1.clone();
-            let page = files.with(|found, version, disks| {
+            let said = files.with(|found, version, disks| {
                 let mark = Mark { files: version, items: self.say.state().version, disks: disks.iter().map(|d| d.stamp).collect() };
                 let mut made = lock(&self.made);
                 let early = *lock(&self.pause) > Instant::now();
@@ -142,15 +154,14 @@ impl Live {
                 } else if made.as_ref().is_some_and(|m| m.0 != mark) {
                     self.late.store(true, Relaxed);
                 }
-                let r = &made.as_ref().unwrap().1;
-                r.page(&self.say.state(), disks, Some(found), rows.clone())
+                ask(&made.as_ref().unwrap().1, disks, found)
             });
-            if let Some(Some(p)) = page {
-                return p;
+            if let Some(Some(x)) = said {
+                return Some(x);
             }
             *lock(&self.made) = None;
         }
-        Page::default()
+        None
     }
 
     /// In which row a file (by its path) or another item (by its ID) is.

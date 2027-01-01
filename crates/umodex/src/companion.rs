@@ -5,7 +5,7 @@
 
 use crate::bind::{State, disk_of, each_in, new_folders, plain};
 use crate::facts::{WEAK, file_id};
-use crate::items::{Id, Item, Stamp, Told, id_text, read_id};
+use crate::items::{Id, Item, Stamp, Told, id_text, read_id, tight};
 use crate::places::{Here, Seen};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -410,7 +410,7 @@ impl State {
                 }
                 a.time = utc_text(at.time);
                 let bare = &self.items.list[n as usize];
-                self.companions.layers.entry(n).or_insert_with(|| Layer { bare: bare.clone(), said: vec![] }).said.push((r.path.clone(), a, at));
+                tight(&mut self.companions.layers.entry(n).or_insert_with(|| Layer { bare: bare.clone(), said: vec![] }).said, (r.path.clone(), a, at));
                 items.push(n);
             }
             if !r.each.is_empty() {

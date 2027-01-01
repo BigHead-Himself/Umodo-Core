@@ -50,7 +50,10 @@ fn find(disks: &[&Disk], text: &str, show: usize) -> usize {
         total = f.total;
         best = best.min(ms(t));
     }
-    println!("{best:>7} ms  {total:>9}  {text}");
+    let f = search(disks, &Plan::read(text, &now), Sort::default(), &OnlyFiles, None);
+    let t = Instant::now();
+    let size = f.size(disks).unwrap();
+    println!("{best:>7} ms  {total:>9}  {text}  ({} MB, {} ms)", mb(size), ms(t));
     if show < 100 {
         out.iter().for_each(|h| println!("    {}", disks[h.disk].path(h.entry)));
     }
@@ -97,6 +100,25 @@ fn main() {
                 find(&l, t, if texts.len() == 1 { 20 } else { 100 });
             }
         }
+        // What indexes take once they are loaded, each by a thread as in a program, and once they were sorted anew.
+        ["memory", files] => {
+            let say = |what: &str, l: &[Disk]| {
+                let (now, most) = seekore::sys::memory();
+                println!("{:>8} MB, at most {:>8} MB, {:>8} MB of it lists: {what}", mb(now), mb(most), mb(l.iter().map(|d| d.memory() as u64).sum()));
+            };
+            say("nothing", &[]);
+            let t = Instant::now();
+            let mut l: Vec<Disk> = std::thread::scope(|s| {
+                let all: Vec<_> = files.split(',').map(|f| s.spawn(move || Disk::load(f.as_ref()).unwrap())).collect();
+                all.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            say(&format!("loaded in {} ms", ms(t)), &l);
+            for i in 0..l.len() {
+                let t = Instant::now();
+                l[i] = l[i].tidy().0;
+                say(&format!("{} sorted anew in {} ms", l[i].about.root, ms(t)), &l);
+            }
+        }
         // Everything in an index, as `find <root> -printf '%p\t%s\t%T@\n'` would say it, but folders without a size.
         ["list", file] => {
             use std::io::Write;
@@ -137,7 +159,7 @@ fn main() {
             compare(&a, &b);
         }
         _ => println!(
-            "seek disks | scan <root> [<index file>] | find <index files> <searches…> | list <index file> | same <root> | watch <root> <seconds> [<let go after>]\n  --folders --threads=<n> --skip=<folder>"
+            "seek disks | scan <root> [<index file>] | find <index files> <searches…> | memory <index files> | list <index file> | same <root> | watch <root> <seconds> [<let go after>]\n  --folders --threads=<n> --skip=<folder>"
         ),
     }
 }

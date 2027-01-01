@@ -191,6 +191,14 @@ impl Value {
         }
     }
 
+    /// The number that is added up with those of others: that of [`Value::number`], or how many seconds something takes.
+    pub fn summand(&self) -> Option<f64> {
+        match self {
+            Value::Duration(d) => Some(*d as f64 / 1e6),
+            v => v.number(),
+        }
+    }
+
     pub fn span(&self, zone: &TimeZone) -> Option<Span> {
         match self {
             Value::Time(t, _) => Some(t.span(zone)),

@@ -13,6 +13,7 @@ use umodex::export;
 use umodex::items::{id_text, new_id};
 use umodex::results::{Group, Page, Row};
 use umodex::{Setup, Umodex};
+use umodo_formats::arrange::What;
 
 /// What a file and an album are connected with: the folder, what is in it, and what somebody has said.
 #[test]
@@ -223,6 +224,34 @@ fn shown() {
     let r = &get(&u, "sinnerman", "", "", "").rows[0];
     assert_eq!(r.infos["tag"], json!(["live", "mood/dark"]));
     assert_eq!((r.kind.as_str(), r.infos["added"].as_str()), ("song", Some("2026-01-05")));
+}
+
+/// What infos add up to is asked for without rows.
+#[test]
+fn numbers_of_all_that_is_found() {
+    let d = Dir::new("numbers");
+    let u = music(&d);
+    let of = |find: &str, group: &str, info: &str, sum: bool| {
+        let n = u.live(Ask::from(find).group(group).unwrap(), |_| {}).numbers(&What::read(info).unwrap(), sum);
+        (n.all.iter().sum::<f64>(), n.have)
+    };
+    // Eight songs of 100 to 800 bytes, and three notes.
+    assert_eq!(of("@file", "", "size", false), (3600.0 + 2040.0, 11));
+    assert_eq!(of("@file", "", "size", true), (3600.0 + 2040.0, 11));
+    // Folders hold what is in them, and that counts once.
+    let all = of("", "", "size", true);
+    assert_eq!((all.0, of("in:music", "", "size", true).0, of("@folder music", "", "size", true).0), (5640.0, 3600.0, 3600.0));
+    assert!(of("", "", "size", false).0 > 2.0 * 5640.0);
+    // Only so many of them.
+    assert_eq!(of("@file count:2 in:notes", "", "size", true), (2010.0, 2));
+    // What somebody said, also about a song that is no file; in two groups, something still counts once.
+    assert_eq!(of("@song", "", "rating", false), (5.0 + 3.0 + 4.0 + 4.0 + 4.5 + 3.0 + 4.5, 7));
+    assert_eq!(of("@song", "tag", "rating", false), (28.0, 7));
+    assert_eq!(of("", "", "rating", false), (28.0, 7));
+    assert_eq!(of("@song p.album.year:<1960", "", "length", true).0, 337.0 + 562.0 + 586.0 + 693.0);
+    // How many have one at all.
+    assert_eq!([of("@song", "", "tag", false).1, of("", "", "ext", false).1, of("@file", "", "modified", false).1, of("@file", "", "path", false).1], [5, 11, 11, 11]);
+    assert_eq!(of("@song", "", "=rating * 2", false), (56.0, 7));
 }
 
 #[test]

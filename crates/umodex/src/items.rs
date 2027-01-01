@@ -174,7 +174,7 @@ impl Info {
 }
 
 /// Mostly there is only one, so no room is kept for more.
-fn tight<T>(v: &mut Vec<T>, x: T) {
+pub(crate) fn tight<T>(v: &mut Vec<T>, x: T) {
     if v.len() == v.capacity() {
         v.reserve_exact(1.max(v.len() / 2));
     }

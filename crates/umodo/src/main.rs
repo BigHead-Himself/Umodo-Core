@@ -201,6 +201,7 @@ fn run(a: &Asked, root: PathBuf) -> Result<Option<Option<PathBuf>>, String> {
             c.toast("circle-alert", e);
         }
         c.watch();
+        c.guard();
         // Apps that are always there, such as the calendar with its reminders: once the first window can be used.
         let later = t.clone();
         std::thread::spawn(move || {
