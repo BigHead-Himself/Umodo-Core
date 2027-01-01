@@ -217,7 +217,11 @@ pub struct Shell {
     /// What the tips bars of apps show in place of the hotkeys.
     pub(crate) tips: BTreeMap<String, TipsBar>,
     /// Windows that lie over the screen.
-    pub(crate) over: BTreeSet<Win>,
+    pub(crate) over: BTreeMap<Win, Over>,
+    /// What was last told of each.
+    over_told: BTreeMap<Win, Value>,
+    /// Keys and moves of the mouse for them, from their apps.
+    pub over_input: Vec<(Win, Vec<egui::Event>)>,
     pub hot: Vec<Hot>,
     /// The window that is used now.
     pub front: Win,
@@ -305,6 +309,8 @@ impl Shell {
             tip: String::new(),
             tips: Default::default(),
             over: Default::default(),
+            over_told: Default::default(),
+            over_input: vec![],
             hot: vec![],
             front: 0,
             next_win: 0,
@@ -430,13 +436,95 @@ impl Shell {
             [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom].into_iter().for_each(|e| t.panels.side_mut(e).turn(false));
         }
         let id = self.add_window(w, false);
-        self.over.insert(id);
+        self.over.insert(id, Over { kind: kind.into(), tips: Some(TipsBar::default()), scale: 1.0, ..Default::default() });
         id
+    }
+
+    /// An app draws over the screen, in another way than before, or not any more: its panels come, follow or go. How they are is
+    /// kept for the next time.
+    pub fn over(&mut self, app: &str, now: Option<Over>) {
+        let has = self.over.keys().copied().find(|w| self.window(*w).is_some_and(|w| w.now().apps.values().any(|a| a.now().app == app)));
+        let key = format!("over-{app}");
+        match (has, now) {
+            (None, Some(o)) => {
+                let w = self.add_over(app, &o.kind, o.state.clone());
+                self.over.insert(w, o);
+                if let Some(a) = self.area_of(w) {
+                    let was = self.desk.remembered(&key);
+                    self.arrange(a, &was);
+                }
+            }
+            (Some(w), Some(o)) => {
+                self.over.insert(w, o);
+            }
+            (Some(w), None) => {
+                if let Some(a) = self.area_of(w) {
+                    let now = self.arrangement(a);
+                    if now != self.desk.remembered(&key) {
+                        self.desk.remember(&key, &now);
+                    }
+                }
+                let with: Vec<Win> = self.windows.iter().map(|x| x.id).filter(|x| *x == w || self.over_of(*x) == Some(w)).collect();
+                with.into_iter().for_each(|x| self.close_window(x));
+            }
+            (None, None) => (),
+        }
+    }
+
+    /// Where a window over the screen is, and how.
+    pub fn is_over(&self, w: Win) -> Option<&Over> {
+        self.over.get(&w)
+    }
+
+    /// The window over the screen that this one is, or that it was opened from.
+    pub fn over_of(&self, w: Win) -> Option<Win> {
+        if self.over.contains_key(&w) { Some(w) } else { self.over_of(self.belongs_to(w)?) }
+    }
+
+    /// The small window that was opened from one over the screen last, such as the cheat sheet.
+    pub fn over_popup(&self, w: Win) -> Option<Win> {
+        self.windows.iter().rev().map(|x| x.id).find(|x| *x != w && self.over_of(*x) == Some(w))
+    }
+
+    /// Where a window over the screen takes the mouse, in points: on what it shows, and everywhere while a menu of it or a small
+    /// window is open, so that a click beside closes that. Anywhere else, it is for what lies behind.
+    pub fn taken(&self, w: Win) -> Vec<Rect> {
+        let Some(l) = self.live.get(&w) else { return vec![] };
+        if self.over_popup(w).is_some() || l.palette.is_some() || self.carry.is_some() || self.menu_open(w) {
+            return vec![l.geo.all.0];
+        }
+        let sides = l.geo.inner.iter().flat_map(|i| &i.sides).chain(l.geo.groups.iter().flat_map(|g| &g.sides));
+        let mut all = l.covers.clone();
+        all.extend(sides.flat_map(|s| &s.divisions).map(|d| d.rect));
+        all.extend(l.geo.groups.iter().filter_map(|g| g.tips));
+        all.extend(&l.floats);
+        all
+    }
+
+    /// Tells the apps that draw over the screen what has changed in their windows there.
+    pub fn tell_over(&mut self) {
+        for w in self.over.keys().copied().collect::<Vec<_>>() {
+            let Some(area) = self.area_of(w) else { continue };
+            let (o, k) = (&self.over[&w], self.over[&w].scale * self.zoom);
+            let px = |v: f32, from: i32| from + (v * k).round() as i32;
+            let clear = self.clear(area).filter(|c| c.is_positive()).map(|c| [px(c.min.x, o.at[0]), px(c.min.y, o.at[1]), px(c.max.x, o.at[0]), px(c.max.y, o.at[1])]);
+            let now = json!({ "area": area, "keys": self.over_popup(w).is_some() || self.types(w) || self.menu_open(w), "clear": clear });
+            if self.over_told.get(&w) != Some(&now) {
+                let app = self.window(w).and_then(|w| w.now().apps.values().next()).map(|a| a.now().app.clone()).unwrap_or_default();
+                self.apps.say(&app, ToApp::Event { name: "over".into(), with: now.clone() });
+                self.over_told.insert(w, now);
+            }
+        }
     }
 
     /// The area of a window that shows one.
     pub fn area_of(&self, w: Win) -> Option<Area> {
         self.window(w)?.now().inner.values().next().map(|i| i.now().area)
+    }
+
+    /// The part of an area that no panel lies over, as it was drawn last.
+    pub fn clear(&self, area: Area) -> Option<Rect> {
+        self.live.values().flat_map(|l| &l.geo.inner).find(|i| i.area == area).map(|i| i.clear)
     }
 
     /// How the panels of an area are, to be written down.
@@ -456,23 +544,14 @@ impl Shell {
         self.changed();
     }
 
-    /// Whether the mouse is on something that a window over the screen shows. Beside that, it is for what lies behind it.
-    pub fn takes(&self, win: Win, at: Pos2) -> bool {
-        let Some(l) = self.live.get(&win) else { return false };
-        let sides = l.geo.inner.iter().flat_map(|i| &i.sides).chain(l.geo.groups.iter().flat_map(|g| &g.sides));
-        l.palette.is_some()
-            || self.carry.is_some()
-            || l.menu
-            || l.covers.iter().any(|r| r.contains(at))
-            || sides.flat_map(|s| &s.divisions).any(|d| d.rect.contains(at))
-            || l.geo.groups.iter().any(|g| g.tips.is_some_and(|r| r.contains(at)))
-            || l.floats.iter().any(|r| r.contains(at))
-            || self.apps.running.values().any(|r| r.pictures.get(&win).is_some_and(|p| p.over_at.iter().any(|o| o.contains(at))))
-    }
-
     /// Whether an app or the windows themselves have a field that the keyboard is for.
     pub fn types(&self, win: Win) -> bool {
         self.live.get(&win).is_some_and(|l| l.typing || l.palette.is_some()) || self.apps.running.values().any(|r| r.pictures.get(&win).is_some_and(|p| p.typing))
+    }
+
+    /// Whether a menu of an app or of the windows themselves is open. Esc closes it.
+    pub fn menu_open(&self, win: Win) -> bool {
+        self.live.get(&win).is_some_and(|l| l.menu) || self.apps.running.values().any(|r| r.pictures.get(&win).is_some_and(|p| !p.over_at.is_empty()))
     }
 
     /// What a window is called in the list of windows of the system: what it shows now.
@@ -522,10 +601,12 @@ impl Shell {
         self.live.remove(&w);
         self.apps.forget(w);
         self.no_guests(|k| k.0 == w);
+        let over = self.over.remove(&w).is_some();
+        self.over_told.remove(&w);
         if self.front == w {
-            self.front = self.windows.last().map_or(0, |w| w.id);
+            self.front = self.windows.iter().rev().map(|w| w.id).find(|w| self.over_of(*w).is_none()).unwrap_or(0);
         }
-        if self.windows.is_empty() {
+        if !over && self.windows.iter().all(|w| self.over_of(w.id).is_some()) {
             self.asks.push(Ask::Quit);
         }
         self.changed();
@@ -580,8 +661,8 @@ impl Shell {
     /// All that is open, to be opened again the next time.
     pub fn as_work(&self) -> work::Work {
         let known = |n: &str| self.apps.manifest(n);
-        let mut all = write_all(&self.windows.iter().collect::<Vec<_>>(), &known);
-        let kept: Vec<Win> = self.windows.iter().filter(|w| !w.popup).map(|w| w.id).collect();
+        let mut all = write_all(&self.windows.iter().filter(|w| !self.over.contains_key(&w.id)).collect::<Vec<_>>(), &known);
+        let kept: Vec<Win> = self.windows.iter().filter(|w| !w.popup && !self.over.contains_key(&w.id)).map(|w| w.id).collect();
         for (w, id) in all.windows.iter_mut().zip(kept) {
             let Some(p) = self.places.get(&id) else { continue };
             let Some((n, m)) = self.monitors.iter().enumerate().find(|m| m.1.contains(p.center())).or(self.monitors.iter().enumerate().next()) else { continue };
@@ -1202,6 +1283,7 @@ impl Shell {
                     x != app
                 });
                 self.desk.gone(app);
+                self.over(app, None);
                 if !why.is_empty() {
                     let name = self.apps.known.get(app).map_or(app.to_string(), |k| k.manifest.title.clone());
                     eprintln!("{app} stopped: {why}");
@@ -1304,6 +1386,11 @@ impl Shell {
             Say::Changed(a) if self.guest_changed(a) => (),
             Say::Changed(a) => self.apps.say(app, ToApp::Save(a)),
             Say::Chosen { area, what } => self.chosen(area, what),
+            Say::Over(o) => self.over(app, o),
+            Say::OverInput(all) => {
+                let w = self.over.keys().copied().find(|w| self.window(*w).is_some_and(|w| w.now().apps.values().any(|a| a.now().app == app)));
+                self.over_input.extend(w.map(|w| (w, all)));
+            }
         }
     }
 
@@ -1383,7 +1470,7 @@ impl Shell {
         }
         let Some(at) = self.windows.iter().position(|w| w.id == win) else { return };
         // Where things are. In a second pass of the same frame, with the sizes that the first one found.
-        let over = self.over.contains(&win);
+        let over = self.over.contains_key(&win);
         let popup = self.windows[at].popup || over;
         let bare = self.windows[at].bare;
         let head = Rect::from_min_max(all.min, pos2(all.max.x, all.min.y + if over { 0.0 } else { HEAD }));
@@ -1391,7 +1478,7 @@ impl Shell {
         if first && self.fly.as_ref().is_some_and(|f| f.win == win) {
             self.fly_on(ui, area);
         }
-        let plan = Plan { ui, t: &t, apps: &self.apps, desk: &*self.desk, bare, popup, over, touch: self.touch };
+        let plan = Plan { ui, t: &t, apps: &self.apps, desk: &*self.desk, bare, popup, over: over.then(|| self.over[&win].tips.is_some()), touch: self.touch };
         let (groups, inner, placed) = plan.work(self.windows[at].now_mut(), area);
         let geo = Geo { win, all: Rect2(all), head: Rect2(head), work: Rect2(area), groups, inner, placed };
         // Of what the shell shows itself, only its bars of tabs and the cheat sheets move with the right button.
@@ -1438,13 +1525,14 @@ impl Shell {
             ctx.request_repaint();
         }
         if over && let Some(l) = self.live.get_mut(&win) {
-            l.floats = ctx.memory(|m| {
+            let floats = ctx.memory(|m| {
                 let all = m.areas().visible_layer_ids().into_iter().filter(|l| matches!(l.order, egui::Order::Middle | egui::Order::Foreground));
                 all.filter_map(|l| m.area_rect(l.id)).collect()
             });
+            let news = std::mem::replace(&mut l.floats, floats) != l.floats || ctx.input(|i| !i.events.is_empty());
             (l.menu, l.typing) = (egui::Popup::is_any_open(&ctx), ctx.text_edit_focused());
             // What has just gone is among them still.
-            if !l.floats.is_empty() && !l.menu {
+            if news && !l.floats.is_empty() && !l.menu {
                 ctx.request_repaint_after_secs(0.05);
             }
         }
@@ -1535,8 +1623,15 @@ impl Shell {
             again = true;
         }
         if let Some(l) = self.live.get(&win) {
-            let time = l.time;
-            self.toasts.retain(|t| t.until > time);
+            let (time, drawing, n) = (l.time, self.over.contains_key(&win), self.toasts.len());
+            self.toasts.retain_mut(|t| {
+                // Who draws over the screen isn't asked anything now.
+                if drawing && !t.buttons.is_empty() {
+                    t.until = t.until.max(time + 25.0);
+                }
+                t.until > time
+            });
+            again |= n != self.toasts.len();
         }
         self.say_where(win, ctx.input(|i| i.focused) || self.apps.patient);
         if again {
@@ -1673,6 +1768,9 @@ impl Shell {
             }
             area = format!("{app}/{kind}");
             out.insert(format!("{app}:{kind}"));
+            if self.over_of(win).is_some() {
+                out.insert(format!("{app}:over-screen"));
+            }
             out.insert(app);
         }
         if k.hand.bullets {
@@ -1696,7 +1794,7 @@ impl Shell {
                 continue;
             }
             // Over the screen, the program behind the window draws what the area would show.
-            if i.part.is_empty() && self.over.contains(&win) {
+            if i.part.is_empty() && self.over.contains_key(&win) {
                 continue;
             }
             let bare = self.apps.known.get(&i.app).and_then(|k| k.manifest.area(&i.kind)).is_some_and(|a| a.bare);

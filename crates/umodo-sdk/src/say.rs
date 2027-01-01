@@ -323,6 +323,41 @@ pub enum Say {
     Copy(String),
     /// What is chosen in the area now, for those that follow it.
     Chosen { area: Area, what: Vec<Chosen> },
+    /// The app draws over the screen, and its panels are to be there too, from now on or in another way than before. `None`: it
+    /// doesn't any more.
+    Over(Option<Over>),
+    /// Keys, and the mouse beside what is shown there, in pixels of the desktop: for an app that catches them while it draws
+    /// over the screen.
+    OverInput(Vec<Event>),
+}
+
+/// A window over the screen, for an app that draws there. It has the panels of one of its areas, closed at first and later as
+/// they were left, the tips bar and what pops up. Everywhere else it is see-through, and the mouse goes to what lies below.
+///
+/// The app is told with an event "over" which area that is (`area`), whether the keys are for a field or a menu of it (`keys`),
+/// and which part of the screen no panel lies over (`clear`: left, top, right and bottom, in pixels of the desktop). It is told
+/// "over-tips" when somebody puts the tips bar away. What holds there is its context "over-screen", for commands and keys that
+/// are only for that.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Over {
+    pub kind: String,
+    #[serde(with = "crate::json_text")]
+    pub state: Value,
+    /// The part of the desktop that it covers, in pixels: left, top, right, bottom. And how many of them a point has.
+    pub at: [i32; 4],
+    pub scale: f32,
+    /// Recordings of the screen leave it out.
+    pub hidden: bool,
+    /// What the tips bar says there, as `Say::TipsBar` does for the windows of the app. None: there is no tips bar.
+    pub tips: Option<TipsBar>,
+    /// Another number than before: it comes above all others that stay on top, as what the app has just brought there.
+    pub raised: u32,
+}
+
+impl Over {
+    /// On Windows, the class of the window that takes the mouse wherever something is shown there. An app that catches the mouse
+    /// itself leaves it alone while this is what lies under it.
+    pub const CLASS: &str = "UmodoOver";
 }
 
 /// What the tips bar shows of an app: what can be done at this moment, the likeliest first, and what is measured, at its

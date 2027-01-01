@@ -160,10 +160,11 @@ fn lines_of(m: &Manifest) -> Vec<Line> {
     out
 }
 
-/// The keys that the areas of an app take themselves. What is a hotkey already isn't said twice.
+/// The keys that the areas of an app take themselves. What is a hotkey there already isn't said twice.
 fn taken(m: &Manifest, hot: &[Line]) -> Vec<Line> {
-    let had: BTreeSet<String> = hot.iter().filter(|l| l.of == m.name).map(|l| l.shown().to_lowercase()).collect();
-    m.takes.iter().filter(|t| !had.contains(&t.keys.to_lowercase())).enumerate().map(|(n, t)| Line {
+    let had: BTreeSet<(String, &str)> = hot.iter().filter(|l| l.of == m.name).map(|l| (l.shown().to_lowercase(), l.area.strip_prefix(&m.name).unwrap_or(&l.area).trim_start_matches('/'))).collect();
+    let is = |t: &umodo_sdk::Taken| ["", &t.area].iter().any(|a| had.contains(&(t.keys.to_lowercase(), a)));
+    m.takes.iter().filter(|t| !is(t)).enumerate().map(|(n, t)| Line {
         id: format!("{}~{n}", m.name),
         of: m.name.clone(),
         folder: if t.group.is_empty() { m.title.clone() } else { format!("{}/{}", m.title, t.group) },

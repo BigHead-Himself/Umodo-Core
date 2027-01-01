@@ -12,9 +12,9 @@ pub mod link;
 pub mod manifest;
 pub mod say;
 
-pub use app::{App, Args, Cx, NoServices, Run, Services, View, Waker};
+pub use app::{App, Args, Cx, NoServices, Run, Services, Teller, View, Waker};
 pub use host::{Host, embed};
-pub use link::{LINK, Link, here, serve, spawn, start};
+pub use link::{LINK, Link, serve, spawn, start};
 pub use manifest::*;
 pub use say::*;
 

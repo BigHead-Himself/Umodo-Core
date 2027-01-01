@@ -57,31 +57,19 @@ pub fn start(name: &str, make: impl FnOnce() -> Box<dyn App> + Send + 'static, s
         let _ = tell.lock().unwrap().send(m);
         bell();
     });
+    let itself = to.clone();
     let thread = std::thread::Builder::new().name(format!("umodo-{name}")).stack_size(8 << 20);
     thread
         .spawn(move || {
             let gone = say.clone();
             let run = catch_unwind(AssertUnwindSafe(move || {
-                Host::new(make(), services, say).run(get);
+                Host::new(make(), services, say).itself(itself).run(get);
             }));
             let why = run.err().map(|e| e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or("It stopped".into()));
             gone(FromApp::Gone(why.unwrap_or_default()));
         })
         .expect("a thread");
     Link { to: Box::new(move |m| to.send(m).is_ok()), from, child: None }
-}
-
-/// Runs an app on the thread of the windows themselves: what it is told is done at once. So it can show what belongs to the
-/// program around them, and nobody else is to wait for it.
-pub fn here(app: Box<dyn App>, services: Arc<dyn Services>, bell: Bell) -> Link {
-    let (tell, from) = channel::<FromApp>();
-    let tell = Mutex::new(tell);
-    let say: Arc<dyn Fn(FromApp) + Send + Sync> = Arc::new(move |m| {
-        let _ = tell.lock().unwrap().send(m);
-        bell();
-    });
-    let host = std::cell::RefCell::new(Host::new(app, services, say));
-    Link { to: Box::new(move |m| host.borrow_mut().take(m)), from, child: None }
 }
 
 fn write<T: Serialize>(w: &mut impl Write, m: &T) -> io::Result<()> {
@@ -144,15 +132,12 @@ pub fn serve(make: impl FnOnce() -> Box<dyn App>) {
         return;
     }
     let out = Mutex::new(io::BufWriter::with_capacity(1 << 20, io::stdout()));
-    let say: Arc<dyn Fn(FromApp) + Send + Sync> = Arc::new(move |m| {
-        if write(&mut *out.lock().unwrap(), &m).is_err() {
-            // Nobody is there any more.
-            std::process::exit(0);
-        }
-    });
+    // Once nobody is there any more, nothing comes in either, and the app ends: see below.
+    let say: Arc<dyn Fn(FromApp) + Send + Sync> = Arc::new(move |m| drop(write(&mut *out.lock().unwrap(), &m)));
     let waits: Arc<Mutex<HashMap<u64, SyncSender<Answer>>>> = Default::default();
     let far = Far { say: say.clone(), next: AtomicU64::new(1), waits: waits.clone() };
     let (to, get): (Sender<ToApp>, _) = channel();
+    let itself = to.clone();
     std::thread::spawn(move || {
         let mut r = io::BufReader::with_capacity(1 << 20, io::stdin());
         // An answer goes to the thread that waits for it, past everything else.
@@ -165,8 +150,13 @@ pub fn serve(make: impl FnOnce() -> Box<dyn App>) {
                 return;
             }
         }
+        // Umodo is gone. The app gets a moment to save, and nothing that it waits for comes any more.
+        let _ = to.send(ToApp::Stop);
+        waits.lock().unwrap().clear();
+        std::thread::sleep(Duration::from_secs(5));
+        std::process::exit(0);
     });
-    Host::new(make(), Arc::new(far), say).run(get);
+    Host::new(make(), Arc::new(far), say).itself(itself).run(get);
 }
 
 /// Starts an app that is a program of its own. `services` answers what it asks for.

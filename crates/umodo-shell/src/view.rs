@@ -5,7 +5,7 @@ use crate::keys;
 use crate::layout::*;
 use crate::menus;
 use crate::model::*;
-use crate::shell::{Ask, Carry, Shell};
+use crate::shell::{Ask, Carry, Shell, Toast};
 use egui::{Align2, Area as Layer, Color32, CornerRadius, CursorIcon, Id as Eid, LayerId, Order, Painter, PointerButton, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use metalcore::theme::mix;
 use metalcore::widgets::{draw, nest, pop};
@@ -173,7 +173,7 @@ pub fn window(s: &mut Shell, ui: &mut Ui, geo: &Geo) {
     let t = Theme::of(ui.ctx());
     let win = geo.win;
     let mut covers: Vec<Rect> = vec![];
-    let over_screen = s.over.contains(&win);
+    let over_screen = s.over.contains_key(&win);
     if !over_screen {
         ui.painter().rect_filled(*geo.all, 0.0, t.c.bg);
         header(s, ui, &t, geo);
@@ -1063,7 +1063,7 @@ fn over_panel(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, side: &SideGeo, grou
         covers.push(r);
     }
     // Over the screen, the handle of a closed panel is only there while the mouse is near that edge, and reaches to the edge itself.
-    let bare = s.over.contains(&win) && !open;
+    let bare = s.over.contains_key(&win) && !open;
     let near = |r: Rect| s.live.get(&win).and_then(|l| l.at).is_some_and(|p| (along(p) - along(r.center())).abs() < NEAR);
     let me = id(("handle", win, group, slot, edge as u8));
     if let Some(r) = side.handle.filter(|r| !bare || near(*r) || ui.ctx().is_being_dragged(me)) {
@@ -1305,18 +1305,16 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     p.rect_filled(r, 0.0, mix(t.c.panel, t.c.app_bar, 0.45));
     p.hline(r.x_range(), r.min.y + 0.5, Stroke::new(1.0, t.c.border));
     let mut right = r.max.x - 4.0;
-    let over = s.over.contains(&win);
+    let over = s.over.contains_key(&win);
     for (icon, tip) in [("x", if over { "Hide this bar" } else { "Hide this bar in all apps" }), ("heart", "Support the creator of this app"), ("bug", "Report a bug")] {
         let b = Rect::from_min_size(pos2(right - 20.0, r.min.y + 1.0), vec2(20.0, r.height() - 2.0));
         if ico(ui, b, id(("tips", win, g.id, icon)), icon, if icon == "heart" { t.c.support } else { t.c.text_2 }, false, tip).clicked() {
             let app = app.clone();
             s.later(move |s| match icon {
+                "x" if over => s.apps.say(&app, umodo_sdk::ToApp::Event { name: "over-tips".into(), with: false.into() }),
                 "x" => {
                     let set = |v: serde_json::Value| Args(serde_json::json!({ "app": "umodo", "name": "tips-bar", "value": v }));
                     s.run("umodo", "setting", set(false.into()), None);
-                    if over {
-                        return;
-                    }
                     s.toast("eye-off", "The bar with the hotkeys is hidden in all apps. A setting brings it back: \"Tips bar\".", Some(("umodo".into(), "setting".into(), set(serde_json::Value::Null))));
                 }
                 "bug" => s.run("", "report-bug", Args(serde_json::json!({ "app": app })), None),
@@ -1326,7 +1324,7 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
         right -= 21.0;
     }
     // What the app measures has its place at the right, whatever else there is.
-    let told = s.tips.get(&app);
+    let told = if over { s.over[&win].tips.as_ref().filter(|t| **t != Default::default()) } else { s.tips.get(&app) };
     for x in told.iter().flat_map(|t| t.read.iter().rev()) {
         let (name, value) = (wide(ui, t.small(), &x.name), wide(ui, t.small(), &x.room).max(wide(ui, t.small(), &x.value)));
         let b = Rect::from_min_max(pos2(right - value - name - if x.color.is_some() { 31.0 } else { 15.0 }, r.min.y), pos2(right, r.max.y));
@@ -1395,13 +1393,16 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
 
 fn toasts(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
     let win = geo.win;
-    if s.toasts.is_empty() || s.front != win {
+    // Over the screen only those that don't ask anything: the others wait.
+    let drawing = s.over.contains_key(&win);
+    let all: Vec<&Toast> = s.toasts.iter().filter(|x| !drawing || x.buttons.is_empty()).collect();
+    if all.is_empty() || s.front != win {
         return;
     }
     let ctx = ui.ctx().clone();
     let from = geo.all.max - vec2(14.0, 34.0);
     Layer::new(id(("toasts", win))).order(Order::Foreground).pivot(Align2::RIGHT_BOTTOM).fixed_pos(from).show(&ctx, |ui| {
-        for x in &s.toasts {
+        for x in &all {
             let n = x.n;
             let r = pop::frame(t).show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -1440,7 +1441,7 @@ fn toasts(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
             }
         }
     });
-    let next = s.toasts.iter().map(|t| t.until).fold(f64::MAX, f64::min) - ctx.input(|i| i.time);
+    let next = all.iter().map(|t| t.until).fold(f64::MAX, f64::min) - ctx.input(|i| i.time);
     ctx.request_repaint_after(std::time::Duration::from_secs_f64(next.clamp(0.05, 60.0)));
 }
 

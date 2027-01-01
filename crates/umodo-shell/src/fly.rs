@@ -376,7 +376,7 @@ impl Shell {
         {
             let t = Theme::of(ctx);
             let w = self.window(win).unwrap();
-            let plan = Plan { ui, t: &t, apps: &self.apps, desk: &*self.desk, bare: w.bare, popup: w.popup, over: false, touch: self.touch };
+            let plan = Plan { ui, t: &t, apps: &self.apps, desk: &*self.desk, bare: w.bare, popup: w.popup, over: None, touch: self.touch };
             let (groups, inner, _) = plan.work(&mut k.clone(), area);
             for p in &mut f.parts {
                 p.full = inner.iter().find(|i| i.area == p.area).map_or(area, |i| i.main);

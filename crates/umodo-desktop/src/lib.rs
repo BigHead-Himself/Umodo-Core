@@ -1,6 +1,8 @@
 //! The windows of the shell as windows of the system: winit makes them, wgpu draws them.
 
 #[cfg(windows)]
+pub mod glass;
+#[cfg(windows)]
 mod sys;
 
 use egui::{Context, ViewportId, vec2};
@@ -24,6 +26,8 @@ pub enum Tell {
     Paint(ViewportId, Duration),
     /// Something that only the thread of the windows can do.
     Do(Box<dyn FnOnce(&mut Shell) + Send>),
+    /// The mouse did something in a window over the screen.
+    Glass,
     Quit,
 }
 
@@ -77,8 +81,23 @@ struct One {
     recorded: bool,
 }
 
+/// A window over the screen, and when it is to be drawn next.
+#[cfg(windows)]
+struct Pane {
+    glass: glass::Glass,
+    raised: u32,
+    next: Option<Instant>,
+}
+
 struct Desktop {
     shell: Shell,
+    #[cfg(windows)]
+    teller: Teller,
+    #[cfg(windows)]
+    panes: HashMap<Win, Pane>,
+    /// It is never seen. The graphics card is only there for a window of the system, and there may be no other one.
+    #[cfg(windows)]
+    spare: Option<Arc<winit::window::Window>>,
     ctx: Context,
     painter: Painter,
     windows: HashMap<Win, One>,
@@ -125,8 +144,21 @@ pub fn run(options: Options, make: impl FnOnce(Teller) -> Shell) -> Result<(), S
         new.power_preference = egui_wgpu::wgpu::PowerPreference::LowPower;
     }
     let painter = pollster::block_on(Painter::new(ctx.clone(), config, false, RendererOptions::default()));
-    let mut desktop = Desktop { shell, ctx, painter, windows: HashMap::new(), options, started, first: None, kept: Instant::now() };
+    let mut desktop = Desktop {
+        #[cfg(windows)]
+        teller,
+        #[cfg(windows)]
+        panes: HashMap::new(),
+        #[cfg(windows)]
+        spare: None,
+        shell, ctx, painter, windows: HashMap::new(), options, started, first: None, kept: Instant::now(),
+    };
     events.run_app(&mut desktop).map_err(|e| e.to_string())
+}
+
+/// What egui knows a window by.
+fn viewport(w: Win) -> ViewportId {
+    ViewportId(egui::Id::unique(("window", w)))
 }
 
 /// Brings a window to the front and gives it the keyboard.
@@ -140,7 +172,176 @@ fn front(w: &winit::window::Window) {
 /// How near to its border the mouse sizes a window, in points.
 const BORDER: f64 = 5.0;
 
+/// The windows over the screen.
+#[cfg(windows)]
 impl Desktop {
+    /// Makes those that the shell has now, and takes the others away.
+    fn sync_panes(&mut self, events: &ActiveEventLoop) {
+        let all: Vec<(Win, umodo_sdk::Over)> = self.shell.windows.iter().filter_map(|w| Some((w.id, self.shell.is_over(self.shell.over_of(w.id)?)?.clone()))).collect();
+        let before = self.panes.len();
+        self.panes.retain(|w, _| all.iter().any(|a| a.0 == *w));
+        let mut soon = before != self.panes.len();
+        if all.is_empty() {
+            self.spare = None;
+            return;
+        }
+        let zoom = self.ctx.zoom_factor();
+        for (w, o) in all {
+            let (scale, [l, t, r, b]) = (o.scale * zoom, o.at);
+            let at = if self.shell.is_over(w).is_some() {
+                o.at
+            } else {
+                // A small one, like the cheat sheet, is in the middle.
+                let size = self.shell.sizes.get(&w).copied().unwrap_or(vec2(560.0, 440.0)) * scale;
+                let (x, y) = ((size.x as i32).min((r - l) * 9 / 10), (size.y as i32).min((b - t) * 9 / 10));
+                [(l + r - x) / 2, (t + b - y) / 2, (l + r - x) / 2 + x, (t + b - y) / 2 + y]
+            };
+            // Tries are beside all screens, as the windows are.
+            let aside = self.aside(r);
+            let at = [at[0] + aside, at[1], at[2] + aside, at[3]];
+            if self.panes.get(&w).is_none_or(|p| (p.glass.at, p.glass.scale) != (at, scale)) {
+                self.panes.remove(&w);
+                let made = self.graphics(events).and_then(|g| glass::Glass::new(&g, &self.teller, at, scale));
+                match made {
+                    Ok(glass) => drop(self.panes.insert(w, Pane { glass, raised: o.raised, next: None })),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        self.shell.close_window(w);
+                        continue;
+                    }
+                }
+                soon = true;
+            }
+            let p = self.panes.get_mut(&w).unwrap();
+            p.glass.hide(o.hidden);
+            if std::mem::replace(&mut p.raised, o.raised) != o.raised {
+                p.glass.raise();
+            }
+        }
+        if soon {
+            self.panes.values_mut().for_each(|p| p.next = Some(Instant::now()));
+        }
+    }
+
+    /// How far a pane on a screen that ends at `right` is moved.
+    fn aside(&self, right: i32) -> i32 {
+        if self.options.shy { -6000 - right } else { 0 }
+    }
+
+    /// The graphics card, as the windows use it.
+    fn graphics(&mut self, events: &ActiveEventLoop) -> Result<egui_wgpu::RenderState, String> {
+        if self.painter.render_state().is_none() {
+            let a = winit::window::Window::default_attributes().with_visible(false).with_active(false).with_inner_size(PhysicalSize::new(16, 16));
+            let w = Arc::new(events.create_window(a).map_err(|e| e.to_string())?);
+            pollster::block_on(self.painter.set_window(ViewportId::ROOT, Some(w.clone()))).map_err(|e| e.to_string())?;
+            self.spare = Some(w);
+        }
+        self.painter.render_state().ok_or_else(|| "There is no graphics card to draw with".into())
+    }
+
+    /// Draws those that are due, as often as what was done in one shows in another.
+    fn paint_panes(&mut self, events: &ActiveEventLoop) {
+        for (w, all) in std::mem::take(&mut self.shell.over_input) {
+            // The keys are for the small window on top, if there is one.
+            let to = self.shell.over_popup(w).unwrap_or(w);
+            let aside = self.shell.is_over(w).map_or(0, |o| self.aside(o.at[2]));
+            for e in all {
+                let mouse = matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. } | egui::Event::PointerGone);
+                let Some(p) = self.panes.get_mut(if mouse { &w } else { &to }) else { continue };
+                let (at, k) = (p.glass.at, p.glass.scale);
+                let here = |q: egui::Pos2| egui::pos2((q.x - (at[0] - aside) as f32) / k, (q.y - at[1] as f32) / k);
+                p.glass.told(match e {
+                    egui::Event::PointerMoved(q) => egui::Event::PointerMoved(here(q)),
+                    egui::Event::PointerButton { pos, button, pressed, modifiers } => egui::Event::PointerButton { pos: here(pos), button, pressed, modifiers },
+                    e => e,
+                });
+                p.next = Some(Instant::now());
+            }
+        }
+        for _ in 0..3 {
+            let now = Instant::now();
+            let due: Vec<Win> = self.panes.iter().filter(|p| p.1.next.is_some_and(|t| t <= now)).map(|p| *p.0).collect();
+            if due.is_empty() {
+                return;
+            }
+            due.into_iter().for_each(|w| self.paint_pane(w));
+            self.asked(events);
+        }
+    }
+
+    fn paint_pane(&mut self, w: Win) {
+        let Some(render) = self.painter.render_state() else { return };
+        let popup = self.shell.over_of(w).and_then(|o| self.shell.over_popup(o));
+        let focused = popup.is_none_or(|p| p == w);
+        let Some(p) = self.panes.get_mut(&w) else { return };
+        p.next = None;
+        // A click beside the cheat sheet closes it, and only that.
+        if !focused && p.glass.events.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. })) {
+            p.glass.events.clear();
+            self.shell.close_window(popup.unwrap());
+            self.panes.values_mut().for_each(|p| p.next = Some(Instant::now()));
+            return;
+        }
+        let id = viewport(w);
+        let info = egui::ViewportInfo { native_pixels_per_point: Some(p.glass.scale / self.ctx.zoom_factor()), focused: Some(focused), ..Default::default() };
+        let raw = egui::RawInput {
+            viewport_id: id,
+            viewports: std::iter::once((id, info)).collect(),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, p.glass.size())),
+            time: Some(self.started.elapsed().as_secs_f64()),
+            events: std::mem::take(&mut p.glass.events),
+            focused,
+            max_texture_side: self.painter.max_texture_side(),
+            ..Default::default()
+        };
+        self.shell.before(&self.ctx);
+        let shell = &mut self.shell;
+        let mut out = self.ctx.run_ui(raw, |ui| shell.show(ui, w));
+        let what = self.ctx.tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
+        {
+            let mut r = render.renderer.write();
+            for (id, all) in &out.textures_delta.set {
+                all.iter().for_each(|d| r.update_texture(&render.device, &render.queue, *id, d));
+            }
+        }
+        let taken = self.shell.taken(w);
+        let whole = self.shell.is_over(w).is_none();
+        let p = self.panes.get_mut(&w).unwrap();
+        p.glass.paint(&render, &what);
+        let all = [egui::Rect::from_min_size(egui::Pos2::ZERO, p.glass.size())];
+        p.glass.take(if whole { &all } else { &taken });
+        if p.glass.inside {
+            glass::set_cursor(out.platform_output.cursor_icon);
+        }
+        if let Some(v) = out.viewport_output.get(&id)
+            && v.repaint_delay < Duration::from_secs(3600)
+        {
+            let at = Instant::now() + v.repaint_delay.max(Duration::from_millis(4));
+            p.next = Some(p.next.map_or(at, |n| n.min(at)));
+        }
+        {
+            let mut r = render.renderer.write();
+            out.textures_delta.free.iter().for_each(|id| r.free_texture(id));
+        }
+        out.textures_delta.clear();
+        for c in std::mem::take(&mut out.platform_output.commands) {
+            if let egui::OutputCommand::CopyText(t) = c {
+                // Without a display of its own, as only Wayland has one.
+                unsafe { egui_winit::clipboard::Clipboard::new(None) }.set_text(t);
+            }
+        }
+        self.shell.tell_over();
+    }
+}
+
+impl Desktop {
+    /// What there is to see is drawn anew, as soon as it can be.
+    fn all_soon(&mut self) {
+        self.windows.values_mut().for_each(|o| o.next = Some(Instant::now()));
+        #[cfg(windows)]
+        self.panes.values_mut().for_each(|p| p.next = Some(Instant::now()));
+    }
+
     /// Gives the windows the order that the shell has them in: which belongs to which, and which stay above all others. And
     /// what recordings show of them.
     fn arrange(&mut self) {
@@ -195,14 +396,19 @@ impl Desktop {
 
     /// Makes the windows that the shell has and the system hasn't, and the other way around.
     fn sync(&mut self, events: &ActiveEventLoop) {
-        let ids: Vec<Win> = self.shell.windows.iter().map(|w| w.id).collect();
+        #[cfg(windows)]
+        self.sync_panes(events);
+        let ids: Vec<Win> = self.shell.windows.iter().map(|w| w.id).filter(|w| self.shell.over_of(*w).is_none()).collect();
         self.arrange();
         let gone: Vec<Win> = self.windows.keys().filter(|w| !ids.contains(w)).copied().collect();
         if !gone.is_empty() {
             gone.iter().for_each(|w| {
                 self.windows.remove(w);
             });
-            let left = self.windows.values().map(|o| o.viewport).collect();
+            #[allow(unused_mut)]
+            let mut left: egui::ViewportIdSet = self.windows.values().map(|o| o.viewport).collect();
+            #[cfg(windows)]
+            left.extend(self.spare.iter().map(|_| ViewportId::ROOT));
             self.painter.gc_viewports(&left);
         }
         for id in ids {
@@ -288,7 +494,7 @@ impl Desktop {
             a = a.with_name("umodo", "umodo");
         }
         let window = Arc::new(events.create_window(a).map_err(|e| e.to_string())?);
-        let viewport = ViewportId(egui::Id::unique(("window", id)));
+        let viewport = viewport(id);
         pollster::block_on(self.painter.set_window(viewport, Some(window.clone()))).map_err(|e| e.to_string())?;
         let mut state = egui_winit::State::new(self.ctx.clone(), viewport, &window, Some(window.scale_factor() as f32), window.theme(), self.painter.max_texture_side());
         state.egui_input_mut().focused = false;
@@ -384,7 +590,11 @@ impl Desktop {
             }
         }
         self.sync(events);
-        if self.windows.is_empty() && !self.options.stays.as_ref().is_some_and(|f| f()) {
+        #[cfg(windows)]
+        let none = self.windows.is_empty() && self.panes.is_empty();
+        #[cfg(not(windows))]
+        let none = self.windows.is_empty();
+        if none && !self.options.stays.as_ref().is_some_and(|f| f()) {
             events.exit();
         }
     }
@@ -436,11 +646,18 @@ impl ApplicationHandler<Tell> for Desktop {
                 self.shell.before(&self.ctx);
                 if std::mem::take(&mut self.shell.apps.news) {
                     // Only what there is to see of it is drawn.
-                    self.windows.values_mut().for_each(|o| o.next = Some(Instant::now()));
+                    self.all_soon();
                 }
                 self.asked(events);
             }
             Tell::Paint(v, after) => {
+                #[cfg(windows)]
+                if let Some(p) = self.panes.iter_mut().find(|(w, _)| viewport(**w) == v).map(|p| p.1)
+                    && after < Duration::from_secs(3600)
+                {
+                    let at = Instant::now() + after;
+                    p.next = Some(p.next.map_or(at, |n| n.min(at)));
+                }
                 if let Some(o) = self.windows.values_mut().find(|o| o.viewport == v) {
                     if after < Duration::from_secs(3600) {
                         let at = Instant::now() + after;
@@ -451,7 +668,14 @@ impl ApplicationHandler<Tell> for Desktop {
             Tell::Do(f) => {
                 f(&mut self.shell);
                 self.asked(events);
-                self.windows.values_mut().for_each(|o| o.next = Some(Instant::now()));
+                self.all_soon();
+            }
+            Tell::Glass => {
+                #[cfg(windows)]
+                {
+                    let new = glass::Glass::mouse(self.panes.values_mut().map(|p| &mut p.glass));
+                    self.panes.values_mut().filter(|p| new.contains(&p.glass.id())).for_each(|p| p.next = Some(Instant::now()));
+                }
             }
             Tell::Quit => events.exit(),
         }
@@ -520,7 +744,12 @@ impl ApplicationHandler<Tell> for Desktop {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        #[cfg(windows)]
+        self.paint_panes(events);
         let now = Instant::now();
+        #[cfg(windows)]
+        let mut next: Option<Instant> = self.panes.values().filter_map(|p| p.next).min();
+        #[cfg(not(windows))]
         let mut next: Option<Instant> = None;
         for o in self.windows.values_mut() {
             let Some(at) = o.next else { continue };
@@ -545,6 +774,8 @@ impl ApplicationHandler<Tell> for Desktop {
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.keep();
+        #[cfg(windows)]
+        self.panes.clear();
         self.painter.destroy();
         // On Wayland, their clipboard needs the connection that the loop of events is about to close.
         self.windows.clear();

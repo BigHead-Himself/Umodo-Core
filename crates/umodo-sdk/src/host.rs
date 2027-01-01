@@ -1,6 +1,6 @@
 //! Runs an app: gets the shell's messages, and draws what they ask for.
 
-use crate::app::{App, Cx, Services, Waker};
+use crate::app::{App, Cx, Services, Teller, Waker};
 use crate::say::*;
 use egui::{Color32, Context, Event, Id, Key, LayerId, Modifiers, Order, RawInput, Rect, Shape, UiBuilder, Vec2, ViewportId};
 use metalcore::Theme;
@@ -8,7 +8,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use umodo_formats::doc::File;
 use umodo_formats::types::look;
@@ -66,6 +66,12 @@ impl Host {
         let cx = Cx::new(&m.name, services, Waker(Arc::new(move || s(FromApp::Wake))));
         let many_keys = m.many_keys;
         Host { many_keys, app, cx, ctx, say, busy, held: Default::default(), known: Default::default(), wrote: Default::default(), drawn: false }
+    }
+
+    /// The way that its messages come. The app can send itself some too, and has to be told when the last one has come.
+    pub(crate) fn itself(mut self, to: Sender<ToApp>) -> Host {
+        self.cx.teller = Teller(Some(to));
+        self
     }
 
     /// Takes messages until the last one, and lets the app do what it does while nobody looks.
@@ -198,6 +204,7 @@ impl Host {
         metalcore::set_vkc0(&self.ctx, f.vkc0);
         self.cx.drag = f.drag;
         self.cx.contexts.clear();
+        self.cx.shown = f.places.iter().map(|p| p.area).collect();
         self.app.tick(&mut self.cx);
         let mut used: BTreeMap<(Area, Part), Vec2> = Default::default();
         let (app, cx) = (&mut self.app, &mut self.cx);
@@ -221,6 +228,7 @@ impl Host {
             ui.ctx().layer_painter(between).with_clip_rect(Rect::NOTHING).add(Shape::Noop);
             drags = metalcore::fingers::drags(ui.ctx());
         });
+        self.app.drawn(&mut self.cx);
         let shapes = std::mem::take(&mut out.shapes);
         let n = shapes.iter().position(|s| s.clip_rect == Rect::NOTHING && matches!(s.shape, Shape::Noop)).unwrap_or(shapes.len());
         let mut base = shapes;

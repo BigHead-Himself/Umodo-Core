@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::Sender;
 use umodo_formats::time::Now;
 
 /// What comes with a command.
@@ -110,6 +111,8 @@ pub trait App {
     fn tick(&mut self, _cx: &mut Cx) {}
     /// Draws a part of an area.
     fn view(&mut self, ui: &mut Ui, cx: &mut Cx, v: &View);
+    /// Once per frame, after the views.
+    fn drawn(&mut self, _cx: &mut Cx) {}
     /// Runs a command. False: it isn't one of its own.
     fn run(&mut self, _cx: &mut Cx, _r: &Run) -> bool {
         false
@@ -150,13 +153,29 @@ impl Waker {
     }
 }
 
+/// Tells an app something from a thread of its own that works in the background. It comes as an event (`App::event`), also
+/// while nothing of the app is shown.
+#[derive(Clone)]
+pub struct Teller(pub(crate) Option<Sender<ToApp>>);
+
+impl Teller {
+    pub fn tell(&self, name: &str, with: Value) {
+        if let Some(t) = &self.0 {
+            let _ = t.send(ToApp::Event { name: name.into(), with });
+        }
+    }
+}
+
 /// What an app can reach while it runs.
 pub struct Cx {
     pub hello: Hello,
     pub services: Arc<dyn Services>,
     pub waker: Waker,
+    pub teller: Teller,
     /// What the mouse carries now.
     pub drag: Option<Load>,
+    /// The areas that this frame shows something of.
+    pub shown: BTreeSet<Area>,
     pub(crate) says: Vec<Say>,
     tips: TipsBar,
     pub(crate) contexts: BTreeSet<String>,
@@ -170,7 +189,7 @@ pub struct Cx {
 
 impl Cx {
     pub fn new(name: &str, services: Arc<dyn Services>, waker: Waker) -> Cx {
-        Cx { hello: Hello::default(), services, waker, drag: None, says: vec![], tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
+        Cx { hello: Hello::default(), services, waker, teller: Teller(None), drag: None, shown: Default::default(), says: vec![], tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
     }
 
     pub(crate) fn greet(&mut self, h: Hello) {

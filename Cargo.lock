@@ -4586,10 +4586,12 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "metalcore",
+ "png 0.18.1",
  "pollster 0.4.0",
  "serde_json",
  "umodo-sdk",
  "umodo-shell",
+ "windows",
  "windows-sys 0.61.2",
  "winit",
 ]
