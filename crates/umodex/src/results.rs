@@ -5,6 +5,7 @@
 
 use crate::ask::Ask;
 use crate::bind::State;
+use crate::brought::Thing;
 use crate::bundle::{Asked, Bundle, bundles, title};
 use crate::find::{Say, is_known};
 use crate::items::{Id, infos_json};
@@ -24,7 +25,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use umodo_formats::arrange::{By, Step, What};
 use umodo_formats::fold::fold;
-use umodo_formats::query::{Search, Twins, natural};
+use umodo_formats::query::{Query, Search, Twins, natural};
 use umodo_formats::time::{Micros, Now, Unit};
 use umodo_formats::value::Value;
 
@@ -46,6 +47,8 @@ pub struct Row {
     pub part: Option<String>,
     /// Its file was on this device, and is gone.
     pub missing: bool,
+    /// If an app has brought it: whose it is, and what.
+    pub thing: Option<(Arc<str>, Arc<Thing>)>,
 }
 
 /// Rows that belong together: all of a year, an album, a size.
@@ -129,6 +132,11 @@ fn parts(sort: &[By]) -> (&[By], found::Sort) {
 /// Can twins be found by what the index knows?
 fn index_twins(s: &Search) -> bool {
     s.twins.as_ref().is_some_and(|t| t.1.iter().all(|k| Key::read(k).is_some()))
+}
+
+/// What the disks are searched for if nothing on them matters.
+pub fn no_plan() -> Plan {
+    Plan::new(&Search { query: Query::Kind(vec!["nothing-on-disk".into()]), ..Default::default() }, &Now::here())
 }
 
 /// What the disks are searched for.
@@ -591,6 +599,7 @@ impl See<'_> {
             let i = &self.state.items.list[n as usize];
             (row.id, row.kind) = (Some(i.id), self.state.items.kind_of(n).into());
             row.infos = infos_json(&self.state.items, n);
+            row.thing = self.state.thing_of(n).cloned();
             if r.hit().is_none() {
                 (row.path, row.missing) = (self.state.path_of(n), self.state.is_missing(n));
                 row.part = i.of.as_ref().and_then(|o| o.part.1.clone());

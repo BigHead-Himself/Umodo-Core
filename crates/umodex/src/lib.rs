@@ -10,6 +10,7 @@
 pub mod anchor;
 pub mod ask;
 pub mod bind;
+pub mod brought;
 pub mod bundle;
 pub mod companion;
 pub mod export;
@@ -88,6 +89,8 @@ pub enum News {
     Disks,
     /// Something was said about these, or their files were moved.
     Items(Vec<Id>),
+    /// Apps should bring something else than until now: see [`Umodex::wanted`].
+    Wanted,
 }
 
 /// The items and their logs. Whoever needs several of these at once takes them in this order: `saying`, the disks, the logs,
@@ -99,6 +102,10 @@ struct Core {
     places: Mutex<Here>,
     logs: Mutex<Logs>,
     lives: Mutex<Vec<Weak<Live>>>,
+    /// The searches for things that come for a stretch of time have their own index. Held while something is brought, and then before
+    /// the disks.
+    tables: Mutex<Vec<Weak<brought::Table>>>,
+    wants: Mutex<brought::Wants>,
     /// To be written down by the worker.
     moved: Mutex<Noted>,
     /// The worker has something to do.
@@ -150,6 +157,8 @@ impl Umodex {
             places: Mutex::new(places),
             logs: Mutex::new(logs),
             lives: Default::default(),
+            tables: Default::default(),
+            wants: Default::default(),
             moved: Default::default(),
             work: Default::default(),
             wake: Default::default(),
@@ -199,6 +208,10 @@ impl Umodex {
     /// [`Umodex::row_of`], and something can be said about them. Everything else has to wait for [`Umodex::wake`]: whoever
     /// searches for files finds none, or only some. False: it has something to do, or somebody looks at what there is.
     pub fn rest(&self) -> bool {
+        if !self.is_used() {
+            // What apps have brought goes too.
+            self.core.see_wanted(&self.seeker, Duration::ZERO);
+        }
         let Ok(_round) = self.core.rounds.try_lock() else { return false };
         let Ok(_one) = self.core.saying.try_lock() else { return false };
         let busy = || self.to_read() > 0 || !lock(&self.core.moved).acts.is_empty();
@@ -278,6 +291,7 @@ impl Umodex {
         if acts.iter().filter_map(|a| a.of.as_ref()).any(|o| o.file.is_some() || o.folder.is_some()) {
             self.wake(A_LONG_WHILE);
         }
+        self.name_things(&mut acts);
         self.core.say(acts, &self.seeker)
     }
 
@@ -333,17 +347,19 @@ impl Umodex {
 
     /// The same. If somebody sets the mark meanwhile, it ends soon, and has found nothing, or not everything.
     pub fn search_until(&self, ask: impl Into<Ask>, rows: Range<usize>, over: &AtomicBool) -> Page {
-        let (ask, say, now) = (ask.into(), Say(self.core.state.clone()), Now::here());
+        let (ask, now) = (ask.into(), Now::here());
         let s = umodo_formats::query::parse(&ask.find);
-        let asked = self.core.read().infos_asked(&s.query);
-        let plan = results::plan(&s, asked.as_ref(), &now);
+        let table = self.core.sought(&s.query, &now).1;
+        let say = table.as_ref().map_or_else(|| Say(self.core.state.clone()), |t| t.say.clone());
+        let asked = say.state().infos_asked(&s.query);
+        let plan = if table.is_some() { results::no_plan() } else { results::plan(&s, asked.as_ref(), &now) };
         self.seeker.with(|d| {
             let found = seekore::found::search(d, &plan, results::index_sort(&ask), &say, Some(over));
             if over.load(Relaxed) {
                 return Page::default();
             }
             let r = Results::make(&ask, &s, &say, d, &found, &now);
-            r.page(&self.core.read(), d, Some(&found), rows).unwrap_or_default()
+            r.page(&say.state(), d, Some(&found), rows).unwrap_or_default()
         })
     }
 
@@ -353,6 +369,7 @@ impl Umodex {
         self.wake(A_LONG_WHILE);
         let l = Live::start(&self.core, &self.seeker, ask.into(), Box::new(tell));
         lock(&self.core.lives).push(Arc::downgrade(&l));
+        self.core.see_wanted(&self.seeker, brought::A_BREAK);
         l
     }
 
@@ -645,6 +662,7 @@ impl Core {
                 all = Instant::now();
             }
             let wait = self.lives().iter().filter_map(|l| l.time_goes_on()).min();
+            self.see_wanted(seeker, brought::A_BREAK);
             let g = lock(&self.work);
             *self
                 .wake
@@ -749,6 +767,8 @@ impl Core {
             }
             l
         });
+        let (givers, list): (Vec<_>, Vec<_>) = list.into_iter().partition(|l| brought::is_giver(&l.0));
+        self.bring_files((!all).then(|| givers.into_iter().map(|g| g.0).collect()), seeker);
         if list.is_empty() {
             return;
         }
@@ -773,6 +793,7 @@ impl Core {
         if ids.is_empty() {
             return;
         }
+        self.said_in_tables(&ids);
         seeker.others_changed();
         self.lives().iter().for_each(|l| l.items_changed());
         (self.tell)(&News::Items(ids));

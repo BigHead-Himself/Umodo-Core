@@ -141,7 +141,7 @@ pub fn kind_of_file(name: &str) -> &'static str {
 
 /// Infos that things have without anybody having said them.
 pub fn is_known(stem: &str) -> bool {
-    matches!(stem, "id" | "title" | "kind" | "file-kind" | "said" | "by" | "missing")
+    matches!(stem, "id" | "title" | "kind" | "file-kind" | "said" | "by" | "missing" | "when")
 }
 
 /// What is known about an item without anybody having said it.
@@ -170,6 +170,8 @@ pub fn known(s: &State, n: u32, k: &Key) -> Vec<Value> {
             let l: FxHashSet<u32> = i.infos.iter().flat_map(|x| x.1.values()).map(|v| v.by).collect();
             l.into_iter().map(|b| Value::Text(s.items.people.name(b).to_string())).collect()
         }
+        // The time of something that an app has brought.
+        "when" => s.when_of(n).into_iter().collect(),
         // Its file isn't where it was.
         "missing" => vec![Value::Flag(s.is_missing(n))],
         _ => vec![],
@@ -432,7 +434,10 @@ impl State {
 
     /// Where it is on this device, or was last seen anywhere.
     pub fn path_of(&self, n: u32) -> Option<String> {
-        let o = self.items.list[n as usize].of.as_ref()?;
+        let Some(o) = self.items.list[n as usize].of.as_ref() else {
+            // An app says where it is, and no disk that is indexed has it.
+            return self.thing_of(n).map(|t| t.1.path.clone()).filter(|p| !p.is_empty());
+        };
         o.path(self.device).map(str::to_string).or_else(|| o.file.1.as_ref().map(|f| f.0.clone())).or_else(|| o.web.first().cloned())
     }
 }

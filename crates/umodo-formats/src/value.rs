@@ -68,6 +68,8 @@ impl Value {
                 match kind {
                     // A year on its own is a time, if the key holds times.
                     Some(Kind::Time) if n.fract() == 0.0 => Time::read(&format!("{n}")).map_or(Value::Number(n), |t| Value::Time(t, format!("{n}"))),
+                    // So many seconds.
+                    Some(Kind::Duration) => Value::Duration((n * 1e6) as Micros),
                     _ => Value::Number(n),
                 }
             }

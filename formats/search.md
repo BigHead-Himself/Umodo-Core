@@ -12,6 +12,7 @@ The same text works in the search bar, in saved searches (`.seek`), in filters, 
 | `*.png`, `img?.png`, `a**b` | `*` is any text within a name, `?` one letter, `**` also goes across folders |
 | `@song`, `@file`, `@folder`, `@disk` | items of this kind. `@disk` is files and folders. `file:` and `folder:` work too |
 | `@audio`, `@image`, `@video`, `@document`, `@note`, `@code`, `@compressed`, `@executable`, `@font` | files by their extension: all sound files, all pictures, and so on |
+| `@meal`, `@event when:today`, `@span when:last-week` | things that apps know, such as meals, events, or what was in front. The app says which kinds of things it has, and brings them when somebody looks for them. Of some there is no end: without `when:` they are looked for in a usual time, such as today |
 | `#travel`, `#!live` | items with this tag, or without it. `#travel` also finds `#travel/2026` |
 | `rating:>4`, `rating:>=4`, `rating:3..4`, `rating:=5` | infos compared with a value: above 4, 4 or more, from 3 to 4, exactly 5 |
 | `artist:nina`, `artist:"Nina Simone"`, `artist:=Nina` | infos with this text in them, or exactly this |
@@ -19,6 +20,7 @@ The same text works in the search bar, in saved searches (`.seek`), in filters, 
 | `rating:*`, `rating:""` | items that have this info, or don't |
 | `size:>50mb`, `size:1kb..2kb` | `size:1mb` finds everything that shows as 1 MB |
 | `dm:today`, `dm:last-week`, `dm:last7days`, `dm:<2h`, `dm:>1y`, `dm:2026-07` | when it was changed (`dm`) or made (`dc`). `<2h` is less than two hours ago |
+| `when:today`, `when:2026-07`, `when:14:00..14:59`, `when:this-week` | things that take place then, whatever the info is called that says so. They are found as well if they only begin or end in this time |
 | `ext:png;jpg`, `file-kind:image;video`, `path:umodo`, `in:C:/Work`, `depth:3`, `children:0`, `name-length:>200` | files by their extension, by the kind of file that it stands for, by anything in their path, by the folder they are below, how deep they are, how much is in them, how long their name is |
 | `is:hidden`, `!is:system` | what the disk says about them |
 | `parent(@album year:1965)` | items whose parent is found by the search in brackets. Also `child`, `sibling`, `relative`, `ancestor`, `descendant`, or `p c s r` |

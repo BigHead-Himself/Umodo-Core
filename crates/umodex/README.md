@@ -11,6 +11,7 @@ together: `@song rating:>4 #live p.album.year:<1980`.
 | `companion` | Infos that stand in files: a `.jinfo` beside what it describes, and the infos in Umodo's own files. |
 | `inside`, `reading`, `facts` | What stands in files of other programs: artist and length of a song, size of a picture or a film, titles, tags and properties of a note. Only in the files that one asks for, and only where nobody has said anything else. |
 | `find`, `bundle`, `see` | Searches items, infos looked at as items (`@tag`, `@rating aggregate(1)`), and what is connected (`p.album.year`). |
+| `brought` | Things that apps know: what an app works out from its own files, records and rules is brought by it for as long as somebody looks for it, `@meal` or `@span when:today`. |
 | `ask`, `results`, `live`, `export` | Order, groups and columns; results that stay up to date; results as `.got`, JSON or CSV. |
 | `link` | Follows a link (`.ulink`) to a file, wherever that was moved to. |
 | `serve`, `main` | The program `umodex`, for people and for other programs. |
@@ -52,10 +53,34 @@ fn songs(profile: &Path) -> Result<usize, String> {
 }
 ```
 
+## Things of apps
+
+An app says once which types of things it has. Then anybody finds them, with the same searches as everything else, and the app is only
+asked for what somebody looks for.
+
+```rust
+u.types("mofoods", vec![Type { app: "mofoods".into(), name: "meal".into(), when: "date".into(), timed: true, usual: "today".into(), ..Default::default() }]);
+let open = u.live("@meal when:this-week #good", |_| println!("there may be something else to see"));
+for w in u.wanted() {                          // News::Wanted says that this has changed
+    u.bring(&w, true, vec![], meals(&w));      // or u.cannot_bring(&w, "why")
+}
+open.lacks();                                  // whom it waits for, what went wrong, which kinds nobody knows
+```
+
+- Most types are brought as a whole: fifty recipes, two thousand recorded tasks. They are laid over the items, as companions are. A thing that is
+  a file, a folder or an item stays what it is, with all that was said about it, and nothing of what the app says is written down.
+- Of others there is no end, or there are millions (`timed`). They come for the days that the search names, with `when:` or with
+  the type's own info, and it has an index of its own for that, which lives as long as the search. Everything in the search has to
+  come from apps or from items then; files aren't in it, unless they are items.
+- Later, the app brings only what has changed, by the keys that it has chosen for its things. What nobody has looked for in the last minute is
+  let go, and comes anew the next time.
+- If somebody says something about a thing that only an app knows (a tag for a meal), this is written down with the name of the thing, and is there
+  again whenever the app brings it.
+
 ## Tests
 
 `cargo test -p umodex`. They make their own folders and remove them: `items` (logs of several devices in any order),
-`files` (files that are moved, replaced and copied while the index runs or doesn't), `companions`, `links`, `results`, and
+`files` (files that are moved, replaced and copied while the index runs or doesn't), `companions`, `brought`, `links`, `results`, and
 `inside`. One of these, `whatever_happens`, does random things with files and compares everything with a simple list of what
 should be there. What it finds, it finds only when the computer is busy:
 

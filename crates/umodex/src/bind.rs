@@ -162,6 +162,7 @@ pub struct State {
     /// all of them for every file that is new.
     lost_times: FxHashSet<u32>,
     pub companions: crate::companion::Companions,
+    pub brought: crate::brought::Brought,
     /// Another number whenever something is different: what was said, or where a file is.
     pub version: u64,
     /// Items whose files were changed since it was noted by what they are found again, or were never read for that.

@@ -89,7 +89,7 @@ Wherever a value is asked for, such as in `infos`, it can be:
 | `["Rome", "Florence"]` | Several values |
 | `"2026-07-15"`, `"2026-07"`, `"2026-07-15T18:30"`, `"2026-07-15T16:30:00Z"` | A time, as exact as it is written. Without a zone, it is that time wherever one is |
 | `{"from": "2026-07-15", "to": "2026-07-23"}` | A stretch of time, or a range of numbers |
-| `{"duration": "1h30m"}` | How long: `us`, `ms`, `s`, `m`, `h`, `d`, `w`, `mo`, `y` |
+| `{"duration": "1h30m"}` | How long: `us`, `ms`, `s`, `m`, `h`, `d`, `w`, `mo`, `y`. Where it is known that an info says how long, a number is so many seconds |
 | `{"amount": 1250, "unit": "EUR"}` | A number with its unit |
 | `"#ff8800"`, `"#ff880080"` | A color, and one that is half see-through |
 | `{"file": "../Album/pic23.png"}`, `{"folder": "…"}`, `{"web": "https://…"}` | Something on disk or on the web |

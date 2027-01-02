@@ -4,6 +4,7 @@
 //! gave in Umodo, the later one holds, while tags from both add up. What a file no longer says is no longer there.
 
 use crate::bind::{State, disk_of, each_in, new_folders, plain};
+use crate::brought::is_giver;
 use crate::facts::{WEAK, file_id};
 use crate::items::{Id, Item, Stamp, Told, id_text, read_id, tight};
 use crate::places::{Here, Seen};
@@ -53,8 +54,8 @@ pub struct Read {
 /// What companions have said about an item, above what the logs say.
 #[derive(Debug, Default)]
 pub struct Layer {
-    bare: Item,
-    said: Vec<(String, Act, Stamp)>,
+    pub(crate) bare: Item,
+    pub(crate) said: Vec<(String, Act, Stamp)>,
 }
 
 impl Companions {
@@ -65,8 +66,19 @@ impl Companions {
         l.iter().find(|t| t.0 == k).or_else(|| l.iter().find(|t| t.0.is_empty())).map(|t| t.1)
     }
 
-    /// Puts together what all of them have declared.
-    fn declare(&mut self) {
+    /// Nothing that this giver has speaks of the path any more.
+    pub(crate) fn waits_no_more(&mut self, path: &str, giver: &str) {
+        let p = fold(path.trim_end_matches('/'));
+        if let Some(l) = self.waits.get_mut(&p) {
+            l.retain(|c| c != giver);
+            if l.is_empty() {
+                self.waits.remove(&p);
+            }
+        }
+    }
+
+    /// Puts together what all of them have declared, and what apps say of their types.
+    pub(crate) fn declare(&mut self) {
         self.same.clear();
         self.types.clear();
         let mut l: Vec<(&String, &Jinfo)> = self.shapes.iter().collect();
@@ -90,6 +102,9 @@ impl Companions {
             }
         }
         self.same.retain(|_, l| !l.is_empty());
+        for (key, kind, t) in &self.apps {
+            self.types.entry(key.clone()).or_default().push((kind.clone(), *t));
+        }
     }
 }
 
@@ -99,6 +114,8 @@ pub struct Companions {
     pub same: FxHashMap<String, Vec<String>>,
     /// What the values of keys are: for a kind of items, or for all.
     pub types: FxHashMap<String, Vec<(String, Kind)>>,
+    /// The same of things that apps bring: the key, the kind of things, and what its values are.
+    pub(crate) apps: Vec<(String, String, Kind)>,
     pub layers: FxHashMap<u32, Layer>,
     /// By the path of the companion: when it was read, and the items that it speaks of. In order, for finding all that were
     /// in a folder.
@@ -438,7 +455,7 @@ impl State {
 
     /// The item that a companion speaks of. A file that isn't one becomes one that only exists as long as a companion
     /// speaks of it.
-    fn whom(&mut self, w: &Whom, companion: &str, disks: &[&Disk]) -> Option<u32> {
+    pub(crate) fn whom(&mut self, w: &Whom, companion: &str, disks: &[&Disk]) -> Option<u32> {
         match w {
             Whom::Item(id) => Some(self.items.item(*id)),
             Whom::Path(p) => {
@@ -479,6 +496,7 @@ impl State {
                 .collect();
             for m in made {
                 self.hand_over(m, *n);
+                self.brought_to(m, *n);
                 let Some(l) = self.companions.layers.get_mut(&m) else { continue };
                 let said = std::mem::take(&mut l.said);
                 for (c, ..) in &said {
@@ -500,7 +518,7 @@ impl State {
     }
 
     /// Puts together what the logs and the companions say.
-    fn layer(&mut self, n: u32) {
+    pub(crate) fn layer(&mut self, n: u32) {
         let Some(mut l) = self.companions.layers.remove(&n) else { return };
         let was = std::mem::replace(&mut self.items.list[n as usize], l.bare.clone());
         // Where it is was found out here, not by the companion.
@@ -510,6 +528,11 @@ impl State {
         l.said.sort_by(|a, b| (a.2, &a.0).cmp(&(b.2, &b.0)));
         for (_, a, at) in &l.said {
             self.items.lay(n, a, *at);
+        }
+        if l.said.iter().any(|s| is_giver(&s.0)) {
+            // What an app has brought wasn't said now.
+            let said = l.said.iter().filter(|s| !is_giver(&s.0)).map(|s| s.2).max().unwrap_or_default();
+            self.items.list[n as usize].last = l.bare.last.max(said).max(WEAK);
         }
         if self.items.facts(n).is_some() {
             let i = &mut self.items.list[n as usize];

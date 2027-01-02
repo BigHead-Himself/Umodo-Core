@@ -141,7 +141,7 @@ impl State {
         let one = |name: &String| -> Option<Source> {
             let stem = kind_stem(name);
             let things = || self.items.kinds.find(&stem).is_some_and(|k| self.items.being[k as usize].iter().any(|n| self.items.list[*n as usize].is_there()));
-            if is_disk(name).is_some() || file_kind(name).is_some() || things() {
+            if is_disk(name).is_some() || file_kind(name).is_some() || self.brought.types.contains_key(&stem) || things() {
                 return None;
             }
             if stem == kind_stem("info") {

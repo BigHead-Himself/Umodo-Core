@@ -259,7 +259,9 @@ impl Umodex {
 
     /// What is known about a file, or about an item by its ID.
     pub fn row_of(&self, what: &str) -> Option<Row> {
-        self.seen(what, |see, r| see.whole_row(r, &[]))
+        let table = || self.in_tables(read_id(what)?, |state, n| See { state, disks: &[], now: &Now::here(), bundles: &[] }.whole_row(Ref::item(n), &[]));
+        // What apps have brought for a stretch of time is only there.
+        self.seen(what, |see, r| see.whole_row(r, &[])).filter(|r| r.thing.is_some() || r.file.is_some()).or_else(table).or_else(|| self.seen(what, |see, r| see.whole_row(r, &[])))
     }
 
     /// What something is connected with, and how: the folder that it is in, what is in it, and what somebody has said. At most
