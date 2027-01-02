@@ -1,7 +1,7 @@
 //! Things that apps bring: what they work out from their own files, records and rules, as long as somebody looks for it.
 //!
 //! An app says once which types of things it has ([`Type`]). Whoever searches for one of them by its name, `@meal` or
-//! `@span when:today`, wants it from the app ([`Umodex::wanted`]). The app brings it ([`Umodex::bring`]), and then what changes,
+//! `@activity when:today`, wants it from the app ([`Umodex::wanted`]). The app brings it ([`Umodex::bring`]), and then what changes,
 //! until nobody looks any more. None of it is written down. What was said about the same thing is there with it, so a meal is found
 //! by a tag that somebody gave it.
 //!
@@ -266,8 +266,8 @@ impl State {
         out
     }
 
-    /// `spans`: the stretches of time that are said so far, with the infos of which they are said. None: only what comes as a whole
-    /// is looked for.
+    /// `spans`: the stretches of time that are said so far, with the infos of which they are said. None: only what comes as a whole,
+    /// or each of them once, is looked for.
     fn look_for(&self, q: &Query, spans: Option<&[(String, Range<Micros>)]>, now: &Now, out: &mut Vec<Wanted>) {
         match q {
             Query::All(l) => {
@@ -463,8 +463,10 @@ fn want_of(t: &Type, spans: Option<&[(String, Range<Micros>)]>, now: &Now) -> Op
     if !t.timed {
         return Some(all);
     }
+    // What belongs to one of them belongs to the thing itself, and not to one of its times.
+    let Some(spans) = spans else { return t.usual.is_empty().then_some(all) };
     let when = key_stem(&t.when);
-    let said = spans?.iter().filter(|s| s.0 == "when" || s.0 == when).map(|s| s.1.clone()).reduce(|a, b| a.start.max(b.start)..a.end.min(b.end));
+    let said = spans.iter().filter(|s| s.0 == "when" || s.0 == when).map(|s| s.1.clone()).reduce(|a, b| a.start.max(b.start)..a.end.min(b.end));
     let usual = || match parse(&format!("when:\"{}\"", t.usual)).query {
         Query::Key { tests, .. } if !t.usual.is_empty() => moments(&tests, now),
         _ => None,

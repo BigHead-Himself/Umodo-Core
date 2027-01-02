@@ -115,7 +115,7 @@ fn things_of_a_stretch_of_time() {
     let d = Dir::new("brought-times");
     let u = d.open("pc");
     let times = [("from", Kind::Time), ("to", Kind::Time)];
-    u.types("tracker", vec![Type { until: "to".into(), timed: true, usual: "2026-12-26".into(), ..kind("tracker", "span", "from", &times) }]);
+    u.types("tracker", vec![Type { until: "to".into(), timed: true, usual: "2026-12-26".into(), ..kind("tracker", "activity", "from", &times) }]);
     u.types("calendar", vec![Type { until: "length".into(), timed: true, ..kind("calendar", "event", "start", &[("start", Kind::Time), ("length", Kind::Duration)]) }]);
     u.types("mofoods", vec![kind("mofoods", "meal", "time", &[("time", Kind::Time), ("kcal", Kind::Number)])]);
     let event = id_text(new_id(1));
@@ -123,11 +123,11 @@ fn things_of_a_stretch_of_time() {
     let day = |from: &str, to: &str| (Some(midnight(from)), Some(midnight(to)));
     let want = |app: &str, kind: &str, (from, to)| Wanted { app: app.into(), kind: kind.into(), from, to };
     // Whole days are wanted, whatever part of them somebody looks at.
-    let spans = want("tracker", "span", day("2026-12-26", "2026-12-27"));
-    let l = u.live("@span when:2026-12-26T10:00..2026-12-26T11:59", |_| {});
-    let usual = u.live("@span", |_| {});
+    let spans = want("tracker", "activity", day("2026-12-26", "2026-12-27"));
+    let l = u.live("@activity when:2026-12-26T10:00..2026-12-26T11:59", |_| {});
+    let usual = u.live("@activity", |_| {});
     assert_eq!(u.wanted(), vec![spans.clone()]);
-    let span = |from: &str, to: &str, title: &str| thing("span", &format!("{from}-{to}"), title, json!({"from": format!("2026-12-26T{from}"), "to": format!("2026-12-26T{to}")}));
+    let span = |from: &str, to: &str, title: &str| thing("activity", &format!("{from}-{to}"), title, json!({"from": format!("2026-12-26T{from}"), "to": format!("2026-12-26T{to}")}));
     u.bring(&spans, true, vec![], vec![span("09:00", "10:00", "Mail"), span("09:30", "10:30", "Code"), span("11:00", "11:20", "Talk"), span("12:00", "13:00", "Lunch")]);
     assert_eq!(titles(&l.rows(0..9)), ["Code", "Talk"]);
     assert_eq!((usual.total(), l.lacks()), (4, None));
@@ -180,25 +180,13 @@ fn things_of_a_stretch_of_time() {
 #[test]
 fn searching_once() {
     let d = Dir::new("brought-once");
-    let (send, hear) = std::sync::mpsc::channel();
-    let send = std::sync::Mutex::new(send);
-    let u = Arc::new(
-        Umodex::open(d.setup("pc"), move |n| {
-            if matches!(n, News::Wanted) {
-                let _ = send.lock().unwrap().send(());
-            }
-        })
-        .unwrap(),
-    );
+    let u = Arc::new(d.open("pc"));
     u.types("mofoods", vec![kind("mofoods", "meal", "time", &[])]);
     assert_eq!(u.search_waiting("@meal", 0..9, Duration::from_millis(50)).total, 0, "nobody answers");
-    while hear.try_recv().is_ok() {}
     let app = u.clone();
     let t = std::thread::spawn(move || {
-        // Until somebody wants it.
-        while app.wanted().is_empty() {
-            hear.recv_timeout(Duration::from_secs(20)).unwrap();
-        }
+        // (`News::Wanted` only comes if the first search was over before the second one began.)
+        until("somebody wants it", || !app.wanted().is_empty());
         std::thread::sleep(Duration::from_millis(50));
         app.bring(&app.wanted()[0], true, vec![], vec![thing("meal", "1", "Soup", json!({}))]);
     });
@@ -216,7 +204,7 @@ fn what_an_app_says() {
     let infos = [("status", Kind::Choice), ("about", Kind::Text), ("project", Kind::Text), ("recorded", Kind::Time)];
     let order = ["waits", "work", "done"].map(String::from).to_vec();
     u.types("mindoo", vec![Type { orders: vec![("status".into(), order)], ..kind("mindoo", "recodoo", "recorded", &infos) }]);
-    u.types("tracker", vec![Type { timed: true, usual: "2026-12-26".into(), ..kind("tracker", "span", "from", &[("from", Kind::Time), ("project", Kind::Text)]) }]);
+    u.types("tracker", vec![Type { timed: true, usual: "2026-12-26".into(), ..kind("tracker", "activity", "from", &[("from", Kind::Time), ("project", Kind::Text)]) }]);
     let l = u.live(Ask::from("@recodoo").sort("status").unwrap().group("status").unwrap(), |_| {});
     let one = |name: &str, status: &str, about: &str| thing("recodoo", name, name, json!({"status": status, "about": about, "project": "Core", "recorded": "2026-12-26T10:00", "people": ["Ann"]}));
     let file = Thing { path: d.path("mindoos/core__menu"), ..one("Menu", "waits", "Radial menus that stay") };
@@ -238,13 +226,13 @@ fn what_an_app_says() {
     // (There are items of this kind too: it doesn't matter here.)
     u.say(vec![act(json!({"item": id_text(new_id(7)), "is": "project", "set": {"title": "Core"}}))]).unwrap();
     assert_eq!(values("@recodoo status:done;work", "project"), [("Core".to_string(), 2)]);
-    let s = u.live("@span", |_| {});
+    let s = u.live("@activity", |_| {});
     let w = s.wants()[0].clone();
-    u.bring(&w, true, vec![], vec![thing("span", "1", "Mail", json!({"from": "2026-12-26T10:00", "project": "Home"})), thing("span", "2", "Code", json!({"from": "2026-12-26T11:00", "project": "Core"}))]);
-    assert_eq!(values("@span home", "project"), [("Home".to_string(), 1)]);
-    assert_eq!(values("@span", "project").len(), 2);
-    let one = u.thing("tracker", "span", "2").unwrap();
-    assert_eq!((one.title.as_str(), s.place_of("tracker", "span", "2"), s.place_of("tracker", "span", "3")), ("Code", Some(0), None));
+    u.bring(&w, true, vec![], vec![thing("activity", "1", "Mail", json!({"from": "2026-12-26T10:00", "project": "Home"})), thing("activity", "2", "Code", json!({"from": "2026-12-26T11:00", "project": "Core"}))]);
+    assert_eq!(values("@activity home", "project"), [("Home".to_string(), 1)]);
+    assert_eq!(values("@activity", "project").len(), 2);
+    let one = u.thing("tracker", "activity", "2").unwrap();
+    assert_eq!((one.title.as_str(), s.place_of("tracker", "activity", "2"), s.place_of("tracker", "activity", "3")), ("Code", Some(0), None));
     // What is an item anyway is asked of nobody.
     u.types("training", vec![Type { items: true, ..kind("training", "exercise", "", &[("sets", Kind::Number)]) }]);
     let e = u.live("@exercise", |_| {});
@@ -286,7 +274,7 @@ fn items_with_worked_out_infos() {
 
 #[test]
 fn items_that_take_place_again_and_again() {
-    let d = Dir::new("brought-times");
+    let d = Dir::new("brought-again");
     let u = d.open("pc");
     let (swim, trip) = (id_text(new_id(1)), id_text(new_id(2)));
     u.say(vec![
@@ -309,4 +297,11 @@ fn items_that_take_place_again_and_again() {
     u.bring(&w, true, vec![], vec![at(&swim, "2026-12-01"), at(&swim, "2026-12-08")]);
     let r = days.rows(0..9);
     assert_eq!((r.len(), r[1].infos["rating"].clone(), all.total()), (2, json!(5), 2));
+    drop(days);
+    until("only the items are wanted", || u.wanted() == once);
+    // Whoever looks for what belongs to one of them looks for the item, and not for its times.
+    let near = u.live("parent(@event)", |_| {});
+    assert_eq!((near.wants(), near.lacks()), (once, None));
+    u.types("tracker", vec![Type { timed: true, usual: "today".into(), ..kind("tracker", "activity", "from", &[]) }]);
+    assert!(u.live("parent(@activity)", |_| {}).wants().is_empty());
 }

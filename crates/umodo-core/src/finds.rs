@@ -110,6 +110,8 @@ struct Looks {
     types: HashMap<String, (String, String, Option<f32>)>,
     /// A file or folder that is such a thing is shown as one only where somebody asks for its type.
     asked: Vec<String>,
+    /// The types that the area shows anyway. It can name those of other apps, and that one isn't there is nothing to be told.
+    only: Vec<String>,
 }
 
 impl Looks {
@@ -335,8 +337,9 @@ impl Found for Rows {
             brought::Lacks::Trouble(t) => Lacks::Trouble(t),
             brought::Lacks::Unknown(l) => {
                 let types = self.core.types();
-                let near = closest(&l[0], types.iter().map(|t| t.1.name.as_str()).chain(FILES.iter().map(|f| f.0)));
-                Lacks::Unknown(l[0].clone(), near.map(String::from))
+                let unknown = l.into_iter().find(|k| !self.looks.only.contains(k))?;
+                let near = closest(&unknown, types.iter().map(|t| t.1.name.as_str()).chain(FILES.iter().map(|f| f.0))).map(String::from);
+                Lacks::Unknown(unknown, near)
             }
         })
     }
@@ -549,7 +552,7 @@ impl Finds {
 
     fn looks(&self, asked: Vec<String>) -> Arc<Looks> {
         let types = self.core.types().iter().map(|(app, t)| (t.name.clone(), (app.clone(), t.icon.clone(), t.hue))).collect();
-        Arc::new(Looks { app: self.app.clone(), types, asked })
+        Arc::new(Looks { app: self.app.clone(), types, asked, only: self.only.clone() })
     }
 
     fn row(&self, id: &str) -> Option<(Row, Vec<String>)> {

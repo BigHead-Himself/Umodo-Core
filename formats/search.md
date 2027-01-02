@@ -12,7 +12,7 @@ The same text works in the search bar, in saved searches (`.seek`), in filters, 
 | `*.png`, `img?.png`, `a**b` | `*` is any text within a name, `?` one letter, `**` also goes across folders |
 | `@song`, `@file`, `@folder`, `@disk` | items of this kind. `@disk` is files and folders. `file:` and `folder:` work too |
 | `@audio`, `@image`, `@video`, `@document`, `@note`, `@code`, `@compressed`, `@executable`, `@font` | files by their extension: all sound files, all pictures, and so on |
-| `@meal`, `@event when:today`, `@span when:last-week` | things that apps know, such as meals, events, or what was in front. The app says which kinds of things it has, and brings them when somebody looks for them. Of some there is no end: without `when:` they are looked for in a usual time, such as today |
+| `@meal`, `@event when:today`, `@activity when:last-week` | things that apps know, such as meals, events, or what was in front. The app says which kinds of things it has, and brings them when somebody looks for them. Of some there is no end: without `when:` they are looked for in a usual time, such as today, or each of them is found once, as an event that comes each week is one event |
 | `#travel`, `#!live` | items with this tag, or without it. `#travel` also finds `#travel/2026` |
 | `rating:>4`, `rating:>=4`, `rating:3..4`, `rating:=5` | infos compared with a value: above 4, 4 or more, from 3 to 4, exactly 5 |
 | `artist:nina`, `artist:"Nina Simone"`, `artist:=Nina` | infos with this text in them, or exactly this |

@@ -11,7 +11,7 @@ together: `@song rating:>4 #live p.album.year:<1980`.
 | `companion` | Infos that stand in files: a `.jinfo` beside what it describes, and the infos in Umodo's own files. |
 | `inside`, `reading`, `facts` | What stands in files of other programs: artist and length of a song, size of a picture or a film, titles, tags and properties of a note. Only in the files that one asks for, and only where nobody has said anything else. |
 | `find`, `bundle`, `see` | Searches items, infos looked at as items (`@tag`, `@rating aggregate(1)`), and what is connected (`p.album.year`). |
-| `brought` | Things that apps know: what an app works out from its own files, records and rules is brought by it for as long as somebody looks for it, `@meal` or `@span when:today`. |
+| `brought` | Things that apps know: what an app works out from its own files, records and rules is brought by it for as long as somebody looks for it, `@meal` or `@activity when:today`. |
 | `ask`, `results`, `live`, `export` | Order, groups and columns; results that stay up to date; results as `.got`, JSON or CSV. |
 | `link` | Follows a link (`.ulink`) to a file, wherever that was moved to. |
 | `serve`, `main` | The program `umodex`, for people and for other programs. |
@@ -70,7 +70,8 @@ open.lacks();                                  // whom it waits for, what went w
 - Most types are brought as a whole: fifty recipes, two thousand recorded tasks. They are laid over the items, as companions are. A thing that is
   a file, a folder or an item stays what it is, with all that was said about it, and nothing of what the app says is written down.
 - Of others there is no end, or there are millions (`timed`). They come for the days that the search names, with `when:` or with
-  the type's own info, and it has an index of its own for that, which lives as long as the search. Everything in the search has to
+  the type's own info, and it has an index of its own for that, which lives as long as the search. If it names none, they come for a
+  usual time, or each of them once: an event that comes each week is one event then. Everything in the search has to
   come from apps or from items then; files aren't in it, unless they are items.
 - Later, the app brings only what has changed, by the keys that it has chosen for its things. What nobody has looked for in the last minute is
   let go, and comes anew the next time.
