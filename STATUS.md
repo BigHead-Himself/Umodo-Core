@@ -63,6 +63,7 @@ The messages between Umodo and an app of its own, and their numbers, changed wit
 - In a narrow area the panels at the sides stay closed until somebody opens them.
 - Searching in a folder looks at everything below it; without a search the folder shows only what is right in it.
 - Contexts can have a value after a slash: `blender:over/dopesheet`, `obsidian:vault/<name>`, `bridges:connected/<name>`, `plugins:on/<name>`, `moapps:installed/<name>`.
+- Packages can add buttons to the windows: `adds` in their `manifest.json`, to the place `umodo:saved-workspaces` (right of the button for saved workspaces; in a narrow window, in the menu of the logo). Other places that are named there aren't shown yet.
 - Changing something that ships with Umodo (a menu, a hotkey, a doo) makes a copy of one's own; "Back to how it came" removes it.
 - Premiere Pro and After Effects have their companion as a CEP extension, Photoshop and Excel are used through COM (a PowerShell script that stays open), Blender has a startup script, Obsidian a plugin.
 

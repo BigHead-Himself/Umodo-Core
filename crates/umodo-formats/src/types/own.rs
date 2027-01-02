@@ -244,7 +244,7 @@ form! {
 
     /// Something that a package adds to a place that another one offers.
     Adds {
-        /// The place: "idex:box-menu".
+        /// The place: "idex:box-menu". "umodo:saved-workspaces" is at the top of a window, right of the button for saved workspaces.
         to: String,
         ;
         title: Option<String>,

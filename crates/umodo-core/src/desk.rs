@@ -13,7 +13,7 @@ use umodo_formats::types::work::Work;
 use umodo_sdk::{Args, Area};
 use umodo_shell::keys::{Hot, plain};
 use umodo_shell::sheet::{Line, Runs};
-use umodo_shell::shell::{Desk, Versions};
+use umodo_shell::shell::{Added, Desk, Versions};
 
 pub struct Of(pub Arc<Core>);
 
@@ -185,6 +185,11 @@ impl Desk for Of {
         });
     }
 
+    fn added(&self, to: &str) -> Vec<Added> {
+        // Asked with every picture: it is made once, when the packages were looked at.
+        self.0.packages.adds.read().unwrap().iter().filter(|a| a.to == to && (a.when.is_empty() || self.0.holds(&a.when))).map(|a| a.button.clone()).collect()
+    }
+
     fn here(&self, at: Option<(&str, &BTreeSet<String>)>) {
         let c = &self.0;
         c.in_front.store(at.is_some(), Ordering::Relaxed);
@@ -234,6 +239,39 @@ mod tests {
         c.reload_keys();
         assert!(keys().0.is_some_and(|k| k.0 == "Ctrl+N"));
         assert_eq!(c.say_doo("umodo:tiling").0, "Tiling mode");
+        c.end();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// What a plugin adds to a place is there while the plugin is on and its contexts hold, in the order that it says.
+    #[test]
+    fn packages_add_buttons_to_the_windows() {
+        let root = std::env::temp_dir().join(format!("umodo-adds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let c = Core::open(Home::open(&root).unwrap(), Arc::new(Nothing), vec![]);
+        let desk = Of(c.clone());
+        let to = umodo_shell::shell::BESIDE_SAVED;
+        assert!(desk.added(to).is_empty());
+        let d = root.join("packages/plugins/tidy/1.0.0");
+        std::fs::create_dir_all(&d).unwrap();
+        let adds = json!([
+            {"to": to, "title": "Second", "does": "umodo:palette", "order": 2},
+            {"to": to, "icon": "hash", "does": ["umodo:launcher", {"doo": "tidy/up.ps1"}]},
+            {"to": "idex:page-bar", "title": "Elsewhere", "does": "umodo:palette"},
+            {"to": to, "title": "Sometimes", "does": "umodo:palette", "when": ["tidy:much"], "order": 3},
+            {"to": to, "title": "Runs nothing"},
+        ]);
+        std::fs::write(d.join("manifest.json"), json!({"umodo": "package/1", "title": "Tidy", "about": "Tidies up", "icon": "brush", "package": "tidy", "type": "plugin", "version": "1.0.0", "adds": adds}).to_string()).unwrap();
+        c.look_at_packages();
+        let all = || desk.added(to).into_iter().map(|a| (a.id, a.icon, a.title, a.about)).collect::<Vec<_>>();
+        let of = |id: &str, icon: &str, title: &str| (id.to_string(), icon.to_string(), title.to_string(), "Tidies up".to_string());
+        let (first, second) = (of("tidy/1", "hash", "Tidy"), of("tidy/0", "brush", "Second"));
+        assert_eq!(all(), [first.clone(), second.clone()]);
+        assert_eq!(desk.added(to)[0].does, json!(["umodo:launcher", {"doo": "tidy/up.ps1"}]));
+        c.say("tidy", vec!["tidy:much".into()]);
+        assert_eq!(all(), [first, second, of("tidy/3", "brush", "Sometimes")]);
+        c.switch_package("tidy", false).unwrap();
+        assert!(all().is_empty());
         c.end();
         let _ = std::fs::remove_dir_all(&root);
     }

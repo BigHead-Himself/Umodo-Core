@@ -5,7 +5,7 @@ use crate::keys;
 use crate::layout::*;
 use crate::menus;
 use crate::model::*;
-use crate::shell::{Ask, Carry, Shell, Toast};
+use crate::shell::{Added, Ask, BESIDE_SAVED, Carry, Shell, Toast};
 use egui::{Align2, Area as Layer, Color32, CornerRadius, CursorIcon, Id as Eid, LayerId, Order, Painter, PointerButton, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use metalcore::theme::mix;
 use metalcore::widgets::{draw, nest, pop};
@@ -366,6 +366,15 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
                     });
                 }
             }
+            let added = s.desk.added(BESIDE_SAVED);
+            if !added.is_empty() {
+                ui.separator();
+            }
+            for a in added {
+                if pop::menu_item(ui, &a.icon, &a.title, "").clicked() {
+                    run_added(s, a);
+                }
+            }
             if !s.touch {
                 ui.separator();
                 alone(s, ui);
@@ -416,13 +425,21 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
     metalcore::show::logo(ui, logo, 18.0);
     p.text(pos2(r.min.x + 31.0, r.center().y), Align2::LEFT_CENTER, "Umodo", t.title(), t.c.text_strong);
     let mut x = r.min.x + 31.0 + wide(ui, t.title(), "Umodo") + 10.0;
+    let saved = ico(ui, cell(x, 24.0), id(("top", win, "bookmark")), "bookmark", t.c.text_2, false, "Saved workspaces");
+    pop::panel(&saved, |ui| menus::saved(s, ui, win, Level::Window));
+    x += 25.0;
+    for a in s.desk.added(BESIDE_SAVED) {
+        let tip = if a.about.is_empty() { a.title.clone() } else { format!("**{}**\n\n{}", a.title, a.about) };
+        if ico(ui, cell(x, 24.0), id(("added", win, &a.id)), &a.icon, t.c.accent, false, &tip).clicked() {
+            run_added(s, a);
+        }
+        x += 25.0;
+    }
     let mut next = |ui: &Ui, icon: &str, c: Color32, tip: &str| {
         let b = cell(x, 24.0);
         x += 25.0;
         ico(ui, b, id(("top", win, icon)), icon, c, false, tip)
     };
-    let saved = next(ui, "bookmark", t.c.text_2, "Saved workspaces");
-    pop::panel(&saved, |ui| menus::saved(s, ui, win, Level::Window));
     if next(ui, "copy-plus", t.c.text_2, "New window").clicked() {
         s.later(|s| s.run("", "new-window", Args::default(), None));
     }
@@ -440,6 +457,11 @@ fn header(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo) {
     let star = next(ui, "star", t.c.star, "Open something in a window of its own");
     pop::menu(&star, |ui| alone(s, ui));
     works(s, ui, t, geo, x + 8.0, right);
+}
+
+/// Runs what a package has added.
+fn run_added(s: &Shell, a: Added) {
+    s.later(move |s| if let Err(e) = s.desk.run("does", &serde_json::json!({"does": a.does}), None) { s.toast("circle-alert", e, None) });
 }
 
 /// Apps that are opened in a window of their own.
