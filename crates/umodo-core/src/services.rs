@@ -199,7 +199,7 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
         // How things are now, for tries and for programs beside Umodo.
         "world" => {
             let (app, window, field, said) = { let w = core.world.read().unwrap(); (w.app.clone(), w.window.clone(), w.text_field, w.said.iter().cloned().collect::<std::collections::BTreeSet<_>>()) };
-            json!({"app": app, "window": window, "text-field": field, "contexts": said, "hotkeys": core.hooked.load(std::sync::atomic::Ordering::Relaxed), "menus": *core.menus.open.read().unwrap(), "mouse": core.sys.mouse(), "idle": core.sys.idle().map(|d| d.as_secs_f32()),
+            json!({"app": app, "window": window, "text-field": field, "contexts": said, "hotkeys": core.hooked.load(std::sync::atomic::Ordering::Relaxed), "menus": *core.menus.open.read().unwrap(), "helpers": core.helpers.all(), "mouse": core.sys.mouse(), "idle": core.sys.idle().map(|d| d.as_secs_f32()),
                 "windows": core.sys.windows().iter().map(|w| json!({"id": w.id, "app": w.app, "title": w.title, "rect": w.rect})).collect::<Vec<_>>()})
         }
         "contexts" => json!(core.contexts().into_iter().map(|c| json!({"name": c.0, "title": c.1, "about": c.2})).collect::<Vec<_>>()),
@@ -212,6 +212,13 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
         "meanwhile" => {
             core.leave(who, serde_json::from_value(with).map_err(|e| e.to_string())?);
             Value::Null
+        }
+        // Whether the app's own program is there that goes on without it (`helpers`). With `starts`, it is started if it isn't.
+        "helper" => {
+            if let Some(l) = with["starts"].as_array().filter(|_| !core.helpers.is_there(who)) {
+                core.start_helper(who, &l.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>())?;
+            }
+            json!({"there": core.helpers.is_there(who)})
         }
         "event" => {
             core.triggers.heard(core, &t("event"), with["with"].as_object().unwrap_or(&Map::new()));
@@ -255,6 +262,12 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
         }
         "toast" => {
             core.toast(&t("icon"), t("text"));
+            Value::Null
+        }
+        // A line over the windows of all programs, as `Say::Note`.
+        "note" => {
+            let (who, n) = (app(), serde_json::from_value(with).map_err(|e| e.to_string())?);
+            core.window(move |s| s.note(&who, n));
             Value::Null
         }
         // With `open`, a click on it opens that file or page.

@@ -199,6 +199,10 @@ impl Desk for Of {
     fn gone(&self, app: &str) {
         self.0.say(app, vec![]);
     }
+
+    fn hand_over(&self, app: &str, command: &str, args: &Args) -> bool {
+        self.0.helpers.hand_over(app, command, &args.0)
+    }
 }
 
 /// The arguments of a command as a map.

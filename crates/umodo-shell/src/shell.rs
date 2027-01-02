@@ -67,6 +67,10 @@ pub trait Desk: Send + Sync {
     fn here(&self, _at: Option<(&str, &BTreeSet<String>)>) {}
     /// An app has stopped by itself.
     fn gone(&self, _app: &str) {}
+    /// A command of an app that somebody else does for it, so that it doesn't have to run. False: the app gets it.
+    fn hand_over(&self, _app: &str, _command: &str, _args: &Args) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -255,6 +259,8 @@ pub struct Shell {
     closed_inner: Vec<(Id, InnerTab)>,
     /// What is open has changed since it was last saved.
     pub changed: bool,
+    /// What the core has just done here changes nothing that can be seen: the windows aren't drawn for it.
+    pub unseen: bool,
     /// The edges in a window have moved since it was painted.
     sized: bool,
     look: Look,
@@ -342,6 +348,7 @@ impl Shell {
             closed: vec![],
             closed_inner: vec![],
             changed: false,
+            unseen: false,
             sized: false,
             dressed: false,
             texts: false,
@@ -1512,7 +1519,10 @@ impl Shell {
     /// Runs a command: of an app, of the shell (""), or of the core.
     pub fn run(&mut self, app: &str, command: &str, args: Args, area: Option<Area>) {
         if !app.is_empty() && app != "umodo" {
-            return self.apps.say(app, ToApp::Run(Run { command: command.into(), args, area }));
+            if !self.desk.hand_over(app, command, &args) {
+                self.apps.say(app, ToApp::Run(Run { command: command.into(), args, area }));
+            }
+            return;
         }
         // The windows know a part of an app in a box by the area that it lies in.
         let area = area.map(|a| self.guest_of(a).map_or(a, |(k, _)| k.1));

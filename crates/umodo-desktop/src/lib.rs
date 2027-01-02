@@ -806,7 +806,9 @@ impl ApplicationHandler<Tell> for Desktop {
             Tell::Do(f) => {
                 f(&mut self.shell);
                 self.asked(events);
-                self.all_soon();
+                if !std::mem::take(&mut self.shell.unseen) {
+                    self.all_soon();
+                }
             }
             Tell::Glass => {
                 #[cfg(windows)]

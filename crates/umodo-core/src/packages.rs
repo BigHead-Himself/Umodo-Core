@@ -527,6 +527,7 @@ impl Core {
 
     /// Ends the program of an app, so that its files can be replaced, and forgets it until [`Core::look_at_apps`] finds it again.
     pub(crate) fn close_app(&self, name: &str) {
+        self.helpers.close(name);
         if self.packages.apps.write().unwrap().remove(name).is_none() {
             return;
         }

@@ -592,8 +592,11 @@ fn meet(s: TcpStream, word: &str) -> std::io::Result<()> {
         let mut s = s;
         return writeln!(s, "{a}");
     }
-    let name = v["bridge"].as_str().unwrap_or("").to_string();
     s.set_read_timeout(None)?;
+    if let Some(app) = v["helper"].as_str() {
+        return crate::helpers::meet(s, r, app, &v);
+    }
+    let name = v["bridge"].as_str().unwrap_or("").to_string();
     let id = begin(&name, Arc::new(Mutex::new(Box::new(s))), v["hello"].clone());
     for l in r.lines().map_while(Result::ok) {
         hear(&name, &l);

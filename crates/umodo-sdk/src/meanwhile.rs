@@ -32,6 +32,11 @@ pub struct Meanwhile {
     /// The same for kinds of tracks: "food.meal".
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tracks: Vec<String>,
+    /// A program of the app's own that is there as long as Umodo runs, also while the app doesn't, and what it is started with:
+    /// `["C:/…/record.exe", "--umodo", "{door}"]`. `{door}` becomes the file that says where it finds Umodo, and the core's
+    /// `helpers.rs` says what both tell each other then. The app hears the event "helper" when it comes or is gone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub helper: Vec<String>,
 }
 
 /// A context that holds from one moment to another: "calendar:now/Lunch".

@@ -1248,6 +1248,15 @@ fn menus(core: Arc<Core>, rx: Receiver<Ask>, tray: bool) {
     }
 }
 
+/// Programs that this one starts don't get its own input and output besides theirs. One that outlives it would keep them open,
+/// and whoever reads there would wait for that one.
+pub fn keep_own_lines() {
+    use std::os::windows::io::AsRawHandle;
+    for h in [std::io::stdin().as_raw_handle(), std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle()] {
+        unsafe { F::SetHandleInformation(h, F::HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
 /// Whether a file is only a link, and where it goes.
 pub fn is_offline(p: &Path) -> bool {
     let a = unsafe { Fs::GetFileAttributesW(wide(&p.to_string_lossy()).as_ptr()) };

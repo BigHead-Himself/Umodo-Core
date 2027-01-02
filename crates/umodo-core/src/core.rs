@@ -44,6 +44,7 @@ pub struct Core {
     pub clips: Clips,
     pub packages: Packages,
     pub bridges: Bridges,
+    pub helpers: crate::helpers::Helpers,
     pub log: Log,
     pub counts: crate::counts::Counts,
     pub uses: crate::uses::Uses,
@@ -185,6 +186,7 @@ impl Core {
             triggers: Default::default(),
             packages: Default::default(),
             bridges: Default::default(),
+            helpers: Default::default(),
             apps: RwLock::new(vec![]),
             world: Default::default(),
             said: Default::default(),
@@ -287,6 +289,7 @@ impl Core {
         self.menus.ask(crate::menus::Ask::End);
         self.track_no_more();
         self.bridges.end();
+        self.helpers.end();
         self.counts.keep();
         self.settings.calm(true);
         self.index.close();

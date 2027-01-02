@@ -95,6 +95,11 @@ impl Whiles {
     pub(crate) fn heard_things(&self) {
         self.things.store(true, Relaxed);
     }
+
+    /// An app is started that nobody has opened.
+    pub(crate) fn begins(&self, app: &str) {
+        hold(&self.state).brief.insert(app.into());
+    }
 }
 
 /// A number for what some kinds of things are like. Another one: something about them is different.
@@ -398,6 +403,8 @@ impl Core {
                 s.waits.remove(app);
             }
         }
+        let helpers = apps.iter().filter_map(|m| Some((m.name.clone(), b.apps.get(&m.name)?.left.helper.clone()))).filter(|x| !x.1.is_empty()).collect();
+        self.look_after_helpers(helpers);
         s.rounds += 1;
         let write = s.changed && s.rounds % 3 == 0;
         if !start.is_empty() || !end.is_empty() {
