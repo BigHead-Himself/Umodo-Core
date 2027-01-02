@@ -177,6 +177,8 @@ pub struct Live {
     pub guest: Option<crate::guests::Key>,
     /// The one that has the mouse while a button is down.
     guest_grab: Option<String>,
+    /// When a key was pressed last.
+    wrote: f64,
     leads: Vec<Lead>,
     pub held: Leads,
     /// A key was pressed while the right button was down: it opens no menu.
@@ -314,6 +316,9 @@ const LEAD: f64 = 0.3;
 
 /// How soon the second press of a key has to follow for hotkeys that are pressed twice.
 const TWICE: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// So long nobody has typed anything before a tap on Shift counts that is made in the middle of a text.
+const PAUSE: f64 = 1.0;
 
 impl Shell {
     pub fn new(hello: Hello, bell: link::Bell, desk: Arc<dyn Desk>) -> Shell {
@@ -1867,7 +1872,7 @@ impl Shell {
         let again = self.pressed.take().is_some_and(|p| (p.0, p.1, p.2, p.3) == (win, key, m, leads) && p.4.elapsed() < TWICE);
         let repeats = self.repeats == Some(key);
         let hot = {
-            let holds = |h: &Hot| h.is(key, physical, m, leads) && (h.anywhere || h.app.is_empty() || h.app == app) && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|c| held.contains(&if c.contains(':') || h.app.is_empty() { c.clone() } else { format!("{}:{c}", h.app) }));
+            let holds = |h: &Hot| h.is(key, physical, m, leads) && (h.anywhere || h.app.is_empty() || h.app == app) && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|c| keys::is_so(c, &h.app, &held));
             let twice = |h: &Hot| h.twice && holds(h);
             let second = if again && !repeats { keys::best(self.hot.iter(), &twice).cloned() } else { None };
             if second.is_none() && !repeats && self.hot.iter().any(twice) {
@@ -2048,6 +2053,9 @@ impl Shell {
                     live.system = *pressed;
                 }
                 continue;
+            }
+            if matches!(e, Event::Key { pressed: true, .. } | Event::Text(_) | Event::Ime(_)) {
+                live.wrote = time;
             }
             self.live.insert(win, live);
             if matches!(e, Event::Key { pressed: true, .. } | Event::PointerButton { pressed: true, .. } | Event::MouseWheel { .. }) {
@@ -2395,7 +2403,10 @@ impl Shell {
 
     /// Shift, tapped, turns tiling mode on and off. Esc with Alt shows the hotkeys.
     fn tap(&mut self, win: Win, key: tmec::Key, time: f64, types: bool) {
-        let types = types || self.contexts(win).contains("core:text-field");
+        let all = self.contexts(win);
+        // The text of a page or a box is itself what is tiled. But whoever is just writing it had a capital letter in mind.
+        let page = all.contains("boxcore:caret-in-stak") && self.live.get(&win).is_some_and(|l| time - l.wrote > PAUSE);
+        let types = types || all.contains("core:text-field") && !page;
         if let Some(k) = self.work(win) {
             if k.tap.step(key, time) && !types {
                 let on = k.focus.and_then(|s| k.inner.get(&s)).map(|i| (i.now().app.clone(), i.now().kind.clone(), i.now().area));

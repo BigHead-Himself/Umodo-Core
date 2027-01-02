@@ -93,6 +93,8 @@ pub struct PageView {
     /// Bullets and edges, of the boxes and of what is right under the title.
     pub tiler: Tiler,
     pub first: Tiler,
+    /// The mouse is where the boxes are, and not on what lies right under the title.
+    below: bool,
     /// What a box has around its lines.
     frames: HashMap<u64, [f32; 4]>,
     /// How high boxes are that lie beside higher ones, and how high they are by what is in them.
@@ -116,11 +118,24 @@ impl PageView {
         self.folded.get(&key).copied().unwrap_or_else(first)
     }
 
+    /// Is tiling mode on?
+    pub fn is_tiled(&self) -> bool {
+        self.tiler.hand.bullets || self.first.hand.bullets
+    }
+
+    /// Gives all slots of the active pane the same width, or as much room as what is in each needs. `first`: the active box is the
+    /// page itself, so that it is about what lies right under the title. In tiling mode, the mouse says which one it is.
+    pub fn size(&mut self, first: bool, sizing: tmec::Sizing) {
+        let first = if self.is_tiled() { !self.below } else { first };
+        if first { self.first.sizes = Some(sizing) } else { self.tiler.sizes = Some(sizing) }
+    }
+
     /// Shows the page in all the room there is.
     pub fn show(&mut self, ui: &mut Ui, id: Id, p: &mut Page, lend: &mut dyn Lend) -> (Vec<Out>, Vec<BoxDid>) {
         let t = th(ui);
         let (mut out, mut did) = (vec![], vec![]);
         self.edit.only_read |= p.locked.is_some();
+        self.edit.still = self.is_tiled();
         self.edit.keys(ui, p);
         self.edit.begin();
         self.edit.wanted = self.to;
@@ -185,6 +200,7 @@ impl PageView {
             let on = self.tiler.hand.bullets && self.first.hand.bullets;
             let shut: Vec<u64> = kids.iter().map(|b| b.key).filter(|k| self.is_folded(p, *k)).collect();
             let below = ui.input(|i| i.pointer.latest_pos()).is_some_and(|m| m.y >= from.y - GAP) && !kids.is_empty();
+            self.below = below;
             for i in 0..2 {
                 let one = if i == 0 { &mut self.first } else { &mut self.tiler };
                 if (i == 1) != below && !one.is_busy() || i == 1 && kids.is_empty() {

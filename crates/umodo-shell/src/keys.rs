@@ -206,6 +206,13 @@ impl Hot {
     }
 }
 
+/// Whether a condition of a command holds: a context of its own app, one of another ("core:tiling"), or with "!" that it doesn't.
+pub fn is_so(when: &str, app: &str, held: &std::collections::BTreeSet<String>) -> bool {
+    let c = when.trim_start_matches('!');
+    let on = if c.contains(':') || app.is_empty() { held.contains(c) } else { held.contains(&format!("{app}:{c}")) };
+    on != when.starts_with('!')
+}
+
 /// The one that runs: the most specific of those that hold, and of equals the first.
 pub fn best<'a>(all: impl Iterator<Item = &'a Hot>, holds: &dyn Fn(&Hot) -> bool) -> Option<&'a Hot> {
     let mut out: Option<&Hot> = None;

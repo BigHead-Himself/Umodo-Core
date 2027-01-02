@@ -97,6 +97,7 @@ fn boxes_and_the_mouse() {
     if let Ok(p) = std::env::var("UMODO_LOOK") {
         q.save(&format!("{p}/add-box.png"));
     }
-    let written = |what: &str| { let mut n = 0; look(&spaces, &mut |p| if std::fs::read_to_string(p).is_ok_and(|t| t.contains(what)) { n += 1 }); n };
+    // Its history has the text too, if the page was written down before somebody typed.
+    let written = |what: &str| { let mut n = 0; look(&spaces, &mut |p| if p.extension().is_some_and(|e| e != "tcore") && std::fs::read_to_string(p).is_ok_and(|t| t.contains(what)) { n += 1 }); n };
     until(&mut q, "a page with a box", |_| written("Things to bring") == 1);
 }

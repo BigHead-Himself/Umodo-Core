@@ -716,6 +716,7 @@ impl CanvasView {
         for s in self.sheets.iter_mut() {
             s.edit.small = true;
             s.edit.only_read = self.only_read;
+            s.edit.still = self.tiler.hand.bullets;
             if let Some(p) = &s.page {
                 let mut l = p.borrow_mut();
                 let v = l.doc.page.version;

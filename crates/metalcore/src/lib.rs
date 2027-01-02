@@ -31,6 +31,18 @@ pub fn is_writing(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<u64>(egui::Id::unique("umodo writes"))).is_some_and(|n| n + 1 >= now)
 }
 
+/// Said in every picture by such a widget while it has the keyboard, but leaves all keys to the hotkeys.
+pub fn leaves_keys(ctx: &egui::Context) {
+    let now = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("umodo leaves keys"), now));
+}
+
+/// Whether the keys are for something that has the keyboard: a text, or a button that was gone to with Tab.
+pub fn has_keys(ctx: &egui::Context) -> bool {
+    let now = ctx.cumulative_pass_nr();
+    ctx.egui_wants_keyboard_input() && !ctx.data(|d| d.get_temp::<u64>(egui::Id::unique("umodo leaves keys"))).is_some_and(|n| n + 1 >= now)
+}
+
 /// Whether the key left of 1 is held. The shell keeps it for itself, and says so to the apps.
 pub fn vkc0(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp(egui::Id::unique("umodo vkc0"))).unwrap_or(false)

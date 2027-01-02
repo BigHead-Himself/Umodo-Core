@@ -282,7 +282,8 @@ fn a_tree_of_many_folders() {
     std::thread::sleep(Duration::from_secs(1));
     asked();
     q.at(720.0, 540.0);
-    for _ in 0..200 {
+    // It takes a moment to begin, which is longer while other tests keep the computer busy.
+    for _ in 0..2000 {
         q.frame();
         std::thread::sleep(Duration::from_millis(5));
         if BELOW.load(Relaxed) > 20 {

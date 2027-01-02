@@ -1370,7 +1370,7 @@ fn tips(s: &Shell, ui: &mut Ui, t: &Theme, geo: &Geo, g: &GroupGeo, r: Rect) {
     let held = s.contexts(win);
     let kind = who.map(|w| w.kind).unwrap_or_default();
     let tip = if s.tip.is_empty() { m.tips.first().cloned().unwrap_or_default() } else { s.tip.clone() };
-    let mut hots: Vec<(&keys::Hot, &umodo_host::Command)> = s.hot.iter().filter(|h| h.app == app).filter_map(|h| m.commands.iter().find(|c| c.name == h.command).map(|c| (h, c))).filter(|(h, c)| !c.quiet && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|w| held.contains(&if w.contains(':') { w.clone() } else { format!("{app}:{w}") }))).collect();
+    let mut hots: Vec<(&keys::Hot, &umodo_host::Command)> = s.hot.iter().filter(|h| h.app == app).filter_map(|h| m.commands.iter().find(|c| c.name == h.command).map(|c| (h, c))).filter(|(h, c)| !c.quiet && (h.area.is_empty() || h.area == kind) && h.when.iter().all(|w| keys::is_so(w, &app, &held))).collect();
     // The most specific ones are the ones worth telling: those of this place, and of what is under the mouse.
     hots.sort_by_key(|(h, _)| std::cmp::Reverse((!h.anywhere, !h.area.is_empty(), h.when.len())));
     let mut had: Vec<&str> = vec![];

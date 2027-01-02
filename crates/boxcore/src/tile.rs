@@ -33,6 +33,8 @@ pub struct Plan {
     said: BTreeMap<Id, metal::Pane>,
     /// It is what is right under the title of a page, which stays above all boxes.
     first: bool,
+    /// Slots that go by what is in them are as wide as they were drawn.
+    drawn: Seen,
 }
 
 fn split(axis: Axis, all: Vec<Node>, shares: &[f64]) -> Node {
@@ -63,6 +65,7 @@ impl Plan {
     pub fn read(p: &Page, kind: tmec::Kind, boxes: &[Boxed], lie: Option<&Boxes>, wide: f32, frames: &HashMap<u64, [f32; 4]>, shut: &dyn Fn(u64) -> bool, seen: &Seen) -> Plan {
         let mut s = Surface::new(kind, wide, 100.0);
         (s.group, s.pane, s.slot) = Default::default();
+        let drawn = seen.clone();
         let seen = seen.clone();
         s.measure = Measure::new(move |_, with, wide| match with {
             "" => (120.0, EMPTY),
@@ -73,7 +76,7 @@ impl Plan {
                 (w.max(40.0), if wide < w - 1.0 { h * w / wide.max(20.0) } else { h }.max(1.0))
             }
         });
-        let mut me = Plan { s, holds: BTreeMap::from([(BARE.into(), vec![])]), boxes: vec![], said: BTreeMap::new(), first: boxes.first().is_some_and(|b| b.level == 0) };
+        let mut me = Plan { s, holds: BTreeMap::from([(BARE.into(), vec![])]), boxes: vec![], said: BTreeMap::new(), first: boxes.first().is_some_and(|b| b.level == 0), drawn };
         let mut names: HashMap<&str, Id> = HashMap::new();
         let mut hidden = 0..0;
         for b in boxes {
@@ -171,7 +174,16 @@ impl Plan {
         let sized = |fit: bool, shares: &[f64]| if fit { Sizing::Fit } else if shares.is_empty() { Sizing::Even } else { Sizing::Hand };
         match t {
             Tiles::Slot(s) => self.pane(vec![lines(s)], Axis::Vertical, &[], Sizing::Even, None),
-            Tiles::Row(r) => self.pane(r.row.iter().map(lines).collect(), Axis::Vertical, &r.widths, sized(r.sizes == Some(Sizes::Fit), &r.widths), Some(&r.pane)),
+            Tiles::Row(r) => {
+                let (all, fit) = (r.row.iter().map(lines).collect::<Vec<_>>(), r.sizes == Some(Sizes::Fit));
+                let drawn: Vec<f64> = if fit {
+                    let seen = self.drawn.lock().unwrap();
+                    all.iter().filter_map(|l| Some(seen.get(&l.first()?.key.to_string())?.0 as f64)).collect()
+                } else {
+                    vec![]
+                };
+                self.pane(all, Axis::Vertical, if fit { &drawn } else { &r.widths }, sized(fit, &r.widths), Some(&r.pane))
+            }
             Tiles::Column(c) => self.pane(c.column.iter().map(lines).collect(), Axis::Horizontal, &[], if c.sizes == Some(Sizes::Even) { Sizing::Even } else { Sizing::Fit }, Some(&c.pane)),
             Tiles::Beside(x) => {
                 let all = x.beside.iter().map(|t| self.tiles(p, b, t)).collect();
@@ -292,10 +304,12 @@ impl Plan {
                     Node::Leaf(id) => Tiles::Row(Row { row: vec![one(*id)], widths: vec![], sizes: None, narrow: None, pane: said }),
                     Node::Split { axis, children } => {
                         let all: Vec<Slot> = children.iter().map(|c| if let Node::Leaf(id) = c.node { one(id) } else { Slot::Empty(NoSlot {}) }).collect();
+                        // A row starts out even, and a column goes by what is in it: only the other way around is written down.
                         if *axis == Axis::Vertical {
-                            Tiles::Row(Row { row: all, widths: shares(children), sizes: None, narrow: None, pane: said })
+                            let fit = x.sizing == Sizing::Fit;
+                            Tiles::Row(Row { row: all, widths: if fit { vec![] } else { shares(children) }, sizes: fit.then_some(Sizes::Fit), narrow: None, pane: said })
                         } else {
-                            Tiles::Column(Column { column: all, sizes: None, narrow: None, pane: said })
+                            Tiles::Column(Column { column: all, sizes: (x.sizing == Sizing::Even).then_some(Sizes::Even), narrow: None, pane: said })
                         }
                     }
                 }
@@ -421,6 +435,8 @@ pub struct Tiler {
     plan: Option<(u64, u64, f32, Plan)>,
     /// To be done with the next picture: another box, pane or slot beside the active one.
     pub wants: Option<(Level, Edge)>,
+    /// To be done with the next picture: how wide the slots of the active pane are, or how high.
+    pub sizes: Option<Sizing>,
     /// Why something wasn't done.
     pub said: Option<&'static str>,
     drags: u64,
@@ -438,7 +454,7 @@ impl Tiler {
         let (mouse, left, right, ctrl, time) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.pointer.secondary_down(), i.modifiers.ctrl, i.time));
         let holds = self.hand.held.is_some() || self.hand.menu.is_some();
         let over = holds || ui.rect_contains_pointer(q.room);
-        if !over && !self.hand.bullets && self.wants.is_none() {
+        if !over && !self.hand.bullets && self.wants.is_none() && self.sizes.is_none() {
             self.hand.near = None;
             return None;
         }
@@ -490,17 +506,24 @@ impl Tiler {
         let was = h.before_drag().cloned();
         let held = h.held.is_some();
         let mut op = h.step(&plan.s, mo);
-        if let Some((level, side)) = self.wants.take() {
+        if self.wants.is_some() || self.sizes.is_some() {
+            // About what the caret is in, if the mouse hasn't chosen anything.
             let key = p.box_of(e.sel.to.block);
             let g = plan.boxes.iter().find(|b| Some(b.1) == key).or(plan.boxes.last()).map(|b| b.0);
             let holds = |id: &Id| matches!(&plan.s.slot[id].holds, Holds::Content(k) if plan.holds[k].iter().any(|b| b.key == e.sel.to.block));
             let slot = plan.s.slot.keys().copied().find(holds).or_else(|| g.and_then(|g| plan.s.slot.keys().copied().find(|s| plan.s.group_of(*s) == Some(g))));
-            let by = match level {
-                Level::Box => g.map(Target::Group),
-                Level::Pane => slot.and_then(|s| plan.s.pane_of(s)).map(Target::Pane),
-                Level::Slot => slot.map(Target::Slot),
-            };
-            op = by.map(|by| Op::Add { by, side });
+            if let Some(sizing) = self.sizes.take() {
+                let on = h.active().filter(|f| h.bullets && plan.s.pane.contains_key(&f.pane)).map(|f| f.pane);
+                op = on.or(slot.and_then(|s| plan.s.pane_of(s))).map(|pane| Op::Size { pane, sizing });
+            }
+            if let Some((level, side)) = self.wants.take() {
+                let by = match level {
+                    Level::Box => g.map(Target::Group),
+                    Level::Pane => slot.and_then(|s| plan.s.pane_of(s)).map(Target::Pane),
+                    Level::Slot => slot.map(Target::Slot),
+                };
+                op = by.map(|by| Op::Add { by, side });
+            }
         }
         // What was copied stays there for other pages, with the lines in it.
         if let Some(c) = h.clip.clone().filter(|c| Some(Arc::as_ptr(c)) != had) {
@@ -537,6 +560,7 @@ impl Tiler {
                     let own = q.boxes.first().map_or(0..0, |a| if q.kind == tmec::Kind::Page && !plan.first { a.own.start..q.boxes.last().unwrap().own.end } else { a.own.start + 1..a.own.end });
                     let (what, group) = match &op {
                         Op::Move { .. } => ("Size", Some(self.drags)),
+                        Op::Size { .. } => ("Size", None),
                         Op::Add { .. } | Op::AddShort { .. } => ("Add", None),
                         Op::Split { .. } => ("Split", None),
                         Op::Join { .. } => ("Join", None),
@@ -608,7 +632,7 @@ impl Tiler {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.wants.is_some() || self.hand.bullets || self.hand.menu.is_some() || matches!(self.hand.held, Some(Held::Cut { .. } | Held::Bullet { .. } | Held::Line { .. }))
+        self.wants.is_some() || self.sizes.is_some() || self.hand.bullets || self.hand.menu.is_some() || matches!(self.hand.held, Some(Held::Cut { .. } | Held::Bullet { .. } | Held::Line { .. }))
     }
 }
 

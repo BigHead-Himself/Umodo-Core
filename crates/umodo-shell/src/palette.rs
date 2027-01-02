@@ -93,7 +93,7 @@ impl Shell {
                     continue;
                 }
                 let own: Vec<&keys::Hot> = self.hot.iter().filter(|h| h.app == name && h.command == c.name && h.args == Args::default()).collect();
-                let here = c.when.iter().all(|x| held.contains(&if x.contains(':') { x.clone() } else { format!("{}:{x}", m.name) }));
+                let here = c.when.iter().all(|x| keys::is_so(x, &m.name, &held));
                 out.push(Entry {
                     app: name.into(),
                     app_title: m.title.clone(),

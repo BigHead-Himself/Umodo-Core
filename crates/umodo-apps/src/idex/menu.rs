@@ -186,14 +186,19 @@ impl Idex {
                 row(ui, "square-plus", "New box below", "Ctrl+Enter", "new-box");
                 row(ui, "columns-2", "New box beside", "Ctrl+Shift+Enter", "new-beside");
             }
-            pop::submenu(ui, "layout-dashboard", "Add a slot or a pane", |ui| {
+            pop::submenu(ui, "layout-dashboard", "Slots and panes", |ui| {
                 for (level, l) in [("slot", "Slot"), ("pane", "Pane")] {
                     for (side, icon, s) in [("left", "panel-left", "at the left"), ("right", "panel-right", "at the right"), ("top", "panel-top", "above"), ("bottom", "panel-bottom", "below")] {
                         if pop::menu_item(ui, icon, &format!("{l} {s}"), "").clicked() {
                             out = Some(format!("tile {level} {side}"));
                         }
                     }
-                    if level == "slot" { pop::menu_line(ui) }
+                    pop::menu_line(ui);
+                }
+                for (icon, text, what) in [("equal", "Slots alike", "even"), ("fold-horizontal", "Slots as large as their content", "fit-slots")] {
+                    if pop::menu_item(ui, icon, text, "").clicked() {
+                        out = Some(what.into());
+                    }
                 }
             });
             let mut row = |ui: &mut Ui, icon: &str, text: &str, hot: &str, what: &str| if pop::menu_item(ui, icon, text, hot).clicked() { out = Some(what.to_string()) };
@@ -636,6 +641,10 @@ impl Idex {
                         one.wants = side_of(w);
                         ui.ctx().request_repaint();
                     }
+                    "even" | "fit-slots" => {
+                        p.view.size(i == 0, sizing(w));
+                        ui.ctx().request_repaint();
+                    }
                     "new-box" | "new-beside" => {
                         e.does(page, Do::NewBox(Box::new(Block::new(Kind::Box, ""))), now);
                         e.focus = true;
@@ -666,6 +675,10 @@ impl Idex {
                 let mut wrong = Ok(());
                 match w {
                     "leave" if v.tiler.is_busy() => v.tiler.hand = Default::default(),
+                    "even" | "fit-slots" => if v.selected.len() == 1 {
+                        v.tiler.sizes = Some(sizing(w));
+                        ui.ctx().request_repaint();
+                    },
                     w if w.starts_with("tile ") => {
                         v.tiler.wants = side_of(w);
                         ui.ctx().request_repaint();
@@ -818,6 +831,10 @@ impl Idex {
 }
 
 /// "tile slot left": what is added, and where.
+fn sizing(w: &str) -> tmec::Sizing {
+    if w == "even" { tmec::Sizing::Even } else { tmec::Sizing::Fit }
+}
+
 fn side_of(w: &str) -> Option<(Level, tmec::Edge)> {
     let mut l = w.split(' ').skip(1);
     let level = match l.next()? { "slot" => Level::Slot, "pane" => Level::Pane, _ => Level::Box };

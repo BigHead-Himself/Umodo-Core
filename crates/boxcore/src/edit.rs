@@ -12,7 +12,7 @@ use metalcore::theme::{Theme, mix, th};
 use metalcore::*;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use umodo_formats::types::metal::{Inner, Layout, Tiles};
+use umodo_formats::types::metal::{Inner, Layout, Sizes, Tiles};
 use umodo_formats::types::text::{Slot, Style};
 
 /// Whoever shows boxes lends what isn't text: pictures, tables, parts of apps.
@@ -107,6 +107,8 @@ pub struct Editor {
     /// The block under the mouse.
     pub over: Option<u64>,
     pub only_read: bool,
+    /// Tiling mode is on. The keys are for that, and nothing is typed into the text until it is over.
+    pub still: bool,
     /// How far below the upper edge of its box the text begins, on a canvas.
     pub top: f32,
     /// Titles of boxes are small: there is no page around them.
@@ -126,6 +128,8 @@ pub struct Editor {
     from: usize,
     /// The slots that were drawn: the first line in each, how wide it is, and how high.
     pub slots: Vec<(u64, f32, f32)>,
+    /// How high the highest slot of an even column is, by its box and its first slot.
+    tall: HashMap<(u64, String), f32>,
     placed: Vec<Placed>,
     last: Vec<Placed>,
     since: f64,
@@ -245,6 +249,9 @@ impl Editor {
     pub fn keys(&mut self, ui: &Ui, p: &mut Page) {
         if !self.focus {
             return;
+        }
+        if self.still {
+            return metalcore::leaves_keys(ui.ctx());
         }
         metalcore::writes(ui.ctx());
         let now = ui.input(|i| i.time);
@@ -534,7 +541,7 @@ impl Editor {
         if std::mem::take(&mut self.reveal) {
             ui.scroll_to_rect(r.expand2(vec2(0.0, 40.0)), None);
         }
-        if self.focus {
+        if self.focus && !self.still {
             ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { purpose: egui::IMEPurpose::Normal, rect: r, cursor_rect: r, should_interrupt_composition: false }));
         }
     }
@@ -564,7 +571,7 @@ impl Editor {
             for (n, q) in draw::places(t, ty, f, &g, at, z) {
                 draw::thing(ui, &painter, t, ty, &f.things()[n], n, q, z, mouse.is_some_and(|m| q.contains(m)));
             }
-            if self.focus && !self.only_read && self.sel.to.block == b.key && self.sel.to.cell == cell {
+            if self.focus && !self.only_read && !self.still && self.sel.to.block == b.key && self.sel.to.cell == cell {
                 let time = ui.input(|i| i.time) - self.since;
                 if time % 1.06 < 0.53 {
                     let c = draw::caret(&g, at, z, self.sel.to.at);
@@ -702,29 +709,13 @@ impl Editor {
     fn table(&mut self, ui: &mut Ui, t: &Theme, ty: &Type, p: &Page, i: usize, at: Pos2, wide: f32, z: f32) -> f32 {
         let b = p.blocks[i].clone();
         let n = b.cells.first().map_or(1, Vec::len).max(1);
-        const PAD: f32 = 7.0;
         // As wide as what is in them, as long as there is room.
         let shares: Vec<f32> = if b.line.widths.len() == n {
             let sum: f64 = b.line.widths.iter().sum();
             b.line.widths.iter().map(|w| (w / sum) as f32 * wide).collect()
         } else {
-            let natural: Vec<f32> = (0..n)
-                .map(|c| {
-                    let one = |f: &crate::flat::Flat| draw::lay(ui, draw::job(t, ty, Kind::Text, 1, f, f32::INFINITY)).size().x;
-                    let head = b.cells.first().filter(|_| b.line.header).map_or(0.0, |r| { let mut f = r[c].clone(); f.change(0..f.len(), |l| l.bold = true); one(&f) });
-                    // Letters aren't exactly as wide at every size.
-                    b.cells.iter().take(60).map(|r| one(&r[c])).fold(head, f32::max).max(30.0) * 1.05 + 2.0 * PAD + 2.0
-                })
-                .collect();
-            let sum: f32 = natural.iter().sum();
-            if sum <= wide {
-                natural
-            } else {
-                // Narrow columns keep their width, the others share what is left.
-                let fair = wide / n as f32;
-                let (small, large): (f32, f32) = natural.iter().fold((0.0, 0.0), |a, w| if *w <= fair { (a.0 + w, a.1) } else { (a.0, a.1 + w.sqrt()) });
-                natural.iter().map(|w| if *w <= fair { *w } else { (wide - small) * w.sqrt() / large }).collect()
-            }
+            let natural = natural(ui, t, ty, &b);
+            if natural.iter().sum::<f32>() <= wide { natural } else { narrowed(&natural, wide) }
         };
         let all: f32 = shares.iter().sum();
         let painter = ui.painter().clone();
@@ -832,7 +823,22 @@ impl Editor {
                 let n = match &w.inner { Inner::Panes(x) => x.len(), Inner::Slots(x) => x.len() };
                 // Too narrow for all of them: one below the other.
                 let across = across && wide / n.max(1) as f32 > 90.0;
-                let widths = if across { parts(n, w.shares) } else { vec![wide; n] };
+                let widths = match l {
+                    _ if !across => vec![wide; n],
+                    Tiles::Row(r) if r.sizes == Some(Sizes::Fit) => {
+                        let (asks, room): (Vec<f32>, f32) = (r.row.iter().map(|s| self.asks(ui, t, ty, cx, s)).collect(), wide - SIDE * (n as f32 - 1.0));
+                        let sum: f32 = asks.iter().sum();
+                        if sum <= room { asks.iter().map(|w| w / sum * room).collect() } else { narrowed(&asks, room) }
+                    }
+                    _ => parts(n, w.shares),
+                };
+                // All slots of an even column are as high as the highest was in the last picture.
+                let even = match l {
+                    Tiles::Column(c) if c.sizes == Some(Sizes::Even) => c.column.first().and_then(|s| if let Slot::Named(s) = s { Some((cx.b.key, s.clone())) } else { None }),
+                    _ => None,
+                };
+                let tall = even.as_ref().and_then(|k| self.tall.get(k)).copied().unwrap_or(0.0);
+                let mut most = 0.0f32;
                 let (mut x, mut y, mut high) = (at.x, at.y, 0.0f32);
                 for i in 0..n {
                     let here = pos2(x, y);
@@ -840,6 +846,8 @@ impl Editor {
                         Inner::Panes(l) => self.tiles(ui, t, ty, cx, &l[i], here, widths[i]),
                         Inner::Slots(s) => self.slot(ui, t, ty, cx, &s[i], here, widths[i]),
                     };
+                    most = most.max(h / z);
+                    let h = h.max(tall * z);
                     if across {
                         x += (widths[i] + SIDE) * z;
                         high = high.max(h);
@@ -848,9 +856,34 @@ impl Editor {
                         high = y - at.y - GAP * z;
                     }
                 }
+                if let Some(k) = even.filter(|_| (most - tall).abs() > 0.5) {
+                    self.tall.insert(k, most);
+                    ui.ctx().request_repaint();
+                }
                 high
             }
         }
+    }
+
+    /// How wide a slot would be if only what is in it counted.
+    fn asks(&self, ui: &Ui, t: &Theme, ty: &Type, cx: &Slots, s: &Slot) -> f32 {
+        // What has no width of its own, as a picture, a file or an app, and an empty slot with its buttons.
+        const USUAL: f32 = 300.0;
+        const NOTHING: f32 = 120.0;
+        let Slot::Named(name) = s else { return NOTHING };
+        let one = |b: &Block| match b.kind {
+            Kind::Table => natural(ui, t, ty, b).iter().sum(),
+            Kind::Empty => NOTHING,
+            Kind::Divider => 0.0,
+            k if k.is_words() => {
+                let left = draw::inset(b);
+                // Letters aren't exactly as wide at every size.
+                draw::lay(ui, draw::job(t, ty, k, self.level(k, b.level()), &b.text, f32::INFINITY)).size().x * 1.05 + if k == Kind::Code { 2.0 * left } else { left } + 2.0
+            }
+            _ => USUAL,
+        };
+        let own = (cx.b.own.start + 1..cx.b.own.end).map(|i| &cx.p.blocks[i]).filter(|x| x.line.slot.as_ref() == Some(name) && !x.kind.is_hidden());
+        own.map(|b| one(b)).fold(40.0, f32::max)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -895,6 +928,27 @@ impl Editor {
         }
         h
     }
+}
+
+/// At the sides of what is in a cell.
+const PAD: f32 = 7.0;
+
+/// How wide the columns of a table are by what is in them.
+fn natural(ui: &Ui, t: &Theme, ty: &Type, b: &Block) -> Vec<f32> {
+    let one = |f: &Flat| draw::lay(ui, draw::job(t, ty, Kind::Text, 1, f, f32::INFINITY)).size().x;
+    let of = |c: usize| {
+        let head = b.cells.first().filter(|_| b.line.header).map_or(0.0, |r| { let mut f = r[c].clone(); f.change(0..f.len(), |l| l.bold = true); one(&f) });
+        // Letters aren't exactly as wide at every size.
+        b.cells.iter().take(60).map(|r| one(&r[c])).fold(head, f32::max).max(30.0) * 1.05 + 2.0 * PAD + 2.0
+    };
+    (0..b.cells.first().map_or(1, Vec::len).max(1)).map(of).collect()
+}
+
+/// For those that don't all have as much room as they ask for: the narrow ones have it, and the others share what is left.
+fn narrowed(asks: &[f32], room: f32) -> Vec<f32> {
+    let fair = room / asks.len() as f32;
+    let (small, large): (f32, f32) = asks.iter().fold((0.0, 0.0), |a, w| if *w <= fair { (a.0 + w, a.1) } else { (a.0, a.1 + w.sqrt()) });
+    asks.iter().map(|w| if *w <= fair { *w } else { (room - small) * w.sqrt() / large }).collect()
 }
 
 /// The same text in one color.
