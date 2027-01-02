@@ -153,6 +153,10 @@ pub fn run(options: Options, make: impl FnOnce(Teller) -> Shell) -> Result<(), S
             new.instance_descriptor.backends = egui_wgpu::wgpu::Backends::DX12;
         }
         new.power_preference = egui_wgpu::wgpu::PowerPreference::LowPower;
+        // Graphics memory is set aside in small pieces. The large ones that are usual are made for games: with them, Umodo takes
+        // 130 MB more, and paints no quicker.
+        let usual = new.device_descriptor.clone();
+        new.device_descriptor = Arc::new(move |a| egui_wgpu::wgpu::DeviceDescriptor { memory_hints: egui_wgpu::wgpu::MemoryHints::MemoryUsage, ..usual(a) });
     }
     let painter = pollster::block_on(Painter::new(ctx.clone(), config, false, RendererOptions::default()));
     let mut desktop = Desktop {
