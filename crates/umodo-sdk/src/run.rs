@@ -183,6 +183,8 @@ pub trait App {
 enum In {
     /// From the core: these are counted.
     Said(To),
+    /// An answer. Whoever asked has got it already: it is only counted.
+    Answered,
     /// From a thread of the app's own.
     Own(To),
     Wake,
@@ -234,9 +236,15 @@ impl Runner {
                     Err(_) => break,
                 },
             };
-            let (mut next, mut news) = (first, false);
+            // Answers alone are no reason to describe everything anew: a view that asks for something each time would never rest.
+            let (mut only, mut next, mut news) = (first.is_some(), first, false);
             while let Some(m) = next {
                 let m = match m {
+                    In::Answered => {
+                        self.n += 1;
+                        next = get.try_recv().ok();
+                        continue;
+                    }
                     In::Said(m) => {
                         self.n += 1;
                         m
@@ -244,6 +252,7 @@ impl Runner {
                     In::Own(m) => m,
                     In::Wake => To::Unknown,
                 };
+                only = false;
                 news |= matches!(m, To::Hello { .. } | To::Event { .. } | To::Run(_));
                 on = self.take(m);
                 if !on {
@@ -251,10 +260,22 @@ impl Runner {
                 }
                 next = get.try_recv().ok();
             }
-            if on && (news || self.cx.due || beat.is_some_and(|d| d <= Instant::now())) {
-                beat = self.beat();
+            if only {
+                (self.tell)(Back::Seen { n: self.n });
+                continue;
             }
-            self.settle(on);
+            let mut due = news || self.cx.due || beat.is_some_and(|d| d <= Instant::now());
+            // Once more if a view has changed what the beat goes by. One that says so each time doesn't go on for ever.
+            for _ in 0..2 {
+                if on && due {
+                    beat = self.beat();
+                }
+                self.settle(on);
+                due = on && self.cx.due;
+                if !due {
+                    break;
+                }
+            }
         }
         if !self.known.is_empty() {
             let _ = self.cx.call("say-contexts", json!({ "contexts": [] }));
@@ -522,11 +543,11 @@ fn go(make: impl FnOnce() -> Box<dyn App>, mut next: impl FnMut() -> Option<Vec<
                     if let Some(w) = waits.lock().unwrap().remove(&call) {
                         let _ = w.send(error.map_or(Ok(with), Err));
                     }
-                    To::Unknown
+                    In::Answered
                 }
-                m => m,
+                m => In::Said(m),
             };
-            if to.send(In::Said(m)).is_err() {
+            if to.send(m).is_err() {
                 return;
             }
         }

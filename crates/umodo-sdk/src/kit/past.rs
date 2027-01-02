@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
-use umodo_formats::types::record::{Hour, Rec};
+use umodo_formats::types::record::{Hour, MINUTE, Rec};
 use umodo_formats::types::track::Shape;
 use crate::Cx;
 
@@ -30,6 +30,10 @@ impl Track {
 }
 
 pub type Records = Rc<BTreeMap<String, Vec<Rec>>>;
+
+/// What is asked for "up to now" is another stretch of time each time. It is read up to the next quarter of an hour, and so only
+/// once: days begin with one in every time zone.
+const STEP: i64 = 15 * MINUTE;
 
 #[derive(Default)]
 struct Kept {
@@ -86,6 +90,15 @@ impl Past {
 
     /// The records of tracks, or of all tracks of a kind, that touch a stretch of time.
     pub fn read(&self, cx: &Cx, what: &str, from: i64, to: i64) -> Records {
+        let (a, b) = (from.div_euclid(STEP).saturating_mul(STEP), to.saturating_add(STEP - 1).div_euclid(STEP).saturating_mul(STEP).max(to));
+        let l = self.whole(cx, what, a, b);
+        if (a, b) == (from, to) {
+            return l;
+        }
+        Rc::new(l.iter().map(|(k, l)| (k.clone(), l.iter().filter(|r| r.t < to && (r.t >= from || r.end() > from)).cloned().collect())).collect())
+    }
+
+    fn whole(&self, cx: &Cx, what: &str, from: i64, to: i64) -> Records {
         let key = (what.to_string(), from, to);
         if let Some(l) = self.kept.borrow().read.get(&key) {
             return l.clone();
@@ -156,5 +169,49 @@ impl Past {
     /// For good.
     pub fn forget(&mut self, cx: &mut Cx, tracks: &[String], from: i64, to: i64) -> Option<i64> {
         self.call(cx, "track.forget", json!({"tracks": tracks, "from": from, "to": to}))?.as_i64()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cx::{Services, Waker};
+    use std::sync::{Arc, Mutex};
+
+    /// Two records, one of them with a length. It counts how often it is asked.
+    struct Two(Arc<Mutex<Vec<(i64, i64)>>>);
+
+    impl Services for Two {
+        fn call(&self, _: &str, with: Value) -> Result<Value, String> {
+            let (a, b) = (with["from"].as_i64().unwrap(), with["to"].as_i64().unwrap());
+            self.0.lock().unwrap().push((a, b));
+            let l = [Rec::new(10 * MINUTE, 10 * MINUTE, json!(1)), Rec::new(50 * MINUTE, 0, json!(2))];
+            Ok(json!({"a/b/c": l.iter().filter(|r| r.t < b && (r.t >= a || r.end() > a)).map(Rec::json).collect::<Vec<_>>()}))
+        }
+    }
+
+    #[test]
+    fn up_to_now_is_read_once() {
+        let asked = Arc::new(Mutex::new(vec![]));
+        let cx = Cx::new("try", Arc::new(Two(asked.clone())), Waker(Arc::new(|| ())));
+        let mut p = Past::default();
+        let get = |p: &Past, a: i64, b: i64| p.list(&cx, "c", a, b).iter().map(|r| r.v.as_i64().unwrap()).collect::<Vec<_>>();
+        for n in 0..5 {
+            assert_eq!(get(&p, 16 * MINUTE + n, 51 * MINUTE + n), [1, 2]);
+        }
+        assert_eq!(*asked.lock().unwrap(), [(15 * MINUTE, 60 * MINUTE)]);
+        // No more than what was asked for.
+        assert!(get(&p, 20 * MINUTE, 50 * MINUTE).is_empty());
+        assert_eq!(get(&p, 20 * MINUTE - 1, 50 * MINUTE + 1), [1, 2]);
+        assert_eq!(get(&p, i64::MIN, i64::MAX), [1, 2]);
+        get(&p, 0, 30 * MINUTE);
+        let n = asked.lock().unwrap().len();
+        // What is new since a moment is read again, what was before it isn't.
+        p.event("tracks", &json!({"from": 52 * MINUTE}));
+        get(&p, 0, 30 * MINUTE);
+        assert_eq!(asked.lock().unwrap().len(), n);
+        get(&p, 16 * MINUTE, 53 * MINUTE);
+        get(&p, 16 * MINUTE, 54 * MINUTE);
+        assert_eq!(asked.lock().unwrap().len(), n + 1);
     }
 }

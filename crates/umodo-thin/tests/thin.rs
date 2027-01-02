@@ -2,7 +2,7 @@
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use umodo_host::{Drawn, Frame, FromApp, Link, NoServices, Place, ToApp, pulse};
@@ -265,7 +265,9 @@ fn whoever_watches_sees_where_it_is_stuck() {
     let e = end.clone();
     let l = umodo_thin::run("stuck", move || Box::new(Stuck(e)), Arc::new(NoServices), Arc::new(|| ()));
     l.say(ToApp::Hello(Hello::default()));
-    until("both have begun and wait", &|| at() == [None, None]);
+    // Before the core has said the first thing to it, it has nothing to do either.
+    let begun = || pulse::all().iter().any(|p| p.app == "stuck" && !p.worked().is_zero());
+    until("both have begun and wait", &|| begun() && at() == [None, None]);
     l.say(ToApp::Event { name: "anything".into(), with: Value::Null });
     until("only the app is at it", &|| matches!(at()[..], [None, Some(_)]));
     let was = at();
@@ -289,4 +291,48 @@ fn one_that_needs_a_newer_core_isnt_started() {
     let l = umodo_thin::run("new", || Box::new(New), Arc::new(NoServices), Arc::new(|| ()));
     let FromApp::Gone(why) = l.from.recv_timeout(Duration::from_secs(20)).unwrap() else { panic!() };
     assert_eq!(why, "New needs a newer Umodo: 9.1.0 or later");
+}
+
+#[test]
+fn an_answer_is_no_reason_to_look_again() {
+    /// Asks the core for something each time that it is looked at.
+    #[derive(Default)]
+    struct Asks {
+        later: bool,
+        runs: Arc<AtomicUsize>,
+        beats: Arc<AtomicUsize>,
+    }
+    impl App for Asks {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("asks", "Asks", "", 0.0, "")
+        }
+        fn view(&mut self, ui: &mut Ui, cx: &mut Cx, _: &View) {
+            self.runs.fetch_add(1, SeqCst);
+            ui.label(cx.call("anything", Value::Null).unwrap_err());
+            if std::mem::take(&mut self.later) {
+                cx.beat();
+            }
+            self.later = ui.add(Btn::new("Later")).clicked();
+        }
+        fn beat(&mut self, _: &mut Cx) -> Option<f64> {
+            self.beats.fetch_add(1, SeqCst);
+            None
+        }
+    }
+    let (runs, beats) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let a = Asks { runs: runs.clone(), beats: beats.clone(), ..Default::default() };
+    let l = umodo_thin::run("asks", move || Box::new(a), Arc::new(NoServices), Arc::new(|| ()));
+    let mut t = Try::new(l, Value::Null);
+    assert!(t.sees("There is no \"anything\" here"), "{:?}", t.texts());
+    let rest = || std::thread::sleep(Duration::from_millis(200));
+    rest();
+    let n = runs.load(SeqCst);
+    rest();
+    assert_eq!(runs.load(SeqCst), n);
+
+    // What a view has changed is taken up at once, though nothing else happens.
+    let was = beats.load(SeqCst);
+    t.click("Later");
+    rest();
+    assert_eq!(beats.load(SeqCst), was + 1);
 }
