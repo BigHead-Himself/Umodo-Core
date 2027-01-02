@@ -17,7 +17,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use umodo_host::link::Bell;
-use umodo_host::{App, LINK, Link, View, start};
+use umodo_host::{App, LINK, Link, Pulse, View, start};
 use umodo_sdk::node::{Node, finite};
 use umodo_sdk::run::{Back, CONTRACT, Ends, Seen, To, pack, read, thread, unpack, write};
 use umodo_sdk::{Area, Cx, Follow, Manifest, Opened, Part, Run, Services, Win};
@@ -35,12 +35,14 @@ const WHOLE: Duration = Duration::from_secs(20);
 struct Out {
     to: Sender<Vec<u8>>,
     n: u64,
+    pulse: Arc<Pulse>,
 }
 
 impl Out {
     fn say(&mut self, m: &To) -> u64 {
         let _ = self.to.send(pack(m));
         self.n += 1;
+        self.pulse.given(self.n);
         self.n
     }
 }
@@ -89,7 +91,8 @@ impl Thin {
         if let Err(e) = fits(contract, &manifest) {
             panic!("{e}");
         }
-        Thin { out: Arc::new(Mutex::new(Out { to: ends.to, n: 0 })), from: Some(ends.from), put, get, manifest: whole(manifest), child, parts: Default::default(), holds: vec![], saved: Default::default(), seen: 0, carried: None, finds: Finds::new(), wait: [FIRST, SOON] }
+        let pulse = Pulse::new(&manifest.name, child.as_ref().map(Child::id));
+        Thin { out: Arc::new(Mutex::new(Out { to: ends.to, n: 0, pulse })), from: Some(ends.from), put, get, manifest: whole(manifest), child, parts: Default::default(), holds: vec![], saved: Default::default(), seen: 0, carried: None, finds: Finds::new(), wait: [FIRST, SOON] }
     }
 
     fn say(&self, m: To) -> u64 {
@@ -216,6 +219,7 @@ impl App for Thin {
         }
         let Some(from) = self.from.take() else { return };
         let (put, out, services, teller) = (self.put.clone(), self.out.clone(), cx.services.clone(), cx.teller.clone());
+        let pulse = self.out.lock().unwrap().pulse.clone();
         std::thread::spawn(move || {
             for b in from {
                 match unpack::<Back>(&b) {
@@ -229,6 +233,9 @@ impl App for Thin {
                         });
                     }
                     Some(m) => {
+                        if let Back::Seen { n } = &m {
+                            pulse.done(*n);
+                        }
                         if put.send(m).is_err() {
                             return;
                         }
@@ -377,6 +384,7 @@ impl App for Thin {
 impl Drop for Thin {
     fn drop(&mut self) {
         self.say(To::Stop);
+        self.out.lock().unwrap().pulse.end();
         if let Some(c) = &mut self.child {
             // It gets a moment to save.
             for _ in 0..40 {

@@ -343,8 +343,7 @@ impl Core {
 
     /// The same, and a click on it opens a file or a page.
     pub fn remind_of(&self, icon: &str, title: &str, text: &str, open: &str) {
-        *self.reminded.lock().unwrap() = open.into();
-        if self.in_front.load(Ordering::Relaxed) || !self.settings.is_on("umodo", "messages") || !self.sys.notify(title, text) {
+        if self.in_front.load(Ordering::Relaxed) || !self.message_of(title, text, open) {
             let line = if text.is_empty() { title.to_string() } else { format!("{title}, {text}") };
             if open.is_empty() {
                 return self.toast(icon, line);
@@ -352,6 +351,16 @@ impl Core {
             let (i, b) = (icon.to_string(), vec![("Open".to_string(), String::new(), "open".to_string(), umodo_host::Args(json!({"path": open})))]);
             self.window(move |s| s.ask(&i, line, b));
         }
+    }
+
+    /// A message of the system. A click on it brings Umodo's window to the front. False: there are none.
+    pub(crate) fn message(&self, title: &str, text: &str) -> bool {
+        self.message_of(title, text, "")
+    }
+
+    fn message_of(&self, title: &str, text: &str, open: &str) -> bool {
+        *self.reminded.lock().unwrap() = open.into();
+        self.settings.is_on("umodo", "messages") && self.sys.notify(title, text)
     }
 
     /// Somebody has clicked on the message of the system.

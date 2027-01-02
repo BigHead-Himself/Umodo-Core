@@ -11,10 +11,12 @@ pub mod app;
 pub mod host;
 pub mod input;
 pub mod link;
+pub mod pulse;
 pub mod say;
 
 pub use app::{App, Carry, View};
 pub use host::{Host, dress, embed};
 pub use link::{LINK, Link, serve, spawn, start};
+pub use pulse::Pulse;
 pub use say::*;
 pub use umodo_sdk::*;

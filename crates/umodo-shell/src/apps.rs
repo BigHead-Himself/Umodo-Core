@@ -326,7 +326,7 @@ impl Apps {
         if let Some(r) = self.running.remove(app) {
             self.free.extend(r.textures.into_values());
         }
-        self.gone.insert(app.into(), "It was stopped.".into());
+        self.gone.insert(app.into(), "It was stopped. What was open in it is still here.".into());
     }
 
     /// Lets an app that stopped start again.

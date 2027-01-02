@@ -1,6 +1,7 @@
 //! Runs an app: gets the shell's messages, and draws what they ask for.
 
 use crate::app::App;
+use crate::pulse::Pulse;
 use crate::say::*;
 use egui::{Color32, Context, Event, Id, Key, LayerId, Modifiers, Order, RawInput, Rect, Shape, UiBuilder, Vec2, ViewportId};
 use metalcore::Theme;
@@ -30,6 +31,7 @@ pub struct Host {
     wrote: BTreeMap<Win, bool>,
     drawn: bool,
     ends: Ends,
+    pulse: Option<Arc<Pulse>>,
 }
 
 /// What an app is busy with, and what was closed before it could hear of that: whoever brings its messages shows them here first.
@@ -130,7 +132,7 @@ impl Host {
         let s = say.clone();
         let cx = Cx::new(&m.name, services, Waker(Arc::new(move || s(FromApp::Wake))));
         let many_keys = m.many_keys;
-        Host { many_keys, app, cx, ctx, say, busy, held: Default::default(), known: Default::default(), wrote: Default::default(), drawn: false, ends: Default::default() }
+        Host { many_keys, app, cx, ctx, say, busy, held: Default::default(), known: Default::default(), wrote: Default::default(), drawn: false, ends: Default::default(), pulse: None }
     }
 
     /// The way that its messages come. The app can send itself some too, and has to be told when the last one has come.
@@ -138,6 +140,19 @@ impl Host {
         self.ends = ends;
         self.cx.teller = Teller(Some(Arc::new(move |name, with| drop(to.send(ToApp::Event { name: name.into(), with })))));
         self
+    }
+
+    /// Whoever holds this can see how it gets on.
+    pub(crate) fn seen(mut self, p: Arc<Pulse>) -> Host {
+        self.pulse = Some(p);
+        self
+    }
+
+    fn at_work<T>(&mut self, f: impl FnOnce(&mut Host) -> T) -> T {
+        match self.pulse.clone() {
+            Some(p) => p.at_work(|| f(self)),
+            None => f(self),
+        }
     }
 
     /// Takes messages until the last one, and lets the app do what it does while nobody looks.
@@ -155,12 +170,12 @@ impl Host {
             };
             let news = matches!(m, None | Some(ToApp::Hello(_) | ToApp::Event { .. } | ToApp::Run(_)));
             if let Some(m) = m
-                && !self.take(m)
+                && !self.at_work(|h| h.take(m))
             {
                 break;
             }
             if news || self.cx.due || due.is_some_and(|d| d <= Instant::now()) {
-                due = self.beat();
+                due = self.at_work(Host::beat);
             }
         }
         if !self.known.is_empty() {

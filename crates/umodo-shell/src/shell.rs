@@ -100,6 +100,8 @@ pub struct Toast {
     pub undo: Option<(String, String, Args)>,
     /// Other buttons: what stands on each, and the app, the command and what it gets.
     pub buttons: Vec<(String, String, String, Args)>,
+    /// What it asks about: there is one question at a time about the same thing. Empty: about nothing that goes on.
+    pub about: String,
     pub until: f64,
     pub n: u64,
 }
@@ -383,10 +385,26 @@ impl Shell {
 
     /// Ends an app and starts it anew, with everything that was open in it.
     pub fn start_again(&mut self, app: &str) {
-        self.apps.stop(app);
+        self.stop(app);
         self.apps.again(app);
-        self.told.retain(|_, a| a != app);
+    }
+
+    /// Ends an app. Its areas say so, and offer to start it again.
+    pub fn stop(&mut self, app: &str) {
+        self.apps.stop(app);
+        self.ended(app);
+    }
+
+    /// An app doesn't run any more.
+    fn ended(&mut self, app: &str) {
+        self.told.retain(|a, x| {
+            if x == app {
+                self.links.told.remove(a);
+            }
+            x != app
+        });
         self.desk.gone(app);
+        self.over(app, None);
     }
 
     /// An app that is part of this program: it runs on a thread of its own.
@@ -1295,12 +1313,26 @@ impl Shell {
         }
     }
 
+    /// A question about something that goes on. It stays until somebody answers, or it is settled.
+    pub fn ask_about(&mut self, about: &str, icon: &str, text: impl Into<String>, buttons: Vec<(String, String, String, Args)>) {
+        self.unask(about);
+        self.ask(icon, text, buttons);
+        if let Some(t) = self.toasts.last_mut() {
+            (t.about, t.until) = (about.into(), f64::MAX);
+        }
+    }
+
+    /// What a question was about is over.
+    pub fn unask(&mut self, about: &str) {
+        self.toasts.retain(|t| t.about != about);
+    }
+
     pub fn toast(&mut self, icon: &str, text: impl Into<String>, undo: Option<(String, String, Args)>) {
         self.next_toast += 1;
         let time = self.live.values().map(|l| l.time).fold(0.0, f64::max);
-        self.toasts.push(Toast { icon: icon.into(), text: text.into(), until: time + if undo.is_some() { 9.0 } else { 5.0 }, undo, buttons: vec![], n: self.next_toast });
-        if self.toasts.len() > 4 {
-            self.toasts.remove(0);
+        self.toasts.push(Toast { icon: icon.into(), text: text.into(), until: time + if undo.is_some() { 9.0 } else { 5.0 }, undo, buttons: vec![], about: String::new(), n: self.next_toast });
+        if self.toasts.len() > 4 && let Some(n) = self.toasts.iter().position(|t| t.about.is_empty()) {
+            self.toasts.remove(n);
         }
     }
 
@@ -1334,14 +1366,7 @@ impl Shell {
                 }
             }
             FromApp::Gone(why) => {
-                self.told.retain(|a, x| {
-                    if x == app {
-                        self.links.told.remove(a);
-                    }
-                    x != app
-                });
-                self.desk.gone(app);
-                self.over(app, None);
+                self.ended(app);
                 if !why.is_empty() {
                     let name = self.apps.known.get(app).map_or(app.to_string(), |k| k.manifest.title.clone());
                     eprintln!("{app} stopped: {why}");

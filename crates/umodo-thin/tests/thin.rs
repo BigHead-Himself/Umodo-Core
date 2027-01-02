@@ -2,9 +2,10 @@
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use umodo_host::{Drawn, Frame, FromApp, Link, NoServices, Place, ToApp};
+use std::time::{Duration, Instant};
+use umodo_host::{Drawn, Frame, FromApp, Link, NoServices, Place, ToApp, pulse};
 use umodo_sdk::parts::{Btn, Field, Nest, Num, Pop, Setv, nest, pop, show, toggle};
 use umodo_sdk::run::{App, View};
 use umodo_sdk::ui::{Sense, Ui};
@@ -235,6 +236,45 @@ fn one_that_breaks_is_gone_and_says_why() {
         }
     };
     assert_eq!(why, "on purpose");
+}
+
+#[test]
+fn whoever_watches_sees_where_it_is_stuck() {
+    struct Stuck(Arc<AtomicBool>);
+    impl App for Stuck {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("stuck", "Stuck", "", 0.0, "")
+        }
+        fn view(&mut self, _: &mut Ui, _: &mut Cx, _: &View) {}
+        fn event(&mut self, _: &mut Cx, _: &str, _: &Value) {
+            while !self.0.load(SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+    // What each of its two is at: the one in the core that stands for it, and it itself.
+    let at = || pulse::all().iter().filter(|p| p.app == "stuck").map(|p| p.at()).collect::<Vec<_>>();
+    let until = |what: &str, f: &dyn Fn() -> bool| {
+        let since = Instant::now();
+        while !f() {
+            assert!(since.elapsed() < Duration::from_secs(10), "never came true: {what}, {:?}", at());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let end = Arc::new(AtomicBool::new(false));
+    let e = end.clone();
+    let l = umodo_thin::run("stuck", move || Box::new(Stuck(e)), Arc::new(NoServices), Arc::new(|| ()));
+    l.say(ToApp::Hello(Hello::default()));
+    until("both have begun and wait", &|| at() == [None, None]);
+    l.say(ToApp::Event { name: "anything".into(), with: Value::Null });
+    until("only the app is at it", &|| matches!(at()[..], [None, Some(_)]));
+    let was = at();
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(at(), was);
+    end.store(true, SeqCst);
+    until("it has gone on", &|| at() == [None, None]);
+    drop(l);
+    until("nobody is there any more", &|| at().is_empty());
 }
 
 #[test]

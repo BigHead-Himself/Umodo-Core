@@ -67,6 +67,8 @@ pub struct Kept {
     pub file: Option<PathBuf>,
     pub progress: Progress,
     disk: RwLock<Disk>,
+    /// Bytes that it took when somebody last looked.
+    bytes: AtomicU64,
     state: Mutex<State>,
     news: Condvar,
     /// How many times it had nothing to do.
@@ -100,6 +102,7 @@ impl Keeper {
             file,
             progress: Default::default(),
             disk: RwLock::new(nothing(root)),
+            bytes: AtomicU64::new(0),
             state: Mutex::new(State::Reading),
             news: Condvar::new(),
             idle: AtomicU64::new(0),
@@ -181,6 +184,14 @@ fn nothing(root: &str) -> Disk {
 impl Kept {
     pub fn disk(&self) -> RwLockReadGuard<'_, Disk> {
         self.disk.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Bytes of memory that it takes. Nobody is waited for: while it is being changed, it is what it was before.
+    pub fn memory(&self) -> u64 {
+        if let Ok(d) = self.disk.try_read() {
+            self.bytes.store(d.memory() as u64, Relaxed);
+        }
+        self.bytes.load(Relaxed)
     }
 
     fn change(&self) -> RwLockWriteGuard<'_, Disk> {

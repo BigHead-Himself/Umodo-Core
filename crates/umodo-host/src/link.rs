@@ -2,6 +2,7 @@
 
 use crate::app::App;
 use crate::host::{Ends, Host};
+use crate::pulse::Pulse;
 use crate::say::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -58,14 +59,14 @@ pub fn start(name: &str, make: impl FnOnce() -> Box<dyn App> + Send + 'static, s
         let _ = tell.lock().unwrap().send(m);
         bell();
     });
-    let (itself, ends) = (to.clone(), Ends::default());
-    let e = ends.clone();
+    let (itself, ends, pulse) = (to.clone(), Ends::default(), Pulse::new(name, None));
+    let (e, p) = (ends.clone(), pulse.clone());
     let thread = std::thread::Builder::new().name(format!("umodo-{name}")).stack_size(8 << 20);
     thread
         .spawn(move || {
             let gone = say.clone();
             let run = catch_unwind(AssertUnwindSafe(move || {
-                Host::new(make(), services, say).itself(itself, e).run(get);
+                Host::new(make(), services, say).itself(itself, e).seen(p).run(get);
             }));
             let why = run.err().map(|e| e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or("It stopped".into()));
             gone(FromApp::Gone(why.unwrap_or_default()));
@@ -73,6 +74,9 @@ pub fn start(name: &str, make: impl FnOnce() -> Box<dyn App> + Send + 'static, s
         .expect("a thread");
     let to = move |m| {
         ends.comes(&m);
+        if matches!(m, ToApp::Stop) {
+            pulse.end();
+        }
         to.send(m).is_ok()
     };
     Link { to: Box::new(to), from, child: None }
@@ -171,7 +175,7 @@ pub fn serve(make: impl FnOnce() -> Box<dyn App>) {
 }
 
 /// Starts an app that is a program of its own. `services` answers what it asks for.
-pub fn spawn(mut program: Command, services: Arc<dyn Services>, bell: Bell) -> io::Result<Link> {
+pub fn spawn(name: &str, mut program: Command, services: Arc<dyn Services>, bell: Bell) -> io::Result<Link> {
     program.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
     #[cfg(windows)]
     {
@@ -183,9 +187,17 @@ pub fn spawn(mut program: Command, services: Arc<dyn Services>, bell: Bell) -> i
     let mut stdout = io::BufReader::with_capacity(1 << 20, child.stdout.take().expect("its output"));
     let (to, get) = channel::<ToApp>();
     let (tell, from) = channel();
+    // So many pictures it was asked for, and so many of them have come.
+    let (pulse, mut drawn) = (Pulse::new(name, Some(child.id())), 0);
+    let p = pulse.clone();
     // Writing has a thread of its own: an app that doesn't read can't stop the shell.
     std::thread::spawn(move || {
+        let mut asked = 0;
         while let Ok(m) = get.recv() {
+            if matches!(m, ToApp::Frame(_)) {
+                asked += 1;
+                p.given(asked);
+            }
             if write(&mut stdin, &m).is_err() {
                 return;
             }
@@ -206,6 +218,10 @@ pub fn spawn(mut program: Command, services: Arc<dyn Services>, bell: Bell) -> i
                     continue;
                 }
                 Ok(m) => {
+                    if matches!(m, FromApp::Drawn(_)) {
+                        drawn += 1;
+                        pulse.done(drawn);
+                    }
                     if tell.send(m).is_err() {
                         return;
                     }

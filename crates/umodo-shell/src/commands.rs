@@ -124,6 +124,10 @@ impl Shell {
 
     /// Does one of the shell's own commands. False: it isn't one.
     pub fn does(&mut self, command: &str, args: &Args, area: Option<Area>) -> bool {
+        if command == "stop-app" {
+            self.stop(args.text("app"));
+            return true;
+        }
         let Some((win, group, slot)) = self.here(area) else { return self.does_alone(command, args) };
         let round = |n: usize, len: usize, by: i32| ((n as i32 + by).rem_euclid(len.max(1) as i32)) as usize;
         match command {

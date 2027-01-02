@@ -467,7 +467,7 @@ impl Core {
             let services = Arc::new(crate::services::For(core.clone(), name.clone()));
             match way {
                 Way::Thin => thin::spawn(&name, c, services, bell),
-                Way::Own => umodo_host::spawn(c, services, bell),
+                Way::Own => umodo_host::spawn(&name, c, services, bell),
             }
             .map_err(|e| format!("{}: {e}", w[0]))
         });

@@ -25,6 +25,7 @@ pub fn settings() -> Vec<Setting> {
         Setting::new("Windows", "stay", "Keep running without windows", "Hotkeys, menus and triggers go on. An icon beside the clock ends it.", SetBy::Switch, true),
         Setting::new("Windows", "tips-bar", "Tips bar", "The line at the bottom that says what the mouse and the keys do here.", SetBy::Switch, true),
         Setting::new("Windows", "messages", "Messages of the system", "Reminders come as messages of the system while another program is in front. Without them they wait in Umodo's window.", SetBy::Switch, true),
+        Setting::new("Windows", "most-memory", "Ask about memory above", "Once Umodo and its apps take more than this, it says so, and which app to stop. The list of all files isn't counted. 0: it never asks.", n(0.0, 64.0, 0.5, "GB"), 2),
         Setting::new("Windows", "sounds", "Sounds", "A pause that is over, a timer that has run out.", SetBy::Switch, true),
         Setting::new("Hotkeys", "hotkeys-on", "Hotkeys in all programs", "Without them, only those in Umodo's own windows work.", SetBy::Switch, true),
         Setting::new("Hotkeys", "hold-time", "Longest press", "A key that is held longer than this isn't tapped. For a button of the mouse, it is a little less.", n(150.0, 800.0, 10.0, "ms"), 350),
@@ -43,7 +44,7 @@ pub fn settings() -> Vec<Setting> {
         Setting::new("Privacy", "updates", "Install updates by themselves", "Those that ask for something new wait until somebody has allowed it.", SetBy::Switch, true),
     ];
     if cfg!(any(target_os = "android", target_os = "ios")) {
-        l.retain(|s| !["newest", "start-with-system", "in-programs", "stay", "tips-bar", "hotkeys-on", "menu-moves-mouse"].contains(&s.name.as_str()));
+        l.retain(|s| !["newest", "start-with-system", "in-programs", "stay", "most-memory", "tips-bar", "hotkeys-on", "menu-moves-mouse"].contains(&s.name.as_str()));
     }
     l
 }
@@ -193,6 +194,7 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
             core.open_any(&t("path"))?;
             Value::Null
         }
+        "load" => core.load(),
         // How things are now, for tries and for programs beside Umodo.
         "world" => {
             let (app, window, field, said) = { let w = core.world.read().unwrap(); (w.app.clone(), w.window.clone(), w.text_field, w.said.iter().cloned().collect::<std::collections::BTreeSet<_>>()) };

@@ -84,6 +84,12 @@ fn try_it(l: Link) {
             break;
         }
     }
+    // Whoever watches sees that it has nothing to do any more.
+    let since = std::time::Instant::now();
+    while umodo_host::pulse::all().iter().any(|p| p.at().is_some()) {
+        assert!(since.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 fn main() {
@@ -93,6 +99,10 @@ fn main() {
     try_it(start("counter", || Box::new(Counter(0)), Arc::new(Double), Arc::new(|| ())));
     let mut c = Command::new(std::env::current_exe().unwrap());
     c.env("UMODO_TEST_APP", "1");
-    try_it(spawn(c, Arc::new(Double), Arc::new(|| ())).unwrap());
+    let l = spawn("both", c, Arc::new(Double), Arc::new(|| ())).unwrap();
+    let all = umodo_host::pulse::all();
+    assert!(all.iter().any(|p| p.app == "both" && p.program.is_some_and(|n| n != std::process::id())));
+    drop(all);
+    try_it(l);
     println!("test on_a_thread_and_as_a_process ... ok");
 }

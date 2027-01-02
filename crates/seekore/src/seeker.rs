@@ -159,6 +159,11 @@ impl Seeker {
         self.shared.disks()
     }
 
+    /// Bytes of memory that the lists of all disks take. It waits for nobody.
+    pub fn memory(&self) -> u64 {
+        self.disks().iter().map(|k| k.memory()).sum()
+    }
+
     /// Waits until all disks are up to date, or can't be.
     pub fn wait(&self, most: Duration) -> bool {
         let end = Instant::now() + most;

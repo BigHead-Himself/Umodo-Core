@@ -23,6 +23,11 @@ impl Index {
         self.mark.load(Relaxed)
     }
 
+    /// Bytes of memory that its lists of files take.
+    pub fn memory(&self) -> u64 {
+        self.one.read().unwrap().as_ref().map_or(0, |x| x.files().memory())
+    }
+
     /// Why there is no index.
     pub fn trouble(&self) -> String {
         self.trouble.read().unwrap().clone()

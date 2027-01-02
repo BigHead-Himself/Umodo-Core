@@ -41,6 +41,11 @@ impl App for Slow {
     }
 }
 
+/// What a button of a question gets.
+fn button(label: &str, command: &str, with: serde_json::Value) -> (String, String, String, Args) {
+    (label.into(), String::new(), command.into(), Args(with))
+}
+
 /// Its window, in which nobody waits longer than the shell does for a user.
 fn open(takes: u64) -> (Quiet, Arc<Mutex<Seen>>) {
     let seen: Arc<Mutex<Seen>> = Default::default();
@@ -155,4 +160,39 @@ fn an_edge_moves_together_with_what_is_beside_it() {
     }
     q.stage.button(from.x, from.y, PointerButton::Primary, false);
     finish(&mut q);
+}
+
+#[test]
+fn what_never_ends_can_be_stopped() {
+    let (mut q, seen) = open(600_000);
+    q.stage.mouse(610.0, 310.0);
+    for _ in 0..4 {
+        q.frame();
+    }
+    assert!(q.shell.busy());
+    let ask = |q: &mut Quiet, text: &str| q.shell.ask_about("slow", "hourglass", text, vec![button("Stop it", "stop-app", serde_json::json!({ "app": "slow" })), button("Wait", "", Default::default())]);
+    ask(&mut q, "It has just begun");
+    ask(&mut q, "It isn't answering");
+    // It is asked once, and stays until somebody answers, whatever else is said meanwhile.
+    (0..9).for_each(|n| q.shell.toast("info", format!("Line {n}"), None));
+    for _ in 0..3 {
+        q.stage.ctx.request_repaint();
+        q.wait(30.0);
+    }
+    assert!(q.stage.find("It has just begun").is_none() && q.stage.find("Line 8").is_none());
+    q.need("It isn't answering");
+    q.click("Stop it");
+    assert!(q.stage.find("It isn't answering").is_none());
+    q.need("It was stopped. What was open in it is still here.");
+    let mut s = seen.lock().unwrap();
+    s.takes = Duration::ZERO;
+    s.frames.clear();
+    drop(s);
+    q.click("Start it again");
+    finish(&mut q);
+    assert!(!seen.lock().unwrap().frames.is_empty());
+    // Nobody needs to answer what is over.
+    ask(&mut q, "It isn't answering");
+    q.shell.unask("slow");
+    assert!(q.shell.toasts.is_empty());
 }
