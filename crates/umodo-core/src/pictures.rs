@@ -62,6 +62,39 @@ pub fn size(p: &Path) -> Option<[f32; 2]> {
     image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.into_dimensions().ok().map(|(w, h)| [w as f32, h as f32])
 }
 
+/// Larger ones stay where they are: twice as many of them would only take room.
+const LARGE: u64 = 64 << 20;
+
+/// Keeps a picture or a film for an app, and says where it is: from the folder `your-stuff` on, or whole if it stays outside. What is
+/// in there already isn't copied, and neither is the same one twice.
+pub fn keep(stuff: &Path, app: &str, from: &Path) -> Result<String, String> {
+    let text = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    if let Ok(p) = from.strip_prefix(stuff) {
+        return Ok(text(p));
+    }
+    let long = std::fs::metadata(from).ok().filter(|m| m.is_file()).ok_or_else(|| format!("{} isn't there", text(from)))?.len();
+    if long > LARGE {
+        return Ok(text(from));
+    }
+    let sure = |e: std::io::Error| format!("The picture can't be kept: {e}");
+    let to = stuff.join("assets").join(app).join("pictures");
+    std::fs::create_dir_all(&to).map_err(sure)?;
+    let stem = from.file_stem().unwrap_or_default().to_string_lossy();
+    let end = from.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
+    for n in 1.. {
+        let p = to.join(if n == 1 { format!("{stem}{end}") } else { format!("{stem} {n}{end}") });
+        let same = std::fs::metadata(&p).is_ok_and(|m| m.len() == long) && std::fs::read(&p).ok().zip(std::fs::read(from).ok()).is_some_and(|(a, b)| a == b);
+        if !same {
+            if p.exists() {
+                continue;
+            }
+            std::fs::copy(from, &p).map_err(sure)?;
+        }
+        return Ok(text(p.strip_prefix(stuff).unwrap_or(&p)));
+    }
+    unreachable!()
+}
+
 pub fn is_picture(p: &Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"].contains(&e.to_ascii_lowercase().as_str())) || more(p).is_some()
 }

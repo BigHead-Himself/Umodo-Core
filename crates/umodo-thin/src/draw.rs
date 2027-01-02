@@ -48,6 +48,8 @@ pub(crate) struct Kept {
     shares: HashMap<u64, Vec<f32>>,
     /// Files that are heard.
     pub sounds: HashMap<u64, crate::kit::Heard>,
+    /// Pictures and films that stand for something, and another one that is being chosen.
+    pub pics: HashMap<u64, umodo_explore::pic::Kept>,
     /// Lanes as they are drawn, for the tree with this number, in the dark or not. And where their heads were.
     pub made: HashMap<u64, (u64, bool, Vec<metalcore::Lane>)>,
     pub heads: HashMap<u64, f64>,
@@ -849,6 +851,7 @@ impl Draw<'_> {
                 }
                 return None;
             }
+            What::Pic(x) => self.pic(ui, id, x),
             What::Hotkey(x) => {
                 let mut keys = self.now(id, &x.keys);
                 if widgets::hotkey_button(ui, &mut keys, &x.faint) {

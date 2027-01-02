@@ -52,8 +52,12 @@ impl Default for Pictures {
 /// Between a file and how its colors are shifted.
 const SHIFT: char = '\u{1}';
 
-/// A picture file or a drawdoo, made no larger than `size` in both directions.
+/// A picture file, a drawdoo or a film, made no larger than `size` in both directions.
 pub fn read(path: &str, size: u32) -> Option<ColorImage> {
+    if is_film(path) {
+        let (f, _) = mediacore::still(path.as_ref(), size)?;
+        return Some(ColorImage::from_rgba_premultiplied([f.wide, f.high], &f.rgba));
+    }
     if let Some((path, by)) = path.split_once(SHIFT) {
         let mut by = by.split(',').map(|x| x.parse().unwrap_or(1.0));
         let by = std::array::from_fn(|_| by.next().unwrap_or(1.0));
@@ -69,7 +73,10 @@ pub fn read(path: &str, size: u32) -> Option<ColorImage> {
 
 /// How many times as wide as high a picture is, without reading all of it.
 fn shape(path: &str) -> Option<f32> {
-    let (w, h) = if path.ends_with(draw_core::file::ENDING) {
+    let (w, h) = if is_film(path) {
+        let (_, (w, h)) = mediacore::still(path.as_ref(), 64)?;
+        (w as f32, h as f32)
+    } else if path.ends_with(draw_core::file::ENDING) {
         let (w, h, _) = draw_core::raster::of_file(path.as_ref(), 64, &|f| load(f, 64).map(|i| (i.width(), i.height(), i.into_raw())))?;
         (w as f32, h as f32)
     } else {
@@ -84,10 +91,21 @@ fn load(path: &std::path::Path, size: u32) -> Option<image::RgbaImage> {
     Some(if img.width().max(img.height()) > size { img.thumbnail(size, size) } else { img }.to_rgba8())
 }
 
+/// The endings of files that have a picture of their own.
+pub const PICTURES: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "draw"];
+
+fn ending(path: &str) -> String {
+    path.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
+}
+
 /// Files that have a picture of their own.
 pub fn has(path: &str) -> bool {
-    let end = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    ["png", "jpg", "jpeg", "webp", "gif", "bmp", "draw"].contains(&end.as_str())
+    PICTURES.contains(&&*ending(path))
+}
+
+/// Films that can be played here. Opening one takes longer than a picture, so they only get one where somebody chose them.
+pub fn is_film(path: &str) -> bool {
+    mediacore::can() && umodo_formats::query::words::kind_of_ext(&ending(path)) == Some("video")
 }
 
 impl Pictures {

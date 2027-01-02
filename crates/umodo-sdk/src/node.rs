@@ -354,6 +354,11 @@ kinds! {
     Month { month s, day s, today s, marked (Vec<String>), wide b, full (Vec<(String, f32)>), to s, drags y, tip s }
     Hue { color (Color), full b, tip s }
     Icon { now s, title s, first (Vec<String>) }
+    /// A picture or a film that stands for something, as wide as there is room if `wide` isn't said, and never higher than `high`. `file` is
+    /// whole, or from the user's folder on. A click chooses another one, which is kept with the app, and its file is what this is set to: "" if it has none
+    /// any more. `icon` and `text` stand there as long as there is none. `still`: it is only looked at, and a film goes on by itself;
+    /// elsewhere one moves while the mouse is over it.
+    Pic { file s, icon s, text s, wide f, high f, films y, still y }
     Hotkey { keys s, twice b, across b, faint s }
     // ----- the app's own drawing -------------------------------------------------------------------------------
     /// A picture of its own. A width of 0 is all there is. Places are measured from its corner.

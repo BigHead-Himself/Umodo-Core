@@ -647,6 +647,13 @@ pub fn icon_button(ui: &mut Ui, id: impl Hash, now: &str, title: &str, first: &[
     ui.put(id, node::Icon { now: now.into(), title: title.into(), first: first.to_vec() }).set()
 }
 
+/// A picture or a film that stands for something. The answer is the file of another one that was chosen, from
+/// the user's folder on, or "" if it is to have none any more:
+/// `pic(ui, "picture", node::Pic::default().file(f).icon("image").text("Picture of the dish"))`
+pub fn pic(ui: &mut Ui, id: impl Hash, p: node::Pic) -> Option<String> {
+    ui.put(id, p).set()
+}
+
 /// Keys as they are pressed.
 pub fn hotkey_button(ui: &mut Ui, keys: &mut String, faint: &str) -> bool {
     let r = ui.put(faint, node::Hotkey { keys: keys.clone(), faint: faint.into(), ..Default::default() });

@@ -17,6 +17,7 @@ pub mod mini;
 mod options;
 pub mod panels;
 pub mod past;
+pub mod pic;
 pub mod pictures;
 mod plays;
 mod quick;

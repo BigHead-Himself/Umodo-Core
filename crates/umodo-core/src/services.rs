@@ -249,6 +249,9 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
             std::fs::write(t("to"), metalcore::render::png(&p)).map_err(|e| e.to_string())?;
             json!(true)
         }
+        // A picture or a film that stands for something of the app: a copy of it in the user's folder, so that it stays when the
+        // first one goes. The answer is where that is, from the user's folder on.
+        "keep-picture" => json!(crate::pictures::keep(&core.home.stuff(), &app(), &path())?),
         // How wide and how high a picture is, without reading all of it.
         "picture-size" => {
             let i = image::ImageReader::open(path()).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?;

@@ -163,3 +163,23 @@ fn a_film_shows_its_pictures() {
         assert!(light * 4 > f.wide * f.high, "the {name} picture is dark");
     }
 }
+
+/// One that isn't black, if there is one: many films begin with nothing to see.
+#[test]
+fn a_still_of_a_film() {
+    let d = folder("still");
+    let text = d.join("Not a film.mp4");
+    std::fs::write(&text, b"This is only text.").unwrap();
+    assert!(mediacore::still(&text, 200).is_none());
+    let sound = d.join("Tone.wav");
+    tone(&sound, 1);
+    let t = Instant::now();
+    assert!(mediacore::still(&sound, 200).is_none() && t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+    std::fs::remove_dir_all(&d).unwrap();
+    let Some(f) = std::env::var_os("UMODO_FILM") else { return };
+    let t = Instant::now();
+    let (f, size) = mediacore::still(Path::new(&f), 200).expect("a picture of it");
+    println!("{} x {} of {size:?} after {:?}", f.wide, f.high, t.elapsed());
+    assert!(f.wide.max(f.high) <= 200 && size.0 >= f.wide as u32 && f.rgba.len() == f.wide * f.high * 4);
+    assert!(f.rgba.chunks_exact(4).any(|c| c[..3].iter().any(|x| *x > 100)), "it is black");
+}

@@ -77,7 +77,12 @@ impl Finds {
                 (l.kinds, l.infos, l.trees, l.folders, l.names) = (a.kinds, a.infos, a.trees, a.folders, a.names);
                 l.again();
             }
-            Back::Things { list, at, cut, put } => self.list(list).borrow_mut().change(at, cut, put),
+            Back::Things { list, at, cut, mut put } => {
+                for p in put.iter_mut().filter_map(|i| i.picture.as_mut()).filter(|p| !p.is_empty()) {
+                    *p = umodo_explore::pic::whole(cx, p).to_string_lossy().into_owned();
+                }
+                self.list(list).borrow_mut().change(at, cut, put)
+            }
             Back::Explorer { area, setup } => {
                 if !self.ex.areas.contains_key(&area) {
                     let list = self.list(setup.list).clone();

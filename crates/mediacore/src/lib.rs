@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 mod win;
@@ -166,6 +166,36 @@ impl Drop for Player {
     fn drop(&mut self) {
         self.tell(Do::End);
     }
+}
+
+/// A picture of a film that isn't black, no larger than `most` in both directions, and how large its pictures are. None: it has none,
+/// or it can't be played here. It takes a moment: this is for threads that nobody waits for.
+pub fn still(path: &Path, most: u32) -> Option<(Frame, (u32, u32))> {
+    const WAITS: Duration = Duration::from_secs(5);
+    /// How light a picture has to be, out of 255.
+    const BLACK: u64 = 20;
+    let p = Player::open(path, || ());
+    p.room(most, most);
+    let (mut last, mut from) = (None, Instant::now());
+    let mut later = [1.0, 4.0, 12.0].into_iter();
+    while from.elapsed() < WAITS {
+        let s = p.state();
+        if s.wrong.is_some() || s.ready && s.size.is_none() {
+            break;
+        }
+        if let Some((f, size)) = p.frame().zip(s.size) {
+            let some: Vec<u64> = f.rgba.chunks_exact(4).step_by(13).map(|c| c[..3].iter().map(|x| *x as u64).sum::<u64>() / 3).collect();
+            let light = some.iter().sum::<u64>() / some.len().max(1) as u64;
+            last = Some((f, size));
+            // It stands still, so the next one that comes is the one from there.
+            match later.find(|t| *t < s.long - 0.1).filter(|_| light < BLACK) {
+                Some(t) => (from, _) = (Instant::now(), p.go(t)),
+                None => break,
+            }
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    last
 }
 
 /// How large a picture of `size` is in a place of `room`: all of it, and never larger than it is.

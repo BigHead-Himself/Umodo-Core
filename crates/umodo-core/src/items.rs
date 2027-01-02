@@ -4,6 +4,7 @@
 use crate::core::Core;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
+use umodo_formats::address::path_text;
 use umodo_formats::query::words::{file_kind, is_disk};
 use umodo_formats::types::info::Act;
 
@@ -40,8 +41,24 @@ pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Val
             }
             Value::Array(l)
         }
+        // `"sort": "modified desc"`. `"in"`: only in one of these, as addresses say it: `pictures:/`, `C:/Users`.
         "item.find" => {
-            let p = there(core.index_soon())?.search(with["find"].as_str().unwrap_or(""), 0..with["most"].as_u64().unwrap_or(50) as usize);
+            let u = there(core.index_soon())?;
+            let text = with["find"].as_str().unwrap_or("").trim();
+            let stuff = core.home.stuff();
+            let places = with["in"].as_array().into_iter().flatten().filter_map(Value::as_str);
+            let within: Vec<String> = places.clone().filter_map(|p| u.place(p, &stuff)).map(|p| format!("in:\"{}\"", path_text(&p))).collect();
+            // None of them is here.
+            if within.is_empty() && places.count() > 0 {
+                return Ok(json!({"total": 0, "rows": []}));
+            }
+            let find = match (within.is_empty(), text.is_empty()) {
+                (true, _) => text.to_string(),
+                (_, true) => within.join(" | "),
+                _ => format!("<{text}> <{}>", within.join(" | ")),
+            };
+            let ask = umodex::ask::Ask::from(&*find).sort(with["sort"].as_str().unwrap_or(""))?;
+            let p = u.search(ask, 0..with["most"].as_u64().unwrap_or(50) as usize);
             json!({"total": p.total, "rows": p.rows.iter().map(thing).collect::<Vec<_>>()})
         }
         // Says something: `{"acts": [{"is": "event", "set": {…}}]}`. An act without an item makes one. The answer is their ids.

@@ -171,6 +171,12 @@ pub fn shot(q: &Quiet, name: &str) {
     }
 }
 
+/// Writes the smallest picture there is, with one dot.
+pub fn dot(at: &Path) {
+    const DOT: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\x0dIDATx\x9cc\xf8\xdf\xe0\xf0\x1f\0\x07\0\x02\xbf+\xd7\xc7\xe2\0\0\0\0IEND\xaeB`\x82";
+    std::fs::create_dir_all(at.parent().unwrap()).and_then(|_| std::fs::write(at, DOT)).unwrap();
+}
+
 /// Waits for what other threads do.
 pub fn until(q: &mut Quiet, what: &str, f: impl Fn(&Quiet) -> bool) {
     let start = std::time::Instant::now();

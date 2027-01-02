@@ -8,6 +8,7 @@ use serde_json::json;
 use std::path::Path;
 use std::time::Instant;
 use umodo_explore::film::Film;
+use umodo_explore::pic::Pic;
 use umodo_explore::reader::{Part, reader};
 use umodo_sdk::node::{self, Did, Node, Played, Playing};
 
@@ -97,6 +98,17 @@ impl Draw<'_> {
         let (at, on) = self.play.as_ref().map_or((0.0, false), |p| (p.at, p.on));
         let pics = self.finds.pictures.clone();
         Film { pictures: &x.pictures, points: &x.points, says: &x.says, at, on, none: (&x.icon, &x.text) }.show(ui, &mut pics.borrow_mut())
+    }
+
+    pub(crate) fn pic(&mut self, ui: &mut Ui, id: u64, x: &node::Pic) -> Response {
+        let file = self.now(id, &x.file);
+        let pics = self.finds.pictures.clone();
+        let p = Pic { file: &file, icon: &x.icon, text: &x.text, wide: x.wide, high: x.high, films: x.films, still: x.still };
+        let (r, new) = p.show(ui, id, self.cx, &mut pics.borrow_mut(), self.k.pics.entry(id).or_default());
+        if let Some(f) = new {
+            self.set(id, json!(f));
+        }
+        r
     }
 
     pub(super) fn reader(&mut self, ui: &mut Ui, id: u64, x: &node::Reader) {
