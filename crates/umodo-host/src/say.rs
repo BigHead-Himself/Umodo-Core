@@ -119,6 +119,9 @@ pub struct Embed {
     pub whole: Value,
     /// Before which of the meshes it is painted.
     pub at: usize,
+    /// The names of others beside it: what is chosen in one of them shows here.
+    #[serde(default)]
+    pub follows: Vec<String>,
     /// It is drawn on all of a canvas, which pans and zooms without it: where the canvas looks, as in [`Place::eye`]. It is never
     /// painted larger or smaller then, and has the keyboard as long as it isn't still.
     #[serde(default)]

@@ -142,8 +142,9 @@ impl Merger {
         let (kb, ko, kt) = (names(base), names(ours), names(theirs));
         // Lists of plain numbers (a point, a size) are one value, not a list of things.
         let atom = |v: &[Value]| !v.is_empty() && v.iter().all(Value::is_number);
-        // So are the points of a line: some of one side's and some of the other's would be neither.
-        let line = |v: &[Value]| !v.is_empty() && v.iter().all(|p| p.get("at").unwrap_or(p).as_array().is_some_and(|p| atom(p)));
+        // So are the points of a line: some of one side's and some of the other's would be neither. What has an ID is a thing that
+        // lies somewhere, such as a box on a canvas, and no point.
+        let line = |v: &[Value]| !v.is_empty() && v.iter().all(|p| p.get("id").is_none() && p.get("at").unwrap_or(p).as_array().is_some_and(|p| atom(p)));
         let whole = |v: &[Value]| v.is_empty() || atom(v) || !self.saving && line(v);
         if whole(ours) && whole(theirs) {
             let (kept, dropped) = if self.prefer == Prefer::Ours { (ours, theirs) } else { (theirs, ours) };
@@ -404,6 +405,17 @@ mod tests {
         let (v, c) = merge(&base, &ours, &theirs, Prefer::Ours);
         assert_eq!(v, json!({"title":"T2","list":[{"id":"a","n":1},{"id":"x","n":9},{"id":"b","n":5}]}));
         assert!(c.is_empty());
+    }
+
+    /// Both have a place, but boxes on a canvas are things of their own, and the points of a line aren't.
+    #[test]
+    fn what_lies_somewhere_is_no_line() {
+        let at = |id: &str, x: i32| json!({"id":id,"at":[x,0]});
+        let (v, c) = merge(&json!({"things":[at("a", 0)]}), &json!({"things":[at("a", 50)]}), &json!({"things":[at("a", 0),at("b", 300)]}), Prefer::Ours);
+        assert_eq!((v, c.len()), (json!({"things":[at("a", 50),at("b", 300)]}), 0));
+        let p = |x: i32| json!({"at":[x,0]});
+        let (v, c) = merge(&json!({"points":[p(1),p(2)]}), &json!({"points":[p(1),p(5)]}), &json!({"points":[p(1),p(2),p(3)]}), Prefer::Ours);
+        assert_eq!((v, c.len()), (json!({"points":[p(1),p(5)]}), 1));
     }
 
     #[test]

@@ -104,6 +104,8 @@ pub struct Lent<'a> {
     pub opens: Vec<super::parts::Shown>,
     /// The box that an area has jumped into, and the area.
     pub came: Option<(String, u64)>,
+    /// The parts of apps that follow others, by what the shell calls them.
+    pub follows: HashMap<String, Vec<String>>,
     /// Doos and controls. Without them, in a box within a box, they only say what they are.
     pub nodes: Option<&'a mut super::nodes::Nodes>,
     /// On a canvas, a file that is alone in its box fills it.
@@ -120,7 +122,7 @@ fn key_of(p: &Path, key: u64) -> u64 {
 
 impl<'a> Lent<'a> {
     pub fn new(files: &'a mut Files, at: &Path, editors: &'a mut HashMap<u64, boxcore::edit::Editor>) -> Lent<'a> {
-        Lent { files, at: at.into(), editors, area: None, opens: vec![], came: None, nodes: None, canvas: false }
+        Lent { files, at: at.into(), editors, area: None, opens: vec![], came: None, follows: HashMap::new(), nodes: None, canvas: false }
     }
 }
 
@@ -215,7 +217,7 @@ impl Lend for Lent<'_> {
         if id.is_empty() {
             state["on"] = "canvas".into();
         }
-        umodo_host::embed(ui, umodo_host::Embed { area, key: format!("screen {id}/0"), app: "drawdoo".into(), kind: "board".into(), section: String::new(), state, rect: room, clip: room, scale: 1.0, still, faint: false, from: 0, whole: serde_json::Value::Null, at: 0, eye: Some([at.x as f64, at.y as f64, z as f64]) });
+        umodo_host::embed(ui, umodo_host::Embed { area, key: format!("screen {id}/0"), app: "drawdoo".into(), kind: "board".into(), section: String::new(), follows: vec![], state, rect: room, clip: room, scale: 1.0, still, faint: false, from: 0, whole: serde_json::Value::Null, at: 0, eye: Some([at.x as f64, at.y as f64, z as f64]) });
         !still && ui.rect_contains_pointer(room)
     }
 

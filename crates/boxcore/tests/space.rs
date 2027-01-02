@@ -252,3 +252,47 @@ fn a_screen_goes_with_what_was_drawn_over_it() {
     assert!(on(&s) == ["Map.draw"] && s.canvas().wires.good().count() == 1);
     assert_eq!(f.all(), ["Map.draw", "Mara.boxy"]);
 }
+
+/// Another device, or a program that writes files, puts a box on a canvas that is open here.
+#[test]
+fn what_others_write_stays() {
+    let f = Folder::new("others");
+    let ican = "_space/idex/_.ican";
+    let at = |n: &str, x: i32| format!("{{\"id\":\"{n}\",\"box\":\"{n}\",\"at\":[{x},0],\"size\":[200,100]}}");
+    let canvas = |l: &[String]| format!("{{\"umodo\":\"ican/1\",\"things\":[{}]}}", l.join(","));
+    f.write(ican, &canvas(&[at("one", 0)]));
+    let mut s = Space::open(&f.0).unwrap();
+    let boxes = |s: &Space| s.canvas().things.good().map(|t| (t.r#box.clone().unwrap(), t.at.unwrap()[0])).collect::<Vec<_>>();
+    assert_eq!(boxes(&s), [("one".to_string(), 0.0)]);
+
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    f.write(ican, &canvas(&[at("one", 0), at("two", 300)]));
+    let was = s.version;
+    s.reread();
+    assert_eq!(boxes(&s), [("one".to_string(), 0.0), ("two".to_string(), 300.0)]);
+    assert!(s.version > was && !s.is_changed());
+    // What is done here then is added to it.
+    s.change("Move", |c| c.things.good_mut().next().unwrap().at = Some([50.0, 0.0]));
+    assert!(s.save(true).unwrap());
+    assert!(f.read(ican).contains("\"two\""), "{}", f.read(ican));
+
+    // Both change it at once.
+    s.change("Move", |c| c.things.good_mut().next().unwrap().at = Some([70.0, 0.0]));
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    f.write(ican, &canvas(&[at("one", 50), at("two", 300), at("three", 600)]));
+    s.reread();
+    assert_eq!(boxes(&s).len(), 2, "what isn't written down yet comes first");
+    assert!(s.save(true).unwrap());
+    let all = Space::open(&f.0).unwrap();
+    assert_eq!(boxes(&all), [("one".to_string(), 70.0), ("two".to_string(), 300.0), ("three".to_string(), 600.0)]);
+
+    // Somebody has only written a part of it so far.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let whole = canvas(&[at("one", 10)]);
+    f.write(ican, &whole[..whole.len() - 30]);
+    s.reread();
+    assert_ne!(boxes(&s)[0].1, 10.0);
+    f.write(ican, &whole);
+    s.reread();
+    assert_eq!(boxes(&s), [("one".to_string(), 10.0)]);
+}

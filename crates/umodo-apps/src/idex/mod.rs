@@ -294,10 +294,12 @@ impl Idex {
             }
         }
         for s in self.spaces.iter().filter_map(Weak::upgrade) {
-            if let Ok(mut s) = s.try_borrow_mut()
-                && let Err(e) = s.save(all)
-            {
+            let Ok(mut s) = s.try_borrow_mut() else { continue };
+            if let Err(e) = s.save(all) {
                 cx.toast("triangle-alert", e);
+            }
+            if s.freshen() {
+                cx.waker.wake();
             }
         }
         let l: Vec<Area> = self.all.keys().copied().collect();

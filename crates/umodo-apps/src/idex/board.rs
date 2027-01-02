@@ -36,6 +36,7 @@ impl Idex {
         let room = ui.available_rect_before_wrap();
         let mut lend = Lent::new(&mut self.files, &s.root.clone(), &mut self.editors);
         (lend.area, lend.came) = (Some(v.area), b.came.clone());
+        lend.follows = super::parts::follows(s.canvas(), &s.root);
         self.nodes.hand.begin();
         (lend.nodes, lend.canvas) = (Some(&mut self.nodes), true);
         let did = b.view.show(ui, Id::unique(("canvas", v.area)), s, &mut self.docs, &mut lend);

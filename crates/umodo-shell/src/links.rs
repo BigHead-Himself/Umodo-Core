@@ -20,6 +20,8 @@ use umodo_host::*;
 pub struct Links {
     /// What is chosen in areas.
     chosen: BTreeMap<Area, Vec<Chosen>>,
+    /// Parts of apps in boxes in which something was chosen, the last one first.
+    guests: Vec<Area>,
     /// What areas that can follow others were told last.
     pub(crate) told: BTreeMap<Area, Follow>,
     /// The areas, the one used last first.
@@ -126,6 +128,16 @@ impl Shell {
                 say.push((e.tab.area, e.tab.app.clone(), what));
             }
         }
+        for (k, g) in self.guests.iter().filter(|(_, g)| g.here && (!g.follows.is_empty() || self.links.told.contains_key(&g.area))) {
+            let all = g.follows.iter().filter_map(|n| self.guests.get(&(k.0, k.1, n.clone())));
+            let what = match all.min_by_key(|x| self.links.guests.iter().position(|a| *a == x.area).unwrap_or(usize::MAX)) {
+                Some(x) => Follow::Area { area: x.area, app: x.app.clone(), what: self.links.chosen.get(&x.area).cloned().unwrap_or_default() },
+                None => Follow::Nothing,
+            };
+            if self.links.told.get(&g.area) != Some(&what) {
+                say.push((g.area, g.app.clone(), what));
+            }
+        }
         for (area, app, what) in say {
             self.apps.say(&app, ToApp::Follow { area, what: what.clone() });
             self.apps.anew(&app);
@@ -135,8 +147,13 @@ impl Shell {
 
     /// Something else is chosen in an area.
     pub(crate) fn chosen(&mut self, area: Area, what: Vec<Chosen>) {
-        // Parts of apps in boxes aren't followed by areas.
-        if self.told.contains_key(&area) && self.links.chosen.get(&area) != Some(&what) {
+        // Parts of apps in boxes are only followed by others that are wired to them.
+        let guest = self.guest_of(area).is_some();
+        if (guest || self.told.contains_key(&area)) && self.links.chosen.get(&area) != Some(&what) {
+            if guest {
+                self.links.guests.retain(|a| *a != area);
+                self.links.guests.insert(0, area);
+            }
             self.links.chosen.insert(area, what);
             self.links.news = true;
         }
@@ -147,6 +164,7 @@ impl Shell {
         self.links.chosen.remove(&area);
         self.links.told.remove(&area);
         self.links.trail.retain(|a| *a != area);
+        self.links.guests.retain(|a| *a != area);
         self.links.asked.retain(|p| p.0 != area && p.1 != area);
         self.settled(|p| p.0 == area || p.1 == area);
     }

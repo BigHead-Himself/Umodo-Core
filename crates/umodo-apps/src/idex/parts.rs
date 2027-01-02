@@ -6,14 +6,16 @@ use boxcore::edit::missing;
 use egui::{Rect, Sense, Ui, pos2, vec2};
 use metalcore::*;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use umodo_core::core;
 use umodo_formats::address::Address;
+use umodo_formats::types::canvas::{Canvas, LineType};
 use umodo_formats::types::common::Link;
 use umodo_formats::types::metal::Tiles;
 use umodo_formats::types::work::{self, Areas, Ui as Uis};
-use umodo_host::{Cx, Embed};
+use umodo_host::{AreaKind, Cx, Embed};
 
 /// The smallest size that a part of an app is shown at.
 const SMALL: egui::Vec2 = vec2(130.0, 64.0);
@@ -142,6 +144,28 @@ pub fn write(a: &mut work::Area, s: &Shown, at: &Path) {
     a.state = state;
 }
 
+/// The parts of apps on a canvas that follow others, by what the shell calls them. The end of a link follows its beginning, and where
+/// that can't be, the other way around.
+pub fn follows(c: &Canvas, at: &Path) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for w in c.wires.good().filter(|w| w.r#type == Some(LineType::Link)) {
+        let parts = |name: &str| -> Vec<(String, AreaKind)> {
+            let Some(mut ui) = c.things.good().find(|t| t.id.as_deref() == Some(name)).and_then(|t| t.ui.clone()) else { return vec![] };
+            let mut areas = vec![];
+            all_mut(&mut ui, &mut areas);
+            let whole = areas.into_iter().enumerate().map(|(n, a)| (n, read(a, at))).filter(|(_, s)| s.section.is_empty());
+            whole.filter_map(|(n, s)| Some((format!("{name}/{n}"), core().app(&s.app)?.area(&s.kind)?.clone()))).collect()
+        };
+        let (a, b) = (parts(&w.from), parts(&w.to));
+        let fit = |to: &[(String, AreaKind)], of: &[(String, AreaKind)]| -> Vec<(String, String)> {
+            of.iter().flat_map(|x| to.iter().filter(|y| x.1.takes.iter().any(|w| y.1.gives.contains(w))).map(|y| (x.0.clone(), y.0.clone()))).collect()
+        };
+        let all = Some(fit(&a, &b)).filter(|l| !l.is_empty()).unwrap_or_else(|| fit(&b, &a));
+        all.into_iter().for_each(|(x, y)| out.entry(x).or_default().push(y));
+    }
+    out
+}
+
 impl Lent<'_> {
     /// Leaves the places of parts of apps to the shell. True: the mouse is over one.
     pub(super) fn shell(&mut self, ui: &mut Ui, name: &str, parts: &Tiles<Uis>, r: Rect, z: f32, still: bool) -> bool {
@@ -183,7 +207,9 @@ impl Lent<'_> {
             over |= !still && ui.rect_contains_pointer(r);
             let from = self.came.as_ref().filter(|c| c.0 == name).map_or(0, |c| c.1);
             let whole = if n == 0 { super::visit::whole(parts, &self.at) } else { Value::Null };
-            umodo_host::embed(ui, Embed { area: host, key: format!("{name}/{n}"), app: s.app, kind: s.kind, section: s.section, state: s.state, rect: r, clip: ui.clip_rect(), scale: z, still, faint: name.starts_with("guest "), from, whole, at: 0, eye: None });
+            let key = format!("{name}/{n}");
+            let follows = self.follows.get(&key).cloned().unwrap_or_default();
+            umodo_host::embed(ui, Embed { area: host, key, follows, app: s.app, kind: s.kind, section: s.section, state: s.state, rect: r, clip: ui.clip_rect(), scale: z, still, faint: name.starts_with("guest "), from, whole, at: 0, eye: None });
         }
         over
     }

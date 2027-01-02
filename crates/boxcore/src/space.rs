@@ -347,24 +347,30 @@ impl Space {
         !same
     }
 
-    /// The same for a page that is open: now and then, and without a look at the folder.
-    pub fn freshen(&mut self) {
+    /// The same for a page or a canvas that is open: now and then, and without a look at the folder. True: there is something else in it.
+    pub fn freshen(&mut self) -> bool {
+        let was = self.version;
         if self.read.elapsed().as_secs_f32() > 1.5 {
             self.reread();
         }
+        self.version != was
     }
 
-    /// Takes in what somebody else has written into the file of the canvas.
+    /// Takes in what somebody else has written into the file of the canvas. As long as something here isn't written down yet, it
+    /// waits: both come together when it is.
     pub fn reread(&mut self) {
         self.read = Instant::now();
-        let time = std::fs::metadata(self.path()).ok().and_then(|m| m.modified().ok());
-        if time != self.seen && self.saved == self.version && time.is_some() {
-            self.seen = time;
-            let p = self.path();
-            if self.file.reread(&p).is_ok_and(|x| x.is_some()) {
-                self.version += 1;
-                self.saved = self.version;
-            }
+        let p = self.path();
+        let Some(time) = std::fs::metadata(&p).ok().and_then(|m| m.modified().ok()) else { return };
+        if Some(time) == self.seen || self.saved != self.version {
+            return;
+        }
+        // While somebody is still writing it, only a part of it is there.
+        let young = time.elapsed().is_ok_and(|t| t.as_secs() < 3);
+        if let Some(f) = File::<Canvas>::load(&p).ok().filter(|f| !young || f.mistake().is_none()) {
+            (self.file, self.seen) = (f, Some(time));
+            self.version += 1;
+            self.saved = self.version;
         }
     }
 

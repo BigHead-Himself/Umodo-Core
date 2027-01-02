@@ -30,6 +30,8 @@ pub struct Guest {
     pub eye: Option<[f64; 3]>,
     /// The host has shown it in the last picture.
     pub here: bool,
+    /// The names of those beside it that it follows.
+    pub(crate) follows: Vec<String>,
     /// It has gone just now.
     left: bool,
     still: bool,
@@ -175,7 +177,7 @@ impl Shell {
                 });
                 self.next_guest += 1;
                 let g = Guest {
-                    left: false, title, icon, whole: serde_json::Value::Null, faint: e.faint, typed: false,
+                    follows: vec![], left: false, title, icon, whole: serde_json::Value::Null, faint: e.faint, typed: false,
                     area, app: e.app.clone(), kind: e.kind.clone(), section: e.section.clone(), host: host.clone(), win: self.next_guest, rect: e.rect, clip: e.clip, scale: e.scale, eye: e.eye, here: true, still: e.still, order, at: e.at,
                     state: e.state.clone(), told: (e.kind.clone(), e.state.clone()), save: None, seen: time, events: vec![], shown: Default::default(), base: vec![], over: vec![],
                 };
@@ -186,7 +188,7 @@ impl Shell {
             }
             let g = self.guests.get_mut(&k).unwrap();
             (g.rect, g.clip, g.scale, g.here, g.still, g.order, g.at, g.seen) = (e.rect, e.clip, e.scale, true, e.still, order, e.at, time);
-            (g.faint, g.whole, g.eye) = (e.faint, e.whole.clone(), e.eye);
+            (g.faint, g.whole, g.eye, g.follows) = (e.faint, e.whole.clone(), e.eye, e.follows.clone());
             if let Some((r, c, s)) = self.fly.as_mut().and_then(|f| f.place(&k, e.rect, e.clip, e.scale)) {
                 (g.rect, g.clip, g.scale) = (r, c, s);
             }
@@ -274,6 +276,7 @@ impl Shell {
     }
 
     fn leave(&mut self, g: &Guest) {
+        self.no_links(g.area);
         if self.apps.running.contains_key(&g.app) {
             self.apps.say(&g.app, ToApp::Close(g.area));
         }
