@@ -269,6 +269,24 @@ impl Seeker {
         }
     }
 
+    /// Is somebody looking at what there is: does a search stay open, or is a folder watched?
+    pub fn is_used(&self) -> bool {
+        !self.shared.lives().is_empty() || !self.shared.watches().is_empty()
+    }
+
+    /// Nobody needs the lists for now: those leave memory that can be brought up to date later. See [`Kept::sleep`].
+    pub fn sleep(&self) {
+        self.disks().iter().for_each(|k| k.sleep());
+    }
+
+    /// Somebody needs the lists again. Returns whether all of them are there after this time at most.
+    pub fn wake(&self, most: Duration) -> bool {
+        let (end, all) = (Instant::now() + most, self.disks());
+        // All of them at the same time.
+        all.iter().for_each(|k| _ = k.wake(Duration::ZERO));
+        all.iter().filter(|k| !k.wake(end.saturating_duration_since(Instant::now()))).count() == 0
+    }
+
     /// Lets go of the disk with this path, so that it can be taken out. See [`Kept::let_go`].
     pub fn let_go(&self, path: &str, most: Duration) -> bool {
         let path = self.real_path(path);

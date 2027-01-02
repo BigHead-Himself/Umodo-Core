@@ -157,7 +157,11 @@ impl Omni {
         let mut l: Vec<(usize, Fits)> = all(true).into_iter().filter(|f| hit(&format!("{} {}", f.title, f.of))).map(|f| (if f.title.to_lowercase().starts_with(&first) { 0 } else { 2 } + if f.kind.contains('/') { 1 } else { 0 }, f)).collect();
         l.sort_by_key(|x| x.0);
         l.truncate(40);
-        let files: Vec<(String, String, bool)> = core().index().map(|u| u.search(format!("{find} !is:hidden !is:system").as_str(), 0..40).rows).unwrap_or_default().into_iter().filter_map(|r| r.file).map(|f| (f.path.trim_end_matches('/').to_string(), f.name.clone(), f.is_folder())).collect();
+        let index = core().index();
+        if index.is_none() {
+            ui.ctx().request_repaint_after_secs(0.1);
+        }
+        let files: Vec<(String, String, bool)> = index.as_ref().map(|u| u.search(format!("{find} !is:hidden !is:system").as_str(), 0..40).rows).unwrap_or_default().into_iter().filter_map(|r| r.file).map(|f| (f.path.trim_end_matches('/').to_string(), f.name.clone(), f.is_folder())).collect();
         let len = l.len() + files.len();
         let (up, down) = ui.input(|i| (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown)));
         if down {
@@ -168,7 +172,7 @@ impl Omni {
         }
         let mut go: Option<(usize, How)> = typed.entered.then_some((n, How::Here)).filter(|_| len > 0);
         flow::scroll_y(ui, ("found", v.area), |ui| {
-            if len == 0 {
+            if len == 0 && index.is_some() {
                 show::nothing(ui, "search-x", "Nothing is called that", "Areas and sections of all apps are found here, and all files.");
             }
             let mut row = |ui: &mut Ui, i: usize, icon: &str, title: &str, of: &str, hue: Option<f32>| {
@@ -196,6 +200,9 @@ impl Omni {
             for (i, (path, name, folder)) in files.iter().enumerate() {
                 let (at, _) = umodo_core::index::split(path);
                 row(ui, l.len() + i, if *folder { "folder" } else { "file" }, name, at, None);
+            }
+            if index.is_none() {
+                ui.faint("The files are still being read");
             }
         });
         self.find.insert(v.area, (find, n));

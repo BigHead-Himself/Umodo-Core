@@ -842,3 +842,74 @@ fn connected() {
         assert_eq!(found(&u, text), want, "{text}: {:?}", umodo_formats::query::parse(text));
     }
 }
+
+/// The lists of files aren't in memory while nobody needs them. What is known about things stays, and when somebody does, all is
+/// as if they had always been there.
+#[test]
+fn without_lists() {
+    let d = Dir::new("rest");
+    let all: Vec<String> = (0..6).map(|n| d.write(&format!("Music/{n}.flac"), &"la".repeat(n + 1))).collect();
+    let u = d.open("pc");
+    for (n, p) in all.iter().enumerate() {
+        say(&u, p, json!({"is": "song", "set": {"rating": n, "title": format!("Song {n}")}}));
+    }
+    let new = |title: &str| act(json!({"item": umodex::items::id_text(umodex::items::new_id(umodo_formats::time::now())), "is": "event", "set": {"title": title}}));
+    u.say(vec![new("Lunch")]).unwrap();
+    let things = |u: &Umodex, kind: &str| {
+        let mut l: Vec<(String, Option<String>, Value)> = u.search(kind, 0..99).rows.into_iter().map(|r| (r.title, r.file.map(|f| f.path).or(r.path), json!(r.infos))).collect();
+        l.sort_by(|a, b| a.0.cmp(&b.0));
+        l
+    };
+    let (songs, one) = (things(&u, "@song"), u.row_of(&all[2]).unwrap());
+    assert_eq!((songs.len(), things(&u, "@event").len()), (6, 1));
+    // Not while somebody looks at something.
+    let l = u.live("@file", |_| {});
+    assert!(u.is_used() && !u.rest());
+    drop(l);
+    let w = u.files().watch(vec![d.path("Music")], || {});
+    assert!(u.is_used() && !u.rest());
+    drop(w);
+    until("it can rest", || u.rest());
+    assert!(u.is_resting());
+    let lists = u.files().disks()[0].disk().about.journal.is_none();
+    until("the lists are away", || lists || u.files().count() == 1);
+    // It is the same that is known, whether as files or as things.
+    assert_eq!(things(&u, "@song"), songs);
+    let r = u.row_of(&all[2]).unwrap();
+    assert_eq!((&r.title, &r.infos, r.id, r.missing), (&one.title, &one.infos, one.id, false));
+    assert!(u.row_of(&d.path("Music/other.flac")).is_none());
+    // Something can be said, also by others.
+    u.say(vec![new("Dinner")]).unwrap();
+    let mut a = act(json!({"set": {"rating": 9}}));
+    a.item = one.id.map(umodex::items::id_text);
+    u.say(vec![a]).unwrap();
+    u.catch_up();
+    assert!(u.is_resting());
+    assert_eq!((things(&u, "@event").len(), u.row_of(&all[2]).unwrap().infos["rating"].clone()), (2, json!(9)));
+    // Files go elsewhere, and others come.
+    rename(&all[0], d.path("Zero.flac")).unwrap();
+    fs::create_dir(d.path("Old")).unwrap();
+    rename(d.path("Music"), d.path("Old/Music")).unwrap();
+    d.write("Music/7.flac", "something else");
+    fs::remove_file(d.path("Old/Music/5.flac")).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(u.is_resting());
+    u.wake(Duration::from_secs(20));
+    assert!(!u.is_resting() && !u.files().is_used());
+    let at = |u: &Umodex, n: usize| rows(u, &format!("@song title:\"Song {n}\""), "name").into_iter().filter_map(|r| r.file).map(|f| f.path).next();
+    until_is("all are found again", vec![Some(d.path("Zero.flac")), Some(d.path("Old/Music/1.flac")), Some(d.path("Old/Music/4.flac")), None], || [0, 1, 4, 5].map(|n| at(&u, n)).to_vec());
+    until("files that came meanwhile", || found(&u, "ext:flac").len() == 6);
+    assert_eq!(rows(&u, "@song rating:9", "name")[0].title, "Song 2");
+    // Whoever speaks of a file needs the lists, and gets them.
+    until("it can rest again", || u.rest());
+    let id = u.about(&d.path("Old/Music/1.flac")).unwrap().item.unwrap();
+    assert!(!u.is_resting());
+    assert_eq!(Some(id), u.id_of(&d.path("Old/Music/1.flac")).map(umodex::items::id_text));
+    // It ends while it rests, and nothing is lost.
+    until("it can rest once more", || u.rest());
+    u.say(vec![new("Breakfast")]).unwrap();
+    drop(u);
+    let u = d.open("pc");
+    assert_eq!(things(&u, "@event").len(), 3);
+    until_is("all are where they were", vec![Some(d.path("Zero.flac")), Some(d.path("Old/Music/1.flac"))], || [0, 1].map(|n| at(&u, n)).to_vec());
+}

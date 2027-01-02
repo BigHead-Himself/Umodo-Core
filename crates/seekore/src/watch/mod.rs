@@ -6,7 +6,7 @@
 //! all its contents would have to be read again otherwise.
 
 use crate::build::Batch;
-use crate::disk::{Disk, Ids, Meta, NONE, attr};
+use crate::disk::{Disk, Ids, Journal, Meta, NONE, attr};
 use crate::live::Changed;
 use crate::scan::{Missed, Options, Progress, Walked, best, by_folders, walk};
 use crate::sys::{At, Dir, Fail, Look, Opener, look};
@@ -14,7 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -45,6 +45,8 @@ pub enum State {
     Ready,
     /// The disk isn't there, or can't be read. What was known of it can still be searched.
     Away(String),
+    /// Nobody needs its list for now, and it isn't in memory: see [`Kept::sleep`].
+    Asleep,
 }
 
 type Tell = dyn Fn(&Kept, &News) + Send + Sync;
@@ -56,6 +58,25 @@ fn said(e: &(dyn std::any::Any + Send)) -> &str {
 
 /// Why a disk is away that was let go.
 const LET_GO: &str = "it was let go, so that it can be taken out";
+
+/// So much of what the disk's journal has told since the list was written down is taken in again in no time, in bytes: it
+/// needn't be written down anew for that.
+const LITTLE: u64 = 2 << 20;
+
+/// How much the disk's own journal has told since this place, and how much of it is kept at least, in bytes. None: nobody can go
+/// on from there.
+#[cfg(windows)]
+fn told_since(root: &str, at: Journal) -> Option<(u64, u64)> {
+    let (n, all) = crate::ntfs::told_since(root, at)?;
+    #[cfg(test)]
+    let all = all.min(tests::KEEPS.load(Relaxed));
+    Some((n, all))
+}
+
+#[cfg(not(windows))]
+fn told_since(_: &str, _: Journal) -> Option<(u64, u64)> {
+    None
+}
 
 /// An index that is kept up to date by a thread of its own.
 pub struct Kept {
@@ -79,6 +100,10 @@ pub struct Kept {
     missed: AtomicBool,
     /// It was let go.
     rest: AtomicBool,
+    /// Nobody needs its list for now.
+    doze: AtomicBool,
+    /// How far the journal of the disk is in the list that the file has.
+    written: Mutex<Option<Journal>>,
     stop: here::Stop,
     tell: Box<Tell>,
 }
@@ -109,6 +134,8 @@ impl Keeper {
             again: AtomicBool::new(false),
             missed: AtomicBool::new(false),
             rest: AtomicBool::new(false),
+            doze: AtomicBool::new(false),
+            written: Mutex::new(None),
             stop: here::Stop::new().map_err(|e| format!("{root} can't be watched: {e}"))?,
             tell: Box::new(tell),
         });
@@ -198,19 +225,23 @@ impl Kept {
         self.disk.write().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn now(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub fn state(&self) -> State {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.now().clone()
     }
 
     fn set_state(&self, s: State) {
-        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = s.clone();
+        *self.now() = s.clone();
         self.news.notify_all();
         (self.tell)(self, &News::State(s));
     }
 
     /// Waits until it is up to date for the first time, or can't be.
     pub fn wait(&self, most: Duration) -> State {
-        let l = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let l = self.now();
         self.news.wait_timeout_while(l, most, |s| *s == State::Reading).unwrap_or_else(|e| e.into_inner()).0.clone()
     }
 
@@ -232,7 +263,7 @@ impl Kept {
         self.rest.store(true, Relaxed);
         self.read_again();
         let away = |s: &State| matches!(s, State::Away(e) if e == LET_GO);
-        let l = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let l = self.now();
         let l = self.news.wait_timeout_while(l, most, |s| !away(s)).unwrap_or_else(|e| e.into_inner()).0;
         away(&l)
     }
@@ -241,6 +272,75 @@ impl Kept {
     pub fn take_up(&self) {
         self.rest.store(false, Relaxed);
         self.stop.wake();
+    }
+
+    /// Nobody needs its list for now. If the disk can tell later what has changed meanwhile, as NTFS does, the list leaves memory
+    /// a moment after this, as soon as the file has all that matters of it. Otherwise it stays: everything would have to be
+    /// read again.
+    pub fn sleep(&self) {
+        if self.file.is_some() && self.disk().about.journal.is_some() && !self.doze.swap(true, Relaxed) {
+            self.stop.wake();
+        }
+    }
+
+    /// Somebody needs the list again. Waits at most so long until it is there, and returns whether it is; what has changed
+    /// meanwhile comes a moment later.
+    pub fn wake(&self, most: Duration) -> bool {
+        // (Whoever is about to put it away looks at this under the same lock.)
+        let l = self.now();
+        if self.doze.swap(false, Relaxed) {
+            self.stop.wake();
+        }
+        *self.news.wait_timeout_while(l, most, |s| *s == State::Asleep).unwrap_or_else(|e| e.into_inner()).0 != State::Asleep
+    }
+
+    /// Nobody needs the list, and nothing speaks against putting it away.
+    fn dozes(&self) -> bool {
+        self.doze.load(Relaxed) && !self.again.load(Relaxed) && !self.rest.load(Relaxed) && self.file.is_some() && self.disk().about.journal.is_some()
+    }
+
+    /// Puts the list away if nobody needs it. Returns whether it did.
+    fn falls_asleep(&self) -> bool {
+        // One after the other: each can need as much memory again as its list takes, until it is written down.
+        static ONE: Mutex<()> = Mutex::new(());
+        if !self.dozes() || *self.now() != State::Ready {
+            return false;
+        }
+        let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut s = self.now();
+            if !self.doze.load(Relaxed) {
+                return false;
+            }
+            *s = State::Asleep;
+        }
+        let was = *self.written.lock().unwrap_or_else(|e| e.into_inner());
+        let near = was.and_then(|at| told_since(&self.root, at)).is_some_and(|(n, all)| n < LITTLE.min(all / 8));
+        if !near && let Err(e) = self.save() {
+            eprintln!("seekore: {} stays in memory: {e}", self.root);
+            self.doze.store(false, Relaxed);
+            self.set_state(State::Ready);
+            return false;
+        }
+        *self.change() = nothing(&self.root);
+        drop(one);
+        self.set_state(State::Asleep);
+        true
+    }
+
+    /// Waits until somebody needs the list, or until the journal is about to forget what comes next. Then the list is there
+    /// again, as it was written down.
+    fn sleeps(&self) {
+        while self.doze.load(Relaxed) && !self.again.load(Relaxed) && !self.rest.load(Relaxed) && !self.stopping() {
+            let was = *self.written.lock().unwrap_or_else(|e| e.into_inner());
+            if !was.and_then(|at| told_since(&self.root, at)).is_some_and(|(n, all)| n < all / 2) {
+                break;
+            }
+            self.stop.wait(Duration::from_secs(5));
+        }
+        if !self.stopping() {
+            self.load();
+        }
     }
 
     /// How many times everything that was reported had been taken in, and it had to wait for more. If the number grows,
@@ -261,14 +361,26 @@ impl Kept {
     fn put(&self, mut d: Disk) {
         d.about.skip = self.options.skip.clone();
         *self.change() = d;
-        self.save();
+        // It can always be read again, so nobody has to know that it couldn't be kept.
+        let _ = self.save();
         (self.tell)(self, &News::Again);
     }
 
-    fn save(&self) {
-        if let Some(f) = &self.file {
-            // It can always be read again, so nobody has to know that it couldn't be kept.
-            let _ = self.disk().save(f);
+    fn save(&self) -> Result<(), String> {
+        let f = self.file.as_ref().ok_or("there is no file for it")?;
+        let d = self.disk();
+        d.save(f)?;
+        *self.written.lock().unwrap_or_else(|e| e.into_inner()) = d.about.journal;
+        Ok(())
+    }
+
+    /// The list as it was written down, if that is one of the same folder without the same things.
+    fn load(&self) {
+        let d = self.file.as_ref().and_then(|f| Disk::load(f).ok()).filter(|d| d.about.root == self.root && d.about.skip == self.options.skip);
+        if let Some(d) = d {
+            *self.written.lock().unwrap_or_else(|e| e.into_inner()) = d.about.journal;
+            *self.change() = d;
+            (self.tell)(self, &News::Again);
         }
     }
 
@@ -313,17 +425,18 @@ impl Kept {
 
     fn run(&self) {
         // What was known the last time can be searched at once.
-        if let Some(d) = self.file.as_ref().and_then(|f| Disk::load(f).ok()).filter(|d| d.about.root == self.root && d.about.skip == self.options.skip) {
-            *self.change() = d;
-            (self.tell)(self, &News::Again);
-        }
+        self.load();
         let (mut failed, mut missed) = (0, 0);
         while !self.stopping() {
+            if self.falls_asleep() {
+                self.sleeps();
+                continue;
+            }
             if self.rest.load(Relaxed) {
                 if self.state() != State::Away(LET_GO.into()) {
                     // This was only for it to stop. It can go on from here, unless it had lost track.
                     self.again.store(missed > 0, Relaxed);
-                    self.save();
+                    let _ = self.save();
                     self.set_state(State::Away(LET_GO.into()));
                 }
                 self.stop.wait(Duration::from_secs(1));
@@ -367,8 +480,10 @@ impl Kept {
                 self.stop.wait(Duration::from_secs(1 << failed.clamp(1, 9)));
             }
         }
-        if self.state() == State::Ready || self.disk().untidy() > 0 {
-            self.save();
+        // (While the list is away, the file has all that is known.)
+        let s = self.state();
+        if s == State::Ready || s != State::Asleep && self.disk().untidy() > 0 {
+            let _ = self.save();
         }
     }
 
@@ -1112,5 +1227,49 @@ impl Disk {
                 old.into_iter().for_each(|x| self.remove(x, out));
             }
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// How much the journal keeps, as far as the tests are concerned.
+    pub static KEEPS: AtomicU64 = AtomicU64::new(u64::MAX);
+
+    /// Nobody needs the list for so long that the journal would forget what comes after it: it is written down anew in time.
+    #[test]
+    fn before_the_journal_forgets() {
+        let dir = std::env::temp_dir().join(format!("seekore-forgets-{}", std::process::id()));
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let real = behind(&root.to_string_lossy());
+        let k = Keeper::start(&real, Options::default(), Some(dir.join("kept.idx")), |_, _| {}).unwrap();
+        let until = |what: &str, f: &dyn Fn(&Kept) -> bool| {
+            let start = Instant::now();
+            while !f(&k.kept) {
+                assert!(start.elapsed() < Duration::from_secs(20), "{what}: {:?}", k.kept.state());
+                k.kept.stop.wake();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        assert_eq!(k.kept.wait(Duration::from_secs(20)), State::Ready);
+        if k.kept.disk().about.journal.is_some() {
+            let asleep = |k: &Kept| k.state() == State::Asleep && k.disk().count() == 1;
+            let written = |k: &Kept| k.written.lock().unwrap().map_or(0, |j| j.next);
+            k.kept.sleep();
+            until("it sleeps", &asleep);
+            let was = written(&k.kept);
+            (0..40).for_each(|n| std::fs::write(root.join(format!("{n}.txt")), "a").unwrap());
+            KEEPS.store(4000, Relaxed);
+            until("it is written down anew", &|k| written(k) > was && asleep(k));
+            // Nobody has woken it, and now all is there at once.
+            KEEPS.store(u64::MAX, Relaxed);
+            assert!(k.kept.wake(Duration::from_secs(20)));
+            assert_eq!(k.kept.disk().count(), 41);
+            assert!(k.kept.progress.entries.load(Relaxed) < 40, "the disk was read again");
+        }
+        drop(k);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

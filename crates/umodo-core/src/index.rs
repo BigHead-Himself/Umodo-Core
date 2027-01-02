@@ -1,13 +1,21 @@
 //! Umodex behind the core: all files of this computer, and what is known about them and about other things. It is opened
-//! when somebody searches for the first time.
+//! when somebody searches for the first time. The lists of all files are large: when nobody has needed them for a while, they
+//! leave memory until somebody does, and only what is known about things stays.
 
 use crate::core::Core;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 use umodex::{News, Setup, Umodex};
 use umodo_formats::types::info::Act;
+
+/// So long the lists of files stay in memory after somebody has needed them.
+const STAYS: Duration = Duration::from_secs(600);
+
+/// Lists that aren't in memory are there again after some tenths of a second. So long somebody waits for them who can't ask again.
+const SOON: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Index {
@@ -15,6 +23,16 @@ pub struct Index {
     begun: AtomicBool,
     mark: AtomicU64,
     trouble: RwLock<String>,
+    /// When somebody needed files last.
+    used: Mutex<Option<Instant>>,
+    /// Its lists are being read again.
+    wakes: AtomicBool,
+    /// Somebody looks whether they can leave memory.
+    leaves: AtomicBool,
+    /// An app has asked for things that weren't there yet, and wants to hear when they are.
+    awaited: AtomicBool,
+    /// For tests: how long the lists stay, instead of what is usual.
+    pub stays: Mutex<Option<Duration>>,
 }
 
 impl Index {
@@ -23,9 +41,23 @@ impl Index {
         self.mark.load(Relaxed)
     }
 
-    /// It, if somebody has needed it since Umodo runs.
+    /// It, if somebody has needed it since Umodo runs. Its lists of files may be out of memory.
     pub fn if_open(&self) -> Option<Arc<Umodex>> {
         self.one.read().unwrap().clone()
+    }
+
+    /// Somebody has asked for things in vain: all apps are told when they are there.
+    pub(crate) fn is_awaited(&self) {
+        self.awaited.store(true, Relaxed);
+    }
+
+    fn is_used(&self) {
+        *self.used.lock().unwrap() = Some(Instant::now());
+    }
+
+    fn is_unused(&self) -> bool {
+        let most = self.stays.lock().unwrap().unwrap_or(STAYS);
+        self.used.lock().unwrap().is_none_or(|t| t.elapsed() >= most)
     }
 
     /// Bytes of memory that its lists of files take.
@@ -100,8 +132,70 @@ impl Core {
         }
     }
 
-    /// The index. None until it is open, which begins when this is asked for the first time.
+    /// The index, for whoever needs files. None until it is open, which begins when this is asked for the first time, and for a
+    /// moment after nobody has needed files for a while. Then there is a new [`Index::mark`].
     pub fn index(self: &Arc<Core>) -> Option<Arc<Umodex>> {
+        self.index.is_used();
+        let u = self.items()?;
+        if !u.is_resting() {
+            return Some(u);
+        }
+        if !self.index.wakes.swap(true, Relaxed) {
+            let c = self.clone();
+            std::thread::spawn(move || {
+                // All who show something are told of it, as of any other news.
+                u.wake(Duration::from_secs(20));
+                c.index.wakes.store(false, Relaxed);
+            });
+        }
+        None
+    }
+
+    /// The same, for whoever can't ask again and waits a little.
+    pub fn index_soon(self: &Arc<Core>) -> Option<Arc<Umodex>> {
+        self.soon(|c| c.index())
+    }
+
+    pub(crate) fn soon<T>(self: &Arc<Core>, f: impl Fn(&Arc<Core>) -> Option<T>) -> Option<T> {
+        let start = Instant::now();
+        loop {
+            let x = f(self);
+            if x.is_some() || start.elapsed() > SOON || !self.index.trouble.read().unwrap().is_empty() {
+                return x;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Once a second: when nobody has needed files for a while, and nobody looks at some, their lists leave memory.
+    pub fn look_after_index(self: &Arc<Core>) {
+        let Some(u) = self.index.if_open().filter(|u| !u.is_resting()) else { return };
+        if u.is_used() || self.settings.is_on("explorer", "lists-stay") {
+            return self.index.is_used();
+        }
+        if !self.index.is_unused() || self.index.leaves.swap(true, Relaxed) {
+            return;
+        }
+        let c = self.clone();
+        std::thread::spawn(move || {
+            // What nobody has written down yet comes first, which can take a moment.
+            u.settle();
+            let rests = {
+                // Nobody gets hold of it meanwhile, and who already has needs it.
+                let one = c.index.one.write().unwrap();
+                one.as_ref().is_some_and(|x| Arc::ptr_eq(x, &u)) && Arc::strong_count(&u) == 2 && c.index.is_unused() && u.rest()
+            };
+            if !rests && c.index.stays.lock().unwrap().is_none() {
+                // It has something to do: files to look into, or what was moved.
+                std::thread::sleep(Duration::from_secs(10));
+            }
+            c.index.leaves.store(false, Relaxed);
+        });
+    }
+
+    /// The index, for whoever only asks for what is known about things. The lists of files may be out of memory: who searches for
+    /// files needs [`Core::index`].
+    pub fn items(self: &Arc<Core>) -> Option<Arc<Umodex>> {
         if !self.index.begun.swap(true, Relaxed) {
             let c = self.clone();
             std::thread::spawn(move || {
@@ -109,8 +203,11 @@ impl Core {
                 let tell = move |n: &News| {
                     if let Some(c) = weak.upgrade() {
                         c.index.mark.fetch_add(1, Relaxed);
-                        if let News::Items(_) = n {
+                        let items = matches!(n, News::Items(_));
+                        if items {
                             c.whiles.heard_things();
+                        }
+                        if c.index.awaited.swap(false, Relaxed) || items {
                             c.window(|s| s.apps.say_all(&umodo_host::ToApp::Event { name: "items".into(), with: Value::Null }));
                         }
                         c.wake_apps();
@@ -133,7 +230,7 @@ impl Core {
 
     /// Says something about files (by their paths) or other things (by their IDs): `None` takes the info away.
     pub fn say_about(self: &Arc<Core>, what: &[String], info: &str, v: Option<Value>) -> Result<(), String> {
-        let u = self.index().ok_or("The disks are still being read")?;
+        let u = self.index_soon().ok_or("The disks are still being read")?;
         let (ids, paths): (Vec<&String>, Vec<&String>) = what.iter().partition(|w| umodex::id(w).is_some());
         let mut acts: Vec<Act> = ids.iter().map(|i| Act { item: Some(i.to_string()), ..Default::default() }).collect();
         for a in u.about_all(&paths.iter().map(|p| (p.as_str(), "")).collect::<Vec<_>>()) {

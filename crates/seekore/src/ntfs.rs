@@ -431,6 +431,17 @@ pub(crate) fn journal_of(h: &Handle) -> Result<(Journal, i64), u32> {
     Ok((Journal { id: u64_at(&b, 0), next: u64_at(&b, 16) as i64 }, u64_at(&b, 8) as i64))
 }
 
+/// How much the journal of the disk with this folder has told since this place, and how much of it the disk keeps at least, in
+/// bytes. None: nobody can go on from there.
+pub(crate) fn told_since(path: &str, at: Journal) -> Option<(u64, u64)> {
+    let l = path.get(..2).filter(|l| l.ends_with(':'))?;
+    let h = open(&wide(&format!("{l}\\")), FILE_READ_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS).ok()?;
+    let mut b = [0u8; 80];
+    ioctl(&h, QUERY_JOURNAL, &[], &mut b).ok()?;
+    let (id, first, next, most) = (u64_at(&b, 0), u64_at(&b, 8) as i64, u64_at(&b, 16) as i64, u64_at(&b, 40));
+    (id == at.id && (first..=next).contains(&at.next)).then(|| ((next - at.next) as u64, most))
+}
+
 /// Something that the journal says about a file.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Entry {

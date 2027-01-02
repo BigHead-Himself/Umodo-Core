@@ -486,6 +486,7 @@ impl App for ExplorerApp {
                 Setting::new("Index", "loose-disks", "Disks that can be taken out", "Also what is on USB sticks and other disks while they are plugged in.", SetBy::Switch, json!(true)),
                 Setting::new("Index", "far-disks", "Disks of other computers", "Also what is on disks in the network.", SetBy::Switch, json!(false)),
                 Setting::new("Index", "look-inside", "Look into files", "Artist and length of music, the size of pictures, titles and tags of notes.", SetBy::Switch, json!(true)),
+                Setting::new("Index", "lists-stay", "Lists of files stay in memory", "Otherwise they leave it when nobody has searched for ten minutes, and the next search takes a moment longer.", SetBy::Switch, json!(false)),
                 Setting::new("Results", "hidden", "Hidden files", "Shows files and folders that the system hides.", SetBy::Switch, json!(false)),
             ],
             tips: vec!["Everything that can be typed into the search is on one page: press F1 in the search bar.".into(), "Space shows what a file looks like, without opening it.".into()],

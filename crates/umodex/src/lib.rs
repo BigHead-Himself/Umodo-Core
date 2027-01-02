@@ -114,6 +114,13 @@ struct Core {
     looking: Mutex<()>,
     /// Files of items came or went, and the open searches haven't been told yet.
     news: AtomicBool,
+    /// The lists of files aren't in memory: see [`Umodex::rest`]. It only changes while nobody makes a round, says something, or
+    /// takes in what a disk tells.
+    resting: AtomicBool,
+    /// Held while the worker, or somebody in its place, looks for what there is to do. Before all others.
+    rounds: Mutex<()>,
+    /// Held by all who take in what a disk tells. Before the disks.
+    hearing: RwLock<()>,
     stop: AtomicBool,
     tell: Box<dyn Fn(&News) + Send + Sync>,
 }
@@ -152,6 +159,9 @@ impl Umodex {
             reading: Mutex::new(reading::Reading::new(setup.files.dir.as_ref())),
             looking: Default::default(),
             news: Default::default(),
+            resting: Default::default(),
+            rounds: Default::default(),
+            hearing: Default::default(),
             stop: Default::default(),
             tell: Box::new(tell),
         });
@@ -178,6 +188,76 @@ impl Umodex {
         lock(&self.core.reading).left() + self.core.read().to_look.len()
     }
 
+    /// Is somebody looking at what there is: does a search stay open, or is a folder watched?
+    pub fn is_used(&self) -> bool {
+        !self.core.lives().is_empty() || self.seeker.is_used()
+    }
+
+    /// Nobody needs the files for now: their lists leave memory where the disks can tell later what has changed meanwhile.
+    ///
+    /// What is known about items stays as it is. They can still be found by what was said about them, by [`Umodex::search`] and
+    /// [`Umodex::row_of`], and something can be said about them. Everything else has to wait for [`Umodex::wake`]: whoever
+    /// searches for files finds none, or only some. False: it has something to do, or somebody looks at what there is.
+    pub fn rest(&self) -> bool {
+        let Ok(_round) = self.core.rounds.try_lock() else { return false };
+        let Ok(_one) = self.core.saying.try_lock() else { return false };
+        let busy = || self.to_read() > 0 || !lock(&self.core.moved).acts.is_empty();
+        let ready = || self.seeker.disks().iter().all(|k| k.state() != seekore::watch::State::Reading);
+        if self.is_resting() || self.is_used() || busy() || !ready() {
+            return self.is_resting();
+        }
+        {
+            let _all = self.core.hearing.write().unwrap_or_else(|e| e.into_inner());
+            self.core.write().rests(true);
+            self.core.resting.store(true, Relaxed);
+        }
+        self.seeker.sleep();
+        true
+    }
+
+    /// Are the lists of files out of memory?
+    pub fn is_resting(&self) -> bool {
+        self.core.resting.load(Relaxed)
+    }
+
+    /// Somebody needs the files again: their lists are read, and where the files of the items are is looked up anew. It waits so
+    /// long at most; a disk that takes longer comes later, as after the start.
+    pub fn wake(&self, most: Duration) {
+        // (Who hears of news can come here in the middle of a round.)
+        if !self.is_resting() {
+            return;
+        }
+        let _round = lock(&self.core.rounds);
+        if !self.is_resting() {
+            return;
+        }
+        let end = Instant::now() + most;
+        self.seeker.wake(most);
+        // What has changed meanwhile is mostly there in no time.
+        self.seeker.wait(end.saturating_duration_since(Instant::now()).min(Duration::from_millis(300)));
+        let _one = lock(&self.core.saying);
+        let all = self.core.hearing.write().unwrap_or_else(|e| e.into_inner());
+        self.seeker.with(|disks| {
+            self.core.resting.store(false, Relaxed);
+            self.core.other_disks(disks);
+            let mut s = self.core.write();
+            s.rests(false);
+            s.bind_anew(disks);
+        });
+        drop((all, _one, _round));
+        self.core.all_again();
+        (self.core.tell)(&News::Disks);
+    }
+
+    /// Writes down what it only knows itself so far, as at the end: where files went, and by what they are found again.
+    pub fn settle(&self) {
+        let _round = lock(&self.core.rounds);
+        if !self.is_resting() {
+            self.core.write_moved(&self.seeker, true);
+            self.core.note_again(&self.seeker, None);
+        }
+    }
+
     /// The items as they are now. Nothing can be said while this is held.
     pub fn state(&self) -> RwLockReadGuard<'_, State> {
         self.core.read()
@@ -194,6 +274,10 @@ impl Umodex {
     pub fn say(&self, mut acts: Vec<Act>) -> Result<Vec<Option<String>>, String> {
         // It is said now, whatever time stands there.
         acts.iter_mut().for_each(|a| a.time.clear());
+        // Is a file that is spoken of an item already? Only the lists can tell for sure.
+        if acts.iter().filter_map(|a| a.of.as_ref()).any(|o| o.file.is_some() || o.folder.is_some()) {
+            self.wake(A_LONG_WHILE);
+        }
         self.core.say(acts, &self.seeker)
     }
 
@@ -211,6 +295,7 @@ impl Umodex {
     /// The same about many: paths, each with a part or "". Nobody should have to wait until the content of all of them is read:
     /// if there are more than a few, that is done afterwards.
     pub fn about_all(&self, l: &[(&str, &str)]) -> Vec<Result<Act, String>> {
+        self.wake(A_LONG_WHILE);
         let read = l.len() <= 16;
         let numbers = (!read).then(|| self.core.read().numbers());
         let mut found = side_by_side(8, l, |(path, part)| {
@@ -265,6 +350,7 @@ impl Umodex {
     /// Searches, and keeps the result up to date as long as it is held. `tell` is called when there may be something else
     /// to see.
     pub fn live(&self, ask: impl Into<Ask>, tell: impl Fn(&Live) + Send + Sync + 'static) -> Arc<Live> {
+        self.wake(A_LONG_WHILE);
         let l = Live::start(&self.core, &self.seeker, ask.into(), Box::new(tell));
         lock(&self.core.lives).push(Arc::downgrade(&l));
         l
@@ -293,7 +379,10 @@ impl Umodex {
     pub fn catch_up(&self) {
         self.core.search.store(true, Relaxed);
         self.core.round(&self.seeker, true);
-        self.core.read_inside(&self.seeker, true);
+        let _round = lock(&self.core.rounds);
+        if !self.is_resting() {
+            self.core.read_inside(&self.seeker, true);
+        }
     }
 }
 
@@ -303,6 +392,10 @@ impl Drop for Umodex {
         self.core.wake();
         if let Some(w) = self.worker.take() {
             let _ = w.join();
+        }
+        // All was written down before the lists went.
+        if self.is_resting() {
+            return;
         }
         // Nobody sees where files go from now on. What the index knows already is heard of in a moment.
         let start = Instant::now();
@@ -330,8 +423,20 @@ impl Core {
 
     /// The disks are other ones now, or their entries have other numbers.
     fn disks(&self, disks: &[&Disk]) {
-        lock(&self.places).disks = disks.iter().map(|d| (d.about.number.clone(), d.about.root.clone())).collect();
+        self.other_disks(disks);
         self.write().bind(disks);
+    }
+
+    fn other_disks(&self, disks: &[&Disk]) {
+        lock(&self.places).disks = disks.iter().map(|d| (d.about.number.clone(), d.about.root.clone())).collect();
+    }
+
+    /// Nobody knows yet what there is on the disks for the worker.
+    fn all_again(&self) {
+        for what in [&self.news, &self.search, &self.companions, &self.inside] {
+            what.store(true, Relaxed);
+        }
+        self.wake();
     }
 
     /// The searches that are open. They may only be told while none of the locks is held.
@@ -343,6 +448,11 @@ impl Core {
 
     /// A disk has changed. The searches that are open are told after this.
     fn event(&self, e: &Event, v: View) {
+        let all = self.hearing.read().unwrap_or_else(|e| e.into_inner());
+        // All of it is looked up anew when somebody needs it again.
+        if self.resting.load(Relaxed) {
+            return;
+        }
         match e {
             Event::Changed(at, c) => {
                 let wake = v.with(|disks| {
@@ -376,11 +486,8 @@ impl Core {
             }
             Event::Disks | Event::Again(_) => {
                 v.with(|disks| self.disks(disks));
-                self.news.store(true, Relaxed);
-                self.search.store(true, Relaxed);
-                self.companions.store(true, Relaxed);
-                self.inside.store(true, Relaxed);
-                self.wake();
+                self.all_again();
+                drop(all);
                 if matches!(e, Event::Disks) {
                     (self.tell)(&News::Disks);
                 }
@@ -563,7 +670,13 @@ impl Core {
 
     /// `all`: looks at the old logs too, which hardly ever change.
     fn round(&self, seeker: &Seeker, all: bool) {
-        self.write_moved(seeker, all);
+        let round = lock(&self.rounds);
+        // Without the lists there is only to hear what other devices have said; the rest is about files.
+        let rests = self.resting.load(Relaxed);
+        let round = if rests { drop(round); None } else { Some(round) };
+        if !rests {
+            self.write_moved(seeker, all);
+        }
         let one = lock(&self.saying);
         let mut logs = lock(&self.logs);
         let new = logs.new_lines(all);
@@ -580,12 +693,16 @@ impl Core {
         } else {
             drop((logs, one));
         }
+        if rests {
+            return;
+        }
         self.read_companions(seeker);
         self.read_inside(seeker, false);
         if self.search.swap(false, Relaxed) {
             self.find_missing(seeker, all);
         }
         self.note_again(seeker, Some(A_DAY));
+        drop(round);
     }
 
     /// Notes by what files are found again: of those that were never read for that, and of those that were changed since, if
@@ -749,6 +866,8 @@ fn lasts(id: &Id) -> bool {
 
 /// So long the index may take to hear of a file that somebody speaks of. Mostly it is a tenth of that.
 const A_WHILE: Duration = Duration::from_millis(500);
+/// So long somebody waits at most for lists that aren't in memory. Mostly they are there after some tenths of a second.
+const A_LONG_WHILE: Duration = Duration::from_secs(20);
 const A_MINUTE: Micros = 60_000_000;
 const A_DAY: Micros = 24 * 60 * A_MINUTE;
 

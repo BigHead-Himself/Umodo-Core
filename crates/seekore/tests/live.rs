@@ -305,6 +305,84 @@ fn let_go() {
     }
 }
 
+/// Nobody needs the list for a while: it isn't in memory, and is right again when somebody does. Without reading the disk again,
+/// where the disk itself can tell what has changed; elsewhere the list stays.
+#[test]
+fn asleep() {
+    let p = Place::new("asleep");
+    let mut rng = random(21);
+    (0..200).for_each(|_| drop(step(&p, &mut rng)));
+    p.look_around();
+    let file = p.all.join("kept.idx");
+    let start = || Keeper::start(&p.root(), Options::default(), Some(file.clone()), |_, _| {}).unwrap();
+    let k = start();
+    assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
+    agree(&k.kept, &p, &[]);
+    if k.kept.disk().about.journal.is_none() {
+        k.kept.sleep();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(k.kept.state() == State::Ready && k.kept.disk().count() > 0);
+        return;
+    }
+    let read = k.kept.progress.entries.load(Relaxed);
+    let sleeps = |k: &Keeper| {
+        let start = Instant::now();
+        k.kept.sleep();
+        while k.kept.state() != State::Asleep || k.kept.disk().count() > 1 {
+            assert!(start.elapsed() < Duration::from_secs(20), "{:?}", k.kept.state());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let many = index(&k.kept.disk()).len();
+    for round in 0..6 {
+        sleeps(&k);
+        // What happens now is only heard of later.
+        let what: Vec<String> = (0..rng.usize(..60)).map(|_| step(&p, &mut rng)).collect();
+        assert!(k.kept.disk().count() == 1 && many > 5, "only the folder itself");
+        if round == 3 {
+            // The list isn't where it was: nobody else can tell what was there, so the disk is read again.
+            std::fs::remove_file(&file).unwrap();
+        }
+        assert!(k.kept.wake(Duration::from_secs(20)));
+        assert!(k.kept.disk().count() > 1 || round == 3, "the list is there as soon as it is awake");
+        agree(&k.kept, &p, &what);
+        assert_eq!(k.kept.progress.entries.load(Relaxed) != read, round >= 3, "round {round}");
+    }
+    // The program ends meanwhile, and nothing is lost.
+    sleeps(&k);
+    let what: Vec<String> = (0..20).map(|_| step(&p, &mut rng)).collect();
+    drop(k);
+    let k = start();
+    assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
+    agree(&k.kept, &p, &what);
+    assert_eq!(k.kept.progress.entries.load(Relaxed), 0, "it was read again");
+    // It can be let go meanwhile, like any other.
+    sleeps(&k);
+    assert!(k.kept.let_go(Duration::from_secs(20)));
+    assert!(k.kept.disk().count() > 1, "what was known of it can still be searched");
+}
+
+/// Somebody needs the list, and doesn't need it any more, again and again, in whatever moment.
+#[test]
+fn asleep_and_awake() {
+    let p = Place::new("awake");
+    let mut rng = random(22);
+    (0..100).for_each(|_| drop(step(&p, &mut rng)));
+    let k = Keeper::start(&p.root(), Options::default(), Some(p.all.join("kept.idx")), |_, _| {}).unwrap();
+    assert_eq!(k.kept.wait(Duration::from_secs(60)), State::Ready);
+    for round in 0..150 * more() {
+        k.kept.sleep();
+        let what: Vec<String> = (0..rng.usize(..4)).map(|_| step(&p, &mut rng)).collect();
+        std::thread::sleep(Duration::from_micros(rng.u64(..4000)));
+        assert!(k.kept.wake(Duration::from_secs(20)));
+        assert!(k.kept.disk().count() > 1);
+        if round % 10 == 0 {
+            agree(&k.kept, &p, &what);
+        }
+    }
+    agree(&k.kept, &p, &[]);
+}
+
 /// A program that fails at what it does with the news doesn't leave an index behind that is never up to date again.
 #[test]
 fn a_mistake_in_the_program() {

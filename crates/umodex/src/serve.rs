@@ -247,9 +247,11 @@ impl Umodex {
             let place = crate::bind::disk_of(disks, &path).and_then(|d| Some((disks.iter().position(|x| x.stamp == d.stamp)?, d.at_path(&path)?)));
             let (state, now) = (self.state(), Now::here());
             let see = See { state: &state, disks, now: &now, bundles: &[] };
-            let r = match place {
-                Some((disk, entry)) => Ref::file(seekore::found::Hit { disk, entry }),
-                None => see.of(state.items.by_id.get(&read_id(what)?).map(|n| state.items.real(*n))?),
+            let r = match (place, state.resting_at(&path)) {
+                // Without the lists, only what is known about it can be told.
+                (_, Some(n)) => Ref::item(n),
+                (Some((disk, entry)), _) => Ref::file(seekore::found::Hit { disk, entry }),
+                _ => see.of(state.items.by_id.get(&read_id(what)?).map(|n| state.items.real(*n))?),
             };
             Some(f(&see, r))
         })

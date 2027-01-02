@@ -355,8 +355,11 @@ impl State {
         let w = self.want(&s.query, now);
         // Files that aren't here only come up when it is about what is said, not in every search for a name.
         let said = w.asks_items();
-        let only =
-            |n: u32| (self.placed(n).stamp == 0 || self.is_part(n)) && (said || self.items.list[n as usize].of.as_ref().is_none_or(|o| o.file.1.is_none()));
+        let here = |n: u32| {
+            let p = self.placed(n);
+            p.stamp != 0 && disks.iter().any(|d| d.stamp == p.stamp)
+        };
+        let only = |n: u32| (!here(n) || self.is_part(n)) && (said || self.items.list[n as usize].of.as_ref().is_none_or(|o| o.file.1.is_none()));
         self.some_items(&w, now, disks, only).iter().map(Ref::item).collect()
     }
 }

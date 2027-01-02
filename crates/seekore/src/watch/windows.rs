@@ -242,7 +242,8 @@ impl Source {
             loop {
                 let n = match self.read(at, false, &mut buf, &mut ask, &k.stop, &mut || false) {
                     Ok(Some(n)) => n,
-                    Ok(None) => return Ok(()),
+                    // Somebody wants something: what came so far is taken in first, unless it has to stop.
+                    Ok(None) => break,
                     // The journal was made anew, or has forgotten what comes next: from the start.
                     Err(1178 | 1179 | 1181 | 87) => {
                         k.lose_track();
@@ -298,9 +299,13 @@ impl Source {
                 std::thread::sleep(Duration::from_millis(50));
             } else if all < 1000 {
                 k.has_nothing_to_do();
+                // All is in the list, and nobody needs it.
+                if k.dozes() {
+                    return Ok(());
+                }
                 match self.read(at, true, &mut buf, &mut ask, &k.stop, &mut || round.gone()) {
                     Ok(Some(_)) => std::thread::sleep(Duration::from_millis(30)),
-                    Ok(None) => return Ok(()),
+                    Ok(None) => {}
                     Err(1179 | 1181) => {
                         k.lose_track();
                         return Ok(());

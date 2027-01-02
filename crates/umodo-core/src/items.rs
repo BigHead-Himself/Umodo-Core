@@ -4,6 +4,7 @@
 use crate::core::Core;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
+use umodo_formats::query::words::{file_kind, is_disk};
 use umodo_formats::types::info::Act;
 
 /// All that is said about an item, as apps get it: its id, its kind, its infos and where its file is, if it has one.
@@ -19,19 +20,28 @@ pub(crate) fn thing(r: &umodex::results::Row) -> Value {
 
 /// `item.*`
 pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Value, String> {
-    let u = core.index().ok_or_else(|| Some(core.index.trouble()).filter(|s| !s.is_empty()).unwrap_or("Items are still being read".into()))?;
+    let there = |u: Option<Arc<umodex::Umodex>>| {
+        u.ok_or_else(|| {
+            core.index.is_awaited();
+            Some(core.index.trouble()).filter(|s| !s.is_empty()).unwrap_or("Items are still being read".into())
+        })
+    };
     Ok(match what {
-        // All of these kinds.
+        // All of these kinds. Nobody waits for them: there is an event when they are there.
         "item.all" => {
+            let kinds: Vec<&str> = with["kinds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            // Only the lists of files know which pictures there are; what somebody has said is there without them.
+            let files = kinds.iter().any(|k| file_kind(k).is_some() || is_disk(k).is_some());
+            let u = there(if files { core.index() } else { core.items() })?;
             let mut l = vec![];
-            for k in with["kinds"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            for k in kinds {
                 let p = u.search(&*format!("@{k}"), 0..usize::MAX);
                 l.extend(p.rows.iter().filter(|r| r.id.is_some()).map(thing));
             }
             Value::Array(l)
         }
         "item.find" => {
-            let p = u.search(with["find"].as_str().unwrap_or(""), 0..with["most"].as_u64().unwrap_or(50) as usize);
+            let p = there(core.index_soon())?.search(with["find"].as_str().unwrap_or(""), 0..with["most"].as_u64().unwrap_or(50) as usize);
             json!({"total": p.total, "rows": p.rows.iter().map(thing).collect::<Vec<_>>()})
         }
         // Says something: `{"acts": [{"is": "event", "set": {…}}]}`. An act without an item makes one. The answer is their ids.
@@ -45,7 +55,8 @@ pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Val
                 a.by.get_or_insert_with(|| "user".into());
                 a.r#in.get_or_insert_with(|| who.into());
             }
-            json!(u.say(acts)?)
+            // Nobody should lose what they have entered because it came a moment too early.
+            json!(there(core.soon(|c| c.items()))?.say(acts)?)
         }
         o => return Err(format!("There is no service \"{o}\"")),
     })

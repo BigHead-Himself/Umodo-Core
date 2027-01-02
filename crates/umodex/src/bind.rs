@@ -173,6 +173,8 @@ pub struct State {
     pub(crate) to_look: Vec<String>,
     /// Items whose files were moved, with what stands in these.
     pub(crate) along: Vec<u32>,
+    /// The lists of files aren't in memory: the items at their paths, which are compared as names are.
+    at_rest: Option<FxHashMap<String, Vec<u32>>>,
     /// Those that were read and gave nothing to note, by the size and time that the file had: the content is what it was, or
     /// it can't be read.
     read: FxHashMap<u32, (u64, u32)>,
@@ -373,6 +375,45 @@ impl State {
         self.find(&open, disks, &lost, true);
     }
 
+    /// Looks for the files of all items anew: nobody has followed them for a while.
+    pub(crate) fn bind_anew(&mut self, disks: &[&Disk]) {
+        self.version += 1;
+        self.on.clear();
+        self.place.iter_mut().for_each(|p| p.stamp = 0);
+        self.bind(disks);
+    }
+
+    /// The lists of files leave memory now, or are there again.
+    pub(crate) fn rests(&mut self, rests: bool) {
+        self.at_rest = None;
+        if rests {
+            let all: Vec<u32> = (0..self.items.list.len() as u32).collect();
+            self.at_rest = Some(Default::default());
+            self.note_paths(&all);
+        }
+    }
+
+    /// Where these items are, for the time without lists.
+    fn note_paths(&mut self, items: &[u32]) {
+        let Some(mut at) = self.at_rest.take() else { return };
+        for n in items {
+            if let Some(p) = self.path_here(*n) {
+                let l = at.entry(fold(&p)).or_default();
+                if !l.contains(n) {
+                    l.push(*n);
+                }
+            }
+        }
+        self.at_rest = Some(at);
+    }
+
+    /// The item that the file at this path is, as long as there are no lists of files.
+    pub(crate) fn resting_at(&self, path: &str) -> Option<u32> {
+        let path = path.trim_end_matches('/');
+        let here = |n: &&u32| self.items.list[**n as usize].is_there() && !self.is_part(**n) && self.path_here(**n).is_some_and(|p| fold(&p) == fold(path));
+        self.at_rest.as_ref()?.get(&fold(path))?.iter().filter(here).min_by_key(|n| self.items.list[**n as usize].id).copied()
+    }
+
     /// Takes these out of the list of those that are missing.
     fn no_longer_lost(&mut self, which: impl Fn(&Lost) -> bool) -> Vec<Lost> {
         let mut out = vec![];
@@ -399,6 +440,10 @@ impl State {
                     }
                 }
             }
+        }
+        if self.at_rest.is_some() {
+            // Their files are looked for when there are lists again.
+            return self.note_paths(items);
         }
         self.find_again(items, disks);
         self.adopt(items);

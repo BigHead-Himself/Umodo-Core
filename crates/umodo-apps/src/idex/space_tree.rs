@@ -401,7 +401,7 @@ impl Maker<'_> {
         if let Some(t) = e.time.and_then(micros) {
             i = i.info("modified", utc_text(t));
         }
-        if self.given && let Some(r) = core().index().and_then(|u| u.row_of(&text_of(&e.path))) {
+        if self.given && let Some(r) = core().items().and_then(|u| u.row_of(&text_of(&e.path))) {
             for (k, v) in r.infos {
                 match k.as_str() {
                     "title" | "size" | "modified" | "name" | "path" => {}
@@ -679,7 +679,7 @@ impl Things {
 
     fn make(&mut self, space: &Space) {
         let spaces: HashMap<&Path, &Space> = std::iter::once(space).chain(self.inner.values()).map(|s| (s.root.as_path(), s)).collect();
-        let mut m = Maker { of: self, spaces: &spaces, nodes: vec![], given: core().index().is_some() };
+        let mut m = Maker { of: self, spaces: &spaces, nodes: vec![], given: core().items().is_some() };
         let top = m.space(&space.root, None);
         let mut nodes = std::mem::take(&mut m.nodes);
         drop(spaces);

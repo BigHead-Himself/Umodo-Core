@@ -304,6 +304,9 @@ impl Core {
                 if n > 8 && n % 4 == 3 {
                     c.look_after_apps();
                 }
+                if n % 4 == 2 {
+                    c.look_after_index();
+                }
                 if n % 8 == 2 {
                     c.settings.look();
                 }
