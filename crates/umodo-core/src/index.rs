@@ -23,6 +23,11 @@ impl Index {
         self.mark.load(Relaxed)
     }
 
+    /// It, if somebody has needed it since Umodo runs.
+    pub fn if_open(&self) -> Option<Arc<Umodex>> {
+        self.one.read().unwrap().clone()
+    }
+
     /// Bytes of memory that its lists of files take.
     pub fn memory(&self) -> u64 {
         self.one.read().unwrap().as_ref().map_or(0, |x| x.files().memory())
@@ -105,6 +110,7 @@ impl Core {
                     if let Some(c) = weak.upgrade() {
                         c.index.mark.fetch_add(1, Relaxed);
                         if let News::Items(_) = n {
+                            c.whiles.heard_things();
                             c.window(|s| s.apps.say_all(&umodo_host::ToApp::Event { name: "items".into(), with: Value::Null }));
                         }
                         c.wake_apps();

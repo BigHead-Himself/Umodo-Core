@@ -49,6 +49,8 @@ pub struct Core {
     pub uses: crate::uses::Uses,
     pub undo: crate::undo::Undo,
     pub index: crate::index::Index,
+    /// What is done for apps that don't run.
+    pub whiles: crate::meanwhile::Whiles,
     pub tracks: trakore::Tracks,
     pub recorder_of_tracks: crate::tracks::Recorder,
     /// For fields that set a hotkey.
@@ -170,6 +172,7 @@ impl Core {
             uses: Default::default(),
             undo: Default::default(),
             index: Default::default(),
+            whiles: Default::default(),
             tracks: trakore::Tracks::open(home.stuff().join("tracks"), &home.device()),
             recorder_of_tracks: Default::default(),
             recorder: Default::default(),
@@ -230,16 +233,16 @@ impl Core {
         c.reload();
         let c = Arc::new(c);
         let weak = Arc::downgrade(&c);
-        c.settings.on_change(move |app, name| {
+        c.settings.on_change(move |app, name, by| {
             if let Some(c) = weak.upgrade() {
-                c.follow(app, name);
+                c.follow(app, name, by);
             }
         });
         c
     }
 
     /// A setting was changed, wherever that was: what depends on it changes at once.
-    fn follow(self: &Arc<Core>, app: &str, name: &str) {
+    fn follow(self: &Arc<Core>, app: &str, name: &str, by: &str) {
         match (app, name) {
             ("umodo", "theme" | "themes-for" | "mode" | "light-hours" | "tips" | "keys-in-buttons" | "movements") => self.look_again(),
             ("umodo", "zoom") => {
@@ -252,6 +255,10 @@ impl Core {
             ("umodo", "stands-at") => self.stand_still(&self.settings.text(app, name)),
             ("explorer", "folders" | "without" | "loose-disks" | "far-disks" | "look-inside") => self.index_again(),
             _ => {}
+        }
+        // An app knows what it has changed itself.
+        if by != format!("app:{app}") {
+            self.heard_setting(app);
         }
         self.wake_apps();
     }
@@ -283,6 +290,7 @@ impl Core {
         self.counts.keep();
         self.settings.calm(true);
         self.index.close();
+        self.leave_apps();
     }
 
     /// Reads doos, hotkeys, menus, automenus and triggers again.
@@ -412,7 +420,7 @@ impl Core {
     /// A program says which contexts hold in it now.
     pub fn say(&self, who: &str, contexts: Vec<String>) {
         let mut s = self.said.write().unwrap();
-        if s.get(who) == Some(&contexts) {
+        if s.get(who).map_or(contexts.is_empty(), |c| *c == contexts) {
             return;
         }
         if contexts.is_empty() { s.remove(who); } else { s.insert(who.into(), contexts); }

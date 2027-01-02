@@ -7,6 +7,7 @@
 use crate::cx::{Cx, Run, Services, Teller, Waker};
 use crate::explore::{About, Do, Item, Saved, Setup, Sight};
 use crate::manifest::Manifest;
+use crate::meanwhile::Meanwhile;
 use crate::node::{Did, Node, What};
 use crate::say::*;
 use crate::ui::{Ctx, Data, Keep, Ui};
@@ -171,6 +172,11 @@ pub trait App {
     fn beat(&mut self, _cx: &mut Cx) -> Option<f64> {
         None
     }
+    /// What the core does for the app, also while the app doesn't run: an app is ended some minutes after the last thing of it was
+    /// closed. It is asked for after each `beat`. None: that isn't known yet, and what it gave last goes on.
+    fn meanwhile(&mut self, _cx: &mut Cx) -> Option<Meanwhile> {
+        Some(Meanwhile::default())
+    }
 }
 
 /// What comes in.
@@ -204,6 +210,7 @@ struct Runner {
     data: Data,
     holds: BTreeSet<String>,
     known: BTreeSet<String>,
+    left: Option<Meanwhile>,
     began: Instant,
     n: u64,
 }
@@ -265,6 +272,12 @@ impl Runner {
         if self.cx.contexts != self.known {
             self.known = std::mem::take(&mut self.cx.contexts);
             let _ = self.cx.call("say-contexts", json!({ "contexts": self.known }));
+        }
+        // The core hears it at least once: then it knows that the app has started as it is now.
+        let m = self.app.meanwhile(&mut self.cx);
+        if m.is_some() && m != self.left {
+            let _ = self.cx.call("meanwhile", json!(m));
+            self.left = m;
         }
         next.map(|s| after(s.max(0.05)))
     }
@@ -524,7 +537,7 @@ fn go(make: impl FnOnce() -> Box<dyn App>, mut next: impl FnMut() -> Option<Vec<
     });
     let mut cx = Cx::new(&name, Arc::new(far), Waker(Arc::new(move || drop(wake.send(In::Wake)))));
     cx.teller = Teller(Some(Arc::new(move |name, with| drop(own.send(In::Own(To::Event { name: name.into(), with }))))));
-    let r = Runner { app, cx, tell, parts: Default::default(), saved: Default::default(), data: Default::default(), holds: Default::default(), known: Default::default(), began: Instant::now(), n: 0 };
+    let r = Runner { app, cx, tell, parts: Default::default(), saved: Default::default(), data: Default::default(), holds: Default::default(), known: Default::default(), left: None, began: Instant::now(), n: 0 };
     r.run(get);
 }
 

@@ -58,6 +58,8 @@ pub struct Running {
     pub used: HashMap<(Area, Part), Vec2>,
     /// How often it has said that it has something new to draw.
     woken: u64,
+    /// When somebody has told it to do something last, or has closed something of it.
+    last: Option<Instant>,
 }
 
 pub struct Apps {
@@ -108,7 +110,7 @@ impl Apps {
                         h.own = format!("{}/{app}", h.own);
                     }
                     link.say(ToApp::Hello(h));
-                    self.running.insert(app.into(), Running { link, pictures: Default::default(), textures: Default::default(), used: Default::default(), woken: 1 });
+                    self.running.insert(app.into(), Running { link, pictures: Default::default(), textures: Default::default(), used: Default::default(), woken: 1, last: None });
                 }
                 Err(e) => {
                     self.gone.insert(app.into(), e);
@@ -129,6 +131,9 @@ impl Apps {
 
     pub fn say(&mut self, app: &str, m: ToApp) {
         if let Some(r) = self.run(app) {
+            if matches!(m, ToApp::Run(_) | ToApp::Open(_) | ToApp::Close(_)) {
+                r.last = Some(Instant::now());
+            }
             r.link.say(m);
             r.woken += 1;
         }
@@ -319,6 +324,19 @@ impl Apps {
         self.running.values_mut().for_each(|r| {
             r.pictures.remove(&w);
         });
+    }
+
+    /// Whether it runs, and nobody has told it to do anything for so long.
+    pub fn is_idle(&self, app: &str, long: Duration) -> bool {
+        self.running.get(app).is_some_and(|r| r.last.is_none_or(|t| t.elapsed() >= long))
+    }
+
+    /// Ends an app that isn't needed now. It starts by itself with the next thing that somebody wants of it.
+    pub fn rest(&mut self, app: &str) {
+        if let Some(r) = self.running.remove(app) {
+            self.free.extend(r.textures.into_values());
+            r.link.end();
+        }
     }
 
     /// Ends an app. It starts again once something of it is shown.

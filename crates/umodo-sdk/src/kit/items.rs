@@ -87,6 +87,11 @@ impl Items {
         Items { kinds: kinds.iter().map(|k| k.to_string()).collect(), stale: true, waits: Some("Reading…".into()), ..Default::default() }
     }
 
+    /// For `Meanwhile`, whose contexts and times were worked out from them.
+    pub fn kinds(&self) -> Vec<String> {
+        self.kinds.clone()
+    }
+
     /// To be told of every event of the app.
     pub fn event(&mut self, name: &str) {
         self.stale |= name == "items";

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use umodo_formats::types::info::Act;
 
 /// All that is said about an item, as apps get it: its id, its kind, its infos and where its file is, if it has one.
-fn thing(r: &umodex::results::Row) -> Value {
+pub(crate) fn thing(r: &umodex::results::Row) -> Value {
     let mut infos = r.infos.clone();
     infos.entry("title").or_insert_with(|| json!(r.title));
     let mut m = json!({"id": r.id.map(umodex::items::id_text), "kind": r.kind, "infos": infos});

@@ -80,6 +80,39 @@ impl World {
         self.core.world.read().unwrap().said.iter().filter(|c| c.starts_with(begin)).cloned().collect()
     }
 
+    /// A second goes by, in which the core looks after the apps that nobody uses. Those that it ends don't stay a moment longer.
+    pub fn second(&self, q: &mut Quiet) {
+        self.core.whiles.stays.lock().unwrap().get_or_insert(Duration::ZERO);
+        self.core.look_after_apps();
+        rest(q);
+    }
+
+    /// All windows are closed, and one with the launcher is there in their place.
+    pub fn away(&self, q: &mut Quiet) {
+        let all: Vec<_> = q.shell.windows.iter().map(|w| w.id).collect();
+        q.shell.open_window("launcher");
+        q.newest(900.0, 600.0);
+        all.into_iter().for_each(|w| q.shell.close_window(w));
+        rest(q);
+    }
+
+    /// It is another time of the day: "14:35". Apps that run already don't notice.
+    pub fn clock(&self, q: &mut Quiet, at: &str) {
+        self.core.stand_still(&format!("2026-11-18T{at}"));
+        q.shell.apps.hello.now = self.core.stands_at();
+    }
+
+    /// Seconds go by until an app isn't there any more: nobody uses it, and it isn't busy.
+    pub fn ends(&self, q: &mut Quiet, app: &str) {
+        for _ in 0..40 {
+            if !q.shell.apps.running.contains_key(app) {
+                return;
+            }
+            self.second(q);
+        }
+        panic!("{app} never ended");
+    }
+
     pub fn file(&self, p: &str) -> String {
         std::fs::read_to_string(self.home.join("your-stuff").join(p)).unwrap_or_else(|e| panic!("{p}: {e}"))
     }

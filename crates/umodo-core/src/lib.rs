@@ -20,6 +20,7 @@ pub mod lasts;
 pub mod launch;
 pub mod launcher;
 pub mod log;
+mod meanwhile;
 pub mod menus;
 pub mod os;
 pub mod items;

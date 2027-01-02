@@ -68,7 +68,8 @@ pub struct Manifest {
     pub tips: Vec<String>,
     /// How many of it can be open: Umodo opens the one there is instead of another.
     pub single: bool,
-    /// It runs as long as Umodo does, also while nothing of it is open: for reminders, contexts and the like (`App::beat`).
+    /// It runs as long as Umodo does, also while nothing of it is open. Few apps need that: the core can start an app at a time,
+    /// and say which of its contexts hold, while the app doesn't run (`App::meanwhile`).
     pub awake: bool,
     /// Nearly everything in it is done with hotkeys: its buttons show them, if the settings let them.
     #[serde(default)]
@@ -421,11 +422,18 @@ pub struct Context {
     pub name: String,
     pub title: String,
     pub about: String,
+    /// Only the app itself knows when it holds, and it can do so while nothing of the app is open. As long as a hotkey, a menu or
+    /// a trigger uses it, the app runs.
+    pub awake: bool,
 }
 
 impl Context {
     pub fn new(name: &str, title: &str, about: &str) -> Context {
-        Context { name: name.into(), title: title.into(), about: about.into() }
+        Context { name: name.into(), title: title.into(), about: about.into(), awake: false }
+    }
+    pub fn awake(mut self) -> Context {
+        self.awake = true;
+        self
     }
 }
 

@@ -8,6 +8,7 @@ pub mod cx;
 pub mod explore;
 pub mod kit;
 pub mod manifest;
+pub mod meanwhile;
 pub mod node;
 pub mod parts;
 pub mod run;
@@ -18,6 +19,7 @@ pub use emath;
 
 pub use cx::{Args, Cx, NoServices, Run, Services, Teller, Waker};
 pub use manifest::*;
+pub use meanwhile::{Limit, Meanwhile, While};
 pub use say::*;
 
 /// JSON inside of messages that don't have a form for it.

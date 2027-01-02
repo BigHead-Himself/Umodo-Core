@@ -300,6 +300,10 @@ impl Core {
                 if n % 4 == 1 {
                     c.settings.calm(false);
                 }
+                // Once the first window can be used.
+                if n > 8 && n % 4 == 3 {
+                    c.look_after_apps();
+                }
                 if n % 8 == 2 {
                     c.settings.look();
                 }

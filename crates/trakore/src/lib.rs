@@ -185,21 +185,16 @@ impl Tracks {
         let (first, last) = (month(from), month(to.max(from)));
         // What began before may still have lasted.
         let before = all.iter().rposition(|m| *m < first);
+        let months: Vec<Month> = all.iter().enumerate().filter(|(n, m)| !(**m > last && !(state && **m == next_month(&last)) || **m < first && Some(*n) != before)).map(|(_, m)| self.month(track, m)).collect();
+        // A month can have many thousand records: only those that are asked for are copied.
+        let mut all = months.iter().flat_map(|m| m.iter()).peekable();
         let mut l: Vec<Rec> = vec![];
-        for (n, m) in all.iter().enumerate() {
-            if *m > last && !(state && *m == next_month(&last)) || *m < first && Some(n) != before {
-                continue;
+        while let Some(r) = all.next() {
+            let d = if state { all.peek().map_or(now.max(r.t), |n| n.t) - r.t } else { r.d };
+            if r.t < to && (r.t + d > from || r.t >= from) && !(state && (r.v.is_null() || d <= 0)) {
+                l.push(Rec { d, ..r.clone() });
             }
-            l.extend(self.month(track, m).iter().cloned());
         }
-        if state {
-            for n in 0..l.len() {
-                let end = l.get(n + 1).map_or(now.max(l[n].t), |r| r.t);
-                l[n].d = end - l[n].t;
-            }
-            l.retain(|r| !r.v.is_null() && r.d > 0);
-        }
-        l.retain(|r| r.t < to && (r.end() > from || r.t >= from));
         l
     }
 

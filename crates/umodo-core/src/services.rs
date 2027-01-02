@@ -176,7 +176,8 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
         }
         "setting" => core.settings.get(&app(), &t("name")),
         "set" => {
-            core.settings.set_by(&app(), &t("name"), Some(with["value"].clone()).filter(|v| !v.is_null()), &if who.is_empty() { "umodo".into() } else { format!("app:{who}") })?;
+            let by = if who.is_empty() { "umodo".into() } else { format!("app:{who}") };
+            core.settings.set_by(&app(), &t("name"), Some(with["value"].clone()).filter(|v| !v.is_null()), &by)?;
             Value::Null
         }
         "settings" => core.settings.json(&app()),
@@ -204,6 +205,12 @@ pub fn call(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Valu
         "contexts" => json!(core.contexts().into_iter().map(|c| json!({"name": c.0, "title": c.1, "about": c.2})).collect::<Vec<_>>()),
         "say-contexts" => {
             core.say(who, with["contexts"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect());
+            Value::Null
+        }
+        // What is done for an app while it doesn't run. Without an app: what was left by which one.
+        "meanwhile" if who.is_empty() => core.left(),
+        "meanwhile" => {
+            core.leave(who, serde_json::from_value(with).map_err(|e| e.to_string())?);
             Value::Null
         }
         "event" => {

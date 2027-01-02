@@ -28,23 +28,35 @@ impl Link {
     pub fn say(&self, m: ToApp) -> bool {
         (self.to)(m)
     }
+
+    /// Ends the app without waiting for it.
+    pub fn end(mut self) {
+        self.say(ToApp::Stop);
+        if let Some(c) = self.child.take() {
+            std::thread::spawn(move || wait(c));
+        }
+    }
 }
 
 impl std::ops::Drop for Link {
     fn drop(&mut self) {
         self.say(ToApp::Stop);
-        if let Some(c) = &mut self.child {
-            // It gets a moment to save.
-            for _ in 0..40 {
-                if matches!(c.try_wait(), Ok(Some(_))) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            let _ = c.kill();
-            let _ = c.wait();
+        if let Some(c) = self.child.take() {
+            wait(c);
         }
     }
+}
+
+/// A program that was told to stop gets a moment to save.
+fn wait(mut c: Child) {
+    for _ in 0..40 {
+        if matches!(c.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let _ = c.kill();
+    let _ = c.wait();
 }
 
 /// Told that an app has said something.

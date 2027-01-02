@@ -395,6 +395,17 @@ impl Shell {
         self.ended(app);
     }
 
+    /// Ends an app that nobody uses: nothing of it is open, and nobody has told it to do anything for so long. Whoever wants
+    /// something of it later starts it again without knowing. False: it is still used.
+    pub fn end_unused(&mut self, app: &str, long: std::time::Duration) -> bool {
+        if !self.apps.is_idle(app, long) || self.open_apps().iter().any(|a| a == app) || self.guests.values().any(|g| g.app == app) {
+            return false;
+        }
+        self.apps.rest(app);
+        self.ended(app);
+        true
+    }
+
     /// An app doesn't run any more.
     fn ended(&mut self, app: &str) {
         self.told.retain(|a, x| {

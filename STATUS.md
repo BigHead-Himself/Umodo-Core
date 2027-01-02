@@ -77,7 +77,8 @@ The messages between Umodo and a main app that still draws by itself changed wit
 - Energy is in kcal and every nutrient in grams, also those that are shown in milligrams.
 - A key that ends a text field belongs to that field, also when it is a hotkey of the app.
 
-- An app that says `awake` in its manifest runs as long as Umodo does. `App::beat` is where it does what doesn't need a window: it says its contexts there, reminds, and answers when it wants to be asked again.
+- A main app runs while something of it is open, and for 5 minutes after that or after its last command (`crates/umodo-core/src/meanwhile.rs`). What has to go on without it, it leaves to the core with `App::meanwhile`: when it has something to do (it gets the event `due` then, and is started for it), which of its contexts hold from when to when, limits on tracks that the core adds up, and which things and tracks it has worked this out from. Something new about these starts it again, and so does a changed setting. What only the app itself can do keeps it there as long as it says that it is `busy`.
+- `App::beat` is where an app does what doesn't need a window while it runs. `awake` in its manifest keeps it there as long as Umodo runs; a context that is `awake` does so while a hotkey, a menu or a trigger uses it.
 - A command that says `everywhere` is a hotkey in every program, not only in its app.
 - Menus have hotkeys on four levels: an item's, a category's and an automenu's hold while the mouse is over them, the menu's own (`keys`) anywhere while it is open. The nearest wins. What `stays` leaves the menu open.
 - What belongs into which category of an automenu is written in the menu's file (`categories`, with `entries`), never in the names of the things. The section "Automenu Settings" of the Menus app writes it. A menu can have several towers of one automenu (`layout.beside`, `shows`).

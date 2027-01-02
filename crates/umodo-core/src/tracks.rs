@@ -200,6 +200,7 @@ impl Watch {
     }
 
     fn note(&mut self, kind: &str, r: Rec) {
+        self.core.whiles.heard_track(kind);
         self.news = Some(self.news.map_or(r.t, |n| n.min(r.t)));
         let main = trakore::known(kind).map_or("", |k| k.main);
         let v = match &r.v { Value::Bool(b) => json!(b), Value::Null => Value::Null, _ => json!(r.what(main)) };
@@ -307,12 +308,14 @@ pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Val
             for r in with["records"].as_array().map(|a| a.iter().filter_map(Rec::of_json).collect()).unwrap_or_else(|| vec![rec()]) {
                 l.push(json!(t.add(who, &text("kind"), r, Some(&head))?));
             }
+            core.whiles.changed_track(&text("kind"));
             core.tracks_new(&text("kind"), None);
             if with["records"].is_array() { Value::Array(l) } else { l.pop().unwrap_or_default() }
         }
         "track.put" | "track.drop" => {
             let at = number("at").ok_or("Which record? `at` says when it began")?;
             let n = t.put(&text("track"), at, (what == "track.put").then(rec))?;
+            core.whiles.changed_track(text("track").rsplit('/').next().unwrap_or(""));
             core.tracks_new(&text("track"), None);
             json!(n)
         }
@@ -324,12 +327,14 @@ pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Val
                     }
                 }
             })?;
+            core.whiles.changed_track(text("track").rsplit('/').next().unwrap_or(""));
             core.tracks_new(&text("track"), None);
             Value::Null
         }
         "track.forget" => {
             let n = t.forget(&named("tracks"), from, to, now)?;
             t.look();
+            core.whiles.changed_track("");
             core.tracks_new("", None);
             json!(n)
         }
@@ -337,6 +342,7 @@ pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Val
             // `until` as a moment; true: until somebody goes on; null: it goes on.
             let until = match &with["until"] { Value::Bool(true) => i64::MAX, v => v.as_i64().unwrap_or(0) };
             core.recorder_of_tracks.paused.store(until, Relaxed);
+            core.say_what_holds();
             core.tracks_new("", None);
             Value::Null
         }

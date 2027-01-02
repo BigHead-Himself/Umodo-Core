@@ -105,12 +105,13 @@ pub struct Cx {
     #[doc(hidden)]
     pub due: bool,
     now: Option<Now>,
+    began: std::time::Instant,
     name: String,
 }
 
 impl Cx {
     pub fn new(name: &str, services: Arc<dyn Services>, waker: Waker) -> Cx {
-        Cx { hello: Hello::default(), services, waker, teller: Teller(None), drag: None, let_go: false, shown: Default::default(), window: 0, says: vec![], wire: Default::default(), tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, name: name.into() }
+        Cx { hello: Hello::default(), services, waker, teller: Teller(None), drag: None, let_go: false, shown: Default::default(), window: 0, says: vec![], wire: Default::default(), tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, began: std::time::Instant::now(), name: name.into() }
     }
 
     #[doc(hidden)]
@@ -122,6 +123,11 @@ impl Cx {
     /// The time to go by. Pictures of the same data are the same on any day if everything asks for it here.
     pub fn now(&self) -> Now {
         self.now.clone().unwrap_or_else(Now::here)
+    }
+
+    /// The same moment for clocks that run: where the time stands still, it goes on from there as long as the app runs.
+    pub fn clock(&self) -> i64 {
+        self.now.as_ref().map_or_else(|| Now::here().at, |n| n.at + self.began.elapsed().as_micros() as i64)
     }
 
     pub fn say(&mut self, s: Say) {

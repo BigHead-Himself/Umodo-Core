@@ -106,7 +106,7 @@ struct Step {
     last: Instant,
 }
 
-type Follow = Box<dyn Fn(&str, &str) + Send + Sync>;
+type Follow = Box<dyn Fn(&str, &str, &str) + Send + Sync>;
 
 #[derive(Default)]
 pub struct Settings {
@@ -133,9 +133,9 @@ impl Settings {
         s
     }
 
-    /// From now on, `f` is told the app and the name of whatever changes, wherever it is changed. Both are empty if it is
-    /// something that this device doesn't go by.
-    pub fn on_change(&self, f: impl Fn(&str, &str) + Send + Sync + 'static) {
+    /// From now on, `f` is told the app and the name of whatever changes, wherever it is changed, and who did it, if somebody
+    /// did it in Umodo. The first two are empty if it is something that this device doesn't go by.
+    pub fn on_change(&self, f: impl Fn(&str, &str, &str) + Send + Sync + 'static) {
         let _ = self.follow.set(Box::new(f));
     }
 
@@ -191,12 +191,12 @@ impl Settings {
             let (a, b) = (old.get(app).unwrap_or(&none), new.get(app).unwrap_or(&none));
             for n in a.names().into_iter().chain(b.names()).collect::<BTreeSet<_>>() {
                 if a.get(&self.device, n) != b.get(&self.device, n) {
-                    self.tell(app, n);
+                    self.tell(app, n, "");
                 }
             }
         }
         // What other devices have shows too.
-        self.tell("", "");
+        self.tell("", "", "");
     }
 
     /// Keeps a version that is right, for the day when the file isn't.
@@ -207,9 +207,9 @@ impl Settings {
         }
     }
 
-    fn tell(&self, app: &str, name: &str) {
+    fn tell(&self, app: &str, name: &str, by: &str) {
         if let Some(f) = self.follow.get() {
-            f(app, name);
+            f(app, name, by);
         }
     }
 
@@ -390,7 +390,7 @@ impl Settings {
         self.set.write().unwrap().insert(app.into(), new);
         self.mark.fetch_add(1, Ordering::Relaxed);
         let same = was == self.own(app, name);
-        self.tell(if same { "" } else { app }, if same { "" } else { name });
+        self.tell(if same { "" } else { app }, if same { "" } else { name }, by);
         Ok(())
     }
 
