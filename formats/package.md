@@ -174,7 +174,7 @@ Something that a package adds to a place that another one offers.
 
 | Key | Value | Meaning |
 | --- | --- | --- |
-| `to` (needed) | text | The place: "idex:box-menu". |
+| `to` (needed) | text | The place: "idex:box-menu". "umodo:saved-workspaces" is at the top of a window, right of the button for saved workspaces. |
 | `title` | text |  |
 | `icon` | text |  |
 | `does` | [Does](#does) |  |

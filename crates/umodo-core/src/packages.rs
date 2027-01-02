@@ -14,6 +14,7 @@ use umodo_formats::types::common::Head;
 use umodo_formats::types::own::{Package, Setup, Uses};
 use umodo_host::Manifest;
 use umodo_shell::apps::Starter;
+use umodo_shell::shell::Added;
 
 /// Where a server will say what there is.
 pub const SERVER: &str = "https://catalog.umodo.invalid/v1";
@@ -108,6 +109,14 @@ pub struct Installed {
     pub keeps: bool,
 }
 
+/// Something that a package adds to a place of Umodo's windows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Addition {
+    pub to: String,
+    pub when: Vec<umodo_formats::types::run::Context>,
+    pub button: Added,
+}
+
 #[derive(Default)]
 pub struct Packages {
     pub offers: RwLock<Vec<Offer>>,
@@ -119,6 +128,19 @@ pub struct Packages {
     /// Apps that are programs of their own and that the windows know: their names and folders.
     pub(crate) apps: RwLock<BTreeMap<String, PathBuf>>,
     denies: RwLock<BTreeMap<String, Vec<String>>>,
+    /// What the packages that are on add to places of the windows, in their order.
+    pub(crate) adds: RwLock<Vec<Addition>>,
+}
+
+/// What one package adds, as far as it is a button that runs something.
+fn additions(i: &Installed) -> impl Iterator<Item = (f64, Addition)> {
+    let head = &i.manifest.head;
+    i.manifest.adds.iter().enumerate().filter_map(move |(n, a)| {
+        let does = serde_json::to_value(a.does.as_ref()?).ok()?;
+        let said = |l: [&Option<String>; 2], or: &str| l.into_iter().flatten().next().cloned().unwrap_or(or.into());
+        let button = Added { id: format!("{}/{n}", i.name), icon: said([&a.icon, &head.icon], "puzzle"), title: said([&a.title, &head.title], &i.name), about: head.about.clone().unwrap_or_default(), does };
+        Some((a.order.unwrap_or(0.0), Addition { to: a.to.clone(), when: a.when.clone(), button }))
+    })
 }
 
 /// The folder for a type of package.
@@ -233,6 +255,9 @@ impl Core {
         let only = self.only_plugins();
         let off = |i: &Installed| i.off || i.kind == "plugin" && only.as_ref().is_some_and(|o| !o.contains(&i.name));
         *self.home.off.write().unwrap() = l.iter().filter(|i| off(i)).map(|i| i.folder.clone()).collect();
+        let mut adds: Vec<(f64, Addition)> = l.iter().filter(|i| !off(i)).flat_map(additions).collect();
+        adds.sort_by(|a, b| a.0.total_cmp(&b.0));
+        *self.packages.adds.write().unwrap() = adds.into_iter().map(|a| a.1).collect();
         let news = self.updates().len();
         let mut said: Vec<String> = l.iter().filter(|i| !off(i)).map(|i| format!("{}/{}", match i.kind.as_str() { "plugin" => "plugins:on", _ => "moapps:installed" }, i.name)).collect();
         if news > 0 {

@@ -277,7 +277,10 @@
     "Adds": {
       "type": "object",
       "properties": {
-        "to": {"type": "string", "description": "The place: \"idex:box-menu\"."},
+        "to": {
+          "type": "string",
+          "description": "The place: \"idex:box-menu\". \"umodo:saved-workspaces\" is at the top of a window, right of the button for saved workspaces."
+        },
         "title": {"type": "string"},
         "icon": {"type": "string"},
         "does": {"$ref": "#/$defs/Does"},

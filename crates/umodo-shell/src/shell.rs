@@ -63,6 +63,10 @@ pub trait Desk: Send + Sync {
     }
     /// Goes on with another one of them.
     fn switch(&self, _app: &str, _version: &str) {}
+    /// What packages add to a place of the windows, such as [`BESIDE_SAVED`], in their order.
+    fn added(&self, _to: &str) -> Vec<Added> {
+        vec![]
+    }
     /// Somebody is in this area of a window now, and these contexts hold there. None: in another program.
     fn here(&self, _at: Option<(&str, &BTreeSet<String>)>) {}
     /// An app has stopped by itself.
@@ -71,6 +75,21 @@ pub trait Desk: Send + Sync {
     fn hand_over(&self, _app: &str, _command: &str, _args: &Args) -> bool {
         false
     }
+}
+
+/// A place that packages can add buttons to: at the top of a window, right of the button for saved workspaces.
+pub const BESIDE_SAVED: &str = "umodo:saved-workspaces";
+
+/// A button that a package adds to a place of the windows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Added {
+    /// Whose it is, and which one of its: "tidy-tabs/0".
+    pub id: String,
+    pub icon: String,
+    pub title: String,
+    pub about: String,
+    /// What it runs, as [`Desk::run`] takes it.
+    pub does: Value,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

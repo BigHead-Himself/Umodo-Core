@@ -371,6 +371,42 @@ fn versions_have_buttons() {
     assert!(q.says("Always open the newest versions"));
 }
 
+/// A package has a button at the top of the windows.
+struct Adds(std::sync::Mutex<Vec<Value>>);
+
+impl umodo_shell::shell::Desk for Adds {
+    fn added(&self, to: &str) -> Vec<umodo_shell::shell::Added> {
+        let one = umodo_shell::shell::Added { id: "tidy/0".into(), icon: "hash".into(), title: "Tidy up".into(), about: "Puts all tabs in order".into(), does: json!("tidy:up") };
+        if to == umodo_shell::shell::BESIDE_SAVED { vec![one] } else { vec![] }
+    }
+    fn run(&self, what: &str, args: &Value, _: Option<umodo_host::Area>) -> Result<Value, String> {
+        self.0.lock().unwrap().push(json!([what, args]));
+        Err("Nothing to tidy".into())
+    }
+}
+
+#[test]
+fn packages_add_buttons() {
+    let desk = Arc::new(Adds(Default::default()));
+    let mut q = with(desk.clone(), "trees");
+    let (saved, hash) = ("\u{e060}", "\u{e0ef}");
+    // Right of the saved workspaces of the window, and left of the button for a new window.
+    let top = |q: &Quiet, icon: &str| q.stage.texts.iter().filter(|t| t.0 == icon).map(|t| t.1).min_by(|a, b| a.min.y.total_cmp(&b.min.y)).unwrap();
+    let (left, r, right) = (top(&q, saved), top(&q, hash), top(&q, "\u{e3fd}"));
+    assert!(left.max.x < r.min.x && r.min.x - left.max.x < 20.0 && r.max.x < right.min.x && (r.center().y - left.center().y).abs() < 2.0, "{left:?} {r:?} {right:?}");
+    q.click_at(r.center().x, r.center().y);
+    assert_eq!(*desk.0.lock().unwrap(), [json!(["does", {"does": "tidy:up"}])]);
+    q.need("Nothing to tidy");
+    // In a narrow window, it is behind the logo with the others.
+    let mut q = Quiet::new(420.0, 700.0, Hello::default(), desk.clone());
+    q.shell.add(Arc::new(NoServices), || Box::new(demo::Trees::default()));
+    q.shell.open_window("trees");
+    q.settle();
+    q.click_at(18.0, 14.0);
+    q.click("Tidy up");
+    assert_eq!(desk.0.lock().unwrap().len(), 2);
+}
+
 #[test]
 fn a_pop_up_goes_with_the_window_that_it_was_opened_from() {
     let mut q = open("trees");
