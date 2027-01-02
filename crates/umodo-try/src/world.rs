@@ -75,6 +75,13 @@ impl World {
         services::call(&self.core, who, what, with).unwrap_or_else(|e| panic!("{what}: {e}"))
     }
 
+    /// Opens the door for helpers and for add-ons in other programs. The file that names it. It leads to the first core of this
+    /// program, so a test that needs it has a file of its own.
+    pub fn door(&self) -> std::path::PathBuf {
+        umodo_core::bridges::listen(&self.core).unwrap();
+        self.home.join("local/settings/bridges.json")
+    }
+
     /// The contexts that the core knows of now and that begin like this: "calendar:".
     pub fn held(&self, begin: &str) -> Vec<String> {
         self.core.world.read().unwrap().said.iter().filter(|c| c.starts_with(begin)).cloned().collect()

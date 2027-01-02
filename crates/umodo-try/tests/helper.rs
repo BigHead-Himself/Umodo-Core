@@ -1,16 +1,15 @@
 //! Helpers of apps: programs that go on while their app doesn't run. All of it is one test, since there is one core to come to.
 
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpStream;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 use umodo_sdk::{Command, Context, Cx, Manifest, Meanwhile, Run, SetBy, Setting};
 use umodo_shell::quiet::Quiet;
-use umodo_try::{World, rest, run, tell, until};
+use umodo_try::{Helper, World, rest, run, tell, until};
 
+const TAKES: &[&str] = &["write", "stop"];
 static WANTS: Mutex<Vec<String>> = Mutex::new(vec![]);
 static STARTS: AtomicUsize = AtomicUsize::new(0);
 /// What the app was told: events, and commands.
@@ -62,42 +61,12 @@ fn runs(q: &Quiet) -> bool {
     q.shell.apps.running.contains_key("scribe")
 }
 
-/// The other side of the line.
-struct Helper {
-    s: TcpStream,
-    r: BufReader<TcpStream>,
-}
-
-impl Helper {
-    fn at(door: &Path) -> Helper {
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(door).unwrap()).unwrap();
-        let s = TcpStream::connect(("127.0.0.1", v["port"].as_u64().unwrap() as u16)).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-        let mut h = Helper { r: BufReader::new(s.try_clone().unwrap()), s };
-        h.say(json!({"word": v["word"], "helper": "scribe", "takes": ["write", "stop"]}));
-        h
-    }
-    fn say(&mut self, v: Value) {
-        writeln!(self.s, "{v}").unwrap();
-    }
-    /// The next line that it hears. Null: nobody is there any more.
-    fn hears(&mut self) -> Value {
-        let mut l = String::new();
-        match self.r.read_line(&mut l) {
-            Ok(n) if n > 0 => serde_json::from_str(&l).unwrap(),
-            Ok(_) => Value::Null,
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset || e.kind() == std::io::ErrorKind::ConnectionAborted => Value::Null,
-            Err(e) => panic!("it hears nothing: {e}"),
-        }
-    }
-}
-
 /// This program once more, as the core has started it.
 #[test]
 #[ignore = "the other test starts it"]
 fn i_am_the_helper() {
     let Some(door) = std::env::args().skip_while(|a| a != "--skip").nth(1) else { return };
-    let mut h = Helper::at(Path::new(&door));
+    let mut h = Helper::of("scribe", TAKES, Path::new(&door));
     h.say(json!({"contexts": ["writing/diary"]}));
     // Until it is told to stop, or Umodo is gone.
     while !matches!(h.hears(), v if v.is_null() || v["run"] == "stop") {}
@@ -107,8 +76,7 @@ fn i_am_the_helper() {
 fn what_goes_on_beside_an_app() {
     let w = World::with("helper", vec![scribe]);
     let c = w.core.clone();
-    umodo_core::bridges::listen(&c).unwrap();
-    let door = w.home.join("local/settings/bridges.json");
+    let door = w.door();
     let mut q = w.window("launcher", "main", json!({}));
     w.second(&mut q);
     until(&mut q, "it has said what it wants", |_| w.call("", "meanwhile", json!({}))["scribe"].is_object());
@@ -116,7 +84,7 @@ fn what_goes_on_beside_an_app() {
     assert_eq!(STARTS.load(SeqCst), 1);
 
     // What its helper says holds, and the app doesn't have to run for it.
-    let mut h = Helper::at(&door);
+    let mut h = Helper::of("scribe", TAKES, &door);
     h.say(json!({"contexts": ["writing/letter"]}));
     until(&mut q, "its context holds", |_| w.held("scribe:") == ["scribe:writing/letter"]);
     w.second(&mut q);
@@ -157,19 +125,13 @@ fn what_goes_on_beside_an_app() {
     w.ends(&mut q, "scribe");
 
     // Another one takes its place. Who doesn't know the word, or helps an app that isn't there, comes to nothing.
-    let mut k = Helper::at(&door);
+    let mut k = Helper::of("scribe", TAKES, &door);
     assert_eq!(h.hears(), Value::Null);
     until(&mut q, "what the first one said is over", |_| w.held("scribe:").is_empty());
     k.say(json!({"contexts": ["writing/list"]}));
     until(&mut q, "it is the other one's turn", |_| w.held("scribe:") == ["scribe:writing/list"]);
-    let port = c.bridges.port.load(SeqCst) as u16;
-    let word = serde_json::from_str::<Value>(&std::fs::read_to_string(&door).unwrap()).unwrap()["word"].clone();
-    for first in [json!({"word": "abracadabra", "helper": "scribe"}), json!({"word": word, "helper": "nobody"})] {
-        let s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let mut x = Helper { r: BufReader::new(s.try_clone().unwrap()), s };
-        x.say(first);
-        assert_eq!(x.hears(), Value::Null);
-    }
+    assert_eq!(Helper::with(&door, |_| json!({"word": "abracadabra", "helper": "scribe"})).hears(), Value::Null);
+    assert_eq!(Helper::of("nobody", TAKES, &door).hears(), Value::Null);
     assert_eq!(w.call("", "world", json!({}))["helpers"], json!(["scribe"]));
 
     // When it is gone, nothing of it holds any more, the app hears of it, and has to do everything itself.
@@ -204,6 +166,18 @@ fn what_goes_on_beside_an_app() {
     run(&mut q, "scribe", "stop", json!({}));
     until(&mut q, "it has stopped", |_| !c.helpers.is_there("scribe"));
     assert!(w.held("scribe:").is_empty() && !runs(&q));
+
+    // One that somebody has ended stays away.
+    let mut h = Helper::of("scribe", TAKES, &door);
+    until(&mut q, "one that can be ended", |_| c.helpers.is_there("scribe"));
+    h.say(json!({"ends": true}));
+    drop(h);
+    until(&mut q, "it is gone", |_| !c.helpers.is_there("scribe"));
+    *c.helpers.again.lock().unwrap() = Some(Duration::ZERO);
+    w.second(&mut q);
+    std::thread::sleep(Duration::from_millis(500));
+    *c.helpers.again.lock().unwrap() = None;
+    assert!(!c.helpers.is_there("scribe"));
 
     // The app can have it started at once, and the core lets go of it when Umodo ends.
     let words = json!({"starts": WANTS.lock().unwrap().clone()});

@@ -11,6 +11,7 @@
 //! - `{"run":"menu","with":{…}}`: a command of its app;
 //! - `{"id":7,"call":"remind","with":{…}}`: a service of the core, as its app would call it. With an `id` there is an answer:
 //!   `{"id":7,"gives":…}` or `{"id":7,"problem":"…"}`;
+//! - `{"ends":true}`: somebody has ended it. It isn't started again then until its app asks for it, or Umodo starts again;
 //! - Umodo says `{"run":"send","with":{…}}` for a command that the helper takes. Nobody has to wait for the app then.
 //!
 //! The app hears the event "helper" when it comes and when it is gone, and the service "helper" says whether it is there.
@@ -18,7 +19,7 @@
 use crate::core::{Core, core, has_core};
 use crate::doos::quiet;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::Path;
@@ -45,6 +46,8 @@ struct State {
     links: BTreeMap<String, Link>,
     /// When each one was started last, or was gone, and how often in vain since it was there.
     starts: BTreeMap<String, (Instant, u32)>,
+    /// Those that somebody has ended.
+    ended: BTreeSet<String>,
     /// Those that this program has started.
     children: Vec<Child>,
     n: u64,
@@ -99,7 +102,7 @@ impl Core {
             if !self.settings.is_on("umodo", "hotkeys-on") {
                 return;
             }
-            wants.into_iter().filter(|(app, _)| !s.links.contains_key(app) && s.starts.get(app).is_none_or(|(at, n)| at.elapsed() >= (again * 2u32.pow((*n).min(5))).min(MOST))).collect()
+            wants.into_iter().filter(|(app, _)| !s.links.contains_key(app) && !s.ended.contains(app) && s.starts.get(app).is_none_or(|(at, n)| at.elapsed() >= (again * 2u32.pow((*n).min(5))).min(MOST))).collect()
         };
         for (app, words) in due {
             if let Err(e) = self.start_helper(&app, &words) {
@@ -112,6 +115,7 @@ impl Core {
     pub(crate) fn start_helper(&self, app: &str, words: &[String]) -> Result<(), String> {
         {
             let mut s = self.helpers.hold();
+            s.ended.remove(app);
             let n = s.starts.get(app).map_or(0, |x| x.1 + 1);
             s.starts.insert(app.into(), (Instant::now(), n));
         }
@@ -175,6 +179,7 @@ pub(crate) fn meet(s: TcpStream, r: BufReader<TcpStream>, app: &str, first: &Val
         h.n += 1;
         let id = h.n;
         h.starts.remove(app);
+        h.ended.remove(app);
         if let Some(old) = h.links.insert(app.into(), Link { id, takes, say: say.clone(), s }) {
             let _ = old.s.shutdown(Shutdown::Both);
         }
@@ -210,6 +215,9 @@ fn said(app: &str) -> String {
 
 fn hear(core: &Arc<Core>, app: &str, line: &str, say: &Sender<String>) {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+    if v["ends"] == true {
+        core.helpers.hold().ended.insert(app.into());
+    }
     if let Some(l) = v["contexts"].as_array() {
         core.say(&said(app), l.iter().filter_map(Value::as_str).map(|c| if c.contains(':') { c.to_string() } else { format!("{app}:{c}") }).collect());
     }

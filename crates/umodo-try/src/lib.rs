@@ -1,9 +1,11 @@
 //! The whole of Umodo without a window and with made-up data, for tests of apps and for pictures of them. Main apps, which are
 //! programs of their own, are tried here like the core's own.
 
+mod helper;
 mod pictures;
 mod world;
 
+pub use helper::Helper;
 pub use pictures::pictures;
 pub use umodo_shell::quiet::Quiet;
 /// For tests that start an app in another way than [`World`] does.
