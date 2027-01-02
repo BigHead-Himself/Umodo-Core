@@ -1,7 +1,7 @@
 //! A search that stays open: it tells when something is different, and works out what it is then only when it is asked.
 
 use crate::ask::Ask;
-use crate::brought::{Lacks, Table, Wanted};
+use crate::brought::{Lacks, Table, Wanted, in_wording};
 use crate::bundle::Asked;
 use crate::find::Say;
 use crate::results::{Numbers, Page, Results, Row, index_sort, no_plan, plan};
@@ -42,6 +42,7 @@ pub(crate) struct Over {
     table: Option<Arc<Table>>,
     /// Whether it is a search for infos, and what the disks are searched for then.
     asked: Option<Asked>,
+    search: Arc<Search>,
     files: Arc<seeker::Live>,
 }
 
@@ -181,7 +182,7 @@ impl Live {
                 let fits = made.as_ref().is_some_and(|m| m.0 == mark || early && m.0.over == mark.over && m.0.disks == mark.disks);
                 if !fits {
                     let start = Instant::now();
-                    let r = Results::make(&self.ask, &self.search, &o.say, disks, found, &Now::here());
+                    let r = Results::make(&self.ask, &o.search, &o.say, disks, found, &Now::here());
                     let took = start.elapsed();
                     // Something changes on a disk all the time, and all processors work on a long list: making it again takes no
                     // more than a thirtieth of the time.
@@ -242,6 +243,7 @@ fn open(core: &Arc<Core>, seeker: &Arc<Seeker>, ask: &Ask, search: &Search, me: 
     let (needs, table) = core.sought(&search.query, &Now::here());
     let say = table.as_ref().map_or_else(|| Say(core.state.clone()), |t| t.say.clone());
     let asked = say.state().infos_asked(&search.query);
+    let search = Arc::new(worded(search, &needs));
     let (s, a, own) = (search.clone(), asked.clone(), table.is_some());
     let make = move |now: &Now| if own { no_plan() } else { plan(&s, a.as_ref(), now) };
     let files = seeker.live(make, index_sort(ask), Arc::new(say.clone()), move |_| {
@@ -249,5 +251,10 @@ fn open(core: &Arc<Core>, seeker: &Arc<Seeker>, ask: &Ask, search: &Search, me: 
             l.changed();
         }
     });
-    Over { nr: NR.fetch_add(1, Relaxed), say, needs, table, asked, files }
+    Over { nr: NR.fetch_add(1, Relaxed), say, needs, table, asked, search, files }
+}
+
+/// A search as it is tried on things, if it is for things that apps bring.
+pub(crate) fn worded(s: &Search, needs: &[Wanted]) -> Search {
+    Search { query: if needs.is_empty() { s.query.clone() } else { in_wording(&s.query) }, ..s.clone() }
 }

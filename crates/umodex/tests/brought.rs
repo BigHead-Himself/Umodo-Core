@@ -206,6 +206,45 @@ fn searching_once() {
     t.join().unwrap();
 }
 
+/// Words find all that an app says, its words can have an order of their own, and the values of its infos are counted.
+#[test]
+fn what_an_app_says() {
+    let d = Dir::new("brought-words");
+    let u = d.open("pc");
+    d.write("mindoos/core__menu/_.recodoo", "");
+    assert!(u.wait(Duration::from_secs(60)));
+    let infos = [("status", Kind::Choice), ("about", Kind::Text), ("project", Kind::Text), ("recorded", Kind::Time)];
+    let order = ["waits", "work", "done"].map(String::from).to_vec();
+    u.types("mindoo", vec![Type { orders: vec![("status".into(), order)], ..kind("mindoo", "recodoo", "recorded", &infos) }]);
+    u.types("tracker", vec![Type { timed: true, usual: "2026-12-26".into(), ..kind("tracker", "span", "from", &[("from", Kind::Time), ("project", Kind::Text)]) }]);
+    let l = u.live(Ask::from("@recodoo").sort("status").unwrap().group("status").unwrap(), |_| {});
+    let one = |name: &str, status: &str, about: &str| thing("recodoo", name, name, json!({"status": status, "about": about, "project": "Core", "recorded": "2026-12-26T10:00", "people": ["Ann"]}));
+    let file = Thing { path: d.path("mindoos/core__menu"), ..one("Menu", "waits", "Radial menus that stay") };
+    u.bring(&u.wanted()[0], true, vec![], vec![one("Old", "done", "Tiling of windows"), file, one("New", "work", "A tiling demo"), one("Odd", "asleep", "")]);
+    until("the folder is known", || l.total() == 4);
+    let p = l.page(0..9);
+    assert_eq!(titles(&p.rows), ["Menu", "New", "Old", "Odd"]);
+    assert_eq!(p.groups.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["waits", "work", "done", "asleep"]);
+    // (Two at once, and one that is a folder on a disk.)
+    let sorted = |find: &str| { let mut l = named(&u, find); l.sort(); l };
+    assert_eq!(sorted("@recodoo tiling"), ["New", "Old"]);
+    assert_eq!(sorted("@recodoo radial"), ["Menu"]);
+    assert_eq!(sorted("@recodoo core ann !tiling"), ["Menu", "Odd"]);
+    assert_eq!(sorted("@recodoo 2026"), Vec::<String>::new(), "times are no words");
+    assert!(sorted("tiling").is_empty(), "only who looks for things of the app gets that");
+    let values = |find: &str, info: &str| u.values(find, info).into_iter().map(|(v, n)| (v.as_str().unwrap_or("?").to_string(), n)).collect::<Vec<_>>();
+    assert_eq!(values("@recodoo tiling", "project"), [("Core".to_string(), 2)]);
+    assert_eq!(values("@recodoo", "tags"), []);
+    // (There are items of this kind too: it doesn't matter here.)
+    u.say(vec![act(json!({"item": id_text(new_id(7)), "is": "project", "set": {"title": "Core"}}))]).unwrap();
+    assert_eq!(values("@recodoo status:done;work", "project"), [("Core".to_string(), 2)]);
+    let s = u.live("@span", |_| {});
+    let w = s.wants()[0].clone();
+    u.bring(&w, true, vec![], vec![thing("span", "1", "Mail", json!({"from": "2026-12-26T10:00", "project": "Home"})), thing("span", "2", "Code", json!({"from": "2026-12-26T11:00", "project": "Core"}))]);
+    assert_eq!(values("@span home", "project"), [("Home".to_string(), 1)]);
+    assert_eq!(values("@span", "project").len(), 2);
+}
+
 /// A type that is an item anyway: the app only says what it has worked out, and what people say counts more.
 #[test]
 fn items_with_worked_out_infos() {

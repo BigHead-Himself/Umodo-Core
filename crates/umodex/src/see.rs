@@ -16,7 +16,7 @@ use umodo_formats::arrange::What;
 use umodo_formats::fold::fold;
 use umodo_formats::formula::{Formula, V};
 use umodo_formats::infos::InfoPath;
-use umodo_formats::query::words::{file_kind, is_disk, kind_stem};
+use umodo_formats::query::words::{file_kind, is_disk, key_stem, kind_stem};
 use umodo_formats::query::{Relation, natural};
 use umodo_formats::time::{Micros, Now};
 use umodo_formats::value::Value;
@@ -159,6 +159,16 @@ impl<'a> See<'a> {
                 }
             }
         }
+    }
+
+    /// Where a value of a result stands among those of others: as the app says that has brought it, or as usual.
+    pub(crate) fn rank(&self, r: Ref, w: &What, v: &Value) -> Rank {
+        let own = || {
+            let What::Info(p) = w else { return None };
+            self.state.place_in_order(self.item(r)?, &key_stem(&p.steps.first().filter(|_| p.is_own())?.name), v)
+        };
+        let n = if self.state.brought.types.is_empty() { None } else { own() };
+        n.map_or_else(|| Rank::of(v, self.now), |n| Rank::Number(n as f64))
     }
 
     /// The one value that it has, if that is a time that its disk knows. Much quicker than [`See::values`].

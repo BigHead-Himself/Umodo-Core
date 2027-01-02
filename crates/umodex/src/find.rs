@@ -4,6 +4,7 @@
 //! ([`Others`]). Items that aren't files on this device are looked through here for the whole search.
 
 use crate::bind::State;
+use crate::brought::WORDING;
 use crate::items::{Items, Val};
 use crate::see::{See, Way};
 use rayon::prelude::*;
@@ -141,7 +142,7 @@ pub fn kind_of_file(name: &str) -> &'static str {
 
 /// Infos that things have without anybody having said them.
 pub fn is_known(stem: &str) -> bool {
-    matches!(stem, "id" | "title" | "kind" | "file-kind" | "said" | "by" | "missing" | "when")
+    matches!(stem, "id" | "title" | "kind" | "file-kind" | "said" | "by" | "missing" | "when" | WORDING)
 }
 
 /// What is known about an item without anybody having said it.
@@ -170,8 +171,9 @@ pub fn known(s: &State, n: u32, k: &Key) -> Vec<Value> {
             let l: FxHashSet<u32> = i.infos.iter().flat_map(|x| x.1.values()).map(|v| v.by).collect();
             l.into_iter().map(|b| Value::Text(s.items.people.name(b).to_string())).collect()
         }
-        // The time of something that an app has brought.
+        // The time of something that an app has brought, and the words in which it speaks of it.
         "when" => s.when_of(n).into_iter().collect(),
+        WORDING => s.wording(n),
         // Its file isn't where it was.
         "missing" => vec![Value::Flag(s.is_missing(n))],
         _ => vec![],

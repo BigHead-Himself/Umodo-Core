@@ -165,7 +165,7 @@ fn by_title(see: &See, l: &mut Vec<Ref>, down: bool) {
 fn rank(see: &See, r: Ref, g: &Get, by: &By) -> Option<Rank> {
     let l = see.values(r, g).into_iter().filter_map(|v| match &by.step {
         Some(s) => s.of(&v, see.now).map(|x| Rank::of(&x.0, see.now)),
-        None => Some(Rank::of(&v, see.now)),
+        None => Some(see.rank(r, &by.what, &v)),
     });
     l.reduce(|a, b| if (a.order(&b) == Ordering::Greater) == by.down { a } else { b })
 }
@@ -202,7 +202,7 @@ struct Level {
 }
 
 fn level(see: &See, l: &[Ref], by: &By) -> Level {
-    type Values = Vec<(String, Value, Option<Value>)>;
+    type Values = Vec<(String, Rank, Value, Option<Value>)>;
     let get = see.get(&by.what);
     // (Shorter ones can come twice, in the night in which the clocks are set back.)
     let by_days = matches!(by.step, Some(Step::Time(_, u)) if u >= Unit::Day);
@@ -227,7 +227,8 @@ fn level(see: &See, l: &[Ref], by: &By) -> Level {
                     };
                     let s = sign(&a);
                     let n = *known.entry(s.clone()).or_insert_with(|| {
-                        values.push((s, a, b));
+                        let place = if by.step.is_some() { Rank::of(&a, see.now) } else { see.rank(*r, &by.what, &a) };
+                        values.push((s, place, a, b));
                         values.len() as u32 - 1
                     });
                     if !of[before..].contains(&n) {
@@ -236,7 +237,7 @@ fn level(see: &See, l: &[Ref], by: &By) -> Level {
                 }
                 count.push((of.len() - before) as u32);
                 if let (Some(_), [n]) = (time, &of[before..]) {
-                    let (_, a, b) = &values[*n as usize];
+                    let (_, _, a, b) = &values[*n as usize];
                     let begin = |v: &Value| v.span(&see.now.zone).map(|s| s.from);
                     if let (Some(a), Some(b)) = (begin(a), b.as_ref().and_then(begin)) {
                         spans.insert(a, (b, *n));
@@ -253,9 +254,9 @@ fn level(see: &See, l: &[Ref], by: &By) -> Level {
     for (values, count, l) in parts {
         let nr: Vec<u32> = values
             .into_iter()
-            .map(|(s, a, b)| {
+            .map(|(s, place, a, b)| {
                 *known.entry(s).or_insert_with(|| {
-                    groups.push((Rank::of(&a, see.now), a, b));
+                    groups.push((place, a, b));
                     groups.len() as u32 - 1
                 })
             })

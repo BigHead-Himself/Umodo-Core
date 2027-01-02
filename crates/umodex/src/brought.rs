@@ -48,6 +48,8 @@ pub struct Type {
     pub usual: String,
     /// What the values of its infos are.
     pub infos: Vec<(String, Kind)>,
+    /// Infos whose values have an order of their own: "waits" comes before "done".
+    pub orders: Vec<(String, Vec<String>)>,
 }
 
 /// One thing of an app.
@@ -84,6 +86,20 @@ impl Wanted {
     /// The name under which it is laid over items, as the path of a companion is.
     fn giver(&self) -> String {
         format!("app:{}/{}/{}/{}", self.app, self.kind, self.from.unwrap_or(0), self.to.unwrap_or(0))
+    }
+}
+
+/// The texts that an app says of a thing, as the key that words are looked for in.
+pub(crate) const WORDING: &str = "wording";
+
+/// A search for things of apps: their words are looked for in all that the apps say of them, not only in their titles.
+pub(crate) fn in_wording(q: &Query) -> Query {
+    match q {
+        Query::All(l) => Query::All(l.iter().map(in_wording).collect()),
+        Query::One(l) => Query::One(l.iter().map(in_wording).collect()),
+        Query::Not(q) => Query::Not(Box::new(in_wording(q))),
+        Query::Text(p) if !p.is_path() => Query::One(vec![q.clone(), Query::Key { key: WORDING.into(), tests: vec![Test::Like(p.clone())] }]),
+        q => q.clone(),
     }
 }
 
@@ -192,6 +208,29 @@ impl State {
         let l = self.brought.types.get(&kind_stem(self.items.kind_of(n)))?;
         let app = self.brought.of.get(&n).map(|t| &t.0);
         l.iter().find(|t| app.is_some_and(|a| **a == *t.app)).or(l.first())
+    }
+
+    /// The texts that an app says of a thing, without times and numbers.
+    pub(crate) fn wording(&self, n: u32) -> Vec<Value> {
+        let Some((_, t)) = self.brought.of.get(&n) else { return vec![] };
+        let of = self.type_at(n);
+        let is_text = |k: &str| of.and_then(|t| t.infos.iter().find(|i| i.0 == k)).is_none_or(|i| matches!(i.1, Kind::Text | Kind::Choice | Kind::File | Kind::Item));
+        let mut out = vec![];
+        for (_, v) in t.infos.iter().filter(|i| is_text(i.0)) {
+            match v {
+                Json::String(s) => out.push(Value::Text(s.clone())),
+                Json::Array(l) => out.extend(l.iter().filter_map(Json::as_str).map(|s| Value::Text(s.into()))),
+                _ => (),
+            }
+        }
+        out
+    }
+
+    /// Where a value of this info stands among the others, if the app says so of its things.
+    pub(crate) fn place_in_order(&self, n: u32, stem: &str, v: &Value) -> Option<usize> {
+        let l = &self.type_at(n)?.orders.iter().find(|o| key_stem(&o.0) == stem)?.1;
+        let s = v.say();
+        Some(l.iter().position(|x| *x == s).unwrap_or(l.len()))
     }
 
     /// When something of a type that an app knows was or will be.

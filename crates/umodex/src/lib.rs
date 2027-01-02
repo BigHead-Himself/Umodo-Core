@@ -349,9 +349,10 @@ impl Umodex {
     pub fn search_until(&self, ask: impl Into<Ask>, rows: Range<usize>, over: &AtomicBool) -> Page {
         let (ask, now) = (ask.into(), Now::here());
         let s = umodo_formats::query::parse(&ask.find);
-        let table = self.core.sought(&s.query, &now).1;
+        let (needs, table) = self.core.sought(&s.query, &now);
         let say = table.as_ref().map_or_else(|| Say(self.core.state.clone()), |t| t.say.clone());
         let asked = say.state().infos_asked(&s.query);
+        let s = live::worded(&s, &needs);
         let plan = if table.is_some() { results::no_plan() } else { results::plan(&s, asked.as_ref(), &now) };
         self.seeker.with(|d| {
             let found = seekore::found::search(d, &plan, results::index_sort(&ask), &say, Some(over));
@@ -361,6 +362,21 @@ impl Umodex {
             let r = Results::make(&ask, &s, &say, d, &found, &now);
             r.page(&say.state(), d, Some(&found), rows).unwrap_or_default()
         })
+    }
+
+    /// The values that an info has among what a search finds, with how many things have each, the most frequent ones first. Many
+    /// different numbers and times are put in fitting steps.
+    pub fn values(&self, find: &str, info: &str) -> Vec<(serde_json::Value, usize)> {
+        let now = Now::here();
+        let q = umodo_formats::query::parse(find).query;
+        let (needs, table) = self.core.sought(&q, &now);
+        let say = table.as_ref().map_or_else(|| Say(self.core.state.clone()), |t| t.say.clone());
+        let q = if needs.is_empty() { q } else { brought::in_wording(&q) };
+        let Some(asked) = say.state().values_asked(info, q) else { return vec![] };
+        let s = umodo_formats::query::Search::default();
+        let mut l: Vec<(serde_json::Value, usize)> = self.seeker.with(|d| bundle::bundles(&say, &asked, &s, d, &now).0.iter().map(|b| (b.from.write(), b.count())).collect());
+        l.sort_by_key(|x| std::cmp::Reverse(x.1));
+        l
     }
 
     /// Searches, and keeps the result up to date as long as it is held. `tell` is called when there may be something else

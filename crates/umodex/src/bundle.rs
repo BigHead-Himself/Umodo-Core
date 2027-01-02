@@ -141,28 +141,37 @@ impl State {
         let one = |name: &String| -> Option<Source> {
             let stem = kind_stem(name);
             let things = || self.items.kinds.find(&stem).is_some_and(|k| self.items.being[k as usize].iter().any(|n| self.items.list[*n as usize].is_there()));
-            if is_disk(name).is_some() || file_kind(name).is_some() || self.brought.types.contains_key(&stem) || things() {
-                return None;
-            }
-            if stem == kind_stem("info") {
-                return Some(Source::Infos);
-            }
-            // The key may be written in the plural, or the search.
-            let key = key_stem(name);
-            let known = |k: &str| self.items.keys.find(k).is_some_and(|k| self.items.having.get(k as usize).is_some_and(|l| !l.is_empty()));
-            let said = if known(&key) || matches!(stem.as_str(), "tag" | "kind" | "by") {
-                Some(if known(&key) { key.clone() } else { stem.clone() })
-            } else {
-                self.items.written.iter().map(|w| key_stem(w)).find(|w| kind_stem(w) == stem && known(w))
-            };
-            if let Some(k) = said {
-                return Some(Source::Said(k));
-            }
-            let f = file_key(name).or_else(|| FILE_KEYS.iter().find(|f| kind_stem(f.name) == stem))?;
-            Some(Source::File(plan::Key::read(f.name)?, f.name))
+            if is_disk(name).is_some() || file_kind(name).is_some() || self.brought.types.contains_key(&stem) || things() { None } else { self.source_of(name) }
         };
         let from: Vec<Source> = names.iter().map(one).collect::<Option<Vec<_>>>()?;
         (!from.is_empty()).then_some(Asked { from, rest })
+    }
+
+    /// Where the values of an info come from. None: nothing has it.
+    fn source_of(&self, name: &str) -> Option<Source> {
+        let stem = kind_stem(name);
+        if stem == kind_stem("info") {
+            return Some(Source::Infos);
+        }
+        // The key may be written in the plural, or the search.
+        let key = key_stem(name);
+        let known = |k: &str| self.items.keys.find(k).is_some_and(|k| self.items.having.get(k as usize).is_some_and(|l| !l.is_empty()));
+        let said = if known(&key) || matches!(stem.as_str(), "tag" | "kind" | "by") {
+            Some(if known(&key) { key.clone() } else { stem.clone() })
+        } else {
+            self.items.written.iter().map(|w| key_stem(w)).find(|w| kind_stem(w) == stem && known(w))
+        };
+        if let Some(k) = said {
+            return Some(Source::Said(k));
+        }
+        let f = file_key(name).or_else(|| FILE_KEYS.iter().find(|f| kind_stem(f.name) == stem))?;
+        Some(Source::File(plan::Key::read(f.name)?, f.name))
+    }
+
+    /// The values of an info among what fits a search, whatever else has this name.
+    pub(crate) fn values_asked(&self, info: &str, of: Query) -> Option<Asked> {
+        let rest = if of == Query::Any { of } else { Query::Near { relation: Relation::Parent, of: Box::new(of) } };
+        Some(Asked { from: vec![self.source_of(info)?], rest })
     }
 }
 
