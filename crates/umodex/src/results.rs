@@ -15,6 +15,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use seekore::bits::{Bits, Set};
 use seekore::disk::Disk;
 use seekore::found::{self, Found, Hit};
+use seekore::hurry::together;
 use seekore::plan::{Key, Plan};
 use seekore::seeker;
 use serde_json::{Map, Value as Json};
@@ -153,8 +154,8 @@ pub fn index_sort(ask: &Ask) -> found::Sort {
 
 /// By name, or what else its title is.
 fn by_title(see: &See, l: &mut Vec<Ref>, down: bool) {
-    let mut t: Vec<(String, String, Ref)> = l.par_iter().with_min_len(256).map(|r| (see.title(*r), *r)).map(|(t, r)| (fold(&t), t, r)).collect();
-    t.par_sort_by(|a, b| natural(&a.0, &b.0).then_with(|| (&a.1, a.2).cmp(&(&b.1, b.2))));
+    let mut t: Vec<(String, String, Ref)> = together(|| l.par_iter().with_min_len(256).map(|r| (see.title(*r), *r)).map(|(t, r)| (fold(&t), t, r)).collect());
+    together(|| t.par_sort_by(|a, b| natural(&a.0, &b.0).then_with(|| (&a.1, a.2).cmp(&(&b.1, b.2)))));
     if down {
         t.reverse();
     }
@@ -177,9 +178,10 @@ fn order(see: &See, l: &mut Vec<Ref>, by: &[By]) {
     }
     let gets: Vec<(Get, &By)> = by.iter().map(|b| (see.get(&b.what), b)).collect();
     let k = by.len();
-    let ranks: Vec<Option<Rank>> = l.par_iter().with_min_len(256).flat_map_iter(|r| gets.iter().map(|(g, b)| rank(see, *r, g, b))).collect();
+    let all: &[Ref] = l;
+    let ranks: Vec<Option<Rank>> = together(|| all.par_iter().with_min_len(256).flat_map_iter(|r| gets.iter().map(|(g, b)| rank(see, *r, g, b))).collect());
     let mut at: Vec<u32> = (0..l.len() as u32).collect();
-    at.par_sort_by(|a, b| {
+    let place = |a: &u32, b: &u32| {
         let (a, b) = (*a as usize * k, *b as usize * k);
         (0..k).fold(Ordering::Equal, |o, i| {
             o.then_with(|| match (&ranks[a + i], &ranks[b + i]) {
@@ -188,7 +190,8 @@ fn order(see: &See, l: &mut Vec<Ref>, by: &[By]) {
                 (x, y) => y.is_some().cmp(&x.is_some()),
             })
         })
-    });
+    };
+    together(|| at.par_sort_by(place));
     *l = at.into_iter().map(|i| l[i as usize]).collect();
 }
 
@@ -206,47 +209,45 @@ fn level(see: &See, l: &[Ref], by: &By) -> Level {
     let get = see.get(&by.what);
     // (Shorter ones can come twice, in the night in which the clocks are set back.)
     let by_days = matches!(by.step, Some(Step::Time(_, u)) if u >= Unit::Day);
-    let parts: Vec<(Values, Vec<u32>, Vec<u32>)> = l
-        .par_chunks(4096)
-        .map(|l| {
-            let (mut known, mut values, mut count, mut of) = (FxHashMap::<String, u32>::default(), Values::new(), vec![], vec![]);
-            // Where groups of times begin and end. Working out the group of each of a million files takes a second.
-            let mut spans: BTreeMap<Micros, (Micros, u32)> = Default::default();
-            for r in l {
-                let before = of.len();
-                let time = if by_days { see.moment(*r, &get) } else { None };
-                if let Some((_, (_, n))) = time.and_then(|t| spans.range(..=t).next_back().filter(|s| t < s.1.0)) {
-                    of.push(*n);
-                    count.push(1);
-                    continue;
-                }
-                for v in see.values(*r, &get) {
-                    let (a, b) = match &by.step {
-                        Some(s) => s.of(&v, see.now).unwrap_or((v, None)),
-                        None => (v, None),
-                    };
-                    let s = sign(&a);
-                    let n = *known.entry(s.clone()).or_insert_with(|| {
-                        let place = if by.step.is_some() { Rank::of(&a, see.now) } else { see.rank(*r, &by.what, &a) };
-                        values.push((s, place, a, b));
-                        values.len() as u32 - 1
-                    });
-                    if !of[before..].contains(&n) {
-                        of.push(n);
-                    }
-                }
-                count.push((of.len() - before) as u32);
-                if let (Some(_), [n]) = (time, &of[before..]) {
-                    let (_, _, a, b) = &values[*n as usize];
-                    let begin = |v: &Value| v.span(&see.now.zone).map(|s| s.from);
-                    if let (Some(a), Some(b)) = (begin(a), b.as_ref().and_then(begin)) {
-                        spans.insert(a, (b, *n));
-                    }
+    let part = |l: &[Ref]| {
+        let (mut known, mut values, mut count, mut of) = (FxHashMap::<String, u32>::default(), Values::new(), vec![], vec![]);
+        // Where groups of times begin and end. Working out the group of each of a million files takes a second.
+        let mut spans: BTreeMap<Micros, (Micros, u32)> = Default::default();
+        for r in l {
+            let before = of.len();
+            let time = if by_days { see.moment(*r, &get) } else { None };
+            if let Some((_, (_, n))) = time.and_then(|t| spans.range(..=t).next_back().filter(|s| t < s.1.0)) {
+                of.push(*n);
+                count.push(1);
+                continue;
+            }
+            for v in see.values(*r, &get) {
+                let (a, b) = match &by.step {
+                    Some(s) => s.of(&v, see.now).unwrap_or((v, None)),
+                    None => (v, None),
+                };
+                let s = sign(&a);
+                let n = *known.entry(s.clone()).or_insert_with(|| {
+                    let place = if by.step.is_some() { Rank::of(&a, see.now) } else { see.rank(*r, &by.what, &a) };
+                    values.push((s, place, a, b));
+                    values.len() as u32 - 1
+                });
+                if !of[before..].contains(&n) {
+                    of.push(n);
                 }
             }
-            (values, count, of)
-        })
-        .collect();
+            count.push((of.len() - before) as u32);
+            if let (Some(_), [n]) = (time, &of[before..]) {
+                let (_, _, a, b) = &values[*n as usize];
+                let begin = |v: &Value| v.span(&see.now.zone).map(|s| s.from);
+                if let (Some(a), Some(b)) = (begin(a), b.as_ref().and_then(begin)) {
+                    spans.insert(a, (b, *n));
+                }
+            }
+        }
+        (values, count, of)
+    };
+    let parts: Vec<(Values, Vec<u32>, Vec<u32>)> = together(|| l.par_chunks(4096).map(part).collect());
     // The same groups in all parts.
     let mut known: FxHashMap<String, u32> = Default::default();
     let mut groups: Vec<(Rank, Value, Option<Value>)> = vec![];
@@ -301,8 +302,8 @@ fn grouped(see: &See, l: Vec<Ref>, by: &[By]) -> (Vec<Ref>, Vec<Group>) {
             (k, i as u32)
         })
     };
-    let mut all: Vec<([u32; LEVELS], u32)> = (0..l.len()).into_par_iter().with_min_len(4096).flat_map_iter(each).collect();
-    all.par_sort_unstable();
+    let mut all: Vec<([u32; LEVELS], u32)> = together(|| (0..l.len()).into_par_iter().with_min_len(4096).flat_map_iter(each).collect());
+    together(|| all.par_sort_unstable());
     fn make(all: &[([u32; LEVELS], u32)], start: usize, n: usize, levels: &[Level]) -> Vec<Group> {
         let Some(l) = levels.get(n) else { return vec![] };
         let mut out = vec![];
@@ -330,18 +331,15 @@ fn grouped(see: &See, l: Vec<Ref>, by: &[By]) -> (Vec<Ref>, Vec<Group>) {
 /// Those that share the values of these infos with others, or don't. What lacks one of them has no twins and is left out.
 fn twins(see: &See, l: Vec<Ref>, how: Twins, keys: &[String]) -> Vec<Ref> {
     let gets: Vec<Get> = keys.iter().filter_map(|k| What::read(k).ok()).map(|w| see.get(&w)).collect();
-    let signs: Vec<Option<String>> = l
-        .par_iter()
-        .with_min_len(256)
-        .map(|r| {
-            let one = |g: &Get| {
-                let mut v: Vec<String> = see.values(*r, g).iter().map(sign).collect();
-                v.sort();
-                (!v.is_empty()).then(|| v.join("\u{1}"))
-            };
-            gets.iter().map(one).collect::<Option<Vec<_>>>().map(|l| l.join("\u{2}"))
-        })
-        .collect();
+    let of = |r: &Ref| {
+        let one = |g: &Get| {
+            let mut v: Vec<String> = see.values(*r, g).iter().map(sign).collect();
+            v.sort();
+            (!v.is_empty()).then(|| v.join("\u{1}"))
+        };
+        gets.iter().map(one).collect::<Option<Vec<_>>>().map(|l| l.join("\u{2}"))
+    };
+    let signs: Vec<Option<String>> = together(|| l.par_iter().with_min_len(256).map(of).collect());
     let mut count: FxHashMap<&str, u32> = Default::default();
     signs.iter().flatten().for_each(|s| *count.entry(s).or_default() += 1);
     let mut seen: FxHashSet<&str> = Default::default();
@@ -490,12 +488,14 @@ impl Results {
         } else {
             for (disk, l) in on.iter().enumerate() {
                 let values = |entry| if size { vec![Value::Number(disks[disk].size(entry) as f64)] } else { see.values(Ref::file(Hit { disk, entry }), &get) };
-                out = out.and(l.par().fold(Numbers::default, |n, e| n.with(values(e))).reduce(Numbers::default, Numbers::and));
+                out = out.and(together(|| l.par().fold(Numbers::default, |n, e| n.with(values(e))).reduce(Numbers::default, Numbers::and)));
             }
         }
         all.sort_unstable();
         all.dedup();
-        Some(out.and(all.par_iter().with_min_len(256).fold(Numbers::default, |n, r| n.with(see.values(*r, &get))).reduce(Numbers::default, Numbers::and)))
+        Some(out.and(together(|| {
+            all.par_iter().with_min_len(256).fold(Numbers::default, |n, r| n.with(see.values(*r, &get))).reduce(Numbers::default, Numbers::and)
+        })))
     }
 }
 
@@ -516,17 +516,51 @@ impl Numbers {
     }
 }
 
+/// `open` is always what it was made from.
 impl Results {
-    /// In which row this is. `open` is what it was made from.
+    pub fn total(&self) -> usize {
+        self.total
+    }
+
+    pub fn groups(&self) -> Arc<Vec<Group>> {
+        self.groups.clone()
+    }
+
+    /// The files behind those that stand in front.
+    fn rest<'a>(&'a self, open: &'a Found) -> Option<&'a Found> {
+        match &self.files {
+            Files::None => None,
+            Files::Same => Some(open),
+            Files::Own(f) => Some(f),
+        }
+    }
+
+    /// In which row this is.
     pub fn place(&self, disks: &[&Disk], open: &Found, r: Ref) -> Option<usize> {
         if let Some(i) = self.first.iter().position(|x| *x == r) {
             return Some(i);
         }
-        let f = match &self.files {
-            Files::Own(f) => f,
-            _ => open,
-        };
-        Some(self.first.len() + f.row_of(disks, r.hit()?)?).filter(|i| *i < self.total)
+        Some(self.first.len() + self.rest(open)?.row_of(disks, r.hit()?)?).filter(|i| *i < self.total)
+    }
+
+    /// Puts so many rows in their order. Nobody has to wait for these afterwards.
+    pub(crate) fn begin(&self, disks: &[&Disk], open: &Found, rows: usize) {
+        if let Some(f) = self.rest(open) {
+            f.rows(disks, 0..rows.saturating_sub(self.first.len()));
+        }
+    }
+
+    /// Are these rows there at once?
+    pub(crate) fn is_ready(&self, open: &Found, rows: Range<usize>) -> bool {
+        let (n, to) = (self.first.len(), rows.end.min(self.total));
+        self.rest(open).is_none_or(|f| f.is_ready(rows.start.max(n) - n..to.max(n) - n))
+    }
+
+    /// Puts all rows in their order. Whoever asks for the first ones meanwhile needn't wait.
+    pub(crate) fn order_all(&self, disks: &[&Disk], open: &Found) {
+        if let Some(f) = self.rest(open) {
+            f.order_all(disks);
+        }
     }
 }
 
@@ -554,16 +588,12 @@ fn in_front(see: &See, own: &[Ref], found: &Found, sort: &[By], lead: usize) -> 
     l.dedup();
     let gets: Vec<Get> = sort[..lead].iter().map(|b| see.get(&b.what)).collect();
     let here: FxHashSet<Ref> = own.iter().copied().collect();
-    let mut front: Vec<Ref> = l
-        .into_par_iter()
-        .with_min_len(256)
-        .map(|n| see.of(n))
-        .filter(|r| match r.hit() {
-            Some(h) => found.on[h.disk].get(h.entry),
-            None => here.contains(r),
-        })
-        .filter(|r| gets.iter().any(|g| !see.values(*r, g).is_empty()))
-        .collect();
+    let is_here = |r: &Ref| match r.hit() {
+        Some(h) => found.on[h.disk].get(h.entry),
+        None => here.contains(r),
+    };
+    let has = |r: &Ref| gets.iter().any(|g| !see.values(*r, g).is_empty());
+    let mut front: Vec<Ref> = together(|| l.into_par_iter().with_min_len(256).map(|n| see.of(n)).filter(is_here).filter(has).collect());
     front.sort_unstable();
     front.dedup();
     by_title(see, &mut front, false);

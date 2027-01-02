@@ -23,7 +23,7 @@ use seekore::seeker::Seeker;
 use serde_json::{Map, Value as Json, json};
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::sync::{Arc, RwLock, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use umodo_formats::query::words::{file_kind, is_disk, key_stem, kind_stem};
 use umodo_formats::query::{Matcher, Query, Test, parse};
@@ -218,7 +218,8 @@ impl State {
     pub(crate) fn wording(&self, n: u32) -> Vec<Value> {
         let Some((_, t)) = self.brought.of.get(&n) else { return vec![] };
         let of = self.type_at(n);
-        let is_text = |k: &str| of.and_then(|t| t.infos.iter().find(|i| i.0 == k)).is_none_or(|i| matches!(i.1, Kind::Text | Kind::Choice | Kind::File | Kind::Item));
+        let is_text =
+            |k: &str| of.and_then(|t| t.infos.iter().find(|i| i.0 == k)).is_none_or(|i| matches!(i.1, Kind::Text | Kind::Choice | Kind::File | Kind::Item));
         let mut out = vec![];
         for (_, v) in t.infos.iter().filter(|i| is_text(i.0)) {
             match v {
@@ -520,7 +521,9 @@ impl Core {
         s.know_types();
         // What is there already, whoever has it.
         for w in needs {
-            let here = |b: &Brought| Some((b.lists.get(w).cloned().unwrap_or_default(), b.whole.contains(w), b.trouble.get(w).cloned())).filter(|x| x.1 || !x.0.is_empty());
+            let here = |b: &Brought| {
+                Some((b.lists.get(w).cloned().unwrap_or_default(), b.whole.contains(w), b.trouble.get(w).cloned())).filter(|x| x.1 || !x.0.is_empty())
+            };
             let Some((l, whole, trouble)) = here(&main.brought).or_else(|| others.iter().find_map(|t| here(&t.say.state().brought))) else { continue };
             let put: Vec<Arc<Thing>> = l.into_values().map(|t| t.1).collect();
             let l = s.bring(w, &[], &put, |t| main.said_of(&w.app, t), &[]);
@@ -528,7 +531,7 @@ impl Core {
             s.note(w, whole, &trouble);
         }
         drop(main);
-        let t = Arc::new(Table { needs: needs.to_vec(), say: Say(Arc::new(RwLock::new(s))) });
+        let t = Arc::new(Table { needs: needs.to_vec(), say: Say::new(s) });
         l.push(Arc::downgrade(&t));
         t
     }
@@ -572,10 +575,15 @@ impl Core {
         let all = lock(&self.tables);
         for t in all.iter().filter_map(Weak::upgrade) {
             let main = self.read();
-            let mut s = t.say.0.write().unwrap_or_else(|e| e.into_inner());
+            let mut s = t.say.0.write();
             let about = |w: &Wanted, t: &Thing| ids.contains(&id_of(&w.app, t)) || read_id(&t.of).is_some_and(|o| ids.contains(&o));
-            let l: Vec<(Wanted, Vec<Arc<Thing>>)> =
-                s.brought.lists.iter().map(|(w, l)| (w.clone(), l.values().filter(|x| about(w, &x.1)).map(|x| x.1.clone()).collect::<Vec<_>>())).filter(|x| !x.1.is_empty()).collect();
+            let l: Vec<(Wanted, Vec<Arc<Thing>>)> = s
+                .brought
+                .lists
+                .iter()
+                .map(|(w, l)| (w.clone(), l.values().filter(|x| about(w, &x.1)).map(|x| x.1.clone()).collect::<Vec<_>>()))
+                .filter(|x| !x.1.is_empty())
+                .collect();
             for (w, l) in l {
                 let n = s.bring(&w, &[], &l, |t| main.said_of(&w.app, t), &[]);
                 s.told(&n, &[]);
@@ -601,7 +609,7 @@ impl Core {
                 });
             }
             for t in tables.iter().filter_map(Weak::upgrade).filter(|t| t.needs.contains(w)) {
-                let (main, mut s) = (self.read(), t.say.0.write().unwrap_or_else(|e| e.into_inner()));
+                let (main, mut s) = (self.read(), t.say.0.write());
                 let (cut, put) = changes(s.brought.lists.get(w), cut.clone(), put.clone(), whole);
                 let l = s.bring(w, &cut, &put, |t| main.said_of(&w.app, t), &[]);
                 s.told(&l, &[]);
@@ -649,7 +657,7 @@ impl Umodex {
         gone.iter().for_each(|w| self.bring(w, true, vec![], vec![]));
         for t in self.core.all_tables() {
             let main = self.core.read();
-            let mut s = t.say.0.write().unwrap_or_else(|e| e.into_inner());
+            let mut s = t.say.0.write();
             s.brought.types = main.brought.types.clone();
             s.know_types();
         }
@@ -759,11 +767,15 @@ impl Umodex {
 impl Live {
     /// What it looks for that apps can bring.
     pub fn wants(&self) -> Vec<Wanted> {
-        self.over().needs
+        self.over().map_or(vec![], |o| o.needs)
     }
 
     /// In which row a thing of an app is, by its kind and its key.
     pub fn place_of(&self, app: &str, kind: &str, key: &str) -> Option<usize> {
-        self.place_at(|state, disks| Some(See { state, disks, now: &Now::here(), bundles: &[] }.of(state.find_thing(app, kind, key)?)))
+        self.place_at(|state, disks| ref_of(app, kind, key, state, disks))
     }
+}
+
+pub(crate) fn ref_of(app: &str, kind: &str, key: &str, state: &State, disks: &[&Disk]) -> Option<Ref> {
+    Some(See { state, disks, now: &Now::here(), bundles: &[] }.of(state.find_thing(app, kind, key)?))
 }

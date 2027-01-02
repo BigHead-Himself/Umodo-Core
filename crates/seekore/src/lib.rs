@@ -8,6 +8,7 @@ pub mod build;
 pub mod disk;
 pub mod find;
 pub mod found;
+pub mod hurry;
 pub mod live;
 pub mod names;
 #[cfg(windows)]

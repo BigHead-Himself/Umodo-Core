@@ -7,13 +7,15 @@ use crate::bind::State;
 use crate::brought::WORDING;
 use crate::items::{Items, Val};
 use crate::see::{See, Way};
+use parking_lot::{RwLock, RwLockReadGuard};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use seekore::bits::Bits;
 use seekore::disk::Disk;
 use seekore::find::{OnlyFiles, Others};
+use seekore::hurry::{hurries, together};
 use seekore::plan::{PathTest, Plan};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use umodo_formats::fold::fold;
 use umodo_formats::formula::{self, Formula};
 use umodo_formats::infos::InfoPath;
@@ -162,7 +164,13 @@ pub fn known(s: &State, n: u32, k: &Key) -> Vec<Value> {
         "created" => time(i.of.as_ref().and_then(|o| o.created.1)),
         "name-length" => vec![Value::Number(name().chars().count() as f64)],
         "id" => text(crate::items::id_text(i.id)),
-        "file-kind" => if i.of.is_some() { text(kind_of_file(&name()).into()) } else { vec![] },
+        "file-kind" => {
+            if i.of.is_some() {
+                text(kind_of_file(&name()).into())
+            } else {
+                vec![]
+            }
+        }
         "kind" => Some(s.items.kind_of(n)).filter(|k| !k.is_empty()).map(|k| Value::Text(k.into())).into_iter().collect(),
         // When something was last said about it.
         "said" => time(Some(i.last.time)),
@@ -361,8 +369,8 @@ impl State {
         let mut out = Bits::none(self.items.list.len());
         let fits = |n: &u32| self.items.list[*n as usize].is_there() && only(*n) && self.fits(*n, w, now, near.get(), disks);
         let found: Vec<u32> = match self.few(w) {
-            Some(l) => l.into_par_iter().with_min_len(64).filter(fits).collect(),
-            None => (0..self.items.list.len() as u32).into_par_iter().with_min_len(256).filter(fits).collect(),
+            Some(l) => together(|| l.into_par_iter().with_min_len(64).filter(fits).collect()),
+            None => together(|| (0..self.items.list.len() as u32).into_par_iter().with_min_len(256).filter(fits).collect()),
         };
         found.into_iter().for_each(|n| out.set(n));
         out
@@ -403,11 +411,7 @@ impl State {
         let i: &Items = &self.items;
         match w {
             Want::Tag(_) => Some(self.having(&self.key("tag"))),
-            Want::Key { key, or_none: false, .. }
-                if key.file.is_none() && !is_known(&key.stem) =>
-            {
-                Some(self.having(key))
-            }
+            Want::Key { key, or_none: false, .. } if key.file.is_none() && !is_known(&key.stem) => Some(self.having(key)),
             Want::Kind(l) if l.iter().all(|k| k.1.is_empty() && k.2.is_none()) => {
                 let mut few: Vec<u32> = l.iter().filter_map(|k| i.kinds.find(&k.0)).flat_map(|k| i.being[k as usize].iter().copied()).collect();
                 few.extend(self.having(&self.key("kind")));
@@ -453,13 +457,22 @@ impl Near {
     }
 }
 
+/// Who is in a hurry doesn't stand in line behind somebody who wants to change something and waits for the others.
+pub(crate) fn read(l: &RwLock<State>) -> RwLockReadGuard<'_, State> {
+    if hurries() { l.read_recursive() } else { l.read() }
+}
+
 /// What the file search asks Umodex.
 #[derive(Clone)]
 pub struct Say(pub Arc<RwLock<State>>);
 
 impl Say {
-    pub fn state(&self) -> std::sync::RwLockReadGuard<'_, State> {
-        self.0.read().unwrap_or_else(|e| e.into_inner())
+    pub(crate) fn new(s: State) -> Say {
+        Say(Arc::new(RwLock::new(s)))
+    }
+
+    pub fn state(&self) -> RwLockReadGuard<'_, State> {
+        read(&self.0)
     }
 }
 

@@ -2,9 +2,10 @@
 
 use crate::build::{Batch, Numbers, build_numbered};
 use crate::disk::{Disk, Meta, NONE, attr};
-use crate::sys::{Dir, Fail, about};
+use crate::sys::{Dir, Fail, Opener, about};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 use umodo_formats::fold::fold;
 
 /// What to read, and what to leave out.
@@ -121,20 +122,62 @@ pub(crate) fn walk(top: Dir, first: u32, o: &Options, p: &Progress, each: &(dyn 
     // Reading folders is mostly waiting, so more of them at a time than there are processors.
     let threads = if o.threads > 0 { o.threads } else { std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 16) };
     let w = Walk { o, p, each, next: AtomicU32::new(first + 1), out: (0..threads).map(|_| Default::default()).collect(), missed: Default::default() };
-    // One that needs no other threads: small folders come up all the time while watching.
-    let pool = match rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|i| format!("seekore-scan-{i}")).build() {
-        Ok(p) => p,
-        Err(_) => return (vec![], vec![(first, top.meta().id)]),
-    };
-    pool.scope(|s| w.folder(s, &top, first));
-    drop(pool);
-    (w.out.into_iter().flat_map(|m| m.into_inner().unwrap_or_default()).collect(), w.missed.into_inner().unwrap_or_default())
+    // Small folders come up all the time while watching: those need no other threads.
+    let (w, start, mut n) = (&w, Instant::now(), 0);
+    let mut open = w.folder(&top, first);
+    while n < 32
+        && start.elapsed() < Duration::from_millis(20)
+        && let Some(f) = open.pop()
+    {
+        open.extend(w.open(f));
+        n += 1;
+    }
+    drop(top);
+    if !open.is_empty() {
+        match rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|i| format!("seekore-scan-{i}")).build() {
+            Ok(pool) => pool.scope(|s| open.into_iter().for_each(|f| s.spawn(move |s| w.go_on(s, f)))),
+            Err(_) => {
+                while let Some(f) = open.pop() {
+                    open.extend(w.open(f));
+                }
+            }
+        }
+    }
+    let all = w.out.iter().flat_map(|m| std::mem::take(&mut *m.lock().unwrap_or_else(|e| e.into_inner()))).collect();
+    (all, std::mem::take(&mut *w.missed.lock().unwrap_or_else(|e| e.into_inner())))
+}
+
+/// A folder that hasn't been read yet.
+struct Below {
+    path: Vec<u8>,
+    opener: Opener,
+    /// The number that it has in the walk, and the one on the disk.
+    own: u32,
+    id: u32,
 }
 
 impl Walk<'_> {
-    fn folder<'s>(&'s self, s: &rayon::Scope<'s>, dir: &Dir, number: u32) {
+    /// Reads a folder, and those below it in other threads.
+    fn go_on<'s>(&'s self, s: &rayon::Scope<'s>, f: Below) {
+        for f in self.open(f) {
+            s.spawn(move |s| self.go_on(s, f));
+        }
+    }
+
+    fn open(&self, f: Below) -> Vec<Below> {
+        match f.opener.open(&f.path, f.id) {
+            Ok(d) => return self.folder(&d, f.own),
+            Err(Fail::Closed) => drop(self.p.closed.fetch_add(1, Relaxed)),
+            Err(Fail::Gone) => self.missed.lock().unwrap_or_else(|e| e.into_inner()).push((f.own, f.id)),
+        }
+        vec![]
+    }
+
+    /// Reads a folder. What comes back are those in it: each is only opened when its turn comes, so that there are never many open
+    /// at a time.
+    fn folder(&self, dir: &Dir, number: u32) -> Vec<Below> {
         if self.p.stop.load(Relaxed) {
-            return;
+            return vec![];
         }
         (self.each)(dir);
         let mut out = self.out[rayon::current_thread_index().unwrap_or(0) % self.out.len()].lock().unwrap_or_else(|e| e.into_inner());
@@ -143,7 +186,7 @@ impl Walk<'_> {
         }
         let b = out.last_mut().unwrap();
         let from = b.len();
-        let mut below: Vec<(Vec<u8>, u32, u32)> = vec![];
+        let mut below = vec![];
         let r = dir.list(&mut |i| {
             let mut own = NONE;
             if i.meta.attr & attr::FOLDER != 0 {
@@ -152,7 +195,7 @@ impl Walk<'_> {
                 }
                 own = self.next.fetch_add(1, Relaxed);
                 if i.enter {
-                    below.push((i.name.to_vec(), own, i.meta.id));
+                    below.push(Below { path: crate::join(&dir.path, i.name), opener: dir.opener(), own, id: i.meta.id });
                 }
             }
             b.push(number, own, i.name, i.meta);
@@ -164,17 +207,7 @@ impl Walk<'_> {
             Err(Fail::Gone) => self.missed.lock().unwrap_or_else(|e| e.into_inner()).push((number, dir.meta().id)),
             Ok(()) => {}
         }
-        for (name, own, id) in below {
-            // Opened only when its turn comes, so that there are never many open at a time.
-            let (path, o) = (crate::join(&dir.path, &name), dir.opener());
-            s.spawn(move |s| match o.open(&path, id) {
-                Ok(d) => self.folder(s, &d, own),
-                Err(Fail::Closed) => {
-                    self.p.closed.fetch_add(1, Relaxed);
-                }
-                Err(Fail::Gone) => self.missed.lock().unwrap_or_else(|e| e.into_inner()).push((own, id)),
-            });
-        }
+        below
     }
 }
 

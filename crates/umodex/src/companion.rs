@@ -8,7 +8,6 @@ use crate::brought::is_giver;
 use crate::facts::{WEAK, file_id};
 use crate::items::{Id, Item, Stamp, Told, id_text, read_id, tight};
 use crate::places::{Here, Seen};
-use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use seekore::disk::Disk;
 use seekore::live::Changed;
@@ -294,23 +293,21 @@ pub fn spread(r: &Read, disks: &[&Disk]) -> Vec<(Whom, Act)> {
     }
     files.sort();
     type Made = (Whom, Act, Vec<(String, String)>);
-    let mut made: Vec<Made> = files
-        .par_iter()
-        .with_min_len(64)
-        .flat_map_iter(|(p, folder)| {
-            rules.iter().filter_map(move |(e, files, except)| {
-                if files.folders != *folder || except.iter().any(|x| x.folders == *folder && x.fits(p).is_some()) {
-                    return None;
-                }
-                let with = files.fits(p)?;
-                let infos = Infos(e.infos.0.iter().map(|(k, v)| (k.clone(), filled(v, &with))).collect());
-                let a = act(&e.item, &e.title.as_ref().map(|t| fill(t, &with)), &infos, &e.tags.iter().map(|t| fill(t, &with)).collect::<Vec<_>>());
-                let parents =
-                    e.parent.0.iter().filter_map(|(k, v)| Some((k.clone(), Value::read(&filled(v, &with), None).say())).filter(|x| !x.1.is_empty())).collect();
-                Some((Whom::Path(format!("{}/{p}", r.folder.trim_end_matches('/'))), a, parents))
-            })
-        })
-        .collect();
+    let one = |(p, folder): &(String, bool)| -> Vec<Made> {
+        let fits = |(e, files, except): &(&Each, Paths, Vec<Paths>)| {
+            if files.folders != *folder || except.iter().any(|x| x.folders == *folder && x.fits(p).is_some()) {
+                return None;
+            }
+            let with = files.fits(p)?;
+            let infos = Infos(e.infos.0.iter().map(|(k, v)| (k.clone(), filled(v, &with))).collect());
+            let a = act(&e.item, &e.title.as_ref().map(|t| fill(t, &with)), &infos, &e.tags.iter().map(|t| fill(t, &with)).collect::<Vec<_>>());
+            let parents =
+                e.parent.0.iter().filter_map(|(k, v)| Some((k.clone(), Value::read(&filled(v, &with), None).say())).filter(|x| !x.1.is_empty())).collect();
+            Some((Whom::Path(format!("{}/{p}", r.folder.trim_end_matches('/'))), a, parents))
+        };
+        rules.iter().filter_map(fits).collect()
+    };
+    let mut made: Vec<Made> = crate::aside(&files, one).into_iter().flatten().collect();
     // The parents: an item of this kind and name that a pattern has made, the one nearest above; otherwise a new one.
     let mut named: FxHashMap<(String, String), Vec<String>> = FxHashMap::default();
     for (w, a, _) in &made {

@@ -1,7 +1,7 @@
 //! Windows: on NTFS the disk's own journal says which files have changed, also while nobody was watching. On other
 //! disks Windows tells it, as long as somebody listens.
 
-use super::{Changed, Ends, How, Kept, Round, State, is_still, poll};
+use super::{Change, Changed, Ends, How, Kept, Round, State, is_still, poll};
 use crate::disk::{Disk, Ids, Journal, Meta, NONE, attr};
 use crate::ntfs::{self, Now, READ_JOURNAL, READ_JOURNAL_WITHOUT_NAMES, ROOT, Table};
 use crate::sys::{Handle, Look, NtfsFile, by_number, last_error, look, open, u32_at};
@@ -375,6 +375,7 @@ impl Source {
                 last: false,
             };
             for (f, s) in files.iter().zip(now) {
+                p.d.rest();
                 let n = asked.get(&(f.file as u32)).copied().unwrap_or(0);
                 p.last = n >= AGAIN.len();
                 match s {
@@ -414,7 +415,8 @@ impl Source {
             if lost {
                 moved.append(&mut new);
                 self.lost.set(Some(Instant::now()));
-                away |= p.away || !is_still(&k.root, p.d.id(p.d.root()));
+                let id = p.d.id(p.d.root());
+                away |= p.away || !p.d.ask(|| is_still(&k.root, id));
             }
             if self.lost.get().is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
                 for e in moved.into_iter().flat_map(|n| p.d.by_id(n)) {
@@ -463,10 +465,10 @@ fn may_be_in(d: &Disk, files: &[ntfs::Entry], place: &FxHashMap<u32, usize>) -> 
 }
 
 /// Some files on their way into the index.
-struct Pass<'a> {
+struct Pass<'a, 'b> {
     s: &'a Source,
     k: &'a Kept,
-    d: &'a mut Disk,
+    d: &'a mut Change<'b>,
     out: Changed,
     /// New folders whose contents have to be read, by their numbers.
     fresh: Vec<u32>,
@@ -480,7 +482,7 @@ struct Pass<'a> {
     last: bool,
 }
 
-impl Pass<'_> {
+impl Pass<'_, '_> {
     /// `moved`: what is in it may be unknown yet, because it can come from somewhere that isn't indexed. Returns whether
     /// it has a place in the index.
     fn there(&mut self, number: u32, m: Meta, names: Vec<(In, Vec<u8>)>, moved: bool, deep: u32) -> bool {
@@ -503,9 +505,12 @@ impl Pass<'_> {
         let there = !want.is_empty();
         let d = &mut *self.d;
         let mut old = d.by_id(number);
-        if !there && !old.is_empty() && !old.contains(&root) && (self.away || !is_still(&self.k.root, d.id(root))) {
-            self.away = true;
-            return false;
+        if !there && !old.is_empty() && !old.contains(&root) {
+            let id = d.id(root);
+            if self.away || !d.ask(|| is_still(&self.k.root, id)) {
+                self.away = true;
+                return false;
+            }
         }
         if old.contains(&root) {
             d.change(root, m, &mut self.out);
@@ -581,7 +586,8 @@ impl Pass<'_> {
                 // The folder is asked after the file, and then the file once more: both have to be what they were.
                 let e = self.folder_at(p, deep);
                 let still = |l: Look| matches!(l, Look::There(m) if m.id == number) || matches!(l, Look::Closed);
-                match e.filter(|_| still(look(&crate::join(&[self.s.letter.as_bytes(), p].concat(), name)))) {
+                let whole = crate::join(&[self.s.letter.as_bytes(), p].concat(), name);
+                match e.filter(|_| still(self.d.ask(|| look(&whole)))) {
                     None => return Spot::Moving,
                     e => e,
                 }
@@ -601,7 +607,7 @@ impl Pass<'_> {
         if number == ROOT || deep > 200 || self.outside.contains(&number) {
             return None;
         }
-        if let Found::There(m, names) = self.s.now(whole)
+        if let Found::There(m, names) = self.d.ask(|| self.s.now(whole))
             && m.attr & attr::FOLDER != 0
         {
             self.there(number, m, names, true, deep + 1);
@@ -623,7 +629,7 @@ impl Pass<'_> {
         if there && e == self.d.root() {
             return Some(e);
         }
-        let m = match look(&whole) {
+        let m = match self.d.ask(|| look(&whole)) {
             Look::There(m) if m.id != 0 => m,
             Look::Gone => return None,
             // One that says nothing about itself is where it was, for all that is known.

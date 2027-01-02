@@ -459,7 +459,14 @@ fn a_small_result_takes_little() {
     println!("a folder: {quick:?}, going past all files: {all:?}");
     assert!(quick * 10 < all, "{quick:?} {all:?}");
     // Folders with too much in them are found by going past all files, and it is the same.
-    for (text, total) in [("in:\"C:/part 7\"", Some(334 * 3)), ("in:C:/", Some(300_300)), ("\"C:/part 7\"", None), ("in:D:/", Some(0)), ("in:case:\"C:/part 7\"", Some(334 * 3)), ("in:case:\"C:/Part 7\"", Some(0))] {
+    for (text, total) in [
+        ("in:\"C:/part 7\"", Some(334 * 3)),
+        ("in:C:/", Some(300_300)),
+        ("\"C:/part 7\"", None),
+        ("in:D:/", Some(0)),
+        ("in:case:\"C:/part 7\"", Some(334 * 3)),
+        ("in:case:\"C:/Part 7\"", Some(0)),
+    ] {
         let f = seek(text).0;
         let want: usize = disks.iter().map(|d| d.find(&Plan::read(text, &now)).count()).sum();
         assert_eq!(f.total, want, "{text}");
@@ -533,9 +540,18 @@ fn rows_in_every_order() {
                         assert_eq!(f.rows(&disks, a..b).unwrap(), all[a.min(all.len())..b.min(all.len())], "seed {seed} {by:?} {a}..{b}");
                     }
                 }
-                if let Some(h) = rng.choice(&all) {
-                    assert_eq!(f.row_of(&disks, *h).map(|r| all[r]), Some(*h));
+                // Where each of them is, whether all of them are in order already or only the first ones.
+                let f = search(&disks, &plan, Sort { by, down, folders_first }, &OnlyFiles, None);
+                assert!(f.rows(&disks, 0..1).is_some() && f.is_ready(0..1.min(all.len())));
+                for _ in 0..all.len().min(20) {
+                    let n = rng.usize(..all.len());
+                    assert_eq!(f.row_of(&disks, all[n]), Some(n), "seed {seed} {by:?} down {down} folders first {folders_first}");
                 }
+                let f = search(&disks, &plan, Sort { by, down, folders_first }, &OnlyFiles, None);
+                assert!(f.is_ready(0..0) && (all.is_empty() || !f.is_ready(0..1)));
+                f.rows(&disks, 0..2);
+                f.order_all(&disks);
+                assert!(f.is_ready(0..usize::MAX) && f.rows(&disks, 0..usize::MAX).unwrap() == all);
             }
         }
         // Copies, single ones, one of each.

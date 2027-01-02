@@ -4,7 +4,6 @@
 //! have two versions of the same file.
 
 use crate::items::{Items, Told};
-use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -143,7 +142,7 @@ impl Logs {
         let lines: Vec<&[u8]> = text.split(|c| *c == b'\n').filter(|l| !l.trim_ascii().is_empty()).collect();
         // Not all at once, because read acts take much more room than their text.
         for (part, lines) in lines.chunks(1 << 15).enumerate() {
-            let acts: Vec<Result<Option<Act>, String>> = lines.par_iter().with_min_len(256).map(|l| read(l)).collect();
+            let acts: Vec<Result<Option<Act>, String>> = crate::aside(lines, |l| read(l));
             for (n, a) in acts.into_iter().enumerate() {
                 let r = match a {
                     Ok(None) => continue,

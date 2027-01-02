@@ -7,14 +7,17 @@
 
 use crate::build::Batch;
 use crate::disk::{Disk, Ids, Journal, Meta, NONE, attr};
+use crate::hurry::{hurries, quietly, together};
 use crate::live::Changed;
 use crate::scan::{Missed, Options, Progress, Walked, best, by_folders, walk};
 use crate::sys::{At, Dir, Fail, Look, Opener, look};
+use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::ops::{Deref, DerefMut};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -106,6 +109,44 @@ pub struct Kept {
     written: Mutex<Option<Journal>>,
     stop: here::Stop,
     tell: Box<Tell>,
+}
+
+/// An index while it is being changed. Only one thread gives its entries other places, and what it knows of them still holds after others
+/// have had a look.
+struct Change<'a> {
+    disk: RwLockWriteGuard<'a, Disk>,
+    since: Instant,
+}
+
+impl Change<'_> {
+    /// Lets others have a look if it has taken a while, between two things that are changed.
+    fn rest(&mut self) {
+        if self.since.elapsed() > Duration::from_millis(2) {
+            RwLockWriteGuard::bump(&mut self.disk);
+            self.since = Instant::now();
+        }
+    }
+
+    /// Asks the disk something. It can have to wake up first, and nobody has to wait for that.
+    #[allow(dead_code)]
+    fn ask<R>(&mut self, f: impl FnOnce() -> R) -> R {
+        let r = RwLockWriteGuard::unlocked(&mut self.disk, f);
+        self.since = Instant::now();
+        r
+    }
+}
+
+impl Deref for Change<'_> {
+    type Target = Disk;
+    fn deref(&self) -> &Disk {
+        &self.disk
+    }
+}
+
+impl DerefMut for Change<'_> {
+    fn deref_mut(&mut self) -> &mut Disk {
+        &mut self.disk
+    }
 }
 
 /// Stops keeping it when it goes.
@@ -209,20 +250,27 @@ fn nothing(root: &str) -> Disk {
 }
 
 impl Kept {
+    /// Its index. It can't change meanwhile. Whoever [hurries](crate::hurry::hurry) gets it before changes that are in line.
     pub fn disk(&self) -> RwLockReadGuard<'_, Disk> {
-        self.disk.read().unwrap_or_else(|e| e.into_inner())
+        if hurries() { self.disk.read_recursive() } else { self.disk.read() }
     }
 
     /// Bytes of memory that it takes. Nobody is waited for: while it is being changed, it is what it was before.
     pub fn memory(&self) -> u64 {
-        if let Ok(d) = self.disk.try_read() {
+        if let Some(d) = self.disk.try_read() {
             self.bytes.store(d.memory() as u64, Relaxed);
         }
         self.bytes.load(Relaxed)
     }
 
-    fn change(&self) -> RwLockWriteGuard<'_, Disk> {
-        self.disk.write().unwrap_or_else(|e| e.into_inner())
+    fn change(&self) -> Change<'_> {
+        Change { disk: self.disk.write(), since: Instant::now() }
+    }
+
+    /// Another index in the place of this one. Letting go of the old one takes a moment, and nobody has to wait for that.
+    fn swap(&self, d: Disk) {
+        let old = std::mem::replace(&mut *self.change(), d);
+        drop(old);
     }
 
     fn now(&self) -> MutexGuard<'_, State> {
@@ -322,7 +370,7 @@ impl Kept {
             self.set_state(State::Ready);
             return false;
         }
-        *self.change() = nothing(&self.root);
+        self.swap(nothing(&self.root));
         drop(one);
         self.set_state(State::Asleep);
         true
@@ -360,7 +408,7 @@ impl Kept {
     /// Another index in the place of this one.
     fn put(&self, mut d: Disk) {
         d.about.skip = self.options.skip.clone();
-        *self.change() = d;
+        self.swap(d);
         // It can always be read again, so nobody has to know that it couldn't be kept.
         let _ = self.save();
         (self.tell)(self, &News::Again);
@@ -369,7 +417,8 @@ impl Kept {
     fn save(&self) -> Result<(), String> {
         let f = self.file.as_ref().ok_or("there is no file for it")?;
         let d = self.disk();
-        d.save(f)?;
+        let all: &Disk = &d;
+        quietly(|| together(|| all.save(f)))?;
         *self.written.lock().unwrap_or_else(|e| e.into_inner()) = d.about.journal;
         Ok(())
     }
@@ -379,7 +428,7 @@ impl Kept {
         let d = self.file.as_ref().and_then(|f| Disk::load(f).ok()).filter(|d| d.about.root == self.root && d.about.skip == self.options.skip);
         if let Some(d) = d {
             *self.written.lock().unwrap_or_else(|e| e.into_inner()) = d.about.journal;
-            *self.change() = d;
+            self.swap(d);
             (self.tell)(self, &News::Again);
         }
     }
@@ -517,8 +566,12 @@ impl Kept {
         if n < 1000 || n < if quiet { all / 50 } else { all / 5 } {
             return;
         }
-        let (d, to) = self.disk().tidy();
-        *self.change() = d;
+        let (new, to) = {
+            let d = self.disk();
+            let all: &Disk = &d;
+            quietly(|| together(|| all.tidy()))
+        };
+        self.swap(new);
         numbers(&to);
         (self.tell)(self, &News::Again);
     }
@@ -911,6 +964,7 @@ impl<'a> Round<'a> {
             let mut d = self.kept.change();
             for (who, n, path, names) in seen {
                 for (name, l) in names {
+                    d.rest();
                     let e = d.dirs[n as usize];
                     if e == NONE {
                         // It went because of something else that was seen. Wherever it is now, it will be read there.
@@ -1063,6 +1117,7 @@ impl<'a> Round<'a> {
             if m.attr & attr::FOLDER != 0 && self.kept.options.skips(&crate::join(&dir.path, &name)) {
                 continue;
             }
+            d.rest();
             if let Some(x) = d.put(e, &name, m, &mut self.out) {
                 old.remove(&x);
                 // Another folder can have the name of an old one.
@@ -1198,11 +1253,13 @@ impl Disk {
             v[e as usize] = id;
         }
     }
+}
 
+impl Change<'_> {
     /// Makes what is below a folder the same as what a walk has found. `first` is the number that the folder had in the
     /// walk. Folders that were missed keep what was known of them. `numbers` gets the numbers of all folders, in the walk
     /// and in the index.
-    pub(crate) fn merge(&mut self, folder: u32, first: u32, found: &[Batch], missed: &[Missed], out: &mut Changed, numbers: &mut Vec<(u32, u32)>) {
+    fn merge(&mut self, folder: u32, first: u32, found: &[Batch], missed: &[Missed], out: &mut Changed, numbers: &mut Vec<(u32, u32)>) {
         let mut by: FxHashMap<u32, Vec<(usize, usize)>> = FxHashMap::default();
         for (b, l) in found.iter().enumerate() {
             for i in 0..l.len() {
@@ -1216,6 +1273,7 @@ impl Disk {
             let mut old: FxHashSet<u32> = self.kids_of(n).collect();
             for (b, i) in by.remove(&key).unwrap_or_default() {
                 let (_, own, name, m) = found[b].get(i);
+                self.rest();
                 if let Some(x) = self.put(e, name, m, out) {
                     old.remove(&x);
                     if own != NONE && m.attr & attr::LINK == 0 {

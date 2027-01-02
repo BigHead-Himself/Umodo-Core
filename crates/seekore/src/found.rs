@@ -10,6 +10,7 @@
 use crate::bits::{Bits, Ranks, Set};
 use crate::disk::{Disk, NONE, attr};
 use crate::find::Others;
+use crate::hurry::together;
 use crate::names::order;
 use crate::plan::{Key, Plan};
 use rayon::prelude::*;
@@ -18,8 +19,8 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
-use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, MutexGuard};
 use umodo_formats::query::Twins;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,10 +85,10 @@ impl Codes {
             if self.ready == 0 && r.end < self.all.len() / 4 {
                 // The first screens of many hits: put only those in front.
                 self.all.select_nth_unstable(r.end - 1);
-                self.all[..r.end].par_sort_unstable();
+                together(|| self.all[..r.end].par_sort_unstable());
                 self.ready = r.end;
             } else {
-                self.all[self.ready..].par_sort_unstable();
+                together(|| self.all[self.ready..].par_sort_unstable());
                 self.ready = self.all.len();
             }
         }
@@ -107,6 +108,11 @@ pub fn search(disks: &[&Disk], plan: &Plan, sort: Sort, others: &dyn Others, sto
 
 /// For results that stay up to date.
 impl Found {
+    /// Nothing, before anything was searched.
+    pub(crate) fn nothing(sort: Sort) -> Found {
+        Found { on: vec![], total: 0, sort, stamps: vec![], order: Mutex::new(Order::Unknown) }
+    }
+
     /// Says whether this entry fits now. Is that new? None: the disk was sorted anew, so search again.
     pub fn put(&mut self, disk: usize, d: &Disk, e: u32, fits: bool) -> Option<bool> {
         self.has(disk, d).then(|| self.on[disk].put(e, fits, d.len()))
@@ -204,25 +210,12 @@ impl Found {
         if rows.is_empty() {
             return Some(vec![]);
         }
-        let mut o = self.order.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(*o, Order::Unknown) {
-            *o = if self.sort.by == By::Name { self.names(disks) } else { self.codes(disks) };
-        }
-        // Which stretch of each group is asked for.
-        fn each<G>(groups: &mut [G], rows: &Range<usize>, len: impl Fn(&G) -> usize, mut f: impl FnMut(&mut G, Range<usize>)) {
-            let mut before = 0;
-            for g in groups {
-                let len = len(g);
-                let r = rows.start.max(before)..rows.end.min(before + len);
-                if r.start < r.end {
-                    f(g, r.start - before..r.end - before);
-                }
-                before += len;
-            }
-        }
+        let mut o = self.ordered(disks);
         let mut out = Vec::with_capacity(rows.len());
         match &mut *o {
-            Order::Names(groups) => each(groups, &rows, |g| g.iter().map(Row::len).sum(), |g, r| merged(disks, g, r, self.sort.down, &mut out)),
+            Order::Names(groups) => {
+                each(groups, &rows, |g| g.iter().map(Row::len).sum(), |g, r| ByName { disks, rows: g, down: self.sort.down }.rows(r, &mut out))
+            }
             Order::Codes(groups, at, late) => {
                 let hit = |c: &u64| {
                     let h = hit(at, *c as u32);
@@ -235,13 +228,73 @@ impl Found {
         Some(out)
     }
 
+    /// Its order, which is made when somebody asks for the first time.
+    fn ordered(&self, disks: &[&Disk]) -> MutexGuard<'_, Order> {
+        let mut o = self.order.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*o, Order::Unknown) {
+            *o = if self.sort.by == By::Name { self.names(disks) } else { self.codes(disks) };
+        }
+        o
+    }
+
+    /// Are these rows there at once? Otherwise they have to be put in order first, which takes a while if there are many.
+    pub fn is_ready(&self, rows: Range<usize>) -> bool {
+        let rows = rows.start.min(self.total)..rows.end.min(self.total);
+        let mut is = true;
+        match &mut *self.order.lock().unwrap_or_else(|e| e.into_inner()) {
+            Order::Unknown => is = rows.is_empty(),
+            Order::Names(_) => {}
+            Order::Codes(groups, ..) => each(groups, &rows, |g| g.all.len(), |g, r| is &= r.end <= g.ready),
+        }
+        is
+    }
+
+    /// Puts all rows in order, so that any of them are there at once. Whoever asks for the first ones meanwhile needn't wait.
+    pub fn order_all(&self, disks: &[&Disk]) {
+        if !self.is_of(disks) {
+            return;
+        }
+        let groups = match &*self.ordered(disks) {
+            Order::Codes(groups, ..) => groups.len(),
+            _ => 0,
+        };
+        for n in 0..groups {
+            let (ready, mut all) = match &*self.ordered(disks) {
+                Order::Codes(groups, ..) if groups[n].ready < groups[n].all.len() => (groups[n].ready, groups[n].all.clone()),
+                _ => continue,
+            };
+            together(|| all[ready..].par_sort_unstable());
+            if let Order::Codes(groups, ..) = &mut *self.ordered(disks) {
+                groups[n] = Codes { ready: all.len(), all };
+            }
+        }
+    }
+
     /// Which row an entry is in.
     pub fn row_of(&self, disks: &[&Disk], h: Hit) -> Option<usize> {
-        if !self.on.get(h.disk)?.get(h.entry) {
+        if !self.is_of(disks) || !self.on.get(h.disk)?.get(h.entry) {
             return None;
         }
-        // Lists that people look at are short, or sorted by name; going through them is quick enough.
-        (0..self.total).step_by(4096).find_map(|a| self.rows(disks, a..a + 4096)?.iter().position(|x| *x == h).map(|i| a + i))
+        let mut before = 0;
+        let row = match &mut *self.ordered(disks) {
+            Order::Names(groups) => {
+                let n = usize::from(groups.len() > 1 && !disks[h.disk].is_folder(h.entry));
+                before = groups[..n].iter().flatten().map(Row::len).sum();
+                Some(ByName { disks, rows: &groups[n], down: self.sort.down }.row_of(h))
+            }
+            Order::Codes(groups, at, late) => {
+                let n = at[h.disk] + late[h.disk].place(h.entry);
+                let is = |c: &u64| *c as u32 == n;
+                groups.iter_mut().find_map(|g| {
+                    let len = g.all.len();
+                    let row = g.all.iter().any(is).then(|| g.rows(0..len).iter().position(is)).flatten();
+                    before += if row.is_none() { len } else { 0 };
+                    row
+                })
+            }
+            Order::Unknown => None,
+        };
+        row.map(|r| before + r).filter(|r| *r < self.total)
     }
 
     /// The hits, per disk; or first the folders and then the files.
@@ -284,10 +337,11 @@ impl Found {
             let one = |g: &Vec<Set>| {
                 let mut all: Vec<u64> = vec![];
                 for (k, s) in g.iter().enumerate() {
-                    all.par_extend(s.par().map(|e| {
+                    let of = |e| {
                         let c = code(k, e);
                         ((if down { !c } else { c }) as u64) << 32 | (at[k] + names[k].place(e)) as u64
-                    }));
+                    };
+                    together(|| all.par_extend(s.par().map(of)));
                 }
                 Codes { all, ready: 0 }
             };
@@ -311,12 +365,9 @@ impl Found {
     fn ranks(&self, disks: &[&Disk]) -> Places {
         match self.sort.by {
             By::Size => {
-                let mut l: Vec<u64> = disks
-                    .iter()
-                    .zip(&self.on)
-                    .flat_map(|(d, s)| s.par().map(|e| d.size(e)).filter(|s| *s >= SMALL).collect::<Vec<_>>())
-                    .collect();
-                l.par_sort_unstable();
+                let large = |(d, s): (&&Disk, &Set)| together(|| s.par().map(|e| d.size(e)).filter(|s| *s >= SMALL).collect::<Vec<_>>());
+                let mut l: Vec<u64> = disks.iter().zip(&self.on).flat_map(large).collect();
+                together(|| l.par_sort_unstable());
                 l.dedup();
                 Places::Sizes(l)
             }
@@ -346,7 +397,7 @@ impl Found {
                         }
                         l
                     };
-                    s.par().fold(Known::default, add).reduce(Known::default, both)
+                    together(|| s.par().fold(Known::default, add).reduce(Known::default, both))
                 };
                 let set: Known = disks.iter().zip(&self.on).map(|(d, s)| of(d, s)).reduce(both).unwrap_or_default();
                 let mut l: Vec<Box<[u8]>> = set.into_keys().collect();
@@ -397,19 +448,26 @@ fn ext_of(d: &Disk, e: u32) -> &[u8] {
 
 /// The place of each folder when all are sorted by their paths.
 fn folders_by_path(d: &Disk) -> Vec<u32> {
+    // Each with the folder that it is in. Those in the same one lie by their names, but for new ones. (Their lists have all the files
+    // too, and going past millions of those takes seconds.)
+    let up = |e: u32| {
+        let (p, i) = d.part(e);
+        p.parent[i as usize]
+    };
+    let mut l: Vec<(u32, u32, u32)> = d.dirs.iter().zip(0..).filter(|x| *x.0 != NONE && d.is_there(*x.0)).map(|(e, n)| (up(*e), *e, n)).collect();
+    together(|| l.par_sort_unstable());
+    l.chunk_by_mut(|a, b| a.0 == b.0).filter(|k| d.new_kids.contains_key(&k[0].0)).for_each(|k| k.sort_by(|a, b| by_name(d, a.1, d, b.1)));
+    let mut at = vec![0u32; d.dirs.len() + 1];
+    l.iter().filter(|x| x.0 != NONE).for_each(|x| at[x.0 as usize + 1] += 1);
+    (1..at.len()).for_each(|i| at[i] += at[i - 1]);
     // From the topmost one. What is above it, and nobody sees, stays at 0.
     let mut out = vec![0; d.dirs.len()];
     let mut n = 1;
-    let mut open = vec![d.root()];
-    while let Some(e) = open.pop() {
-        let Some(f) = d.folder(e) else { continue };
+    let mut open = vec![d.root];
+    while let Some(f) = open.pop() {
         out[f as usize] = n;
         n += 1;
-        let mut kids: Vec<u32> = d.kids_of(f).filter(|k| d.is_folder(*k)).collect();
-        if d.new_kids.contains_key(&f) {
-            kids.sort_by(|a, b| by_name(d, *a, d, *b));
-        }
-        open.extend(kids.iter().rev());
+        open.extend(l[at[f as usize] as usize..at[f as usize + 1] as usize].iter().rev().map(|x| x.2));
     }
     out
 }
@@ -425,7 +483,7 @@ fn late(d: &Disk, hits: &Set) -> Vec<(u32, u32)> {
         Set::Few(l) => l[l.partition_point(|e| (*e as usize) < n)..].to_vec(),
         Set::Many(b) => (n as u32..d.len() as u32).filter(|e| b.get(*e)).collect(),
     };
-    new.par_sort_by(|a, b| by_name(d, *a, d, *b));
+    together(|| new.par_sort_by(|a, b| by_name(d, *a, d, *b)));
     let before = |e: u32| {
         let name = (d.folded(e), &*d.name_bytes(e));
         let (mut a, mut b) = (0, names.len());
@@ -545,6 +603,21 @@ impl Row {
         }
     }
 
+    /// How many of them come before this one.
+    fn place(&self, e: u32) -> usize {
+        if let Some((at, _)) = self.new.iter().find(|x| x.1 == e) {
+            return *at;
+        }
+        // Each new one knows its place among all: so many of those before it are old.
+        let n = self.old.before(e);
+        let (mut a, mut b) = (0, self.new.len());
+        while a < b {
+            let m = (a + b) / 2;
+            if self.new[m].0 - m <= n { a = m + 1 } else { b = m }
+        }
+        n + a
+    }
+
     fn bytes(&self) -> usize {
         size_of::<Row>()
             + self.new.capacity() * 16
@@ -555,45 +628,76 @@ impl Row {
     }
 }
 
-/// The rows `r` of what comes out when the lists of all disks are put together by name.
-fn merged(disks: &[&Disk], rows: &[Row], r: Range<usize>, down: bool, out: &mut Vec<Hit>) {
-    let nth = |k: usize, i: usize| rows[k].nth(if down { rows[k].len() - 1 - i } else { i });
-    let less = |a: (usize, u32), b: (usize, u32)| {
-        let o = by_name(disks[a.0], a.1, disks[b.0], b.1);
-        (if down { o.reverse() } else { o }).then(a.0.cmp(&b.0)).is_lt()
-    };
-    // How many of each disk come before the first row: with every look at one hit, about half of what is left of its
-    // disk falls to one side.
-    let mut lo = vec![0; rows.len()];
-    let mut hi: Vec<usize> = rows.iter().map(Row::len).collect();
-    while let Some(k) = (0..rows.len()).filter(|k| hi[*k] > lo[*k]).max_by_key(|k| hi[*k] - lo[*k]) {
-        let mid = (lo[k] + hi[k]) / 2;
-        let x = (k, nth(k, mid));
-        let before: Vec<usize> = (0..rows.len())
-            .map(|j| {
-                if j == k {
-                    return mid;
-                }
-                let (mut a, mut b) = (lo[j], hi[j]);
-                while a < b {
-                    let m = (a + b) / 2;
-                    if less((j, nth(j, m)), x) { a = m + 1 } else { b = m }
-                }
-                a
-            })
-            .collect();
-        if before.iter().sum::<usize>() < r.start {
-            lo = before;
-            lo[k] = mid + 1;
-        } else {
-            hi = before;
+/// What comes out when the lists of all disks are put together by name.
+struct ByName<'a> {
+    disks: &'a [&'a Disk],
+    rows: &'a [Row],
+    down: bool,
+}
+
+impl ByName<'_> {
+    fn nth(&self, disk: usize, i: usize) -> u32 {
+        let r = &self.rows[disk];
+        r.nth(if self.down { r.len() - 1 - i } else { i })
+    }
+
+    fn less(&self, a: (usize, u32), b: (usize, u32)) -> bool {
+        let o = by_name(self.disks[a.0], a.1, self.disks[b.0], b.1);
+        (if self.down { o.reverse() } else { o }).then(a.0.cmp(&b.0)).is_lt()
+    }
+
+    /// How many of this disk come before `x`, which is on another one, if it is known that they end in this stretch.
+    fn before(&self, disk: usize, mut a: usize, mut b: usize, x: (usize, u32)) -> usize {
+        while a < b {
+            let m = (a + b) / 2;
+            if self.less((disk, self.nth(disk, m)), x) { a = m + 1 } else { b = m }
+        }
+        a
+    }
+
+    fn rows(&self, r: Range<usize>, out: &mut Vec<Hit>) {
+        let rows = self.rows;
+        // How many of each disk come before the first row: with every look at one hit, about half of what is left of its
+        // disk falls to one side.
+        let mut lo = vec![0; rows.len()];
+        let mut hi: Vec<usize> = rows.iter().map(Row::len).collect();
+        while let Some(k) = (0..rows.len()).filter(|k| hi[*k] > lo[*k]).max_by_key(|k| hi[*k] - lo[*k]) {
+            let mid = (lo[k] + hi[k]) / 2;
+            let x = (k, self.nth(k, mid));
+            let before: Vec<usize> = (0..rows.len()).map(|j| if j == k { mid } else { self.before(j, lo[j], hi[j], x) }).collect();
+            if before.iter().sum::<usize>() < r.start {
+                lo = before;
+                lo[k] = mid + 1;
+            } else {
+                hi = before;
+            }
+        }
+        for _ in r {
+            let next = (0..rows.len()).filter(|k| lo[*k] < rows[*k].len()).map(|k| (k, self.nth(k, lo[k]))).reduce(|a, b| if self.less(b, a) { b } else { a });
+            let Some((k, e)) = next else { break };
+            lo[k] += 1;
+            out.push(Hit { disk: k, entry: e });
         }
     }
-    for _ in r {
-        let next = (0..rows.len()).filter(|k| lo[*k] < rows[*k].len()).map(|k| (k, nth(k, lo[k]))).reduce(|a, b| if less(b, a) { b } else { a });
-        let Some((k, e)) = next else { break };
-        lo[k] += 1;
-        out.push(Hit { disk: k, entry: e });
+
+    /// The row of one of them.
+    fn row_of(&self, h: Hit) -> usize {
+        let own = |r: &Row| if self.down { r.len() - 1 - r.place(h.entry) } else { r.place(h.entry) };
+        let one = |(k, r): (usize, &Row)| if k == h.disk { own(r) } else { self.before(k, 0, r.len(), (h.disk, h.entry)) };
+        self.rows.iter().enumerate().map(one).sum()
+    }
+}
+
+/// Which stretch of each group these rows are.
+fn each<G>(groups: &mut [G], rows: &Range<usize>, len: impl Fn(&G) -> usize, mut f: impl FnMut(&mut G, Range<usize>)) {
+    let mut before = 0;
+    for g in groups {
+        let len = len(g);
+        let r = rows.start.max(before)..rows.end.min(before + len);
+        if r.start < r.end {
+            f(g, r.start - before..r.end - before);
+        }
+        before += len;
     }
 }
 
@@ -643,9 +747,9 @@ fn twins(disks: &[&Disk], on: &mut [Set], t: Twins, keys: &[Key]) {
     let mut all: Vec<(u64, u32)> = vec![];
     for (k, (d, s)) in disks.iter().zip(on.iter()).enumerate() {
         // Folders are no copies of each other.
-        all.par_extend(s.par().filter(|e| t == Twins::Distinct || d.attr(*e) & attr::FOLDER == 0).map(|e| (code(d, e), at[k] + e)));
+        together(|| all.par_extend(s.par().filter(|e| t == Twins::Distinct || d.attr(*e) & attr::FOLDER == 0).map(|e| (code(d, e), at[k] + e))));
     }
-    all.par_sort_unstable();
+    together(|| all.par_sort_unstable());
     let mut kept: Vec<Vec<u32>> = vec![vec![]; disks.len()];
     for run in all.chunk_by(|a, b| a.0 == b.0) {
         let keep = match t {
@@ -660,12 +764,12 @@ fn twins(disks: &[&Disk], on: &mut [Set], t: Twins, keys: &[Key]) {
         }
     }
     for ((s, mut l), d) in on.iter_mut().zip(kept).zip(disks) {
-        l.par_sort_unstable();
+        together(|| l.par_sort_unstable());
         *s = Set::of(l, d.len());
     }
 }
 
 /// How many bytes all hits have together. What is below a folder that was found counts once more if it was found too.
 pub fn bytes(disks: &[&Disk], on: &[Set]) -> u64 {
-    disks.iter().zip(on).map(|(d, s)| s.par().map(|e| d.size(e)).sum::<u64>()).sum()
+    disks.iter().zip(on).map(|(d, s)| together(|| s.par().map(|e| d.size(e)).sum::<u64>())).sum()
 }

@@ -13,6 +13,7 @@ use rustc_hash::FxHashMap;
 use seekore::bits::Bits;
 use seekore::disk::Disk;
 use seekore::found::Hit;
+use seekore::hurry::together;
 use seekore::plan::{self, Plan};
 use serde_json::{Map, Value as Json};
 use std::collections::hash_map::Entry;
@@ -330,12 +331,14 @@ pub fn bundles(say: &Say, asked: &Asked, s: &Search, disks: &[&Disk], now: &Now)
             out.extend(list.into_iter().map(|(from, of)| Bundle { kind: kind.clone(), from, to: None, of, more: Map::new() }));
         }
     }
-    out.par_iter_mut().for_each(|b| {
-        b.of.sort_unstable();
-        b.of.dedup();
+    together(|| {
+        out.par_iter_mut().for_each(|b| {
+            b.of.sort_unstable();
+            b.of.dedup();
+        })
     });
     let mut out: Vec<(Rank, Bundle)> = out.into_iter().map(|b| (Rank::of(&b.from, now), b)).collect();
-    out.par_sort_by(|a, b| a.0.order(&b.0).then_with(|| a.1.kind.cmp(&b.1.kind)));
+    together(|| out.par_sort_by(|a, b| a.0.order(&b.0).then_with(|| a.1.kind.cmp(&b.1.kind))));
     (out.into_iter().map(|x| x.1).collect(), used)
 }
 
@@ -348,18 +351,17 @@ fn said(see: &See, stem: &str, cond: &Cond, owners: &Owners, range: Option<&Matc
     } else {
         see.state.having(&key).into_iter().filter(has).collect()
     };
-    l.par_iter()
-        .fold(Same::default, |mut out, n| {
-            let r = see.of(*n);
-            let l = crate::find::values(see.state, *n, &key);
-            for v in if stem == "tag" { with_parents(l) } else { l } {
-                if range.is_none_or(|t| t.matches(&v)) && fits(cond, &v, r, Some(*n), owners) {
-                    out.add(v, r);
-                }
+    let one = |mut out: Same, n: &u32| {
+        let r = see.of(*n);
+        let l = crate::find::values(see.state, *n, &key);
+        for v in if stem == "tag" { with_parents(l) } else { l } {
+            if range.is_none_or(|t| t.matches(&v)) && fits(cond, &v, r, Some(*n), owners) {
+                out.add(v, r);
             }
-            out
-        })
-        .reduce(Same::default, Same::with)
+        }
+        out
+    };
+    together(|| l.par_iter().fold(Same::default, one).reduce(Same::default, Same::with))
 }
 
 /// The values of something that every file has.
@@ -381,10 +383,10 @@ fn of_files(see: &See, key: plan::Key, cond: &Cond, owners: &Owners, range: Opti
             }
             out
         };
-        let found = match few {
+        let found = together(|| match few {
             Some(b) => b.iter().collect::<Vec<_>>().into_par_iter().fold(Same::default, one).reduce(Same::default, Same::with),
             None => (0..d.len() as u32).into_par_iter().filter(|e| d.is_there(*e)).fold(Same::default, one).reduce(Same::default, Same::with),
-        };
+        });
         all = all.with(found);
     }
     all

@@ -10,7 +10,6 @@ use crate::bind::{disk_of, numbers_of};
 use crate::facts::Facts;
 use crate::items::Id;
 use crate::{Core, inside, lock, side_by_side};
-use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use seekore::disk::{Disk, Meta};
 use seekore::seeker::Seeker;
@@ -257,7 +256,7 @@ impl Core {
         let mut seen: FxHashSet<String> = Default::default();
         let mut useful = vec![false; lines.len()];
         for (at, part) in lines.chunks(LINES).enumerate().rev() {
-            let read: Vec<Option<Line>> = part.par_iter().with_min_len(64).map(|l| serde_json::from_str(l).ok()).collect();
+            let read: Vec<Option<Line>> = crate::aside(part, |l| serde_json::from_str(l).ok());
             let mut done: Vec<Done> = vec![];
             let mut fresh: Vec<(Line, Meta)> = vec![];
             let act = |s: Says| Act { r#is: s.is, set: s.set, add: s.add, ..Default::default() };
@@ -289,7 +288,12 @@ impl Core {
         }
     }
 
-    fn give_inside(&self, seeker: &Seeker, done: Vec<Done>, ids: &mut Vec<Id>) {
+    fn give_inside(&self, seeker: &Seeker, mut done: Vec<Done>, ids: &mut Vec<Id>) {
+        // Not too many at once: others want to have a look at the items too.
+        while done.len() > 256 {
+            let rest = done.split_off(256);
+            self.give_inside(seeker, std::mem::replace(&mut done, rest), ids);
+        }
         if done.is_empty() {
             return;
         }

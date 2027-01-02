@@ -8,6 +8,7 @@ description = "Finds files by their names while one types, on every system Umodo
 [dependencies]
 umodo-formats.workspace = true
 memchr = "2.8"
+parking_lot = "0.12"
 rayon = "1.12"
 regex = "1.13"
 rustc-hash = "2.1"

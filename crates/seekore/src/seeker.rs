@@ -7,6 +7,7 @@
 use crate::disk::{Disk, attr};
 use crate::find::Others;
 use crate::found::{Found, Hit, Sort, search};
+use crate::hurry::quietly;
 use crate::live::Changed;
 use crate::plan::{Needs, Plan};
 use crate::scan::Options;
@@ -16,7 +17,7 @@ use rustc_hash::FxHashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, RwLock, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use umodo_formats::fold::fold;
@@ -150,7 +151,8 @@ impl Seeker {
         let keepers: Arc<Mutex<Vec<Keeper>>> = Default::default();
         begin(&shared, &keepers)?;
         let (s, k) = (shared.clone(), keepers.clone());
-        let worker = std::thread::Builder::new().name("seekore".into()).spawn(move || s.work(&k)).map_err(|e| e.to_string())?;
+        // (Whoever shows a list has the last one until there is another.)
+        let worker = std::thread::Builder::new().name("seekore".into()).spawn(move || quietly(|| s.work(&k))).map_err(|e| e.to_string())?;
         Ok(Seeker { shared, keepers, worker: Some(worker) })
     }
 
@@ -228,10 +230,22 @@ impl Seeker {
         others: Arc<dyn Others + Send>,
         tell: impl Fn(&Live) + Send + Sync + 'static,
     ) -> Arc<Live> {
+        let l = self.live_soon(plan, sort, others, tell);
+        l.begin();
+        l
+    }
+
+    /// The same, but nothing is searched until somebody [begins](Live::begin) with it, in another thread for example.
+    pub fn live_soon(
+        &self,
+        plan: impl Fn(&Now) -> Plan + Send + Sync + 'static,
+        sort: Sort,
+        others: Arc<dyn Others + Send>,
+        tell: impl Fn(&Live) + Send + Sync + 'static,
+    ) -> Arc<Live> {
         let (start, now) = (Instant::now(), Now::here());
         let first = plan(&now);
         let timely = plan(&Now { at: now.at + 400 * 86_400_000_000, ..now }).node_text() != first.node_text();
-        let found = self.search(&first, sort, &*others, None);
         let l = Arc::new(Live {
             needs: first.needs(),
             plan: RwLock::new(Arc::new(first)),
@@ -239,16 +253,17 @@ impl Seeker {
             timely,
             made: Mutex::new(start),
             others,
-            state: Mutex::new(Shown { found, version: 1 }),
+            first: Once::new(),
+            state: Mutex::new(Shown { found: Arc::new(Found::nothing(sort)), version: 0 }),
             dirty: AtomicBool::new(false),
-            took: AtomicU64::new(start.elapsed().as_micros() as u64),
-            last: Mutex::new(Instant::now()),
+            over: AtomicBool::new(false),
+            took: AtomicU64::new(0),
+            last: Mutex::new(start),
             shared: Arc::downgrade(&self.shared),
             tell: Box::new(tell),
         });
+        // Before the search: whatever changes meanwhile is told.
         self.shared.lives.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(&l));
-        // Something may have changed between the search and now.
-        l.refresh();
         l
     }
 
@@ -314,6 +329,7 @@ impl Seeker {
 impl Drop for Seeker {
     fn drop(&mut self) {
         self.shared.stop.store(true, Relaxed);
+        self.shared.lives().iter().for_each(|l| l.give_up());
         self.shared.wake();
         if let Some(w) = self.worker.take() {
             let _ = w.join();
@@ -389,7 +405,7 @@ impl Shared {
 
     fn with<R>(&self, f: impl FnOnce(&[&Disk]) -> R) -> R {
         let kept = self.disks();
-        let open: Vec<RwLockReadGuard<Disk>> = kept.iter().map(|k| k.disk()).collect();
+        let open: Vec<_> = kept.iter().map(|k| k.disk()).collect();
         f(&open.iter().map(|d| &**d).collect::<Vec<_>>())
     }
 
@@ -452,7 +468,7 @@ impl Shared {
         let mut looked = Instant::now();
         while !self.stop.load(Relaxed) {
             self.lives().iter().for_each(|l| l.time_goes_on());
-            let dirty: Vec<Arc<Live>> = self.lives().into_iter().filter(|l| l.dirty.load(Relaxed)).collect();
+            let dirty: Vec<Arc<Live>> = self.lives().into_iter().filter(|l| l.dirty.load(Relaxed) && l.has_begun()).collect();
             // Searching again takes no more than a tenth of the time, and can wait a little for more changes.
             let next = dirty.iter().map(|l| l.due()).min();
             if next.is_none_or(|n| n > Duration::ZERO) {
@@ -509,7 +525,9 @@ impl Watch {
 }
 
 struct Shown {
-    found: Found,
+    /// Whoever has it keeps it as it is.
+    found: Arc<Found>,
+    /// 0: nothing was searched yet.
     version: u64,
 }
 
@@ -522,9 +540,13 @@ pub struct Live {
     made: Mutex<Instant>,
     needs: Needs,
     others: Arc<dyn Others + Send>,
+    /// The first search.
+    first: Once,
     state: Mutex<Shown>,
     /// It has to be searched again.
     dirty: AtomicBool,
+    /// Nobody waits for it any more.
+    over: AtomicBool,
     /// How long the last search took, in microseconds.
     took: AtomicU64,
     last: Mutex<Instant>,
@@ -537,8 +559,37 @@ impl Live {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn shown(&self) -> (Arc<Found>, u64) {
+        let s = self.state();
+        (s.found.clone(), s.version)
+    }
+
+    /// Searches for the first time, or waits until somebody else has who does.
+    pub fn begin(&self) {
+        self.first.call_once_force(|_| {
+            self.search();
+            // Something that came up meanwhile.
+            if self.dirty.load(Relaxed)
+                && let Some(s) = self.shared.upgrade()
+            {
+                s.wake();
+            }
+        });
+    }
+
+    /// Whether there is something to see.
+    pub fn has_begun(&self) -> bool {
+        self.first.is_completed()
+    }
+
+    /// Nobody waits for it any more: a search that is under way ends at once, and there are no others.
+    pub fn give_up(&self) {
+        self.over.store(true, Relaxed);
+    }
+
     /// How many fit.
     pub fn total(&self) -> usize {
+        self.begin();
         self.state().found.total
     }
 
@@ -565,14 +616,15 @@ impl Live {
         }
     }
 
-    /// Does something with the list and its version while the disks stay as they are. None: the program ends, or the disks
-    /// are read anew all the time.
-    pub fn with<R>(&self, f: impl FnOnce(&Found, u64, &[&Disk]) -> R) -> Option<R> {
+    /// Does something with the list and its version while the disks stay as they are. None: the program ends, somebody has given it
+    /// up, or the disks are read anew all the time.
+    pub fn with<R>(&self, f: impl FnOnce(&Arc<Found>, u64, &[&Disk]) -> R) -> Option<R> {
+        self.begin();
         let mut f = Some(f);
         for _ in 0..4 {
             let r = self.shared.upgrade()?.with(|d| {
-                let s = self.state();
-                if s.found.is_of(d) { f.take().map(|f| f(&s.found, s.version, d)) } else { None }
+                let (found, version) = self.shown();
+                if found.is_of(d) { f.take().map(|f| f(&found, version, d)) } else { None }
             });
             if r.is_some() {
                 return r;
@@ -590,7 +642,7 @@ impl Live {
 
     /// In which row is this?
     pub fn row_of(&self, h: Hit) -> Option<usize> {
-        self.shared.upgrade()?.with(|d| self.state().found.row_of(d, h))
+        self.with(|f, _, d| f.row_of(d, h))?
     }
 
     /// Searches again soon: what was asked of others is different now.
@@ -604,28 +656,44 @@ impl Live {
     /// In another order from now on.
     pub fn sort(&self, sort: Sort) {
         let mut s = self.state();
-        s.found.sort_by(sort);
+        let mut f = s.found.copy();
+        f.sort_by(sort);
+        s.found = Arc::new(f);
         s.version += 1;
     }
 
-    /// Searches again.
+    /// Searches again, and tells if something else has come out.
     fn refresh(&self) {
-        let Some(s) = self.shared.upgrade() else { return };
+        if self.search() {
+            (self.tell)(self);
+        }
+    }
+
+    /// Searches, and returns whether something else has come out.
+    fn search(&self) -> bool {
+        let Some(s) = self.shared.upgrade().filter(|s| !s.stop.load(Relaxed)) else { return false };
         self.dirty.store(false, Relaxed);
         let start = Instant::now();
         let changed = s.with(|d| {
-            let mut st = self.state();
-            let found = search(d, &self.plan(), st.found.sort, &*self.others, Some(&s.stop));
-            let changed = !found.same(&st.found);
-            st.found = found;
-            st.version += changed as u64;
+            // Whoever asks what there is gets the last one until then.
+            let sort = self.state().found.sort;
+            let mut found = search(d, &self.plan(), sort, &*self.others, Some(&self.over));
+            if self.over.load(Relaxed) {
+                return false;
+            }
+            // (No disk can change before this is done.)
+            let mut s = self.state();
+            if found.sort != s.found.sort {
+                found.sort_by(s.found.sort);
+            }
+            let changed = s.version == 0 || !found.same(&s.found);
+            s.found = Arc::new(found);
+            s.version += changed as u64;
             changed
         });
         self.took.store(start.elapsed().as_micros() as u64, Relaxed);
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
-        if changed {
-            (self.tell)(self);
-        }
+        changed
     }
 
     /// How long it should wait until it is searched again.
@@ -639,23 +707,37 @@ impl Live {
         if self.dirty.load(Relaxed) || self.needs == Needs::All {
             return None;
         }
+        // The first search sees it: it hasn't the disks yet, or it would be done by now.
+        let (was, version) = self.shown();
+        if version == 0 {
+            return Some(false);
+        }
         let plan = self.plan();
         let l = d.look(&plan, &*self.others, None);
         if l.elsewhere(&plan.node) {
-            return self.state().found.has(at, d).then_some(false);
+            return was.has(at, d).then_some(false);
         }
         // If a folder has moved, all that is in it has another path.
         if self.needs == Needs::Path && c.came.iter().any(|e| d.is_there(*e) && d.is_folder(*e) && !d.kids(*e).is_empty()) {
             return None;
         }
-        let mut s = self.state();
+        if !was.has(at, d) {
+            return None;
+        }
         let mut asked: FxHashSet<u32> = Default::default();
-        let (mut other, mut left) = (false, vec![]);
+        // What fits now and didn't, or the other way around; and whether something that fits is different.
+        let (mut put, mut other, mut left) = (vec![], false, vec![]);
+        let mut ask = |e: u32, new: bool| {
+            let fits = d.is_there(e) && l.fits(&plan, e);
+            if was.on[at].get(e) != fits {
+                put.push((e, fits));
+            }
+            other |= new && fits;
+        };
         for (list, new) in [(&c.went, false), (&c.came, false), (&c.other, true)] {
             for e in list {
                 if asked.insert(*e) {
-                    let fits = d.is_there(*e) && l.fits(&plan, *e);
-                    other |= s.found.put(at, d, *e, fits)? || new && fits;
+                    ask(*e, new);
                 }
                 // The folders above it have another size now, and may be empty or not any more.
                 left.push(*e);
@@ -664,17 +746,27 @@ impl Live {
         if self.needs != Needs::Itself {
             while let Some(e) = left.pop() {
                 if let Some(p) = d.parent(e).filter(|p| asked.insert(*p)) {
-                    let fits = d.is_there(p) && l.fits(&plan, p);
-                    other |= s.found.put(at, d, p, fits)? || fits;
+                    ask(p, true);
                     left.push(p);
                 }
             }
         }
-        if other {
-            s.found.changed(plan.count);
-            s.version += 1;
+        drop(was);
+        if put.is_empty() && !other {
+            return Some(false);
         }
-        Some(other)
+        let mut s = self.state();
+        // Nobody else has changed it: of this disk, only this is told, and all others have to let go of it before.
+        if Arc::get_mut(&mut s.found).is_none() {
+            s.found = Arc::new(s.found.copy());
+        }
+        let f = Arc::get_mut(&mut s.found)?;
+        for (e, fits) in put {
+            f.put(at, d, e, fits)?;
+        }
+        f.changed(plan.count);
+        s.version += 1;
+        Some(true)
     }
 }
 

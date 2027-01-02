@@ -470,12 +470,18 @@ impl Disk {
                 }
                 way.push(d);
                 let e = self.dirs[d as usize];
-                (is, d) = if e == NONE { (1, NONE) } else if l.get(e) { (2, NONE) } else { (1, above(e)) };
+                (is, d) = if e == NONE {
+                    (1, NONE)
+                } else if l.get(e) {
+                    (2, NONE)
+                } else {
+                    (1, above(e))
+                };
             }
             way.iter().for_each(|d| known[*d as usize].store(is, Relaxed));
             is == 2
         };
-        l.par().filter(|e| !inside(above(*e))).map(|e| self.size(e)).sum()
+        crate::hurry::together(|| l.par().filter(|e| !inside(above(*e))).map(|e| self.size(e)).sum())
     }
 
     /// What is directly in a folder, in the order of the names. What came later stands at the end.

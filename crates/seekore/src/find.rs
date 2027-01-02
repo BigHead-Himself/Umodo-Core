@@ -8,6 +8,7 @@
 
 use crate::bits::{Bits, Ones, Set, set_run};
 use crate::disk::{Disk, NONE, Part, attr};
+use crate::hurry::together;
 use crate::names::Names;
 use crate::plan::{Key, NameTest, Node, PathTest, Plan, Step, connects, cost, stretch};
 use rayon::prelude::*;
@@ -75,7 +76,7 @@ impl Disk {
     /// [`fold`](umodo_formats::fold::fold) writes them.
     pub fn with_names(&self, want: &(dyn Fn(&str) -> bool + Sync), tell: &mut dyn FnMut(&str, u32)) {
         let (base, new) = (&self.base, &self.new);
-        let hits: Vec<usize> = (0..base.names.len()).into_par_iter().with_min_len(4096).filter(|i| want(base.names.folded_str(*i))).collect();
+        let hits: Vec<usize> = together(|| (0..base.names.len()).into_par_iter().with_min_len(4096).filter(|i| want(base.names.folded_str(*i))).collect());
         for i in hits {
             (base.first[i]..base.first[i + 1]).filter(|e| self.is_there(*e)).for_each(|e| tell(base.names.folded_str(i), e));
         }
@@ -227,7 +228,7 @@ impl Look<'_> {
                 rest.sort_by_key(|n| cost(n, self.disk));
                 let fits = |e: &u32| !self.stopped() && rest.iter().all(|n| self.one(n, *e));
                 if rest.last().is_some_and(|n| cost(n, self.disk) >= 100) {
-                    out = out.into_par_iter().with_min_len(4).filter(fits).collect();
+                    out = together(|| out.into_par_iter().with_min_len(4).filter(fits).collect());
                 } else {
                     out.retain(fits);
                 }
@@ -346,14 +347,15 @@ impl Look<'_> {
         let mut out = Bits::none(self.disk.len());
         let n = base.len();
         let words = n.div_ceil(64);
-        out.words_mut()[..words].par_chunks_mut(CHUNK / 64).enumerate().for_each(|(c, w)| {
+        let some = |(c, w): (usize, &mut [u64])| {
             if self.stopped() {
                 return;
             }
             let (a, b) = (c * CHUNK, (c * CHUNK + CHUNK).min(n));
             let names = base.name(a as u32)..base.name(b as u32 - 1) + 1;
             f(&base.names, names, &mut |k| set_run(w, a, (base.first[k] as usize).max(a), (base.first[k + 1] as usize).min(b)));
-        });
+        };
+        together(|| out.words_mut()[..words].par_chunks_mut(CHUNK / 64).enumerate().for_each(some));
         if new.len() > 0 {
             f(&new.names, 0..new.names.len(), &mut |k| out.set((n + k) as u32));
         }
@@ -365,7 +367,7 @@ impl Look<'_> {
         let (base, new) = (&self.disk.base, &self.disk.new);
         let mut out = Bits::none(self.disk.len());
         let n = base.len();
-        out.words_mut()[..n.div_ceil(64)].par_chunks_mut(CHUNK / 64).enumerate().for_each(|(c, w)| {
+        let some = |(c, w): (usize, &mut [u64])| {
             if self.stopped() {
                 return;
             }
@@ -375,21 +377,18 @@ impl Look<'_> {
                     *w |= u64::from(f(base, i)) << (i - a);
                 }
             }
-        });
+        };
+        together(|| out.words_mut()[..n.div_ceil(64)].par_chunks_mut(CHUNK / 64).enumerate().for_each(some));
         (0..new.len()).filter(|i| f(new, *i)).for_each(|i| out.set((n + i) as u32));
         out
     }
 
     /// Tries only those in `among`, one by one.
     fn by_one(&self, n: &Node, among: &Bits) -> Bits {
-        let words = among
-            .words()
-            .par_iter()
-            .with_min_len(4)
-            .enumerate()
-            .map(|(i, w)| if *w == 0 || self.stopped() { 0 } else { Ones(*w).fold(0u64, |out, b| out | u64::from(self.one(n, i as u32 * 64 + b)) << b) })
-            .collect();
-        Bits::from_words(words, among.len())
+        let some = |(i, w): (usize, &u64)| {
+            if *w == 0 || self.stopped() { 0 } else { Ones(*w).fold(0u64, |out, b| out | u64::from(self.one(n, i as u32 * 64 + b)) << b) }
+        };
+        Bits::from_words(together(|| among.words().par_iter().with_min_len(4).enumerate().map(some).collect()), among.len())
     }
 
     /// `among`: only these matter. What is said about others can be wrong, as can what is said about those that are gone.
@@ -553,7 +552,7 @@ impl Look<'_> {
             }
             (Key::ParentName, _) if !nothing => {
                 let mut dirs = Bits::none(d.dirs.len());
-                let yes: Vec<bool> = d.dirs.par_iter().map(|e| *e != NONE && m.matches(&Value::Text(d.name(*e).into_owned()))).collect();
+                let yes: Vec<bool> = together(|| d.dirs.par_iter().map(|e| *e != NONE && m.matches(&Value::Text(d.name(*e).into_owned()))).collect());
                 yes.iter().enumerate().filter(|x| *x.1).for_each(|x| dirs.set(x.0 as u32));
                 self.by_entries(|p, i| p.parent[i] != NONE && dirs.get(p.parent[i]))
             }
@@ -647,7 +646,7 @@ impl Look<'_> {
         }
         let d = self.disk;
         let mut out = Bits::none(d.dirs.len());
-        let yes: Vec<bool> = d.dirs.par_iter().map(|e| *e != NONE && !self.stopped() && t.fits(&d.plain_path(*e))).collect();
+        let yes: Vec<bool> = together(|| d.dirs.par_iter().map(|e| *e != NONE && !self.stopped() && t.fits(&d.plain_path(*e))).collect());
         yes.iter().enumerate().filter(|x| *x.1).for_each(|x| out.set(x.0 as u32));
         out
     }

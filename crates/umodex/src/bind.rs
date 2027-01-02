@@ -459,7 +459,6 @@ impl State {
     /// Looks for these items at their places. `lost`: those of them that were missing until now, and what is known of their
     /// files. `anew`: the index is another one, and nobody has followed their files until now.
     fn find(&mut self, items: &[u32], disks: &[&Disk], lost: &FxHashMap<u32, Lost>, anew: bool) {
-        use rayon::prelude::*;
         // One that was moved just now isn't where its path says, and perhaps another one is there.
         let mut items = std::borrow::Cow::Borrowed(items);
         for d in disks {
@@ -472,17 +471,13 @@ impl State {
             self.on[o].later.extend::<Vec<u32>>(later);
             items = std::borrow::Cow::Owned(now);
         }
-        let mut at: Vec<At> = items
-            .par_iter()
-            .with_min_len(64)
-            .map(|n| {
-                let i = &self.items.list[*n as usize];
-                let path = i.of.as_ref().filter(|_| i.is_there()).and_then(|o| o.path(self.device)).map(|p| p.trim_end_matches('/').to_string());
-                let disk = path.as_ref().and_then(|p| disk_of(disks, p)).and_then(|d| disks.iter().position(|x| x.stamp == d.stamp));
-                let entry = disk.and_then(|d| disks[d].at_path(path.as_ref()?));
-                At { item: *n, path, disk, entry, number: 0 }
-            })
-            .collect();
+        let mut at: Vec<At> = crate::aside(&items, |n| {
+            let i = &self.items.list[*n as usize];
+            let path = i.of.as_ref().filter(|_| i.is_there()).and_then(|o| o.path(self.device)).map(|p| p.trim_end_matches('/').to_string());
+            let disk = path.as_ref().and_then(|p| disk_of(disks, p)).and_then(|d| disks.iter().position(|x| x.stamp == d.stamp));
+            let entry = disk.and_then(|d| disks[d].at_path(path.as_ref()?));
+            At { item: *n, path, disk, entry, number: 0 }
+        });
         let numbers = numbers_of(disks, &at.iter().map(|x| Some((x.disk?, x.entry?))).collect::<Vec<_>>());
         at.iter_mut().zip(numbers).for_each(|(x, n)| x.number = n);
         let away = if anew { self.elsewhere(&at, disks, lost) } else { Default::default() };
@@ -545,12 +540,12 @@ impl State {
     /// that is known is that of the old one, wherever that is by now. So one is looked at after the other: whose file is here,
     /// and what is at the place of that one? If at the end there is a file that nobody knows, all of them are where they were.
     fn elsewhere(&self, at: &[At], disks: &[&Disk], lost: &FxHashMap<u32, Lost>) -> FxHashSet<u32> {
-        use rayon::prelude::*;
         let was = |n: u32| lost.get(&n).map_or(self.place[n as usize], |l| l.was);
-        let own: Vec<Place> = at.par_iter().with_min_len(64).map(|x| x.disk.map_or(Place::default(), |d| self.known(x.item, disks[d], was(x.item)))).collect();
+        let own: Vec<Place> = crate::aside(at, |x| x.disk.map_or(Place::default(), |d| self.known(x.item, disks[d], was(x.item))));
         let mut by: Vec<(u64, u32, usize)> = own.iter().enumerate().filter(|x| x.1.number != 0).map(|(i, p)| (p.stamp, p.number, i)).collect();
         by.sort_unstable();
-        let whose = |(x, own_one): (&At, &Place)| -> Option<usize> {
+        let whose = |i: &usize| -> Option<usize> {
+            let (x, own_one) = (&at[*i], &own[*i]);
             let (d, e) = (disks[x.disk?], x.entry?);
             // A file can have several names.
             if [0, own_one.number].contains(&x.number) || d.attr(e) & attr::NAMES != 0 {
@@ -564,7 +559,7 @@ impl State {
             };
             l.map(|b| b.2).find(is)
         };
-        let next: Vec<Option<usize>> = at.par_iter().zip(&own).with_min_len(64).map(whose).collect();
+        let next: Vec<Option<usize>> = crate::aside(&(0..at.len()).collect::<Vec<_>>(), whose);
         // Is it away? All that lead to one another have the same fate, also if they go round in a circle.
         let mut away: Vec<Option<bool>> = at.iter().map(|x| x.entry.is_none().then_some(true)).collect();
         for i in 0..at.len() {

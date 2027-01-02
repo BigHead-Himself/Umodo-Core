@@ -33,16 +33,18 @@ use find::Say;
 use items::{Id, id_text, new_id, read_id};
 use live::Live;
 use log::Logs;
+use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use places::Here;
 use results::{Page, Results};
 use seekore::disk::Disk;
+use seekore::hurry::quietly;
 use seekore::seeker::{Event, Seeker, View};
 use serde_json::Value as Json;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use umodo_formats::time::{Micros, Now, now};
@@ -80,6 +82,19 @@ fn side_by_side<T: Sync, R: Send>(most: usize, l: &[T], f: impl Fn(&T) -> R + Sy
     });
     all.sort_unstable_by_key(|x| x.0);
     all.into_iter().map(|x| x.1).collect()
+}
+
+/// The same for work that is no waiting, if there is much of it. Nobody who changes the items may leave something to the threads that the
+/// searches share: these may all be waiting until he is done.
+fn aside<T: Sync, R: Send>(l: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let n = std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 8);
+    if n < 2 || l.len() < 1024 {
+        return l.iter().map(f).collect();
+    }
+    std::thread::scope(|s| {
+        let t: Vec<_> = l.chunks(l.len().div_ceil(n)).map(|l| s.spawn(|| l.iter().map(&f).collect::<Vec<R>>())).collect();
+        t.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    })
 }
 
 /// What a program that shows items wants to know.
@@ -183,7 +198,7 @@ impl Umodex {
         // What was there before anybody could be told.
         seeker.with(|d| core.disks(d));
         let (c, s) = (core.clone(), seeker.clone());
-        let worker = std::thread::Builder::new().name("umodex".into()).spawn(move || c.work(&s)).map_err(|e| e.to_string())?;
+        let worker = std::thread::Builder::new().name("umodex".into()).spawn(move || quietly(|| c.work(&s))).map_err(|e| e.to_string())?;
         Ok(Umodex { core, seeker, worker: Some(worker) })
     }
 
@@ -220,7 +235,7 @@ impl Umodex {
             return self.is_resting();
         }
         {
-            let _all = self.core.hearing.write().unwrap_or_else(|e| e.into_inner());
+            let _all = self.core.hearing.write();
             self.core.write().rests(true);
             self.core.resting.store(true, Relaxed);
         }
@@ -236,30 +251,7 @@ impl Umodex {
     /// Somebody needs the files again: their lists are read, and where the files of the items are is looked up anew. It waits so
     /// long at most; a disk that takes longer comes later, as after the start.
     pub fn wake(&self, most: Duration) {
-        // (Who hears of news can come here in the middle of a round.)
-        if !self.is_resting() {
-            return;
-        }
-        let _round = lock(&self.core.rounds);
-        if !self.is_resting() {
-            return;
-        }
-        let end = Instant::now() + most;
-        self.seeker.wake(most);
-        // What has changed meanwhile is mostly there in no time.
-        self.seeker.wait(end.saturating_duration_since(Instant::now()).min(Duration::from_millis(300)));
-        let _one = lock(&self.core.saying);
-        let all = self.core.hearing.write().unwrap_or_else(|e| e.into_inner());
-        self.seeker.with(|disks| {
-            self.core.resting.store(false, Relaxed);
-            self.core.other_disks(disks);
-            let mut s = self.core.write();
-            s.rests(false);
-            s.bind_anew(disks);
-        });
-        drop((all, _one, _round));
-        self.core.all_again();
-        (self.core.tell)(&News::Disks);
+        self.core.wake_up(&self.seeker, most);
     }
 
     /// Writes down what it only knows itself so far, as at the end: where files went, and by what they are found again.
@@ -374,7 +366,8 @@ impl Umodex {
         let q = if needs.is_empty() { q } else { brought::in_wording(&q) };
         let Some(asked) = say.state().values_asked(info, q) else { return vec![] };
         let s = umodo_formats::query::Search::default();
-        let mut l: Vec<(serde_json::Value, usize)> = self.seeker.with(|d| bundle::bundles(&say, &asked, &s, d, &now).0.iter().map(|b| (b.from.write(), b.count())).collect());
+        let mut l: Vec<(serde_json::Value, usize)> =
+            self.seeker.with(|d| bundle::bundles(&say, &asked, &s, d, &now).0.iter().map(|b| (b.from.write(), b.count())).collect());
         l.sort_by_key(|x| std::cmp::Reverse(x.1));
         l
     }
@@ -383,9 +376,20 @@ impl Umodex {
     /// to see.
     pub fn live(&self, ask: impl Into<Ask>, tell: impl Fn(&Live) + Send + Sync + 'static) -> Arc<Live> {
         self.wake(A_LONG_WHILE);
-        let l = Live::start(&self.core, &self.seeker, ask.into(), Box::new(tell));
+        let l = Live::new(&self.core, &self.seeker, ask.into(), false, Box::new(tell));
+        l.begin();
         lock(&self.core.lives).push(Arc::downgrade(&l));
         self.core.see_wanted(&self.seeker, brought::A_BREAK);
+        l
+    }
+
+    /// The same for whoever can't wait, such as a window that shows the list. A thread of its own searches, and makes the list anew when
+    /// something is different. `tell` is called when [`Live::seen`] gives something else, and nobody waits for anything there.
+    pub fn live_soon(&self, ask: impl Into<Ask>, tell: impl Fn(&Live) + Send + Sync + 'static) -> Arc<Live> {
+        let l = Live::new(&self.core, &self.seeker, ask.into(), true, Box::new(tell));
+        // Whatever changes from now on, it hears of it.
+        lock(&self.core.lives).push(Arc::downgrade(&l));
+        l.work_on();
         l
     }
 
@@ -426,6 +430,11 @@ impl Drop for Umodex {
         if let Some(w) = self.worker.take() {
             let _ = w.join();
         }
+        // Those that have threads of their own hold on to the files for a moment.
+        let lives = self.core.lives();
+        lives.iter().for_each(|l| l.give_up());
+        lives.iter().for_each(|l| _ = l.settle(Duration::from_secs(2)));
+        drop(lives);
         // All was written down before the lists went.
         if self.is_resting() {
             return;
@@ -442,11 +451,40 @@ impl Drop for Umodex {
 
 impl Core {
     fn read(&self) -> RwLockReadGuard<'_, State> {
-        self.state.read().unwrap_or_else(|e| e.into_inner())
+        find::read(&self.state)
     }
 
     fn write(&self) -> RwLockWriteGuard<'_, State> {
-        self.state.write().unwrap_or_else(|e| e.into_inner())
+        self.state.write()
+    }
+
+    /// See [`Umodex::wake`].
+    fn wake_up(&self, seeker: &Seeker, most: Duration) {
+        let rests = || self.resting.load(Relaxed) && !self.stop.load(Relaxed);
+        // (Who hears of news can come here in the middle of a round.)
+        if !rests() {
+            return;
+        }
+        let round = lock(&self.rounds);
+        if !rests() {
+            return;
+        }
+        let end = Instant::now() + most;
+        seeker.wake(most);
+        // What has changed meanwhile is mostly there in no time.
+        seeker.wait(end.saturating_duration_since(Instant::now()).min(Duration::from_millis(300)));
+        let one = lock(&self.saying);
+        let all = self.hearing.write();
+        seeker.with(|disks| {
+            self.resting.store(false, Relaxed);
+            self.other_disks(disks);
+            let mut s = self.write();
+            s.rests(false);
+            s.bind_anew(disks);
+        });
+        drop((all, one, round));
+        self.all_again();
+        (self.tell)(&News::Disks);
     }
 
     pub(crate) fn wake(&self) {
@@ -481,7 +519,7 @@ impl Core {
 
     /// A disk has changed. The searches that are open are told after this.
     fn event(&self, e: &Event, v: View) {
-        let all = self.hearing.read().unwrap_or_else(|e| e.into_inner());
+        let all = self.hearing.read();
         // All of it is looked up anew when somebody needs it again.
         if self.resting.load(Relaxed) {
             return;
@@ -707,7 +745,12 @@ impl Core {
         let round = lock(&self.rounds);
         // Without the lists there is only to hear what other devices have said; the rest is about files.
         let rests = self.resting.load(Relaxed);
-        let round = if rests { drop(round); None } else { Some(round) };
+        let round = if rests {
+            drop(round);
+            None
+        } else {
+            Some(round)
+        };
         if !rests {
             self.write_moved(seeker, all);
         }
@@ -779,7 +822,8 @@ impl Core {
         let list = seeker.with(|disks| {
             let mut l = self.write().dirty(disks);
             if all {
-                l.extend(self.read().to_read(companion::all(disks)));
+                let there = companion::all(disks);
+                l.extend(self.read().to_read(there));
             }
             l
         });
@@ -788,19 +832,24 @@ impl Core {
         if list.is_empty() {
             return;
         }
-        use rayon::prelude::*;
         // Reading many small files at the same time is quicker, and nobody has to wait for it.
         let here = lock(&self.places).clone();
-        let read: Vec<companion::Read> = list.par_iter().with_max_len(1).map(|(p, t)| companion::read(p, *t, &here)).collect();
-        let ids = seeker.with(|disks| {
-            let spread: Vec<_> = read.iter().map(|r| if r.each.is_empty() { vec![] } else { companion::spread(r, disks) }).collect();
-            let mut s = self.write();
-            let mut l: Vec<u32> = read.into_iter().zip(spread).flat_map(|(r, x)| s.give(r, x, disks)).collect();
-            l.sort_unstable();
-            l.dedup();
-            s.told(&l, disks);
-            l.into_iter().map(|n| s.items.list[n as usize].id).collect::<Vec<_>>()
-        });
+        let mut ids = vec![];
+        for list in list.chunks(64) {
+            let read = side_by_side(8, list, |(p, t)| companion::read(p, *t, &here));
+            // (Not all at once: others want to have a look at the items too.)
+            ids.extend(seeker.with(|disks| {
+                let spread: Vec<_> = read.iter().map(|r| if r.each.is_empty() { vec![] } else { companion::spread(r, disks) }).collect();
+                let mut s = self.write();
+                let mut l: Vec<u32> = read.into_iter().zip(spread).flat_map(|(r, x)| s.give(r, x, disks)).collect();
+                l.sort_unstable();
+                l.dedup();
+                s.told(&l, disks);
+                l.into_iter().map(|n| s.items.list[n as usize].id).collect::<Vec<_>>()
+            }));
+        }
+        ids.sort_unstable();
+        ids.dedup();
         self.items_changed(ids, seeker);
     }
 
