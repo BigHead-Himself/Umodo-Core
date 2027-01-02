@@ -40,7 +40,7 @@ struct Num {
 impl Num {
     fn new(e: &Explorer, name: &str, o: &Opts, now: &Now) -> Num {
         let (how, name) = how_of(name);
-        let kind = if name == "count" { None } else { Some(e.source.infos(&e.ask.kind).into_iter().find(|k| k.name == name).unwrap_or_else(|| e.info_named(name))) };
+        let kind = if name == "count" { None } else { Some(e.source.infos(&e.kind()).into_iter().find(|k| k.name == name).unwrap_or_else(|| e.info_named(name))) };
         let how = if name == "count" { "sum".into() } else if how.is_empty() { Some(o.word("sum")).filter(|s| !s.is_empty()).unwrap_or("sum".into()) } else { how.into() };
         Num { name: name.into(), how, kind, now: now.clone() }
     }
@@ -194,7 +194,7 @@ struct Paint {
 
 impl Paint {
     fn new(e: &Explorer, name: Option<&str>, l: &[Item], t: &Theme, now: &Now) -> Paint {
-        let Some(k) = name.map(|n| e.source.infos(&e.ask.kind).into_iter().find(|k| k.name == n).unwrap_or_else(|| e.info_named(n))) else { return Paint::default() };
+        let Some(k) = name.map(|n| e.source.infos(&e.kind()).into_iter().find(|k| k.name == n).unwrap_or_else(|| e.info_named(n))) else { return Paint::default() };
         if is_number(&k) || k.shown == Shown::Time {
             let v: Vec<f64> = l.iter().filter_map(|i| if k.shown == Shown::Time { local_us(&i.get(&k.name), now) } else { i.number(&k.name) }).collect();
             let ends = v.iter().fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
@@ -416,7 +416,7 @@ impl Explorer {
     /// The infos that a chart has along its axes, also those that nobody has chosen: what it is as long as it says "Auto".
     pub(crate) fn chart_axes(&self, kind: &ViewKind) -> (String, String) {
         let v = self.view();
-        let infos = self.source.infos(&self.ask.kind);
+        let infos = self.source.infos(&self.kind());
         let nums: Vec<&InfoKind> = infos.iter().filter(|k| is_number(k)).collect();
         let first = || v.group.first().map(|g| umodo_formats::arrange::By::read(g).map_or(g.clone(), |b| b.what.to_string()));
         let choice = || infos.iter().find(|k| matches!(k.shown, Shown::Choice(_))).map(|k| k.name.clone());
@@ -489,7 +489,7 @@ impl Explorer {
     }
 
     fn kind_named(&self, name: &str) -> InfoKind {
-        self.source.infos(&self.ask.kind).into_iter().find(|k| k.name == name).unwrap_or_else(|| self.info_named(name))
+        self.source.infos(&self.kind()).into_iter().find(|k| k.name == name).unwrap_or_else(|| self.info_named(name))
     }
 
     /// Where things are along an axis: a name for each place, and what finds the things that are there.

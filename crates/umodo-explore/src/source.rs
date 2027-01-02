@@ -1,6 +1,6 @@
 //! Where items come from, and how they are searched, sorted and grouped when they are all in memory.
 
-use umodo_sdk::explore::{Fold, InfoKind, Item, Kind, Of, Shown};
+use umodo_sdk::explore::{Action, Fold, InfoKind, Item, Kind, Of, Shown};
 pub use umodo_sdk::explore::Tree;
 use crate::want::Want;
 use serde_json::Value as Json;
@@ -99,6 +99,22 @@ pub struct Group {
     pub groups: Vec<Group>,
 }
 
+/// The name under which searches ask for the time of things, whatever the info is called that says it.
+pub const WHEN: &str = "when";
+
+/// Why there may be more than what was found.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lacks {
+    /// The disks are being read.
+    Disks,
+    /// These apps are asked for their things.
+    Apps(Vec<String>),
+    /// Something doesn't come, and why.
+    Trouble(String),
+    /// Nobody knows things of this kind. Perhaps the other one was meant.
+    Unknown(String, Option<String>),
+}
+
 /// What was found.
 pub trait Found {
     fn total(&self) -> usize;
@@ -108,9 +124,13 @@ pub trait Found {
     fn trouble(&self) -> Option<String> {
         None
     }
+    /// Why there may be more. None: this is all.
+    fn lacks(&self) -> Option<Lacks> {
+        None
+    }
     /// It isn't known yet what there is.
     fn waits(&self) -> bool {
-        false
+        matches!(self.lacks(), Some(Lacks::Disks | Lacks::Apps(_)))
     }
     /// The values of an info that are numbers, and how many things have a value at all. `sum`: they are only added up; then there
     /// can be fewer of them, and the size of what is in a folder that was found too isn't among them.
@@ -188,6 +208,14 @@ pub trait Source {
     fn period(&self, kind: &str) -> Option<String> {
         const NAMES: [&str; 7] = ["start", "from", "begin", "when", "time", "at", "date"];
         self.infos(kind).into_iter().find(|k| k.shown == Shown::Time && NAMES.contains(&k.name.as_str())).map(|k| k.name)
+    }
+    /// The time that is meant where a search for things of this kind says none: there is no end of them. "today"
+    fn usual(&self, _kind: &str) -> Option<String> {
+        None
+    }
+    /// What can be done with things of this kind beside what can be done with all of them, and what of that can't be done.
+    fn acts(&self, _kind: &str) -> (Vec<Action>, Vec<String>) {
+        Default::default()
     }
     /// What things of a kind are connected with: how, and the kind of the others. Infos of those can be shown and searched too.
     fn ties(&self, _kind: &str) -> Vec<(Relation, String)> {

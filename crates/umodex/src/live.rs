@@ -5,7 +5,8 @@ use crate::brought::{Lacks, Table, Wanted, in_wording};
 use crate::bundle::Asked;
 use crate::find::Say;
 use crate::results::{Numbers, Page, Results, Row, index_sort, no_plan, plan};
-use crate::see::See;
+use crate::bind::State;
+use crate::see::{Ref, See};
 use crate::{Core, lock};
 use seekore::disk::Disk;
 use seekore::found::Found;
@@ -204,18 +205,20 @@ impl Live {
 
     /// In which row a file (by its path) or another item (by its ID) is.
     pub fn place(&self, what: &str) -> Option<usize> {
-        self.with(|r, say, disks, found| {
-            let state = say.state();
+        self.place_at(|state, disks| {
             let at = crate::bind::disk_of(disks, what).and_then(|d| Some((disks.iter().position(|x| x.stamp == d.stamp)?, d.at_path(what)?)));
-            let one = || match at {
-                Some((disk, entry)) => Some(crate::see::Ref::file(seekore::found::Hit { disk, entry })),
+            match at {
+                Some((disk, entry)) => Some(Ref::file(seekore::found::Hit { disk, entry })),
                 None => {
                     let n = state.items.by_id.get(&crate::items::read_id(what)?).map(|n| state.items.real(*n))?;
-                    Some(See { state: &state, disks, now: &Now::here(), bundles: &[] }.of(n))
+                    Some(See { state, disks, now: &Now::here(), bundles: &[] }.of(n))
                 }
-            };
-            Some(one().and_then(|x| r.place(disks, found, x)))
-        })?
+            }
+        })
+    }
+
+    pub(crate) fn place_at(&self, one: impl Fn(&State, &[&Disk]) -> Option<Ref>) -> Option<usize> {
+        self.with(|r, say, disks, found| Some(one(&say.state(), disks).and_then(|x| r.place(disks, found, x))))?
     }
 
     pub fn total(&self) -> usize {

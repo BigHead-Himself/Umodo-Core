@@ -5,7 +5,7 @@
 //! which of them it has seen. One that can't be read is passed over: it comes from a side that knows more.
 
 use crate::cx::{Cx, Run, Services, Teller, Waker};
-use crate::explore::{About, Do, Item, Saved, Setup, Sight};
+use crate::explore::{About, Bring, Do, Item, Saved, Setup, Sight, Wanted};
 use crate::manifest::Manifest;
 use crate::meanwhile::Meanwhile;
 use crate::node::{Did, Node, What};
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 /// The version of the contract between the core and its apps: these messages, what a view is made of, and the services. Whatever
 /// is added to it gives it a higher number. Nothing is taken away, so that a core understands every app up to its own number.
-pub const CONTRACT: u32 = 1;
+pub const CONTRACT: u32 = 2;
 /// The first version of Umodo that has this contract.
 pub const SINCE: &str = "0.1.1";
 
@@ -49,7 +49,9 @@ pub enum To {
     Run(Run),
     Event { name: String, #[serde(default)] with: Value },
     Follow { area: Area, what: Follow },
-    /// What is to be seen now in an area with results, and what somebody did there.
+    /// The things of the app's types that somebody looks for now: see [`Back::Bring`]. `anew`: whatever was brought before is gone.
+    Wanted { all: Vec<Wanted>, #[serde(default)] anew: bool },
+    /// What is to be seen now in an area with results, and what somebody did there. Area 0: with things of the app elsewhere.
     Explored { area: Area, sight: Box<Sight>, #[serde(default)] did: Vec<crate::explore::Did> },
     Answer { call: u64, #[serde(default)] with: Value, #[serde(default)] error: Option<String> },
     Stop,
@@ -71,6 +73,9 @@ pub enum Back {
     /// What the area has to be saved with from now on.
     Saved { area: Area, state: Value },
     Call { call: u64, what: String, #[serde(default)] with: Value },
+    /// What has changed of something that is wanted: what is gone, by its id, and what is new or different. `all`: `put` is all
+    /// that there is. Before the first of those, more is still to come. `trouble`: why it doesn't come.
+    Bring { of: Wanted, #[serde(default)] all: bool, #[serde(default)] cut: Vec<String>, #[serde(default)] put: Vec<Item>, #[serde(default)] trouble: Option<String> },
     /// The searches that the app comes with.
     Seeks { all: Vec<Saved> },
     /// What a list of things is about. None: it isn't needed any more.
@@ -166,6 +171,13 @@ pub trait App {
     /// An area follows another one from now on, or something else is chosen in that one. Only for kinds of areas that say what
     /// they take (`AreaKind::takes`).
     fn follow(&mut self, _cx: &mut Cx, _area: Area, _what: &Follow) {}
+    /// Brings things of one of the app's types ([`crate::explore::ItemType`]), as long as somebody looks for them, in an area of the
+    /// app or anywhere else. It is asked for each thing that is wanted whenever the app has done something: after its views, an
+    /// event, or a beat. Nothing of the app needs to be open.
+    fn bring(&mut self, _cx: &mut Cx, _b: &mut Bring) {}
+    /// Somebody did something with things of the app that are shown elsewhere: opened one, chose an action of its type, or gave an
+    /// info that can be changed another value.
+    fn did(&mut self, _cx: &mut Cx, _what: crate::explore::Did) {}
     /// What it does while nobody looks: reminders, and the contexts that hold wherever somebody is (`cx.context`), which
     /// the core then knows. It is called when the app has started, after an event or a command, after `cx.beat()`, and once
     /// the seconds have passed that it gave the last time.
@@ -213,6 +225,7 @@ struct Runner {
     holds: BTreeSet<String>,
     known: BTreeSet<String>,
     left: Option<Meanwhile>,
+    brings: Vec<Bring>,
     began: Instant,
     n: u64,
 }
@@ -253,7 +266,7 @@ impl Runner {
                     In::Wake => To::Unknown,
                 };
                 only = false;
-                news |= matches!(m, To::Hello { .. } | To::Event { .. } | To::Run(_));
+                news |= matches!(m, To::Hello { .. } | To::Event { .. } | To::Run(_) | To::Wanted { .. });
                 on = self.take(m);
                 if !on {
                     break;
@@ -344,9 +357,19 @@ impl Runner {
                     self.wire().outs.push(Back::Run { run: r });
                 }
             }
+            To::Wanted { all, anew } => {
+                let mut had = std::mem::take(&mut self.brings);
+                if anew {
+                    had.iter_mut().for_each(Bring::anew);
+                }
+                let one = |w: &Wanted| had.iter().position(|b| b.wanted() == w).map_or_else(|| Bring::new(w.clone()), |i| had.swap_remove(i));
+                self.brings = all.iter().map(one).collect();
+                self.cx.wanted = all;
+            }
+            To::Explored { area: 0, did, .. } => did.into_iter().for_each(|d| self.app.did(&mut self.cx, d)),
             To::Explored { area, sight, did } => {
                 let mut w = self.wire();
-                w.sights.insert(area, *sight);
+                w.sees(area, *sight);
                 w.did.extend(did.into_iter().map(|d| (area, d)));
             }
             To::Event { name, with } => {
@@ -433,6 +456,13 @@ impl Runner {
                 }
             }
             self.app.drawn(&mut self.cx);
+        }
+        // What the views show is found in the index: it gets there before them.
+        for b in self.brings.iter_mut().filter(|_| on) {
+            self.app.bring(&mut self.cx, b);
+            if let Some(m) = b.news() {
+                (self.tell)(m);
+            }
         }
         // The lists come before the views that show them.
         let outs = std::mem::take(&mut self.wire().outs);
@@ -558,7 +588,7 @@ fn go(make: impl FnOnce() -> Box<dyn App>, mut next: impl FnMut() -> Option<Vec<
     });
     let mut cx = Cx::new(&name, Arc::new(far), Waker(Arc::new(move || drop(wake.send(In::Wake)))));
     cx.teller = Teller(Some(Arc::new(move |name, with| drop(own.send(In::Own(To::Event { name: name.into(), with }))))));
-    let r = Runner { app, cx, tell, parts: Default::default(), saved: Default::default(), data: Default::default(), holds: Default::default(), known: Default::default(), left: None, began: Instant::now(), n: 0 };
+    let r = Runner { app, cx, tell, parts: Default::default(), saved: Default::default(), data: Default::default(), holds: Default::default(), known: Default::default(), left: None, brings: vec![], began: Instant::now(), n: 0 };
     r.run(get);
 }
 

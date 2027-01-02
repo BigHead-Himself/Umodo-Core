@@ -174,11 +174,14 @@ impl Default for ExplorerApp {
         let ex = Explores::new(&["contents"], move |_, shelf, pics| {
             let mut e = Explorer::new(Box::new(from.clone()), shelf, pics);
             e.new = Some(("New folder".into(), "A folder in the one that is shown".into()));
+            // Things of apps can be files too.
+            let types = core().types();
+            let files: Vec<&str> = files::FILES.iter().map(|f| f.0).chain(types.iter().filter(|t| t.1.files).map(|t| &*t.1.name)).collect();
             e.actions = vec![
-                Action::new("show", "folder-search", "Show in the system's explorer", "Ctrl+Shift+E"),
-                Action::new("system", "external-link", "Open with the system's program", "Shift+Enter"),
-                Action::new("go", "folder-symlink", "Go to its folder", "G"),
-                Action::new("new-file", "file-plus", "New text file", "Ctrl+Shift+N"),
+                Action::new("show", "folder-search", "Show in the system's explorer", "Ctrl+Shift+E").only(&files),
+                Action::new("system", "external-link", "Open with the system's program", "Shift+Enter").only(&files),
+                Action::new("go", "folder-symlink", "Go to its folder", "G").only(&files),
+                Action::new("new-file", "file-plus", "New text file", "Ctrl+Shift+N").only(&files),
             ];
             e.nothing = ("Nothing here".into(), "This folder is empty.".into());
             e.folders = true;
@@ -290,8 +293,15 @@ impl ExplorerApp {
         }
     }
 
+    /// Where a thing is, if it is a file or a folder.
+    fn path(&self, kind: &str, id: &str) -> Option<PathBuf> {
+        let of_app = id.starts_with('@');
+        let p = if of_app { self.all.0.borrow().now(|f| f.file_of(id)) } else { is_file_kind(kind).then(|| id.to_string()) };
+        p.map(|p| index::path(&p))
+    }
+
     fn act(&mut self, cx: &mut Cx, area: Area, what: &str, l: Vec<Item>) {
-        let paths: Vec<PathBuf> = l.iter().filter(|i| is_file_kind(&i.kind)).map(|i| index::path(&i.id)).collect();
+        let paths: Vec<PathBuf> = l.iter().filter_map(|i| self.path(&i.kind, &i.id)).collect();
         if paths.is_empty() && !matches!(what, "new" | "new-file" | "paste") {
             if let Some(i) = l.first() {
                 cx.toast("info", format!("{} are changed in their own app", files::FILES.iter().map(|f| (f.0, f.1)).chain(things::KINDS.iter().map(|k| (k.0, k.1))).find(|k| k.0 == i.kind).map_or("These", |k| k.1)));
@@ -338,12 +348,13 @@ impl ExplorerApp {
             "show" => { let r = core().sys.show(&paths[0]).map(|_| String::new()); self.say(cx, r) }
             "system" => for p in paths.iter().take(12) { let r = core().sys.open(&p.to_string_lossy()).map(|_| String::new()); self.say(cx, r) },
             "go" => {
-                let i = &l[0];
-                let Some(e) = self.list(area) else { return cx.open("contents", How::Best, Some(area), json!({ "path": i.id })) };
+                let id = paths[0].to_string_lossy().replace('\\', "/");
+                let at = index::split(&id).0.to_string();
+                let Some(e) = self.list(area) else { return cx.open("contents", How::Best, Some(area), json!({ "path": id })) };
                 e.ask.find.clear();
                 e.any_kind();
-                e.go_in(Tree::Folders, &i.at);
-                e.pick(&i.id);
+                e.go_in(Tree::Folders, &at);
+                e.pick(&id);
                 cx.changed(area);
             }
             _ => {}
@@ -356,7 +367,7 @@ impl ExplorerApp {
             self.work(cx, area, "pencil", move || core().rename_file(&p, &name).map(|p| (String::new(), Some(p), false)));
             return;
         }
-        let none = match &v { Value::Null => true, Value::Array(a) => a.is_empty(), Value::String(s) => s.trim().is_empty(), Value::Number(n) => info == "rating" && n.as_f64() == Some(0.0), _ => false };
+        let none = umodo_core::finds::is_none(info, &v);
         let r = core().say_about(&ids, if info == "tags" { "tag" } else { info }, (!none).then_some(v));
         if r.is_ok() && let Some(e) = self.ex.get(area) {
             e.again();
@@ -366,6 +377,20 @@ impl ExplorerApp {
 
     fn did(&mut self, cx: &mut Cx) {
         for (area, d) in self.ex.did(cx) {
+            // What apps have to do with their things, and what is said about these.
+            let sets = matches!(d, Did::Set(..));
+            let d = self.all.0.borrow().now(|f| f.did(d));
+            if sets && let Some(e) = self.ex.get(area) {
+                e.again();
+            }
+            let d = match d {
+                Ok(Some(d)) => d,
+                Ok(None) => continue,
+                Err(e) => {
+                    cx.toast("circle-alert", e);
+                    continue;
+                }
+            };
             match d {
                 Did::Open(i, how) => self.open(cx, area, &i, how),
                 Did::Act(what, l) => self.act(cx, area, &what, l),
@@ -615,7 +640,7 @@ impl App for ExplorerApp {
         {
             let mut s = self.all.0.borrow_mut();
             s.things.keep();
-            s.hidden = core().settings.is_on("explorer", "hidden");
+            s.hide(core().settings.is_on("explorer", "hidden"));
         }
         if v.kind == "preview" {
             self.preview(ui, cx, v.area);

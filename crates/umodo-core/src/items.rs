@@ -34,12 +34,7 @@ pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Val
             // Only the lists of files know which pictures there are; what somebody has said is there without them.
             let files = kinds.iter().any(|k| file_kind(k).is_some() || is_disk(k).is_some());
             let u = there(if files { core.index() } else { core.items() })?;
-            let mut l = vec![];
-            for k in kinds {
-                let p = u.search(&*format!("@{k}"), 0..usize::MAX);
-                l.extend(p.rows.iter().filter(|r| r.id.is_some()).map(thing));
-            }
-            Value::Array(l)
+            Value::Array(u.said(&kinds).iter().map(thing).collect())
         }
         // `"sort": "modified desc"`. `"in"`: only in one of these, as addresses say it: `pictures:/`, `C:/Users`.
         "item.find" => {
@@ -58,7 +53,8 @@ pub fn serve(core: &Arc<Core>, who: &str, what: &str, with: Value) -> Result<Val
                 _ => format!("<{text}> <{}>", within.join(" | ")),
             };
             let ask = umodex::ask::Ask::from(&*find).sort(with["sort"].as_str().unwrap_or(""))?;
-            let p = u.search(ask, 0..with["most"].as_u64().unwrap_or(50) as usize);
+            // Things of apps come from them as soon as somebody asks.
+            let p = u.search_waiting(ask, 0..with["most"].as_u64().unwrap_or(50) as usize, std::time::Duration::from_secs(3));
             json!({"total": p.total, "rows": p.rows.iter().map(thing).collect::<Vec<_>>()})
         }
         // Says something: `{"acts": [{"is": "event", "set": {…}}]}`. An act without an item makes one. The answer is their ids.

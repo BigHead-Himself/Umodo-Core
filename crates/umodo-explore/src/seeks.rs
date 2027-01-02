@@ -145,7 +145,8 @@ impl Explorer {
                 panels: None,
             },
             None => {
-                let icon = self.source.kinds().into_iter().find(|k| k.name == self.ask.kind).map_or("search".into(), |k| k.icon);
+                let kind = self.kind();
+                let icon = self.source.kinds().into_iter().find(|k| k.name == kind).map_or("search".into(), |k| k.icon);
                 Saving { icon, parts: [true, true, true, false], fresh: true, ..Default::default() }
             }
         });
@@ -249,7 +250,7 @@ impl Explorer {
     /// Saves what the menu says. Gives its name.
     fn keep(&mut self, s: &Saving) -> Result<String, String> {
         let mut seek = self.as_seek();
-        let kind = self.ask.kind.clone();
+        let kind = self.kind();
         seek.item = Some(kind).filter(|k| !k.is_empty());
         if let Some(h) = &s.hop {
             seek = crate::mini::hop_seek(h, s.scroll);

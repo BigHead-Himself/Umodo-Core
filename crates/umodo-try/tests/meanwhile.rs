@@ -188,7 +188,7 @@ fn what_goes_on_without_an_app() {
         c.stand_still(at);
         *c.whiles.stays.lock().unwrap() = Some(Duration::ZERO);
         let mut q = Quiet::new(900.0, 600.0, Default::default(), Arc::new(desk::Of(c.clone())));
-        let s: Arc<dyn umodo_host::Services> = Arc::new(services::For(c.clone(), "kettle".into()));
+        let s = Arc::new(services::For(c.clone(), "kettle".into()));
         q.shell.install(umodo_thin::whole(kettle().manifest()), Arc::new(move |bell| Ok(umodo_thin::run("kettle", kettle, s.clone(), bell))));
         let wants = q.wants.clone();
         c.listen(move |f| wants.lock().unwrap().push(f));

@@ -540,6 +540,7 @@ impl Core {
         for (m, _) in &new {
             self.settings.define(&m.name, &m.title, m.settings.clone());
         }
+        self.know_types(&gone);
         self.window(move |s| {
             gone.iter().for_each(|n| s.uninstall(n));
             for (m, start) in new {

@@ -54,6 +54,12 @@ impl Source for Shared {
     fn takes_infos(&self, kind: &str) -> bool {
         self.borrow().takes_infos(kind)
     }
+    fn usual(&self, kind: &str) -> Option<String> {
+        self.borrow().usual(kind)
+    }
+    fn acts(&self, kind: &str) -> (Vec<crate::Action>, Vec<String>) {
+        self.borrow().acts(kind)
+    }
     fn ties(&self, kind: &str) -> Vec<(Relation, String)> {
         self.borrow().ties(kind)
     }

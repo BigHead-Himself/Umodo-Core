@@ -1,11 +1,14 @@
-//! The Explorer, for apps whose things can be searched, filtered, sorted and shown in many ways. The app brings its things, and
-//! says what can be done with them. Everything else is in the core: it keeps the lists, finds things in them, shows them, and says
-//! what somebody did.
+//! The Explorer, for apps whose things can be searched, filtered, sorted and shown in many ways. The app says which types of things
+//! it has, brings them when somebody looks for them, and says what can be done with them. Everything else is in the core: it finds
+//! things of all apps, shows them, and says what somebody did. What an area of an app shows is a search that finds the same in
+//! Umodo's Explorer.
 
+mod bring;
 mod item;
 mod things;
 mod timed;
 
+pub use bring::*;
 pub use item::*;
 pub use things::*;
 pub use timed::Timed;
@@ -37,7 +40,8 @@ pub struct About {
     pub names: bool,
 }
 
-/// The things of an app, or some of them. The core keeps them: only what has changed goes there.
+/// Things that only one app knows, and nobody finds outside of it: what it puts together for one view, such as the lines of a log.
+/// What others can look for too has a type ([`ItemType`]). The core keeps them: only what has changed goes there.
 #[derive(Default)]
 pub struct Listed {
     about: About,
@@ -126,8 +130,10 @@ pub struct End {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Setup {
-    /// The list that it shows.
+    /// The list that it shows. 0: what the index has of `kinds`.
     pub list: u64,
+    /// The types that it shows things of: names of [`ItemType`]s, those of other apps too. The search says which of them.
+    pub kinds: Vec<String>,
     /// What it says when there is nothing at all.
     pub nothing: (String, String),
     pub actions: Vec<Action>,
@@ -148,6 +154,8 @@ pub struct Setup {
     pub locked: bool,
     /// The things can only be looked at.
     pub read_only: bool,
+    /// The app shows itself which time the search says, and sets it.
+    pub own_period: bool,
 }
 
 /// What is to be seen in an area with results.
@@ -158,9 +166,13 @@ pub struct Sight {
     pub shown: Option<String>,
     /// The view of the app's own that is on.
     pub own: Option<String>,
+    /// The time that the search says, as it is written there: "this-week", "2026-12-26..2026-12-28". None: it says none.
+    pub when: Option<String>,
     /// The thing that is selected, and how many are.
     pub active: Option<Item>,
     pub many: usize,
+    /// How much of what the app let happen there has happened ([`Do`]).
+    pub heard: Option<u64>,
 }
 
 /// What an app lets happen in an area with results.
@@ -171,6 +183,8 @@ pub enum Do {
     Pick(String),
     /// Shows the saved search of this name.
     Show(String),
+    /// Puts another time into the search: "2026-12". "": none.
+    When(String),
     #[serde(other)]
     Unknown,
 }
@@ -179,13 +193,25 @@ pub enum Do {
 #[derive(Default)]
 pub struct Wire {
     pub(crate) sights: BTreeMap<Area, Sight>,
+    /// How much the app has let happen in each area.
+    pub(crate) said: BTreeMap<Area, u64>,
     pub(crate) did: Vec<(Area, Did)>,
     pub(crate) outs: Vec<Back>,
 }
 
+impl Wire {
+    /// The core has said what is to be seen in an area. What the app has changed since then is newer.
+    pub(crate) fn sees(&mut self, area: Area, mut now: Sight) {
+        if let Some(was) = self.sights.get(&area).filter(|_| now.heard.is_some_and(|n| n < self.said.get(&area).copied().unwrap_or(0))) {
+            (now.shown, now.own, now.when) = (was.shown.clone(), was.own.clone(), was.when.clone());
+        }
+        self.sights.insert(area, now);
+    }
+}
+
 /// An area with results.
 pub struct Explorer {
-    list: Shared,
+    list: Option<Shared>,
     setup: Setup,
     said: Option<Setup>,
 }
@@ -204,9 +230,16 @@ impl DerefMut for Explorer {
 }
 
 impl Explorer {
+    /// One that shows things of these types, each of them if the search says no other.
+    pub fn of(kinds: &[&str]) -> Explorer {
+        let setup = Setup { kinds: kinds.iter().map(|k| k.to_string()).collect(), ..Default::default() };
+        Explorer { list: None, setup, said: None }
+    }
+
+    /// One for a list that nobody finds outside of the app.
     pub fn new(list: &Shared) -> Explorer {
         let setup = Setup { list: list.borrow().list, ..Default::default() };
-        Explorer { list: list.clone(), setup, said: None }
+        Explorer { list: Some(list.clone()), setup, said: None }
     }
 
     /// What it says when there is nothing at all.
@@ -228,7 +261,9 @@ impl Explorer {
     }
 
     fn tell(&mut self, area: Area, outs: &mut Vec<Back>) {
-        self.list.borrow_mut().tell(outs);
+        if let Some(l) = &self.list {
+            l.borrow_mut().tell(outs);
+        }
         if self.said.as_ref() != Some(&self.setup) {
             self.said = Some(self.setup.clone());
             outs.push(Back::Explorer { area, setup: Box::new(self.setup.clone()) });
@@ -252,6 +287,16 @@ impl Explores {
     /// `kinds`: the names of the areas that show results. `seeks`: the searches that the app comes with.
     pub fn new(kinds: &[&str], seeks: Vec<Saved>, make: impl Fn(&str) -> Explorer + 'static) -> Explores {
         Explores { make: Box::new(make), kinds: kinds.iter().map(|k| k.to_string()).collect(), seeks, areas: BTreeMap::new(), last: None, wire: None }
+    }
+
+    /// Other searches than the app came with so far. An area that shows one of them goes on with what it asked for until then.
+    pub fn set_seeks(&mut self, l: Vec<Saved>) {
+        if self.seeks != l {
+            self.seeks = l;
+            if let Some(mut w) = self.wire() {
+                w.outs.push(Back::Seeks { all: self.seeks.clone() });
+            }
+        }
     }
 
     fn wire(&self) -> Option<MutexGuard<'_, Wire>> {
@@ -281,9 +326,10 @@ impl Explores {
             self.last = None;
         }
         // A list that nobody else here has is gone with it.
-        let gone = (Rc::strong_count(&e.list) == 1).then_some(e.setup.list);
+        let gone = e.list.filter(|l| Rc::strong_count(l) == 1).map(|_| e.setup.list);
         if let Some(mut w) = self.wire() {
             w.sights.remove(&area);
+            w.said.remove(&area);
             w.did.retain(|d| d.0 != area);
             w.outs.extend(gone.map(|list| Back::List { list, about: None }));
         }
@@ -360,8 +406,22 @@ impl Explores {
         self.sight(area, |s| s.own.clone())?
     }
 
+    /// The time that the search of an area says, as it is written there.
+    pub fn when(&self, area: Area) -> Option<String> {
+        self.sight(area, |s| s.when.clone())?
+    }
+
+    /// Puts another time into the search of an area: "2026-12". "": none.
+    pub fn set_when(&self, area: Area, when: &str) {
+        self.say(area, Do::When(when.into()));
+        if let Some(mut w) = self.wire() {
+            w.sights.entry(area).or_default().when = (!when.is_empty()).then(|| when.into());
+        }
+    }
+
     fn say(&self, area: Area, what: Do) {
         if let Some(mut w) = self.wire().filter(|_| self.has(area)) {
+            *w.said.entry(area).or_default() += 1;
             w.outs.push(Back::Do { area, what });
         }
     }
@@ -376,7 +436,7 @@ impl Explores {
         self.say(area, Do::Show(seek.into()));
         if let (Some(mut w), Some(x)) = (self.wire(), self.seeks.iter().find(|x| x.name == seek)) {
             let s = w.sights.entry(area).or_default();
-            (s.shown, s.own) = (Some(seek.into()), x.extra.clone());
+            (s.shown, s.own, s.when) = (Some(seek.into()), x.extra.clone(), x.when().map(String::from));
         }
     }
 }

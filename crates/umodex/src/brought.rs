@@ -11,11 +11,11 @@
 
 use crate::bind::State;
 use crate::companion::{Layer, Whom, made_id};
-use crate::facts::WEAK;
 use crate::find::Say;
 use crate::items::{Id, Stamp, infos_json, read_id};
 use crate::live::Live;
-use crate::results::Page;
+use crate::results::{Page, Row};
+use crate::see::{Ref, See};
 use crate::{A_LONG_WHILE, Core, News, Umodex, lasts, lock};
 use rustc_hash::{FxHashMap, FxHashSet};
 use seekore::disk::Disk;
@@ -44,7 +44,10 @@ pub struct Type {
     pub until: String,
     /// It is brought for a stretch of time, never as a whole.
     pub timed: bool,
-    /// The stretch for searches that name none: "today". Without it, such a search finds the items of this type, and asks no app.
+    /// They are items that the index has anyway: the app is never asked for them.
+    pub items: bool,
+    /// The stretch for searches that name none: "today". Without it, the app brings each of them once for such a search: an event that
+    /// comes each week is one event.
     pub usual: String,
     /// What the values of its infos are.
     pub infos: Vec<(String, Kind)>,
@@ -153,7 +156,8 @@ pub(crate) struct Wants {
 /// What nobody looks for any more stays for so long: many go back to what they saw a moment ago.
 pub(crate) const A_BREAK: Duration = Duration::from_secs(60);
 
-/// What was said about a thing counts more than what an app says about an item, and less than what it says about its own things.
+/// What was said about a thing before an app brought it counts less than what the app says of it: it has worked that out from all
+/// that there is. What is said later counts more again.
 const SAID: Stamp = Stamp { time: 2, device: 0 };
 
 /// What a thing that is neither a file nor an item is called in the logs, should somebody say something about it.
@@ -282,8 +286,7 @@ impl State {
     }
 
     fn is_table(&self, needs: &[Wanted]) -> bool {
-        let timed = |w: &Wanted| self.brought.types.get(&kind_stem(&w.kind)).is_some_and(|l| l.iter().any(|t| t.app == w.app && t.timed));
-        needs.iter().any(timed)
+        needs.iter().any(Wanted::is_timed)
     }
 
     /// Takes in what has changed in a list: what is gone, and what is new or different. `said`: what is to be laid under a thing.
@@ -320,12 +323,10 @@ impl State {
             if !t.title.is_empty() {
                 a.set.put("title", t.title.clone());
             }
-            // What was said about an item counts more. About its own things, the app knows better.
-            let at = if lasts(&id) { WEAK } else { strong };
             let bare = &self.items.list[n as usize];
             let to = self.companions.layers.entry(n).or_insert_with(|| Layer { bare: bare.clone(), said: vec![] });
             to.said.extend(said(t).map(|a| (by.clone(), a, SAID)));
-            to.said.push((by.clone(), a, at));
+            to.said.push((by.clone(), a, strong));
             self.brought.of.insert(n, (app.clone(), t.clone()));
             l.insert(t.key.clone(), (n, t.clone()));
             touched.push(n);
@@ -370,6 +371,25 @@ impl State {
     /// The thing of an app that an item is: whose it is, and what.
     pub fn thing_of(&self, n: u32) -> Option<&(Arc<str>, Arc<Thing>)> {
         self.brought.of.get(&n)
+    }
+
+    /// The item that a thing of an app is here.
+    pub(crate) fn find_thing(&self, app: &str, kind: &str, key: &str) -> Option<u32> {
+        let mut l = self.brought.lists.iter().filter(|l| l.0.app == app && l.0.kind == kind);
+        l.find_map(|(_, l)| l.get(key).map(|x| x.0))
+    }
+
+    /// The infos of an item as if no app had brought anything.
+    fn without_apps(&mut self, n: u32) -> Map<String, Json> {
+        let Some(l) = self.companions.layers.get(&n) else { return infos_json(&self.items, n) };
+        let (bare, said) = (l.bare.clone(), l.said.iter().filter(|s| !is_giver(&s.0)).cloned().collect::<Vec<_>>());
+        let was = std::mem::replace(&mut self.items.list[n as usize], bare);
+        for (_, a, at) in &said {
+            self.items.lay(n, a, *at);
+        }
+        let infos = infos_json(&self.items, n);
+        self.items.list[n as usize] = was;
+        infos
     }
 
     /// Why a search for this may show less than there is.
@@ -437,6 +457,9 @@ impl State {
 /// What a search wants of this type: everything, or a stretch.
 fn want_of(t: &Type, spans: Option<&[(String, Range<Micros>)]>, now: &Now) -> Option<Wanted> {
     let all = Wanted { app: t.app.clone(), kind: t.name.clone(), from: None, to: None };
+    if t.items {
+        return None;
+    }
     if !t.timed {
         return Some(all);
     }
@@ -446,7 +469,10 @@ fn want_of(t: &Type, spans: Option<&[(String, Range<Micros>)]>, now: &Now) -> Op
         Query::Key { tests, .. } if !t.usual.is_empty() => moments(&tests, now),
         _ => None,
     };
-    let r = said.or_else(usual).filter(|r| r.start < r.end)?;
+    let Some(r) = said.or_else(usual) else { return Some(all) };
+    if r.start >= r.end {
+        return None;
+    }
     // In whole days: whoever looks at another hour of the same day gets the same.
     let from = (r.start > i64::MIN).then(|| day(r.start, now).map(|d| d.start)).flatten();
     let to = (r.end < i64::MAX).then(|| day(r.end - 1, now).map(|d| d.end)).flatten();
@@ -650,6 +676,41 @@ impl Umodex {
         self.core.bring(w, false, vec![], vec![], Some(why.into()), &self.seeker);
     }
 
+    /// All items of these kinds as they were said, without anything that apps have brought: for the apps themselves, which would
+    /// take what they have worked out for something that somebody said.
+    pub fn said(&self, kinds: &[&str]) -> Vec<Row> {
+        let all = kinds.iter().flat_map(|k| self.search(&*format!("@{k}"), 0..usize::MAX).rows).filter(|r| r.id.is_some());
+        let (own, mut out): (Vec<Row>, Vec<Row>) = all.partition(|r| r.thing.is_some());
+        if !own.is_empty() {
+            let mut s = self.core.write();
+            out.extend(own.into_iter().filter(|r| r.id.is_some_and(|id| lasts(&id))).filter_map(|mut r| {
+                let n = s.items.by_id.get(&r.id?).map(|n| s.items.real(*n))?;
+                (r.infos, r.thing) = (s.without_apps(n), None);
+                r.title = r.infos.get("title").and_then(Json::as_str).map_or(r.title, String::from);
+                Some(r)
+            }));
+        }
+        out
+    }
+
+    /// One thing that an app has brought, by its kind and the key by which the app knows it.
+    pub fn thing(&self, app: &str, kind: &str, key: &str) -> Option<Row> {
+        let at = |s: &State| s.find_thing(app, kind, key);
+        let here = at(&self.state());
+        if let Some(n) = here {
+            return self.seeker.with(|disks| {
+                let state = self.state();
+                let see = See { state: &state, disks, now: &Now::here(), bundles: &[] };
+                Some(see.whole_row(see.of(n), &[]))
+            });
+        }
+        self.core.all_tables().iter().find_map(|t| {
+            let state = t.say.state();
+            let n = at(&state)?;
+            Some(See { state: &state, disks: &[], now: &Now::here(), bundles: &[] }.whole_row(Ref::item(n), &[]))
+        })
+    }
+
     /// Searches once, and gives apps so long at most for bringing what is looked for.
     pub fn search_waiting(&self, ask: impl Into<crate::ask::Ask>, rows: Range<usize>, most: Duration) -> Page {
         let ask = ask.into();
@@ -697,5 +758,10 @@ impl Live {
     /// What it looks for that apps can bring.
     pub fn wants(&self) -> Vec<Wanted> {
         self.over().needs
+    }
+
+    /// In which row a thing of an app is, by its kind and its key.
+    pub fn place_of(&self, app: &str, kind: &str, key: &str) -> Option<usize> {
+        self.place_at(|state, disks| Some(See { state, disks, now: &Now::here(), bundles: &[] }.of(state.find_thing(app, kind, key)?)))
     }
 }

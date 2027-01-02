@@ -283,7 +283,7 @@ impl Explorer {
 
     /// The infos that there are, those of linked things too as far as they are wanted.
     fn known_infos(&mut self, c: &mut Chooser) -> Rc<Vec<One>> {
-        let (kind, mark) = (self.ask.kind.clone(), self.source.mark());
+        let (kind, mark) = (self.kind(), self.source.mark());
         if let Some(k) = &c.known && (&k.0, k.1, k.2, k.3) == (&kind, c.depth, c.relation, mark) {
             return k.4.clone();
         }
@@ -491,7 +491,7 @@ impl Explorer {
 
     /// The saved searches that hold only infos (1), or only a view (2), for this type of things.
     pub(crate) fn presets(&mut self, ui: &mut Ui, cx: &mut Cx, part: usize, named: bool) {
-        let l: Vec<_> = self.shelf.borrow().seeks.iter().filter(|s| seeks::preset_of(s, part, &self.ask.kind)).cloned().collect();
+        let l: Vec<_> = self.shelf.borrow().seeks.iter().filter(|s| seeks::preset_of(s, part, &self.kind())).cloned().collect();
         let can = self.shelf.borrow().folder.is_some();
         let (what, usual) = if part == 1 { ("infos", self.seek.show.is_empty()) } else { ("view", self.is_usual_view()) };
         if ui.add_enabled(!usual, Btn::new("").icon("undo-2").tip(if part == 1 { "Back to the infos that are usually shown here" } else { "Back to the default view of this item type" })).clicked() {

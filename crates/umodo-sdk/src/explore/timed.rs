@@ -1,6 +1,7 @@
-//! Results with a period: what is searched are the things of a stretch of time, which a strip above the results sets.
+//! Areas with results whose things have a time. Which stretch it is, the search says, `when:this-week`, so that the same search finds
+//! the same things elsewhere. Here it is a [`Period`], for the strip that sets it and for views of the app's own.
 
-use super::{Explorer, Explores, Item, Listed, Saved, Shared};
+use super::{Explorer, Explores, Saved};
 use crate::cx::Cx;
 use crate::kit::{Period, Scale};
 use crate::parts::kit::strip;
@@ -8,59 +9,46 @@ use crate::say::Area;
 use crate::ui::Ui;
 use jiff::civil::Date;
 use serde_json::Value;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use umodo_formats::time::Now;
-
-struct Stretch {
-    period: Period,
-    list: Shared,
-    /// The saved search that is shown.
-    seek: Option<String>,
-    /// The scale of the saved search that is shown first is taken over: nobody has set another one.
-    takes: bool,
-    /// It is known what is shown.
-    known: bool,
-    /// What the list was made for.
-    built: Option<(Period, u64)>,
-}
 
 /// The areas with results of an app whose things have a time.
 pub struct Timed {
     pub ex: Explores,
-    made: Rc<RefCell<Vec<Shared>>>,
-    all: BTreeMap<Area, Stretch>,
-    /// Which scale a saved search is for. It is set when the search is chosen.
+    /// What was in sight last. Its day stays in sight when the scale changes.
+    all: BTreeMap<Area, Period>,
+    /// Which scale a saved search is for.
     scales: Vec<(&'static str, Scale)>,
     /// Choosing a scale chooses its saved search too.
     pub both: bool,
+    now: Now,
 }
 
 impl Timed {
-    /// `list`: an empty list with the kinds and infos that there are. `make`: what shows it.
-    pub fn new(kinds: &[&str], scales: Vec<(&'static str, Scale)>, seeks: Vec<Saved>, list: impl Fn() -> Listed + 'static, make: impl Fn(&str, &Shared) -> Explorer + 'static) -> Timed {
-        let made: Rc<RefCell<Vec<Shared>>> = Default::default();
-        let m = made.clone();
+    /// `make`: what shows the things of an area.
+    pub fn new(kinds: &[&str], scales: Vec<(&'static str, Scale)>, seeks: Vec<Saved>, make: impl Fn(&str) -> Explorer + 'static) -> Timed {
         let ex = Explores::new(kinds, seeks, move |kind| {
-            let l: Shared = Rc::new(RefCell::new(list()));
-            m.borrow_mut().push(l.clone());
-            make(kind, &l)
+            let mut e = make(kind);
+            e.own_period = true;
+            e
         });
-        Timed { ex, made, all: BTreeMap::new(), scales, both: false }
+        Timed { ex, all: BTreeMap::new(), scales, both: false, now: Now::here() }
     }
 
-    fn scale(&self, seek: &str) -> Option<Scale> {
-        self.scales.iter().find(|s| s.0 == seek).map(|s| s.1)
-    }
-
-    pub fn open(&mut self, cx: &mut Cx, area: Area, kind: &str, state: &Value, today: Date) {
+    /// True: it is an area with results.
+    pub fn open(&mut self, cx: &mut Cx, area: Area, kind: &str, state: &Value) -> bool {
         if !self.ex.open(cx, area, kind) {
-            return;
+            return false;
         }
-        let Some(list) = self.made.borrow_mut().pop() else { return };
+        self.now = cx.now();
+        let today = self.now.local().date();
         let was = Period::read(&state["period"]);
-        self.all.insert(area, Stretch { period: was.unwrap_or(Period::new(Scale::default(), today)), list, seek: None, takes: was.is_none(), known: false, built: None });
+        self.all.insert(area, was.unwrap_or(Period::new(Scale::default(), today)));
+        // Before 0.1.1 the time wasn't a part of the search.
+        if let Some(p) = was {
+            self.ex.set_when(area, &p.text(today));
+        }
+        true
     }
 
     pub fn close(&mut self, area: Area) {
@@ -68,17 +56,16 @@ impl Timed {
         self.ex.close(area);
     }
 
-    /// What the app adds to what the area is saved with.
-    pub fn save(&self, area: Area) -> Value {
-        self.all.get(&area).map_or(Value::Null, |s| serde_json::json!({ "period": s.period.json() }))
-    }
-
     pub fn has(&self, area: Area) -> bool {
         self.all.contains_key(&area)
     }
 
+    /// What is in sight. A stretch that is no day, week, month or year counts as the one that is most like it.
     pub fn period(&self, area: Area) -> Option<Period> {
-        self.all.get(&area).map(|s| s.period)
+        let was = *self.all.get(&area)?;
+        let Some(p) = self.ex.when(area).and_then(|t| Period::of(&t, &self.now)) else { return Some(was) };
+        let (from, to) = p.days();
+        Some(if (from..to).contains(&was.day) { Period { day: was.day, ..p } } else { p })
     }
 
     /// The area that a command is about.
@@ -87,48 +74,23 @@ impl Timed {
     }
 
     pub fn set_period(&mut self, area: Area, p: Period) {
-        let to = self.scales.iter().find(|s| s.1 == p.scale).map(|s| s.0);
-        let Some(s) = self.all.get_mut(&area) else { return };
-        if s.period == p {
+        let Some(was) = self.period(area) else { return };
+        self.all.insert(area, p);
+        if was.scale == p.scale && was.days() == p.days() {
             return;
         }
-        let other = s.period.scale != p.scale;
-        (s.period, s.takes) = (p, false);
-        if self.both && other && let Some(name) = to && s.seek.as_deref() != Some(name) {
+        let to = self.scales.iter().find(|s| s.1 == p.scale).map(|s| s.0);
+        if self.both && was.scale != p.scale && let Some(name) = to && self.ex.shown(area).as_deref() != Some(name) {
             self.ex.show(area, name);
         }
-    }
-
-    /// Fills the list if the period or anything in it has changed (`mark`). None: not all of it is there yet, so it is
-    /// asked for again.
-    pub fn fill(&mut self, area: Area, mark: u64, all: impl FnOnce(Period) -> Option<Vec<Item>>) {
-        let (knows, shown) = (self.ex.knows(area), self.ex.shown(area));
-        let scale = shown.as_deref().and_then(|s| self.scale(s));
-        let Some(s) = self.all.get_mut(&area) else { return };
-        if knows && (s.seek != shown || !s.known) {
-            if let Some(k) = scale.filter(|_| s.known || s.takes) {
-                s.period.scale = k;
-            }
-            (s.seek, s.known) = (shown, true);
-        }
-        if s.built != Some((s.period, mark)) {
-            let l = all(s.period);
-            let whole = l.is_some();
-            if let Some(l) = l {
-                s.list.borrow_mut().set(l);
-            }
-            s.built = whole.then_some((s.period, mark));
-        }
-    }
-
-    /// Asks for all of the list again.
-    pub fn again(&mut self) {
-        self.all.values_mut().for_each(|s| s.built = None);
+        self.ex.set_when(area, &p.text(self.now.local().date()));
     }
 
     /// The strip that sets the period. `marked`: the days of its calendar that have something.
     pub fn strip(&mut self, ui: &mut Ui, area: Area, scales: &[Scale], now: &Now, marked: &dyn Fn(Date) -> bool, more: impl FnOnce(&mut Ui)) {
+        self.now = now.clone();
         let Some(mut p) = self.period(area) else { return };
+        self.all.insert(area, p);
         if strip(ui, &mut p, scales, now, marked, more) {
             self.set_period(area, p);
         }

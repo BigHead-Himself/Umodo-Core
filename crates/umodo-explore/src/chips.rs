@@ -1,11 +1,11 @@
 //! The Filters: for each info, the controls that suit it. All that they set is a part of the search, so that it can be written
 //! into the search bar, and is saved with it.
 
-use crate::explorer::{Did, Explorer};
+use crate::explorer::{Did, Explorer, take_when};
 use crate::infos::For;
 use umodo_sdk::explore::{InfoKind, Shown};
 use crate::seeks::Form;
-use crate::source::plain;
+use crate::source::{WHEN, plain};
 use crate::want::{PERIODS, Want, period};
 use egui::{ScrollArea, Ui, vec2};
 use jiff::civil::Date;
@@ -30,9 +30,9 @@ const MANY: usize = 12;
 impl Explorer {
     /// The filters that are in sight: what this type of things is usually filtered by, what somebody has added, and what is on.
     pub(crate) fn filters(&self) -> Vec<InfoKind> {
-        let mut l = self.source.infos(&self.ask.kind);
+        let mut l = self.source.infos(&self.kind());
         let kinds = self.source.kinds();
-        if self.ask.kind.is_empty() && kinds.len() > 1 && !l.iter().any(|k| k.name == "kind") {
+        if self.kind().is_empty() && kinds.len() > 1 && !l.iter().any(|k| k.name == "kind") {
             let all = kinds.iter().map(|k| (k.name.clone(), k.title.clone(), k.icon.clone(), None)).collect();
             l.insert(0, InfoKind::new("kind", "Type", "shapes", Shown::Choice(all)));
         }
@@ -58,8 +58,21 @@ impl Explorer {
     }
 
     fn set_filter(&mut self, info: &str, w: Want) {
+        if info == WHEN {
+            self.ask.find = take_when(&self.ask.find).0;
+        }
         self.ask.set_want(info, w);
         self.did.push(Did::Changed);
+    }
+
+    /// What the search says of an info. Where things have to be asked for by their time, one is always said.
+    fn want_of(&self, info: &str) -> Want {
+        let set = self.ask.want(info);
+        if info != WHEN || !set.is_nothing() {
+            return set;
+        }
+        let usual = || self.source.usual(&self.kind()).and_then(|u| Want::read(&format!("{WHEN}:{u}"))?.into_iter().next());
+        take_when(&self.ask.find).1.or_else(|| usual().map(|w| w.1)).unwrap_or_default()
     }
 
     fn clear_filter(&mut self, info: &str) {
@@ -177,7 +190,7 @@ impl Explorer {
         if !pop::is_open(&b) && !b.clicked() {
             return;
         }
-        let l: Vec<InfoKind> = self.source.infos(&self.ask.kind).into_iter().filter(|k| !have.iter().any(|h| h.name == k.name)).collect();
+        let l: Vec<InfoKind> = self.source.infos(&self.kind()).into_iter().filter(|k| !have.iter().any(|h| h.name == k.name)).collect();
         let mut rows: Vec<Choice> = l.iter().map(|k| Choice::new(if k.icon.is_empty() { "dot" } else { k.icon.as_str() }, k.title.as_str())).collect();
         rows.push(Choice::new("info", "Another info…").stays());
         match metalcore::choose(&b, &rows, None, b.rect.width().max(180.0) - 10.0) {
@@ -449,13 +462,16 @@ impl Explorer {
 
     /// The info that says when these things are, if that is what they are looked for by.
     pub(crate) fn period_info(&self) -> Option<InfoKind> {
-        let name = self.source.period(&self.ask.kind)?;
+        if self.own_period {
+            return None;
+        }
+        let name = self.source.period(&self.kind())?;
         Some(self.info_named(&name))
     }
 
     /// The first and the last day that a filter lets through.
     fn days_of(&self, k: &InfoKind, now: &Now) -> (Option<Date>, Option<Date>) {
-        let (a, b) = self.ask.want(&k.name).ends();
+        let (a, b) = self.want_of(&k.name).ends();
         let day = |us: i64| Now { at: us, ..now.clone() }.local().date();
         let of = |s: &Option<String>, end: bool| s.as_ref().and_then(|s| read_when(s, now)).map(|s| if end { day((s.to - 1).max(s.from)) } else { day(s.from) });
         (of(&a, false), of(&b, true))
@@ -502,7 +518,9 @@ impl Explorer {
     }
 
     fn time_presets(&mut self, ui: &mut Ui, k: &InfoKind, now: &Now, wide: Option<f32>) {
-        let w = self.ask.want(&k.name);
+        let w = self.want_of(&k.name);
+        // Of things without an end, some time has to be said.
+        let endless = k.name == WHEN && self.source.usual(&self.kind()).is_some();
         let at = PERIODS.iter().find(|p| period(p.0) == w);
         let text = match at { Some(p) => p.1, None if w.is_nothing() => "All", _ => "Custom" };
         let mut b = Btn::new(text).icon("zap").arrow().tip("Presets");
@@ -518,7 +536,7 @@ impl Explorer {
                 }
             }
             pop::menu_line(ui);
-            if pop::menu_check(ui, w.is_nothing(), "All", "").clicked() {
+            if !endless && pop::menu_check(ui, w.is_nothing(), "All", "").clicked() {
                 self.set_filter(&k.name, Want::default());
             }
             // With the same days, but on the calendars from now on.

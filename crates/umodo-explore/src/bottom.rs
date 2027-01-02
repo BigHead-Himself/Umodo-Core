@@ -76,7 +76,7 @@ impl Explorer {
         // Everything says all it can if there is room for that in one row; otherwise the options say less, down to icons. If that
         // isn't enough either, the views have a row of their own, where their names are cut before only the icons are left, and the
         // options have the next one.
-        let what = egui::util::hash((umodo_formats::json::line(&json!(self.seek.view)), &self.custom, &self.ask.kind, needs.len(), t.size.text.to_bits()));
+        let what = egui::util::hash((umodo_formats::json::line(&json!(self.seek.view)), &self.custom, self.kind(), needs.len(), t.size.text.to_bits()));
         let all = ui.available_width() + 0.5;
         let views = needs.iter().sum::<f32>() + 3.0 * needs.len() as f32 + 15.0;
         let mut others = |ui: &mut Ui, say: Say| {
@@ -194,7 +194,7 @@ impl Explorer {
 
     /// What this type of things would need to have for a view to make sense.
     fn lacks(&self, k: &ViewKind) -> Option<&'static str> {
-        let infos = self.source.infos(&self.ask.kind);
+        let infos = self.source.infos(&self.kind());
         let has = |f: &dyn Fn(&crate::InfoKind) -> bool| infos.iter().any(f);
         match k {
             ViewKind::Lanes if !has(&|k| k.shown == Shown::Time) => Some("these things have no info that says when they begin"),
@@ -348,8 +348,8 @@ impl Explorer {
         let title = match name {
             "title" => "Name".to_string(),
             "count" => "How many".to_string(),
-            "kind" if !self.source.infos(&self.ask.kind).iter().any(|k| k.name == "kind") => "Type".to_string(),
-            n => self.columns().into_iter().map(|c| c.0).chain(self.source.infos(&self.ask.kind)).find(|k| k.name == n).map_or_else(|| if n.contains(['.', '=']) { self.info_named(n).title } else { pretty(n) }, |k| k.title),
+            "kind" if !self.source.infos(&self.kind()).iter().any(|k| k.name == "kind") => "Type".to_string(),
+            n => self.columns().into_iter().map(|c| c.0).chain(self.source.infos(&self.kind())).find(|k| k.name == n).map_or_else(|| if n.contains(['.', '=']) { self.info_named(n).title } else { pretty(n) }, |k| k.title),
         };
         match step { Some(s) => format!("{title} by {s}"), None => title }
     }
@@ -455,7 +455,7 @@ impl Explorer {
         pop::menu(b, |ui| {
             pop::menu_title(ui, title);
             let shown: Vec<String> = self.columns().into_iter().map(|c| c.0.name).collect();
-            let all = self.source.infos(&self.ask.kind);
+            let all = self.source.infos(&self.kind());
             let (a, b): (Vec<_>, Vec<_>) = all.into_iter().filter(|k| fits.fits(k)).partition(|k| shown.contains(&k.name));
             let known: Vec<&str> = a.iter().chain(&b).map(|k| k.name.as_str()).collect();
             let more = ui.input(|i| i.modifiers.command || i.modifiers.shift) && several;

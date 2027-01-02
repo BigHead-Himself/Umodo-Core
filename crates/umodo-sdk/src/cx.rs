@@ -1,5 +1,6 @@
 //! What an app can reach while it runs, and what it is told to do.
 
+use crate::explore::Wanted;
 use crate::say::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -104,6 +105,8 @@ pub struct Cx {
     /// `App::beat` is to be called now.
     #[doc(hidden)]
     pub due: bool,
+    /// The things of the app that somebody looks for now, in the Explorer, in a note, or in an area of the app.
+    pub wanted: Vec<Wanted>,
     now: Option<Now>,
     began: std::time::Instant,
     name: String,
@@ -111,7 +114,7 @@ pub struct Cx {
 
 impl Cx {
     pub fn new(name: &str, services: Arc<dyn Services>, waker: Waker) -> Cx {
-        Cx { hello: Hello::default(), services, waker, teller: Teller(None), drag: None, let_go: false, shown: Default::default(), window: 0, says: vec![], wire: Default::default(), tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, now: None, began: std::time::Instant::now(), name: name.into() }
+        Cx { hello: Hello::default(), services, waker, teller: Teller(None), drag: None, let_go: false, shown: Default::default(), window: 0, says: vec![], wire: Default::default(), tips: Default::default(), contexts: Default::default(), arranged: Default::default(), due: false, wanted: vec![], now: None, began: std::time::Instant::now(), name: name.into() }
     }
 
     #[doc(hidden)]
@@ -195,6 +198,11 @@ impl Cx {
     /// Something has changed that `App::beat` goes by: it is called right after this.
     pub fn beat(&mut self) {
         self.due = true;
+    }
+
+    /// Whether somebody looks for things of this type now: then the app keeps them up to date (see `App::bring`).
+    pub fn is_wanted(&self, kind: &str) -> bool {
+        self.wanted.iter().any(|w| w.kind == kind)
     }
 
     /// Puts a text on the clipboard.

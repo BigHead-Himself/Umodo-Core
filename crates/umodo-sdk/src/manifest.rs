@@ -1,6 +1,7 @@
 //! What an app says of itself before it is started: its areas, the sections of its panels, its commands and contexts.
 //! Apps that are installed as packages have it as `manifest.json`.
 
+use crate::explore::ItemType;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -83,6 +84,9 @@ pub struct Manifest {
     /// The first version of Umodo that has it.
     #[serde(default)]
     pub since: String,
+    /// The types of things that it has. Umodo's index knows them from here on: `@recodoo` finds them in every search.
+    #[serde(default, with = "crate::as_text")]
+    pub types: Vec<ItemType>,
 }
 
 /// Keys that an area takes itself, because they are held or dragged with, or mean something else from one moment to the next.
@@ -104,6 +108,9 @@ impl Manifest {
     }
     pub fn area(&self, name: &str) -> Option<&AreaKind> {
         self.areas.iter().find(|a| a.name == name)
+    }
+    pub fn item_type(&self, name: &str) -> Option<&ItemType> {
+        self.types.iter().find(|t| t.name == name)
     }
     /// A section by its name, also by that of a further one of its kind: "mini~2".
     pub fn section(&self, name: &str) -> Option<&Section> {

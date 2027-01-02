@@ -17,19 +17,52 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use umodo_host::link::Bell;
-use umodo_host::{App, LINK, Link, Pulse, View, start};
+use umodo_host::{App, LINK, Link, Pulse, ToApp, View, start};
+use umodo_explore::Source;
+use umodo_sdk::explore::{Did, Item, Wanted};
 use umodo_sdk::node::{Node, finite};
 use umodo_sdk::run::{Back, CONTRACT, Ends, Seen, To, pack, read, thread, unpack, write};
-use umodo_sdk::{Area, Cx, Follow, Manifest, Opened, Part, Run, Services, Win};
+use umodo_sdk::{Area, Cx, Follow, Manifest, Opened, Part, Run, Services, Waker, Win};
 
 /// It is told with this that the app has said something.
 const NEWS: &str = "what the app has said";
+/// A message of the core that goes to the app as it is.
+const MESSAGE: &str = "a message for the app";
 /// So long a picture waits for the app to answer. Then it is drawn as it is, and once more when the answer is there.
 const SOON: Duration = Duration::from_millis(120);
 /// What hasn't been seen yet is waited for a bit longer: there is nothing else to show.
 const FIRST: Duration = Duration::from_millis(400);
 /// Where every picture is wanted whole, for tests.
 const WHOLE: Duration = Duration::from_secs(20);
+
+/// The index that has the things of all apps, as far as one of them has to do with it. The core gives it.
+pub trait Index: Send + Sync {
+    /// The app runs from now on, and hasn't brought anything yet.
+    fn begins(&self);
+    /// Takes in what the app has brought: see [`Back::Bring`].
+    fn bring(&self, of: Wanted, all: bool, cut: Vec<String>, put: Vec<Item>, trouble: Option<String>);
+    /// What an area of the app shows: things of these types. Whoever shows them is woken when there is something new.
+    fn source(&self, kinds: &[String], waker: Waker) -> Box<dyn Source>;
+    /// Somebody did something with things that such an area shows. What the app itself has to do comes back.
+    fn did(&self, kinds: &[String], what: Did) -> Result<Option<Did>, String>;
+}
+
+/// Without a core, as in the tests of one app, nobody finds anything outside of it.
+impl Index for umodo_sdk::NoServices {
+    fn begins(&self) {}
+    fn bring(&self, _: Wanted, _: bool, _: Vec<String>, _: Vec<Item>, _: Option<String>) {}
+    fn source(&self, _: &[String], _: Waker) -> Box<dyn Source> {
+        Box::new(umodo_explore::Listed::default())
+    }
+    fn did(&self, _: &[String], what: Did) -> Result<Option<Did>, String> {
+        Ok(Some(what))
+    }
+}
+
+/// What the core says to the app without anything of it being shown. It goes the way of all that an app is told, and starts it.
+pub fn message(m: &To) -> ToApp {
+    ToApp::Event { name: MESSAGE.into(), with: serde_json::json!(m) }
+}
 
 /// Counts what goes to the app, as the app does.
 struct Out {
@@ -74,13 +107,14 @@ pub struct Thin {
     /// The app has seen so many messages.
     seen: u64,
     carried: Option<umodo_sdk::Load>,
+    index: Arc<dyn Index>,
     finds: Finds,
     wait: [Duration; 2],
 }
 
 impl Thin {
     /// Waits until the app has said who it is.
-    fn new(ends: Ends, child: Option<Child>) -> Thin {
+    fn new(ends: Ends, child: Option<Child>, index: Arc<dyn Index>) -> Thin {
         let (put, get) = channel();
         let m = ends.from.recv_timeout(WHOLE).ok().and_then(|b| unpack::<Back>(&b));
         let (contract, manifest) = match m {
@@ -92,7 +126,7 @@ impl Thin {
             panic!("{e}");
         }
         let pulse = Pulse::new(&manifest.name, child.as_ref().map(Child::id));
-        Thin { out: Arc::new(Mutex::new(Out { to: ends.to, n: 0, pulse })), from: Some(ends.from), put, get, manifest: whole(manifest), child, parts: Default::default(), holds: vec![], saved: Default::default(), seen: 0, carried: None, finds: Finds::new(), wait: [FIRST, SOON] }
+        Thin { out: Arc::new(Mutex::new(Out { to: ends.to, n: 0, pulse })), from: Some(ends.from), put, get, manifest: whole(manifest), child, parts: Default::default(), holds: vec![], saved: Default::default(), seen: 0, carried: None, finds: Finds::new(index.clone()), index, wait: [FIRST, SOON] }
     }
 
     fn say(&self, m: To) -> u64 {
@@ -126,7 +160,7 @@ impl Thin {
                 self.parts.values_mut().for_each(|p| p.kept.set.retain(|_, v| v.1 > n));
             }
             Back::Gone { why } => panic!("{}", if why.is_empty() { "It stopped" } else { &why }),
-            Back::Ready { .. } | Back::Call { .. } | Back::Unknown => (),
+            Back::Ready { .. } | Back::Call { .. } | Back::Bring { .. } | Back::Unknown => (),
         }
         false
     }
@@ -220,6 +254,7 @@ impl App for Thin {
         let Some(from) = self.from.take() else { return };
         let (put, out, services, teller) = (self.put.clone(), self.out.clone(), cx.services.clone(), cx.teller.clone());
         let pulse = self.out.lock().unwrap().pulse.clone();
+        let index = self.index.clone();
         std::thread::spawn(move || {
             for b in from {
                 match unpack::<Back>(&b) {
@@ -232,6 +267,8 @@ impl App for Thin {
                             out.lock().unwrap().say(&To::Answer { call, with: a.unwrap_or(Value::Null), error });
                         });
                     }
+                    // The index has it before a view shows it.
+                    Some(Back::Bring { of, all, cut, put, trouble }) => index.bring(of, all, cut, put, trouble),
                     Some(m) => {
                         if let Back::Seen { n } = &m {
                             pulse.done(*n);
@@ -248,6 +285,7 @@ impl App for Thin {
             teller.tell(NEWS, Value::Null);
         });
         self.told(cx, To::Hello { contract: CONTRACT, with: Box::new(cx.hello.clone()) });
+        self.index.begins();
     }
 
     fn open(&mut self, cx: &mut Cx, area: Area, kind: &str, state: &Value) {
@@ -369,10 +407,14 @@ impl App for Thin {
     }
 
     fn event(&mut self, cx: &mut Cx, name: &str, with: &Value) {
-        if name != NEWS {
-            self.told(cx, To::Event { name: name.into(), with: with.clone() });
-        } else if self.news(cx) {
-            cx.waker.wake();
+        match name {
+            NEWS => if self.news(cx) {
+                cx.waker.wake();
+            },
+            MESSAGE => if let Ok(m) = serde_json::from_value(with.clone()) {
+                self.told(cx, m);
+            },
+            _ => self.told(cx, To::Event { name: name.into(), with: with.clone() }),
         }
     }
 
@@ -399,13 +441,14 @@ impl Drop for Thin {
     }
 }
 
-/// Runs a thin app on a thread of its own.
-pub fn run(name: &str, make: impl FnOnce() -> Box<dyn umodo_sdk::run::App> + Send + 'static, services: Arc<dyn Services>, bell: Bell) -> Link {
-    start(name, move || Box::new(Thin::new(thread(make), None)), services, bell)
+/// Runs a thin app on a thread of its own. `core`: what it can ask for.
+pub fn run(name: &str, make: impl FnOnce() -> Box<dyn umodo_sdk::run::App> + Send + 'static, core: Arc<impl Services + Index + 'static>, bell: Bell) -> Link {
+    let index: Arc<dyn Index> = core.clone();
+    start(name, move || Box::new(Thin::new(thread(make), None, index)), core, bell)
 }
 
 /// Starts a thin app that is a program of its own.
-pub fn spawn(name: &str, mut program: Command, services: Arc<dyn Services>, bell: Bell) -> io::Result<Link> {
+pub fn spawn(name: &str, mut program: Command, core: Arc<impl Services + Index + 'static>, bell: Bell) -> io::Result<Link> {
     program.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
     #[cfg(windows)]
     {
@@ -432,5 +475,6 @@ pub fn spawn(name: &str, mut program: Command, services: Arc<dyn Services>, bell
             }
         }
     });
-    Ok(start(name, move || Box::new(Thin::new(Ends { to, from }, Some(child))), services, bell))
+    let index: Arc<dyn Index> = core.clone();
+    Ok(start(name, move || Box::new(Thin::new(Ends { to, from }, Some(child), index)), core, bell))
 }

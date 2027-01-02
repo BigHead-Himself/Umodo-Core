@@ -332,7 +332,7 @@ impl Explorer {
             return vec![];
         }
         let (kind, v, o) = (self.kind_of_view(), self.view(), self.opts());
-        let time = |n: &str| self.source.infos(&self.ask.kind).iter().any(|k| k.name == n && k.shown == Shown::Time);
+        let time = |n: &str| self.source.infos(&self.kind()).iter().any(|k| k.name == n && k.shown == Shown::Time);
         let days = matches!(kind, ViewKind::Lines | ViewKind::Bars | ViewKind::HeatMap) && time(&self.chart_axes(&kind).0);
         let several = v.y.len() > 1 && v.color.is_none();
         let shared = !several || o.is("ranges", "shared");

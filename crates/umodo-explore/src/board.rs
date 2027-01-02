@@ -79,7 +79,7 @@ impl Explorer {
         let mut same = Same { style: Style::Card, kind: ViewKind::Board, size: self.size(), names: false, ..Default::default() };
         let shown = self.columns();
         same.cols = shown.into_iter().filter(|(k, _)| kind.as_ref().is_none_or(|x| x.name != k.name)).collect();
-        same.tint = o.info("color").and_then(|n| self.source.infos(&self.ask.kind).into_iter().find(|k| k.name == n));
+        same.tint = o.info("color").and_then(|n| self.source.infos(&self.kind()).into_iter().find(|k| k.name == n));
         let mut later: Later = vec![];
         // The bar to scroll with lies below the columns, not on them.
         let bar = if all > room { ui.spacing().scroll.bar_width + 4.0 } else { 0.0 };
@@ -246,7 +246,7 @@ impl Explorer {
 
     /// The info that says when something is, or begins.
     pub(crate) fn time_info(&self) -> Option<String> {
-        let infos = self.source.infos(&self.ask.kind);
+        let infos = self.source.infos(&self.kind());
         self.view().x.filter(|x| infos.iter().any(|k| k.name == *x && k.shown == Shown::Time)).or_else(|| infos.into_iter().find(|k| k.shown == Shown::Time).map(|k| k.name))
     }
 
@@ -258,7 +258,7 @@ impl Explorer {
         let o = self.opts();
         let v = self.view();
         let to = v.y.first().cloned().unwrap_or("duration".into());
-        let infos = self.source.infos(&self.ask.kind);
+        let infos = self.source.infos(&self.kind());
         let color = v.color.as_ref().and_then(|c| infos.iter().find(|k| k.name == *c).cloned());
         let l = self.all(20000);
         let groups = self.found.as_ref().unwrap().groups();

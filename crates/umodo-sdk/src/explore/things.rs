@@ -95,6 +95,11 @@ impl Saved {
         self
     }
 
+    /// The time that its search says: "this-week".
+    pub fn when(&self) -> Option<&str> {
+        self.seek.search.as_ref()?.find.as_deref()?.split_whitespace().find_map(|w| w.strip_prefix("when:"))
+    }
+
     /// What tells it from all others: its path in the folder, or its name if the app brings it.
     pub fn id(&self) -> String {
         match (&self.path, self.folder.is_empty()) {
@@ -118,11 +123,12 @@ impl Saved {
         find.strip_prefix('@').and_then(|s| s.split_whitespace().next()).unwrap_or("")
     }
 
-    /// Whether it asks for all things of its type, or for nothing: then it is only a way to look at them.
+    /// Whether it asks for all things of its type, or of a time, or for nothing: then it is only a way to look at them.
     pub fn asks_all(&self) -> bool {
         self.seek.search.as_ref().is_none_or(|s| {
             let find = s.find.as_deref().unwrap_or("").trim();
-            (find.is_empty() || find.strip_prefix('@') == Some(self.kind())) && s.filters.is_empty() && s.r#in.is_empty()
+            let rest = find.strip_prefix('@').and_then(|f| f.strip_prefix(self.kind())).unwrap_or(find).trim();
+            (rest.is_empty() || rest.starts_with("when:") && !rest.contains(' ')) && s.filters.is_empty() && s.r#in.is_empty()
         })
     }
 }

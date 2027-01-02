@@ -13,7 +13,8 @@ pub use {umodo_host, umodo_shell, umodo_thin};
 pub use world::{Bare, World, clash, dot, icon, look, rest, run, shot, tell, until};
 
 use std::sync::Arc;
-use umodo_host::{Manifest, Services};
+use umodo_core::services;
+use umodo_host::Manifest;
 
 /// What makes an app that describes its views, as main apps do.
 pub type Make = fn() -> Box<dyn umodo_sdk::run::App>;
@@ -37,7 +38,7 @@ impl One {
         }
     }
     /// It runs as a thread, as it would in the core.
-    fn add(&self, q: &mut Quiet, services: Arc<dyn Services>) {
+    fn add(&self, q: &mut Quiet, services: Arc<services::For>) {
         match *self {
             One::Core(m) => q.shell.add(services, m),
             One::Main(m) => {

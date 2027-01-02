@@ -284,7 +284,8 @@ impl Explorer {
         if self.ask.tree == Tree::Folders && !self.ask.at.is_empty() && self.ask.find.trim().is_empty() && self.active_filters() == 0 && let Some(i) = self.source.get(&self.ask.at) {
             return self.look_at(ui, cx, &i);
         }
-        let kind = self.source.kinds().into_iter().find(|k| k.name == self.ask.kind);
+        let now = self.kind();
+        let kind = self.source.kinds().into_iter().find(|k| k.name == now);
         let find = self.ask.find.trim();
         let (icon, title) = if !find.is_empty() {
             ("search".to_string(), find.to_string())
@@ -309,7 +310,7 @@ impl Explorer {
     /// What the things that are selected, or all of them, add up to: their sizes, how long they take.
     fn sums(&mut self, cx: &Cx) -> Vec<String> {
         let now = cx.now();
-        let l: Vec<InfoKind> = self.source.infos(&self.ask.kind).into_iter().filter(|k| matches!(k.shown, Shown::Size | Shown::Duration) || matches!(&k.shown, Shown::Number(u) if !u.is_empty() && u != "px" && u != "%" && !u.contains('/'))).take(4).collect();
+        let l: Vec<InfoKind> = self.source.infos(&self.kind()).into_iter().filter(|k| matches!(k.shown, Shown::Size | Shown::Duration) || matches!(&k.shown, Shown::Number(u) if !u.is_empty() && u != "px" && u != "%" && !u.contains('/'))).take(4).collect();
         l.into_iter().filter_map(|k| Some(self.total_of(&k, "sum", &now)).filter(|s| !s.is_empty())).collect()
     }
 
@@ -626,7 +627,7 @@ impl Explorer {
             self.note();
             self.ask.find.clear();
             self.clear_filters();
-            if !self.ask.kind.is_empty() && self.source.kinds().iter().any(|k| k.name == i.kind) && self.source.trees().is_empty() {
+            if !self.kind().is_empty() && self.source.kinds().iter().any(|k| k.name == i.kind) && self.source.trees().is_empty() {
                 self.set_kind(&i.kind);
             }
             if self.source.trees().contains(&Tree::Folders) {

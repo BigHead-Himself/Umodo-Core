@@ -3,7 +3,7 @@
 use umodo_sdk::explore::{InfoKind, Item};
 use crate::pictures::Pictures;
 use crate::shelf::{Last, Saved, Shelf};
-use crate::source::{Ask, Found, Source, Tree};
+use crate::source::{Ask, Found, Source, Tree, WHEN};
 use crate::views::Lay;
 pub use umodo_sdk::explore::{Action, Did};
 use crate::want::Want;
@@ -13,7 +13,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use umodo_formats::query::{Query, parse};
 use umodo_formats::time::Now;
+use umodo_sdk::kit::Period;
 use umodo_formats::types::info::{Filter, InfoLook, Place, Search, Seek, Show, ShowMore, View, ViewKind};
 use umodo_host::{Chosen, Command, Context, Cx, How, Run};
 
@@ -121,6 +123,10 @@ pub struct Explorer {
     pub(crate) wants_infos: bool,
     /// How often something else was found.
     pub(crate) finds: u64,
+    /// A search with the mark of its source, and the type that it names.
+    named: RefCell<((String, u64), String)>,
+    /// Since when it is this that is asked for.
+    pub(crate) found_at: std::time::Instant,
     pub(crate) made: crate::charts::Made,
     /// The part of a chart that is looked at alone.
     pub(crate) dive: Vec<String>,
@@ -143,6 +149,8 @@ pub struct Explorer {
     pub(crate) minis: crate::mini::Minis,
     /// The type of things isn't chosen: all of them are looked for.
     pub locked: bool,
+    /// Whoever has it here shows itself which time is asked for.
+    pub own_period: bool,
     /// What usually can be done with things, but not with these: "duplicate", "cut", "copy", "paste", "rename", "beside",
     /// "delete". "delete:title": not with things of this kind.
     pub lacks: Vec<String>,
@@ -173,6 +181,44 @@ pub struct Explorer {
     pub(crate) did: Vec<Did>,
     /// The area that it is in.
     pub(crate) area: umodo_host::Area,
+}
+
+/// So long nothing is shown where apps are asked for their things, before it says that they are.
+pub(crate) const APPS_ANSWER: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// "Mindoo", "Mindoo and Tracker"
+pub(crate) fn and(l: &[String]) -> String {
+    match l { [] => String::new(), [one] => one.clone(), [l @ .., last] => format!("{} and {last}", l.join(", ")) }
+}
+
+/// A search without the one part of it that this is, and what that part says.
+fn take_part<T>(find: &str, of: impl Fn(&Query) -> Option<T>) -> (String, Option<T>) {
+    match parse(find.trim()).query {
+        Query::All(mut l) => {
+            let at: Vec<usize> = (0..l.len()).filter(|n| of(&l[*n]).is_some()).collect();
+            let [at] = at[..] else { return (find.to_string(), None) };
+            let is = of(&l.remove(at));
+            (if l.len() == 1 { l[0].to_string() } else { Query::All(l).to_string() }, is)
+        }
+        q => of(&q).map_or((find.to_string(), None), |x| (String::new(), Some(x))),
+    }
+}
+
+/// A search without the time that it says, and that time.
+pub(crate) fn take_when(find: &str) -> (String, Option<Want>) {
+    let want = |q: &Query| match q {
+        Query::Key { key, .. } if key == WHEN => Want::read(&q.to_string())?.into_iter().next().map(|w| w.1),
+        _ => None,
+    };
+    if find.contains(WHEN) { take_part(find, want) } else { (find.to_string(), None) }
+}
+
+/// A search without the types of things that it asks for, and these: "event;meal".
+pub(crate) fn take_kind(find: &str) -> (String, Option<String>) {
+    if !find.contains('@') {
+        return (find.to_string(), None);
+    }
+    take_part(find, |q| match q { Query::Kind(l) => Some(l.join(";")), _ => None })
 }
 
 impl Explorer {
@@ -234,6 +280,8 @@ impl Explorer {
             totals: Default::default(),
             wants_infos: false,
             finds: 0,
+            named: Default::default(),
+            found_at: std::time::Instant::now(),
             made: Default::default(),
             dive: vec![],
             hidden: ((ViewKind::Table, String::new()), HashSet::new()),
@@ -247,6 +295,7 @@ impl Explorer {
             mini: None,
             minis: Default::default(),
             locked: false,
+            own_period: false,
             infos_at: -9.0,
             lacks: vec![],
             missed: None,
@@ -296,7 +345,7 @@ impl Explorer {
 
     /// How the things of this type usually look, as the app says.
     pub(crate) fn usual_look(&self) -> Last {
-        let s = self.shelf.borrow().usual(&self.ask.kind).cloned();
+        let s = self.shelf.borrow().usual(&self.kind()).cloned();
         let mut view = s.as_ref().and_then(|s| s.seek.view.clone());
         if let Some(c) = s.and_then(|s| s.extra) {
             view.get_or_insert_with(Default::default).options.insert(OWN.into(), json!(c));
@@ -315,7 +364,7 @@ impl Explorer {
         if self.mini.is_some() {
             return;
         }
-        let (kind, usual, mut now) = (self.ask.kind.clone(), self.usual_look(), self.look_now());
+        let (kind, usual, mut now) = (self.kind(), self.usual_look(), self.look_now());
         if let Some(lent) = &self.lent {
             let base = self.shelf.borrow().look(&kind).cloned();
             now = now.since(lent, base.as_ref().unwrap_or(&usual));
@@ -329,7 +378,7 @@ impl Explorer {
     pub(crate) fn keep_look(&mut self) -> bool {
         let now = self.look_now();
         match &self.looked {
-            Some((kind, l)) if *kind == self.ask.kind => if *l != now {
+            Some((kind, l)) if *kind == self.kind() => if *l != now {
                 self.remember();
             } else if self.looked_at.is_some_and(|t| t.elapsed().as_secs_f32() > 2.0) {
                 self.looked_at = None;
@@ -337,14 +386,14 @@ impl Explorer {
             },
             _ => {}
         }
-        self.looked = Some((self.ask.kind.clone(), now));
+        self.looked = Some((self.kind(), now));
         self.looked_at.is_some()
     }
 
     /// Shows the things of this type as they were looked at last. The first time, as the app says, and if it doesn't, as the
     /// ones before.
     pub(crate) fn as_last(&mut self) {
-        let kind = self.ask.kind.clone();
+        let kind = self.kind();
         let l = { let s = self.shelf.borrow(); s.look(&kind).cloned().or_else(|| s.usual(&kind).filter(|u| u.kind() == kind).map(|_| self.usual_look())) };
         let l = l.unwrap_or_else(|| {
             // What these things don't have can't be a column, an order or an axis.
@@ -399,7 +448,7 @@ impl Explorer {
             } else {
                 self.lent = Some(self.look_now());
             }
-            self.looked = Some((self.ask.kind.clone(), self.look_now()));
+            self.looked = Some((self.kind(), self.look_now()));
         }
         self.note();
         self.shelf.borrow_mut().visit(&s.id());
@@ -408,11 +457,11 @@ impl Explorer {
 
     fn put(&mut self, s: &Saved) {
         let own = s.path.is_none();
-        let was = self.ask.kind.clone();
+        let was = self.kind();
         if own || s.seek.search.is_some() {
             (self.ask, self.on, self.any) = self.read_search(&s.seek.search.clone().unwrap_or_default());
         }
-        if !own && s.seek.view.is_none() && self.ask.kind != was {
+        if !own && s.seek.view.is_none() && self.kind() != was {
             self.as_last();
         }
         if own || !s.seek.show.is_empty() {
@@ -442,6 +491,16 @@ impl Explorer {
                 (a.kind, find) = (k.to_string(), rest.trim_start().to_string());
             }
         }
+        // Where there is only one type, it is that one.
+        if a.kind.is_empty() && !find.contains('@') && let [k] = &self.source.kinds()[..] {
+            a.kind = k.name.clone();
+        }
+        // So has the time, where there is a strip for it.
+        let kind = if a.kind.is_empty() { take_kind(&find).1.unwrap_or_default() } else { a.kind.clone() };
+        if self.source.period(&kind).as_deref() == Some(WHEN) && let (rest, Some(w)) = take_when(&find) {
+            find = rest;
+            a.wants.push((WHEN.into(), w));
+        }
         if let Some(at) = q.r#in.first() {
             (a.tree, a.at) = match at.split_once(':') {
                 Some(("tags", t)) => (Tree::Tags, t.into()),
@@ -465,6 +524,36 @@ impl Explorer {
         }
         a.find = find;
         (a, on, q.any)
+    }
+
+    /// The type of things that is looked for: the one that is chosen, or what the search names, which can be several: "event;meal".
+    pub fn kind(&self) -> String {
+        if !self.ask.kind.is_empty() || !self.ask.find.contains('@') {
+            return self.ask.kind.clone();
+        }
+        let mut was = self.named.borrow_mut();
+        let now = (self.ask.find.clone(), self.source.mark());
+        if was.0 != now {
+            let kinds = self.source.kinds();
+            let named = take_kind(&self.ask.find).1.filter(|n| n.split(';').all(|n| kinds.iter().any(|k| k.name == n)));
+            *was = (now, named.unwrap_or_default());
+        }
+        was.1.clone()
+    }
+
+    /// The time that the search says, as it is written there: "this-week".
+    pub fn when(&self) -> Option<String> {
+        let set = Some(self.ask.want(WHEN)).filter(|w| !w.is_nothing());
+        let w = set.or_else(|| take_when(&self.ask.find).1)?;
+        Some(w.text(WHEN).trim_start_matches("when:").to_string())
+    }
+
+    /// Puts another time into the search. "": none.
+    pub fn set_when(&mut self, text: &str) {
+        self.ask.find = take_when(&self.ask.find).0;
+        let w = Want::read(&format!("{WHEN}:{text}")).filter(|_| !text.is_empty()).and_then(|l| l.into_iter().next());
+        self.ask.set_want(WHEN, w.map(|w| w.1).unwrap_or_default());
+        self.did.push(Did::Changed);
     }
 
     /// What is searched now, as it is saved.
@@ -504,9 +593,31 @@ impl Explorer {
         }
         let (custom, as_saved) = own_view(&s.seek.view);
         let custom = s.extra.clone().or(custom);
-        (!own && !search || (self.ask.clone(), self.on.clone(), self.any) == self.read_search(&q.cloned().unwrap_or_default()))
+        (!own && !search || self.same_search(&(self.ask.clone(), self.on.clone(), self.any), &self.read_search(&q.cloned().unwrap_or_default())))
             && (!own && !infos || self.seek.show == s.seek.show)
             && (!own && !view || self.custom == custom && self.seek.view == as_saved)
+    }
+
+    /// Whether two searches are the same, or the same but for the time. Another day, week, month or year is still the same search
+    /// while somebody goes from one to the next.
+    fn same_search(&self, a: &(Ask, BTreeSet<String>, bool), b: &(Ask, BTreeSet<String>, bool)) -> bool {
+        if a == b {
+            return true;
+        }
+        let (x, y) = (a.0.want(WHEN), b.0.want(WHEN));
+        if x == y {
+            return false;
+        }
+        let of = |w: &Want| {
+            let text = if w.is_nothing() { self.source.usual(&self.kind())? } else { w.text(WHEN).trim_start_matches("when:").to_string() };
+            Period::of(&text, &Now::here()).map(|p| p.scale)
+        };
+        let bare = |s: &(Ask, BTreeSet<String>, bool)| {
+            let mut s = s.clone();
+            s.0.set_want(WHEN, Want::default());
+            s
+        };
+        bare(a) == bare(b) && of(&x).is_some_and(|s| Some(s) == of(&y))
     }
 
     /// The saved search that is shown now.
@@ -520,10 +631,11 @@ impl Explorer {
             s
         } else if !self.ask.at.is_empty() {
             self.ask.at.rsplit('/').next().unwrap_or("").to_string()
-        } else if !find.is_empty() {
+        } else if !find.is_empty() && find != format!("@{}", self.kind()) {
             find
         } else {
-            self.source.kinds().into_iter().find(|k| k.name == self.ask.kind && !k.name.is_empty()).map_or("Everywhere".into(), |k| k.title)
+            let kind = self.kind();
+            self.source.kinds().into_iter().find(|k| k.name == kind && !k.name.is_empty()).map_or("Everywhere".into(), |k| k.title)
         }
     }
     fn shown_saved(&self) -> Option<Saved> {
@@ -581,6 +693,9 @@ impl Explorer {
         }
         let other = self.asked.as_ref().is_none_or(|x| x.0 != a);
         self.found = Some(self.source.find(&a, now));
+        if other {
+            self.found_at = std::time::Instant::now();
+        }
         self.finds += 1;
         self.ranges.clear();
         self.rows.clear();
@@ -590,8 +705,9 @@ impl Explorer {
             self.grown.anew();
             self.note();
         }
-        // How many things a saved search finds is shown beside it.
-        if self.found.as_ref().is_some_and(|f| !f.waits()) && let Some(s) = self.shown_saved() {
+        // How many things a saved search finds is shown beside it, unless the time is another one.
+        let same = |s: &Saved| self.ask.want(WHEN) == self.read_search(&s.seek.search.clone().unwrap_or_default()).0.want(WHEN);
+        if self.found.as_ref().is_some_and(|f| !f.waits()) && let Some(s) = self.shown_saved().filter(same) {
             let n = self.total() as u64;
             self.shelf.borrow_mut().found(&s.id(), n);
         }
@@ -772,7 +888,7 @@ impl Explorer {
 
     /// The infos that are shown, each with the width of its column.
     pub fn columns(&self) -> Vec<(InfoKind, f32)> {
-        let all = self.source.infos(&self.ask.kind);
+        let all = self.source.infos(&self.kind());
         if self.seek.show.is_empty() {
             // In a folder, everything has the same one.
             let here = self.one_level && self.ask.tree == Tree::Folders && !self.ask.at.is_empty() && self.is_here_only();
@@ -1140,7 +1256,7 @@ impl Explorer {
                     if let Some(s) = s {
                         self.take(&s);
                     }
-                } else if self.actions.iter().any(|a| a.name == c) {
+                } else if self.actions.iter().any(|a| a.name == c) || self.targets().first().is_some_and(|i| self.source.acts(&i.kind).0.iter().any(|a| a.name == c)) {
                     act(self, c);
                 } else {
                     return false;
@@ -1158,7 +1274,7 @@ impl Explorer {
         }
         let view = match &self.custom { Some(c) => c.clone(), None => json!(self.kind_of_view()).as_str().unwrap_or("table").to_string() };
         cx.context(&format!("explorer:view/{view}"));
-        cx.context(&format!("explorer:item-type/{}", if self.ask.kind.is_empty() { "any" } else { &self.ask.kind }));
+        cx.context(&format!("explorer:item-type/{}", Some(self.kind()).filter(|k| !k.is_empty()).as_deref().unwrap_or("any")));
         for (on, name) in [(self.in_search, "in-search"), (self.on_branch || self.active.as_ref().is_some_and(|i| i.folder), "on-branch"), (self.read_only, "read-only")] {
             if on {
                 cx.context(&format!("explorer:{name}"));

@@ -259,7 +259,7 @@ impl Explorer {
     /// What an AI has to know to answer for the things here.
     fn background(&mut self, about: About, now: &umodo_formats::time::Now) -> String {
         let kinds = self.source.kinds();
-        let kind = self.ask.kind.clone();
+        let kind = self.kind();
         let infos = self.source.infos(&kind);
         let mut s = String::from(match about {
             About::Search => "You write searches for the Explorer of an app called Umodo. Somebody says in their own words what they look for. Answer with the search alone, in one line between ``` signs, and nothing else. Prefer the simplest search that finds it. If it can't be found this way, answer \"NO: \" and the reason in one short sentence.\n",

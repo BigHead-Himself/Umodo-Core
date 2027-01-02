@@ -103,7 +103,7 @@ fn files_of_an_app() {
     drop(l);
     until("nothing is wanted", || told.load(Relaxed) == 2);
     assert_eq!(named(&u, "@recodoo"), ["The menu"], "for a while it stays");
-    assert!(u.rest());
+    until("it rests", || u.rest());
     u.wake(Duration::from_secs(20));
     assert_eq!(named(&u, "@recodoo"), Vec::<String>::new());
     assert_eq!(named(&u, "#ui"), ["core__menu"], "what was said stays");
@@ -243,6 +243,12 @@ fn what_an_app_says() {
     u.bring(&w, true, vec![], vec![thing("span", "1", "Mail", json!({"from": "2026-12-26T10:00", "project": "Home"})), thing("span", "2", "Code", json!({"from": "2026-12-26T11:00", "project": "Core"}))]);
     assert_eq!(values("@span home", "project"), [("Home".to_string(), 1)]);
     assert_eq!(values("@span", "project").len(), 2);
+    let one = u.thing("tracker", "span", "2").unwrap();
+    assert_eq!((one.title.as_str(), s.place_of("tracker", "span", "2"), s.place_of("tracker", "span", "3")), ("Code", Some(0), None));
+    // What is an item anyway is asked of nobody.
+    u.types("training", vec![Type { items: true, ..kind("training", "exercise", "", &[("sets", Kind::Number)]) }]);
+    let e = u.live("@exercise", |_| {});
+    assert_eq!((e.total(), e.wants().len(), e.lacks()), (0, 0, None));
 }
 
 /// A type that is an item anyway: the app only says what it has worked out, and what people say counts more.
@@ -261,12 +267,46 @@ fn items_with_worked_out_infos() {
     u.bring(&u.wanted()[0], true, vec![], vec![thing("food", &beans, "", json!({"eaten": 12, "kcal": 1})), thing("food", &rice, "", json!({"eaten": 3}))]);
     let r = l.rows(0..9);
     assert_eq!(titles(&r), ["Beans", "Rice"]);
-    assert_eq!((r[0].infos["kcal"].clone(), r[0].infos["eaten"].clone()), (json!(90), json!(12)));
-    u.say(vec![act(json!({"item": rice, "set": {"title": "Basmati"}}))]).unwrap();
+    assert_eq!((r[0].infos["kcal"].clone(), r[0].infos["eaten"].clone()), (json!(1), json!(12)), "the app knows better what its things are like");
+    u.say(vec![act(json!({"item": rice, "set": {"title": "Basmati"}})), act(json!({"item": beans, "set": {"kcal": 91}}))]).unwrap();
+    assert_eq!(l.rows(0..1)[0].infos["kcal"], json!(91), "until somebody says something else");
     assert_eq!(titles(&l.rows(0..9)), ["Beans", "Basmati"]);
+    // The app itself gets them as they were said.
+    let mut said = u.said(&["food"]);
+    said.sort_by(|a, b| b.title.cmp(&a.title));
+    assert_eq!(said.iter().map(|r| (r.title.as_str(), r.infos["kcal"].as_i64(), r.infos.contains_key("eaten"), r.thing.is_some())).collect::<Vec<_>>(), [("Beans", Some(91), false, false), ("Basmati", Some(130), false, false)]);
+    assert_eq!(l.rows(0..1)[0].infos["eaten"], json!(12), "nothing else has changed");
+    assert_eq!((u.thing("mofoods", "food", &beans).unwrap().title, l.place_of("mofoods", "food", &rice)), ("Beans".into(), Some(1)));
     u.say(vec![act(json!({"item": beans, "gone": true}))]).unwrap();
     assert_eq!(titles(&l.rows(0..9)), ["Basmati"]);
     u.types("mofoods", vec![]);
     assert_eq!(l.rows(0..9)[0].infos.get("eaten"), None, "an app that is removed takes along what it brought");
     assert_eq!(l.total(), 1);
+}
+
+#[test]
+fn items_that_take_place_again_and_again() {
+    let d = Dir::new("brought-times");
+    let u = d.open("pc");
+    let (swim, trip) = (id_text(new_id(1)), id_text(new_id(2)));
+    u.say(vec![
+        act(json!({"item": swim, "is": "event", "set": {"title": "Swimming", "calendar": "x1", "rating": 5}})),
+        act(json!({"item": trip, "is": "event", "set": {"title": "Trip", "calendar": "x2"}})),
+    ])
+    .unwrap();
+    u.types("calendar", vec![Type { timed: true, ..kind("calendar", "event", "from", &[("from", Kind::Time), ("calendar", Kind::Text)]) }]);
+    // Without a time, each of them is there once, and the items are there before the app says more of them.
+    let all = u.live(Ask::from("@event").sort("title").unwrap(), |_| {});
+    let once = u.wanted();
+    assert_eq!((once.len(), once[0].from, once[0].to, titles(&all.rows(0..9))), (1, None, None, vec!["Swimming", "Trip"]));
+    u.bring(&once[0], true, vec![], vec![thing("event", &swim, "", json!({"calendar": "Sports", "from": "2026-12-01T10:00:00Z"})), thing("event", &trip, "", json!({"calendar": "Holidays", "from": "2026-12-26T10:00:00Z"}))]);
+    assert_eq!(u.search("@event calendar:sports", 0..9).total, 1);
+    assert_eq!(all.total(), 2);
+    // With one, each time of them is a thing of its own, and what was said about the item holds for all of them.
+    let days = u.live(Ask::from("@event when:2026-12").sort("from").unwrap(), |_| {});
+    let w = u.wanted().into_iter().find(|w| w.is_timed()).unwrap();
+    let at = |id: &str, day: &str| Thing { of: id.into(), ..thing("event", &format!("{id}@{day}"), "Swimming", json!({"from": format!("{day}T10:00:00Z")})) };
+    u.bring(&w, true, vec![], vec![at(&swim, "2026-12-01"), at(&swim, "2026-12-08")]);
+    let r = days.rows(0..9);
+    assert_eq!((r.len(), r[1].infos["rating"].clone(), all.total()), (2, json!(5), 2));
 }

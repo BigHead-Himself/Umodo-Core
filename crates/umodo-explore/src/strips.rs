@@ -1,6 +1,6 @@
 //! The strips at the top: where things are looked for, what they are, and the search bar.
 
-use crate::explorer::{Did, Explorer};
+use crate::explorer::{Did, Explorer, take_kind};
 use umodo_sdk::explore::Kind;
 use crate::source::Tree;
 use egui::{Id, Rect, Sense, Ui, UiBuilder, pos2, vec2};
@@ -299,7 +299,10 @@ impl Explorer {
     }
 
     fn kind_text(&self, kinds: &[Kind]) -> (String, String) {
-        kinds.iter().find(|k| k.name == self.ask.kind).map_or(("shapes".to_string(), "Any".to_string()), |k| (k.icon.clone(), k.title.clone()))
+        {
+            let now = self.kind();
+            kinds.iter().find(|k| k.name == now).map_or(("shapes".to_string(), "Any".to_string()), |k| (k.icon.clone(), k.title.clone()))
+        }
     }
 
     /// How wide the setup strip is. 0: everything with its name; 1: the arrows without; 2: only the type of things has one; 3: just
@@ -431,7 +434,8 @@ impl Explorer {
         let b = ui.add(Btn::new(if bare { String::new() } else { title }).icon(icon).arrow().wide(wide).tip("Which type of things"));
         pop::menu(&b, |ui| {
             let mut to = None;
-            if pop::menu_check(ui, self.ask.kind.is_empty(), "Any", "").clicked() {
+            let now = self.kind();
+            if pop::menu_check(ui, now.is_empty(), "Any", "").clicked() {
                 to = Some(String::new());
             }
             let mut groups: Vec<&str> = vec![];
@@ -444,7 +448,7 @@ impl Explorer {
                 let all: Vec<_> = kinds.iter().filter(|k| k.group == g).collect();
                 let mut list = |ui: &mut Ui| {
                     for k in &all {
-                        if pop::menu_item(ui, &k.icon, &k.title, if self.ask.kind == k.name { "•" } else { "" }).clicked() {
+                        if pop::menu_item(ui, &k.icon, &k.title, if now == k.name { "•" } else { "" }).clicked() {
                             to = Some(k.name.clone());
                         }
                     }
@@ -493,7 +497,12 @@ impl Explorer {
         // With several lines, Enter begins another one.
         let entered = typed.entered || self.tall.is_some() && typed.has_focus() && m.command && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if s != self.ask.find {
+            let was = self.kind();
             self.ask.find = s;
+            // A type that is written there is looked at like one that is chosen.
+            if self.kind() != was {
+                self.other_kind();
+            }
             self.did.push(Did::Changed);
         }
         if (typed.response.changed() || entered) && self.said_word(cx, entered) {
@@ -588,17 +597,25 @@ impl Explorer {
 
     /// Another type of things. Each has the view that it was looked at with last.
     pub fn set_kind(&mut self, kind: &str) {
-        if self.ask.kind == kind {
+        if self.kind() == kind {
             return;
         }
+        if self.ask.kind.is_empty() {
+            self.ask.find = take_kind(&self.ask.find).0;
+        }
         self.ask.kind = kind.into();
-        // What only the other type has can't be asked for here.
-        let infos = self.source.infos(kind);
+        self.other_kind();
+        self.did.push(Did::Changed);
+    }
+
+    /// Things of another type are looked for from now on.
+    fn other_kind(&mut self) {
+        // What only the one before had can't be asked for here.
+        let infos = self.source.infos(&self.kind());
         self.ask.wants.retain(|w| infos.iter().any(|k| k.name == w.0));
         if self.mini.is_none() {
             self.as_last();
         }
-        self.did.push(Did::Changed);
     }
 
     /// The filters that are on, each with an X.
@@ -612,7 +629,7 @@ impl Explorer {
                     gone = Some(Box::new(move |e| { e.ask.tags.remove(n); }));
                 }
             }
-            let infos = self.source.infos(&self.ask.kind);
+            let infos = self.source.infos(&self.kind());
             let now = umodo_formats::time::Now::here();
             for (k, w) in &self.ask.wants {
                 let i = infos.iter().find(|i| i.name == *k).cloned().unwrap_or_else(|| crate::InfoKind::text(k, &crate::explorer::pretty(k), ""));

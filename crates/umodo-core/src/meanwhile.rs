@@ -106,7 +106,8 @@ impl Whiles {
 fn like(u: &umodex::Umodex, kinds: &[String]) -> u64 {
     let mut n = 1u64;
     for k in kinds {
-        for r in &u.search(&*format!("@{k}"), 0..usize::MAX).rows {
+        // What apps have brought is no news for them.
+        for r in &u.said(&[k]) {
             let mut h = DefaultHasher::new();
             crate::items::thing(r).to_string().hash(&mut h);
             n = n.wrapping_add(h.finish());
@@ -308,6 +309,8 @@ impl Core {
         let tracks = std::mem::take(&mut *hold(&self.whiles.tracks));
         let settings = std::mem::take(&mut *hold(&self.whiles.settings));
         let open = self.opened.read().unwrap().clone();
+        self.look_after_brings(|app| runs.contains_key(app));
+        let wanted = self.brings.apps();
         for m in apps.iter().filter(|m| !runs.contains_key(&m.name)) {
             self.say(&m.name, vec![]);
         }
@@ -387,7 +390,7 @@ impl Core {
             if open.contains(app) {
                 s.brief.remove(app);
             }
-            if m.awake || open.contains(app) || s.asked.1.contains(app) || b.apps.get(app).is_some_and(|k| k.left.busy) {
+            if m.awake || open.contains(app) || wanted.contains(app) || s.asked.1.contains(app) || b.apps.get(app).is_some_and(|k| k.left.busy) {
                 s.idle.remove(app);
                 continue;
             }

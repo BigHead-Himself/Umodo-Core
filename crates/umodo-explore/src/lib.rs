@@ -37,5 +37,5 @@ pub use pictures::Pictures;
 pub use plays::Sounds;
 pub use umodo_sdk::explore::{Fold, InfoKind, Item, Kind, Shown, area, say_step};
 pub use shelf::{Saved, Shelf};
-pub use source::{Ask, Bond, Branch, Finder, Found, Group, Link, Listed, Pack, Relation, Source, Tree, said_links};
+pub use source::{Ask, Bond, Branch, Finder, Found, Group, Lacks, Link, Listed, Pack, Relation, Source, Tree, WHEN, said_links};
 pub use want::Want;

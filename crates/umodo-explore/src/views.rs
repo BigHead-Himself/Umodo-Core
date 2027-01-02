@@ -1,8 +1,8 @@
 //! How results are shown: where each thing is, and what one looks like in each view.
 
-use crate::explorer::{Did, Edit, Explorer, PAGE};
+use crate::explorer::{APPS_ANSWER, Did, Edit, Explorer, PAGE, and};
 use umodo_sdk::explore::{InfoKind, Item, Shown};
-use crate::source::{Group, plain};
+use crate::source::{Group, Lacks, plain};
 use egui::{Color32, FontId, Id, Pos2, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use metalcore::draw::{line, put};
 use metalcore::theme::mix;
@@ -336,6 +336,9 @@ impl Explorer {
 
     fn show(&mut self, ui: &mut Ui, cx: &mut Cx, now: &Now) {
         let t = th(ui);
+        if let Some(Lacks::Trouble(why)) = self.found.as_ref().and_then(|f| f.lacks()).filter(|_| self.total() > 0) {
+            flow::middle(ui, |ui| ui.colored(&format!("It may not be all: {why}"), t.c.danger_text));
+        }
         if let Some(e) = self.found.as_ref().and_then(|f| f.trouble()) {
             flow::middle(ui, |ui| ui.colored(&e, t.c.danger_text));
         }
@@ -343,9 +346,40 @@ impl Explorer {
         let n = if self.kind_of_view() == ViewKind::Tree { self.tree_rows(ui.ctx(), now).len() } else { self.total() };
         if n == 0 {
             let asked = !self.ask.find.trim().is_empty() || self.active_filters() > 0 || !self.ask.at.is_empty();
-            if self.found.as_ref().is_some_and(|f| f.waits()) {
-                metalcore::show::nothing(ui, "hard-drive", "The disks are being read", "The first time, this takes a while. Later it is there at once.");
-                return;
+            match self.found.as_ref().and_then(|f| f.lacks()) {
+                Some(Lacks::Disks) => {
+                    metalcore::show::nothing(ui, "hard-drive", "The disks are being read", "The first time, this takes a while. Later it is there at once.");
+                    return;
+                }
+                // Mostly it is there in the next moment.
+                Some(Lacks::Apps(l)) => {
+                    let since = self.found_at.elapsed();
+                    if since < APPS_ANSWER {
+                        ui.ctx().request_repaint_after(APPS_ANSWER - since);
+                    } else {
+                        metalcore::show::nothing(ui, "hourglass", &format!("{} {} asked", and(&l), if l.len() == 1 { "is" } else { "are" }), "These things are known by the app alone. They show as soon as it has brought them.");
+                    }
+                    return;
+                }
+                Some(Lacks::Unknown(kind, near)) => {
+                    let about = near.as_ref().map_or("No app has things of this type, and nobody has said of anything that it is one.".into(), |n| format!("Was \u{201c}@{n}\u{201d} meant?"));
+                    metalcore::show::nothing(ui, "circle-question-mark", &format!("Nothing is called \u{201c}{kind}\u{201d}"), &about);
+                    ui.vertical_centered(|ui| {
+                        if let Some(n) = near && ui.btn("search", &format!("@{n}"), "Looks for these things instead").clicked() {
+                            match self.ask.kind == kind {
+                                true => self.ask.kind = n,
+                                false => self.ask.find = self.ask.find.replace(&format!("@{kind}"), &format!("@{n}")),
+                            }
+                            self.did.push(Did::Changed);
+                        }
+                    });
+                    return;
+                }
+                Some(Lacks::Trouble(why)) => {
+                    metalcore::show::nothing(ui, "circle-alert", "They don't come", &why);
+                    return;
+                }
+                None => (),
             }
             let r = ui.available_rect_before_wrap();
             let bg = ui.interact(r, ui.scope_id().with("empty"), Sense::click());
@@ -709,7 +743,7 @@ impl Explorer {
     pub(crate) fn group_info(&self, level: usize) -> Option<InfoKind> {
         let g = self.view().group.get(level).cloned().or((level == 0 && self.kind_of_view() == ViewKind::Board).then(|| "kind".into()))?;
         let name = g.trim_end_matches(" desc").split(" by ").next().unwrap_or("").to_string();
-        self.source.infos(&self.ask.kind).into_iter().find(|k| k.name == name)
+        self.source.infos(&self.kind()).into_iter().find(|k| k.name == name)
     }
 
     /// How wide the column of the names was made.
@@ -737,7 +771,7 @@ impl Explorer {
         let mut same = Same {
             style, kind: kind.clone(), cols, beside, size: s,
             names: if style == Style::Icon { o.is("names", "below") } else { o.on("names") }, side: style == Style::Icon && o.is("names", "beside"), cut: o.is("picture", "cut"), icons: o.is("picture", "icon"),
-            tint: o.info("color").and_then(|n| self.source.infos(&self.ask.kind).into_iter().find(|k| k.name == n)),
+            tint: o.info("color").and_then(|n| self.source.infos(&self.kind()).into_iter().find(|k| k.name == n)),
             infos: o.word("infos"),
             ..Default::default()
         };
@@ -1515,11 +1549,14 @@ impl Explorer {
         let mut did: Vec<Did> = vec![];
         let mut rename = false;
         let mut tags = false;
-        let lacks = self.lacks.clone();
+        let (more, no) = self.source.acts(&i.kind);
+        let mut lacks = self.lacks.clone();
+        lacks.extend(no);
         let can = |n: &str| !lacks.iter().any(|l| l.strip_prefix(n).is_some_and(|r| r.is_empty() || r.strip_prefix(':') == Some(&i.kind)));
-        let infos = self.source.infos(&self.ask.kind);
+        let infos = self.source.infos(&self.kind());
         let has = |n: &str| infos.iter().any(|k| k.name == n && k.edit);
-        let actions = self.actions.clone();
+        let mut actions = self.actions.clone();
+        actions.extend(more.into_iter().filter(|a| !self.actions.iter().any(|b| b.name == a.name)));
         let t: Vec<Item> = if self.selected.contains(&i.id) { self.selected.iter().filter_map(|id| self.source.get(id)).collect() } else { vec![i.clone()] };
         {
             pop::menu_title(ui, &if t.len() > 1 { format!("{} things", t.len()) } else { i.title.clone() });
@@ -1581,7 +1618,7 @@ impl Explorer {
 
     /// The menu of an empty place.
     pub(crate) fn ground_menu(&mut self, resp: &Response) {
-        let infos = self.source.infos(&self.ask.kind);
+        let infos = self.source.infos(&self.kind());
         let new = self.new.clone();
         let v = self.view();
         pop::context_menu(resp, |ui| {

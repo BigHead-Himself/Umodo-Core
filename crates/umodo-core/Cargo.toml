@@ -15,6 +15,7 @@ seekore.workspace = true
 umodo-host.workspace = true
 umodo-sdk.workspace = true
 umodo-thin.workspace = true
+umodo-explore.workspace = true
 umodo-shell.workspace = true
 metalcore.workspace = true
 egui.workspace = true

@@ -52,6 +52,7 @@ pub struct Core {
     pub index: crate::index::Index,
     /// What is done for apps that don't run.
     pub whiles: crate::meanwhile::Whiles,
+    pub(crate) brings: crate::brings::Brings,
     pub tracks: trakore::Tracks,
     pub recorder_of_tracks: crate::tracks::Recorder,
     /// For fields that set a hotkey.
@@ -174,6 +175,7 @@ impl Core {
             undo: Default::default(),
             index: Default::default(),
             whiles: Default::default(),
+            brings: Default::default(),
             tracks: trakore::Tracks::open(home.stuff().join("tracks"), &home.device()),
             recorder_of_tracks: Default::default(),
             recorder: Default::default(),
@@ -223,6 +225,7 @@ impl Core {
             c.settings.define(&m.name, &m.title, m.settings.clone());
         }
         *c.apps.write().unwrap() = apps.into_iter().map(Arc::new).collect();
+        c.know_types(&[]);
         c.stand_still(&c.settings.text("umodo", "stands-at"));
         c.world.write().unwrap().device = c.home.device_name();
         if let Ok(s) = std::fs::read_to_string(c.home.local("settings").join("variables.json")) && let Ok(Value::Object(m)) = serde_json::from_str(&s) {

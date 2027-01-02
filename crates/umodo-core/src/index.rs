@@ -202,6 +202,9 @@ impl Core {
                 let weak = Arc::downgrade(&c);
                 let tell = move |n: &News| {
                     if let Some(c) = weak.upgrade() {
+                        if matches!(n, News::Wanted) {
+                            return c.see_wanted();
+                        }
                         c.index.mark.fetch_add(1, Relaxed);
                         let items = matches!(n, News::Items(_));
                         if items {
@@ -215,6 +218,7 @@ impl Core {
                 };
                 match Umodex::open(c.index_setup(), tell) {
                     Ok(u) => {
+                        c.say_types(&u);
                         *c.index.trouble.write().unwrap() = String::new();
                         *c.index.one.write().unwrap() = Some(Arc::new(u));
                     }

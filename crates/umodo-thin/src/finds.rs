@@ -1,19 +1,26 @@
-//! The areas with results of a thin app. The app says what things it has and what can be done with them. Here they are kept,
-//! found and shown.
+//! The areas with results of a thin app. What they show comes from the index, or from a list that only the app knows. The app says what
+//! can be done with it, and it is found and shown here.
 
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
-use umodo_explore::{Explorer, Explores, Listed, Shared};
+use crate::Index;
+use std::sync::Arc;
+use umodo_explore::{Explorer, Explores, Listed, Shared, Source};
 use umodo_sdk::explore::{Did, Do, Setup, Sight};
 use umodo_sdk::run::{Back, To};
 use umodo_sdk::{Area, Cx, Manifest};
 
 pub(crate) struct Finds {
     pub ex: Explores,
+    index: Arc<dyn Index>,
     lists: HashMap<u64, Shared>,
+    /// The areas that show things of the index, and of which types.
+    kinds: HashMap<Area, Vec<String>>,
+    /// How much the app has let happen in each area.
+    heard: HashMap<Area, u64>,
     /// What the app knows of each area.
     sights: HashMap<Area, Sight>,
     /// What areas were saved with, until the app has said how they are.
@@ -52,13 +59,13 @@ fn set(e: &mut Explorer, s: Setup) {
     e.extra = s.own.into_iter().map(|o| (o.name, o.title, o.icon)).collect();
     e.end = s.end.into_iter().map(|b| (b.name, b.icon, b.text, b.about, b.lit)).collect();
     (e.new, e.missed, e.lacks) = (s.new, s.missed, s.lacks);
-    (e.folders, e.one_level, e.locked, e.read_only) = (s.folders, s.one_level, s.locked, s.read_only);
+    (e.folders, e.one_level, e.locked, e.read_only, e.own_period) = (s.folders, s.one_level, s.locked, s.read_only, s.own_period);
 }
 
 impl Finds {
-    pub fn new() -> Finds {
+    pub fn new(index: Arc<dyn Index>) -> Finds {
         let ex = Explores::new(&[], |_, shelf, pictures| Explorer::new(Box::new(Listed::default()), shelf, pictures));
-        Finds { ex, lists: Default::default(), sights: Default::default(), states: Default::default() }
+        Finds { ex, index, lists: Default::default(), kinds: Default::default(), heard: Default::default(), sights: Default::default(), states: Default::default() }
     }
 
     fn list(&mut self, n: u64) -> &Shared {
@@ -85,9 +92,12 @@ impl Finds {
             }
             Back::Explorer { area, setup } => {
                 if !self.ex.areas.contains_key(&area) {
-                    let list = self.list(setup.list).clone();
-                    let mut e = Explorer::new(Box::new(list), self.ex.shelf.clone(), self.ex.pictures.clone());
+                    let from: Box<dyn Source> = if setup.kinds.is_empty() { Box::new(self.list(setup.list).clone()) } else { self.index.source(&setup.kinds, cx.waker.clone()) };
+                    let mut e = Explorer::new(from, self.ex.shelf.clone(), self.ex.pictures.clone());
                     e.area(area);
+                    if !setup.kinds.is_empty() {
+                        self.kinds.insert(area, setup.kinds.clone());
+                    }
                     set(&mut e, *setup);
                     let state = self.states.remove(&area).unwrap_or_default();
                     e.load(&state);
@@ -103,6 +113,7 @@ impl Finds {
             }
             Back::Do { area, what } => {
                 let Some(e) = self.ex.areas.get_mut(&area) else { return };
+                *self.heard.entry(area).or_default() += 1;
                 match what {
                     Do::Pick(id) => e.pick(&id),
                     Do::Show(name) => {
@@ -111,6 +122,7 @@ impl Finds {
                             e.take(&s);
                         }
                     }
+                    Do::When(text) => e.set_when(&text),
                     Do::Unknown => (),
                 }
             }
@@ -120,6 +132,8 @@ impl Finds {
 
     pub fn close(&mut self, area: Area) {
         self.ex.close(area);
+        self.kinds.remove(&area);
+        self.heard.remove(&area);
         self.sights.remove(&area);
         self.states.remove(&area);
     }
@@ -138,11 +152,16 @@ impl Finds {
     pub fn news(&mut self, cx: &mut Cx) -> Vec<To> {
         let mut did: BTreeMap<Area, Vec<Did>> = BTreeMap::new();
         for (a, d) in self.ex.did(cx) {
-            did.entry(a).or_default().push(d);
+            // Whoever has the things does something with them.
+            let d = match self.kinds.get(&a) { Some(kinds) => self.index.did(kinds, d), None => Ok(Some(d)) };
+            match d {
+                Ok(d) => did.entry(a).or_default().extend(d),
+                Err(e) => cx.toast("circle-alert", e),
+            }
         }
         let mut out = vec![];
         for (area, e) in &self.ex.areas {
-            let now = Sight { shown: e.shown(), own: e.custom.clone(), active: e.active.clone(), many: e.selected.len() };
+            let now = Sight { shown: e.shown(), own: e.custom.clone(), when: e.when(), active: e.active.clone(), many: e.selected.len(), heard: Some(self.heard.get(area).copied().unwrap_or(0)) };
             let did = did.remove(area).unwrap_or_default();
             if did.is_empty() && self.sights.get(area) == Some(&now) {
                 continue;
